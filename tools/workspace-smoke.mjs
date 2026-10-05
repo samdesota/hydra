@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createWriteStream} from 'node:fs';
+import {mkdir, readFile, writeFile, rm} from 'node:fs/promises';
+import http from 'node:http';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {CDP, until} from './cdp.mjs';
+import './ui.mjs';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const stamp = new Date().toISOString().replaceAll(':', '-');
+const logs = path.join(root, '.logs', 'workspaces-' + stamp);
+const profile = path.join(root, '.local/test-profiles', 'workspaces-' + stamp);
+await mkdir(logs, {recursive:true}); await mkdir(profile, {recursive:true});
+console.log('Artifacts:', logs);
+const events = createWriteStream(path.join(logs, 'cdp.jsonl'));
+const browserLog = createWriteStream(path.join(logs, 'browser.log'));
+const server = http.createServer((req,res) => {
+  res.setHeader('Content-Type', 'text/html');
+  res.setHeader('X-Frame-Options','DENY');
+  res.end('<!doctype html><title>Same title</title><style>body{background:#e7efe7;font:24px system-ui;padding:48px}</style><h1>A live browser tab</h1><p>History and identity belong to Chromium.</p><input id="value"><script>window.created=Date.now()</script>');
+});
+await new Promise(resolve => server.listen(0,'127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+let child, cdp, shell;
+const results=[];
+async function check(name, action) {
+  try { await action(); results.push({name, passed:true}); console.log('PASS',name); }
+  catch(error) {results.push({name, passed:false, error:String(error.stack)});throw error;}
+  finally {await writeFile(path.join(logs,'results.json'),JSON.stringify(results,null,2));}
+}
+async function start() {
+  await rm(path.join(profile,'DevToolsActivePort'),{force:true});
+  child=spawn(path.join(root,'.local/chromium/src/out/Hydra/Chromium.app/Contents/MacOS/Chromium'),[
+    `--user-data-dir=${profile}`,'--remote-debugging-port=0','--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
+    '--restore-last-session','--no-first-run','--no-default-browser-check','--use-mock-keychain','--enable-logging=stderr',
+    ...(!process.argv.includes('--packaged') ? ['--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',`--hydra-ui-dir=${path.join(root,'.local/ui-dev')}`]:[]),
+    '--window-size=1280,850',
+  ],{stdio:['ignore','pipe','pipe']});
+  child.stdout.pipe(browserLog,{end:false});child.stderr.pipe(browserLog,{end:false});
+  const info=await until('debugging port',()=>readFile(path.join(profile,'DevToolsActivePort'),'utf8'),90000);
+  const [port,endpoint]=info.trim().split('\n');
+  cdp=await CDP.open(`ws://127.0.0.1:${port}${endpoint}`,events);
+  const target=await until('shell target',async()=> (await cdp.send('Target.getTargets')).targetInfos.find(t=>t.type!=='tab'&&t.url.startsWith('chrome://webui-browser')));
+  shell=await cdp.attach(target.targetId);
+  await until('Solid workspace shell',()=>cdp.evaluate(shell,"document.documentElement.dataset.hydraReady === 'true' && !!hydra.workspaces"));
+}
+async function stop() {
+  if (!child || child.exitCode!==null || child.signalCode!==null) return;
+  const exited=new Promise(resolve=>child.once('close',resolve));
+  await cdp?.send('Browser.close').catch(()=>{});
+  const kill=setTimeout(()=>child.kill('SIGKILL'),8000);
+  await exited;clearTimeout(kill);cdp?.socket.close();
+}
+async function screenshot(name) {
+  const {data}=await cdp.send('Page.captureScreenshot',{},shell);
+  await writeFile(path.join(logs,name+'.png'),Buffer.from(data,'base64'));
+}
+async function loaded(url) {
+  const target = await until('target ' + url, async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type !== 'tab' && t.url === url));
+  const session = await cdp.attach(target.targetId);
+  await until('loaded ' + url, () => cdp.evaluate(session, '!!window.created && document.readyState === "complete"'));
+}
+async function pageFor(nativeId) {
+  const targets=(await cdp.send('Target.getTargets')).targetInfos.filter(t=>t.type==='page'&&t.url===origin+'/same');
+  for (const t of targets) {
+    const session=await cdp.attach(t.targetId);
+    const history=await cdp.send('Page.getNavigationHistory',{},session);
+    if (history.entries.some(e=>e.url===origin+'/'+nativeId)) return {session,history};
+  }
+  throw new Error('Missing navigation history for '+nativeId);
+}
+let first, second, work;
+try {
+  await check('Solid shell starts with a workspace bar and vertical tab sidebar',async()=>{
+    await start();
+    assert.equal(await cdp.evaluate(shell,"!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-bar')"),true);
+    assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#address').getBoundingClientRect().width"),0);
+  });
+  await check('workspace creation, selection, rename and empty state',async()=>{
+    work=await cdp.evaluate(shell,"hydra.workspaces.createWorkspace('Research')");
+    assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').hasAttribute('hydra-empty')"),true);
+    await cdp.evaluate(shell,`hydra.workspaces.renameWorkspace(${JSON.stringify(work.id)},'Studio')`);
+    await screenshot('empty-workspace');
+  });
+  await check('two tabs with identical URLs and titles retain distinct stable identities',async()=>{
+    first=await cdp.evaluate(shell,`hydra.workspaces.createTab(${JSON.stringify(origin+'/first')})`);
+    await loaded(origin+'/first');
+    let native=await cdp.evaluate(shell,`hydra.workspaces.state().native.find(t=>t.id===${JSON.stringify(first.id)})`);
+    await cdp.evaluate(shell,`hydra.tabs.navigate(${JSON.stringify(native.nativeId)},${JSON.stringify(origin+'/same')})`);
+    await until('first history',()=>pageFor('first'));
+    second=await cdp.evaluate(shell,`hydra.workspaces.createTab(${JSON.stringify(origin+'/second')})`);
+    await loaded(origin+'/second');
+    native=await cdp.evaluate(shell,`hydra.workspaces.state().native.find(t=>t.id===${JSON.stringify(second.id)})`);
+    await cdp.evaluate(shell,`hydra.tabs.navigate(${JSON.stringify(native.nativeId)},${JSON.stringify(origin+'/same')})`);
+    await until('second history',()=>pageFor('second'));
+    await cdp.evaluate(shell,'hydra.workspaces.reconcile()');
+    const saved=await cdp.evaluate(shell,'hydra.database.snapshot()');
+    const pair=saved.tabs.filter(t=>[first.id,second.id].includes(t.id));
+    assert.equal(pair.length,2);assert.ok(pair.every(t=>t.url===origin+'/same'));
+    assert.notEqual(first.id,second.id);
+    await screenshot('solid-workspace');
+  });
+  await check('HTML dialog overlays the website and accepts input',async()=>{
+    const point=await cdp.evaluate(shell,`(() => {const r=document.querySelector('webui-browser-app').shadowRoot.querySelector('[aria-label="New workspace"]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+    for(const type of ['mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...point},shell);
+    assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('dialog').open"),true);
+    await cdp.send('Input.insertText',{text:'Overlay test'},shell);
+    await screenshot('dialog-over-tab');
+    await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('dialog').close()");
+  });
+  await check('shell reload preserves saved IDs and live page state',async()=>{
+    const {session}=await pageFor('first');
+    const created=await cdp.evaluate(session,'window.created');
+    const before=await cdp.evaluate(shell,'performance.timeOrigin');
+    await cdp.send('Page.reload',{},shell);
+    await until('reloaded Solid shell',()=>cdp.evaluate(shell,`!!window.hydra?.workspaces && performance.timeOrigin!==${before} && document.documentElement.dataset.hydraReady==='true'`));
+    assert.equal(await cdp.evaluate(session,'window.created'),created);
+    assert.equal(await cdp.evaluate(shell,`hydra.database.snapshot().tabs.filter(t=>[${JSON.stringify(first.id)},${JSON.stringify(second.id)}].includes(t.id)).length`),2);
+  });
+  await check('browser restart restores exact UUIDs, workspaces, and distinct navigation histories',async()=>{
+    await stop(); await start();
+    await until('restored native identities',()=>cdp.evaluate(shell,`[${JSON.stringify(first.id)},${JSON.stringify(second.id)}].every(id=>hydra.workspaces.state().native.some(t=>t.id===id))`),30000);
+    const saved=await cdp.evaluate(shell,'hydra.database.snapshot()');
+    assert.equal(saved.workspaces.find(w=>w.id===work.id).name,'Studio');
+    for(const row of [first,second]) assert.equal(saved.tabs.find(t=>t.id===row.id).workspaceId,work.id);
+    const one=await pageFor('first'),two=await pageFor('second');
+    assert.ok(one.history.entries.some(e=>e.url===origin+'/first'));
+    assert.ok(!one.history.entries.some(e=>e.url===origin+'/second'));
+    assert.ok(two.history.entries.some(e=>e.url===origin+'/second'));
+    await cdp.evaluate(shell,`hydra.workspaces.selectTab(${JSON.stringify(first.id)})`);
+    await cdp.evaluate(shell, `hydra.tabs.back(hydra.workspaces.state().native.find(t=>t.id===${JSON.stringify(first.id)}).nativeId)`);
+    await until('back navigation after restore',()=>cdp.evaluate(one.session,`location.href===${JSON.stringify(origin+'/first')}`));
+    await screenshot('restored-workspace');
+  });
+  await check('closing one duplicate tab preserves the other record',async()=>{
+    await cdp.evaluate(shell,`hydra.workspaces.closeTab(${JSON.stringify(second.id)})`);
+    await until('closed record',()=>cdp.evaluate(shell,`!hydra.database.snapshot().tabs.some(t=>t.id===${JSON.stringify(second.id)})`));
+    assert.equal(await cdp.evaluate(shell,`hydra.database.snapshot().tabs.some(t=>t.id===${JSON.stringify(first.id)})`),true);
+  });
+  await check('moving a tab changes workspace membership without recreating its page', async()=>{
+    const target = await cdp.evaluate(shell, "hydra.workspaces.createWorkspace('Reading')");
+    const before = await cdp.evaluate(shell, `hydra.workspaces.state().native.find(t=>t.id===${JSON.stringify(first.id)}).nativeId`);
+    await cdp.evaluate(shell, `hydra.workspaces.moveTab(${JSON.stringify(first.id)},${JSON.stringify(target.id)})`);
+    await cdp.evaluate(shell, `hydra.workspaces.selectWorkspace(${JSON.stringify(target.id)})`);
+    assert.equal(await cdp.evaluate(shell, `hydra.database.snapshot().tabs.find(t=>t.id===${JSON.stringify(first.id)}).workspaceId`), target.id);
+    assert.equal(await cdp.evaluate(shell, `hydra.workspaces.state().native.find(t=>t.id===${JSON.stringify(first.id)}).nativeId`), before);
+  });
+  await check('two windows share workspace updates while keeping selection local', async()=>{
+    const current = await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId');
+    const oldTargets = new Set((await cdp.send('Target.getTargets')).targetInfos.map(t=>t.targetId));
+    await cdp.send('Target.createTarget', {url:'about:blank', newWindow:true});
+    const otherTarget = await until('second shell', async()=> (await cdp.send('Target.getTargets')).targetInfos.find(t=>!oldTargets.has(t.targetId) && t.type!=='tab' && t.url.startsWith('chrome://webui-browser')));
+    const other = await cdp.attach(otherTarget.targetId);
+    await until('second Solid shell',()=>cdp.evaluate(other, "document.documentElement.dataset.hydraReady==='true'"));
+    const row = await cdp.evaluate(other, "hydra.workspaces.createWorkspace('Other window')");
+    await until('shared workspace',()=>cdp.evaluate(shell, `hydra.database.snapshot().workspaces.some(w=>w.id===${JSON.stringify(row.id)})`));
+    assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'), current);
+    const left={id:crypto.randomUUID(),name:'Left write',position:'0000000000099000'};
+    const right={id:crypto.randomUUID(),name:'Right write',position:'0000000000100000'};
+    await Promise.all([
+      cdp.evaluate(shell, `hydra.database.client.dispatch('putWorkspace',${JSON.stringify(left)})`),
+      cdp.evaluate(other, `hydra.database.client.dispatch('putWorkspace',${JSON.stringify(right)})`),
+    ]);
+    await until('both writes visible in both windows', async()=>{
+      for(const session of [shell,other]) if (!await cdp.evaluate(session, `[${JSON.stringify(left.id)},${JSON.stringify(right.id)}].every(id=>hydra.database.snapshot().workspaces.some(w=>w.id===id))`)) return false;
+      return true;
+    });
+  });
+  console.log('All workspace smoke tests passed.');
+} catch(error) {
+  console.error(error.stack);
+  await screenshot('failure').catch(()=>{});
+  if(cdp&&shell) await writeFile(path.join(logs,'state.json'),JSON.stringify(await cdp.evaluate(shell,'({state:window.hydra?.database?.snapshot(),native:window.hydra?.workspaces?.state(),body:document.body.innerText})').catch(error=>({error:String(error)})),null,2));
+  process.exitCode=1;
+} finally {await stop();server.close();events.end();browserLog.end();}

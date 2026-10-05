@@ -1,0 +1,53 @@
+--- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
++++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+@@ -836,10 +836,10 @@
+             focus_manager);
+   }
+ 
+-  if (browser_view) {
++  if (browser_view || webui_browser_window) {
+     extension_side_panel_manager_ =
+         std::make_unique<extensions::ExtensionSidePanelManager>(
+-            browser_view->browser(), side_panel_registry_.get());
++            browser, side_panel_registry_.get());
+   }
+ 
+   extension_window_controller_ =
+--- a/chrome/browser/ui/webui_browser/webui_browser_window.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_window.cc
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
++
++#include "ui/views/focus/focus_manager.h"
+ 
+ #include "base/check.h"
+ #include "base/feature_list.h"
+@@ -1062,15 +1064,22 @@
+     return content::KeyboardEventProcessingResult::NOT_HANDLED;
+   }
+ 
++  auto* focus_manager = widget_->GetFocusManager();
++  if (focus_manager && focus_manager->shortcut_handling_suspended()) {
++    return content::KeyboardEventProcessingResult::NOT_HANDLED;
++  }
++
+   int command_id;
+   if (!FindCommandIdForAccelerator(accelerator, &command_id)) {
++    // Match BrowserView: extension commands and secondary UI shortcuts are
++    // registered on the window's FocusManager.
++    if (focus_manager && focus_manager->ProcessAccelerator(accelerator)) {
++      return content::KeyboardEventProcessingResult::HANDLED;
++    }
+     return content::KeyboardEventProcessingResult::NOT_HANDLED;
+   }
+ 
+-  // TODO(webium): Handle shortcuts that are registered in the FocusManager.
+-  // We handle only browser window shortcuts here. Secondary UIs can
+-  // registered their own shortcuts (e.g. Ctrl+Enter closes the Find Bar) via
+-  // FocusManager::RegisterAccelerator().
++  // Browser commands retain the upstream accelerator manager.
+   if (accelerator_manager_.Process(accelerator)) {
+     return content::KeyboardEventProcessingResult::HANDLED;
+   }

@@ -1,0 +1,28 @@
+--- a/chrome/browser/resources/webui_browser/BUILD.gn
++++ b/chrome/browser/resources/webui_browser/BUILD.gn
+@@ -9,9 +9,15 @@
+ build_webui("build") {
+   grd_prefix = "webui_browser"
+ 
+-  static_files = [ "webui_browser.html" ]
++  static_files = [
++    "webui_browser.html",
++    "hydra/shell.css",
++  ]
+ 
+   ts_files = [
++    "hydra/api.ts",
++    "hydra/layout.ts",
++    "hydra/shell.ts",
+     "app.html.ts",
+     "app.ts",
+     "bookmark_bar.html.ts",
+--- a/chrome/browser/resources/webui_browser/webui_browser.html
++++ b/chrome/browser/resources/webui_browser/webui_browser.html
+@@ -14,5 +14,5 @@
+   <link rel="stylesheet" href="chrome://theme/colors.css?sets=ui,chrome">
+   <link rel="stylesheet" href="chrome://resources/css/text_defaults_md.css">
+   <webui-browser-app></webui-browser-app>
+-  <script type="module" src="webui_browser.js"></script>
++  <script type="module" src="hydra/shell.js"></script>
+ </html>

@@ -1,0 +1,31 @@
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -58,6 +58,8 @@
+ 
+ source_set("impl") {
+   sources = [
++    "hydra/dev_resources.cc",
++    "hydra/dev_resources.h",
+     "bookmark_bar_page_handler.cc",
+     "bookmark_bar_page_handler.h",
+     "browser_elements_webui_browser.cc",
+--- a/chrome/browser/ui/webui_browser/webui_browser_ui.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_ui.cc
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
++
++#include "chrome/browser/ui/webui_browser/hydra/dev_resources.h"
+ 
+ #include <array>
+ 
+@@ -128,6 +130,8 @@
+   };
+   source->AddLocalizedStrings(kStrings);
+ 
++  hydra::ConfigureDevResources(source);
++
+   source->AddLocalizedStrings(
+       SearchboxHandler::GetWebUIDataSourceDict(profile));
+ 

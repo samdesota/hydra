@@ -1,0 +1,22 @@
+# Upstream integration patches
+
+Keep each patch limited to one purpose. Implement Hydra behavior in `overlay/` whenever possible.
+
+| Patch | Purpose |
+| --- | --- |
+| 0001 | Register Hydra JS/CSS and select its shell entry point. |
+| 0002 | Register the development resource loader and call it during WebUI setup. |
+| 0003 | Support the WebView structure and action title of extension side panels. |
+| 0004 | Register bounded shell-renderer recovery without recreating tabs. |
+| 0005 | Let SurfaceEmbed control visibility of attached tabs, including inactive split panes. |
+| 0006 | Initialize extension side-panel services for WebUI windows and route registered keyboard commands through the existing FocusManager. |
+| 0007 | Report WebUI toolbar visibility and route extension popup API calls through Chromium's existing action model. |
+| 0008 | Start extension side-panel renderers when SurfaceEmbed hosts their detached views. |
+| 0009 | Avoid viewport notifications against a crashed parent renderer and tolerate its already-cleared performance-manager embedder relationship. |
+| 0010 | Persist Hydra UUIDs in Chromium session metadata, expose a profile-scoped native bridge, and allow Solid’s static-template Trusted Types policy. |
+
+Patch 0003 addresses a specific upstream gap: built-in panels wrap a named WebView, whereas extension panels are WebViews themselves. Patch 0005 preserves upstream's explicit visibility handling for tabs that have not attached a surface yet.
+
+During updates, check whether upstream has implemented an equivalent fix and remove the corresponding patch when possible. Do not keep a duplicate embedding stack or replace Chromium's extension runtime.
+
+The original nine-patch baseline changed 10 existing files. Patch 0010 adds small session save/restore hooks; identity and bridge implementations remain in owned overlay files. Candidate compatibility is recorded in `docs/validation.md`.

@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Hydra compatibility probe",
+  "version": "1.0.0",
+  "permissions": ["tabs", "storage", "contextMenus", "scripting", "sidePanel", "declarativeNetRequest"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {"service_worker": "worker.js"},
+  "action": {"default_title": "Hydra compatibility probe", "default_popup": "popup.html"},
+  "side_panel": {"default_path": "panel.html"},
+  "declarative_net_request": {"rule_resources": [{"id": "probe_rules", "enabled": true, "path": "rules.json"}]},
+  "content_scripts": [{"matches": ["http://127.0.0.1/*"], "js": ["content.js"]}],
+  "commands": {"probe-command": {"suggested_key": {"default": "Ctrl+Shift+Y", "mac": "Command+Shift+Y"}, "description": "Record a probe shortcut"}}
+}

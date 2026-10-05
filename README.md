@@ -1,0 +1,88 @@
+# Hydra
+
+A macOS Chromium fork with a JavaScript browser shell and DOM-embedded browser tabs. Chromium owns profiles, real tabs, navigation, and the extension runtime. Hydra builds on upstream WebUI Browser and SurfaceEmbed.
+
+The shell uses SolidJS for a top workspace bar and vertical tab sidebar. Workspace/tab records live in HyDB with local profile persistence; Chromium retains each tab’s native navigation history. See [validation results and limits](docs/validation.md).
+
+## Local build
+
+Requires an Apple Silicon Mac, Xcode, Git, Python 3.9+, and Node 24.11+ for the UI and smoke tests. The first checkout and build need substantial SSD space. Remote execution is disabled.
+
+```sh
+python3 tools/hydra.py bootstrap
+python3 tools/hydra.py sync
+npm ci
+node tools/ui.mjs --package
+python3 tools/hydra.py apply
+python3 tools/hydra.py configure
+python3 tools/hydra.py build
+python3 tools/hydra.py run --dev
+```
+
+`--dev` compiles Solid TSX and bundles the npm dependencies and loads it under the trusted WebUI origin. Run `python3 tools/hydra.py ui` after editing, then `node tools/reload-ui.mjs` to reload the shell without compiling C++. `node tools/ui.mjs --watch` automates transpilation. Omit `--dev` to use packaged resources. The development loader is excluded from official builds and accepts only the four named Hydra resources.
+
+Build output, profiles, and Chromium source live in ignored `.local/`. Commands and browser diagnostics go to `.logs/`. Normal launches use a dedicated Hydra profile and request Chromium session restoration.
+
+The build wrapper enables Siso's fast local mode and prepares Blink bindings with one outer job. Each generator already uses a CPU-sized worker pool; the prepass avoids multiplying those pools on a single Mac. The main C++ build retains normal parallelism.
+
+## Code layout
+
+- `ui/`: Solid components, HyDB schema, HyApp commands, profile persistence, and tab coordination.
+- `overlay/chrome/browser/resources/webui_browser/hydra/`: styles, native API adapter, split-pane layout, and generated packaged shell.
+- `overlay/chrome/browser/ui/webui_browser/hydra/`: development loading, crash recovery, and native tab identity bridge.
+- `overlay/chrome/browser/sessions/hydra_tab_identity.h`: UUID storage and restoration on native tabs.
+- `patches/`: ordered, purpose-specific changes to upstream files.
+- `upstream.json`: pinned Chromium and depot_tools revisions.
+- `config/args.gn`: local component-build configuration.
+- `tests/extension/`: unpacked extension compatibility probe.
+
+The trusted shell exposes `window.hydra`. `hydra.tabs` can list, create, activate, navigate, close, and retrieve the DOM surface of a real tab. `hydra.layout.split(leftId, rightId, ratio)` arranges two existing surfaces; `single()` restores ordinary tab switching. Website content cannot access this API.
+
+The upstream `cr-tab-webview` element is our initial embedded-tab component. Its DOM node stays attached while CSS controls its position and visibility. Menus use ordinary HTML dialogs above the embedded surfaces.
+
+## Workspace state
+
+`ui/model.ts` defines `workspaces(id, name, position)` and `tabs(id, workspaceId, url, title, position)`. IDs are UUIDs. Tab creation, renaming, moving between workspaces, closing, and navigation updates use HyApp commands; Solid reads through its gateway bindings. Drag a sidebar tab onto a workspace to move it. The URL bar is intentionally deferred; new tabs use Chromium’s new-tab page.
+
+HyDB’s bundled persistent adapters require Node, which is not exposed to the shell. The local repository therefore stores a versioned snapshot in profile-scoped IndexedDB, uses HyDB for queries and transactional commands, and publishes only after the IndexedDB transaction completes. Web Locks serialize writes across windows, and BroadcastChannel refreshes their views. Each command materializes a fresh HyDB view; this is a simple first implementation, not an optimized large-dataset storage adapter. This does not yet provide cross-device transport or offline conflict resolution.
+
+Chromium stores each UUID as `extra_data["hydra.tabId"]` in session records, including full session rebuilds and recently closed tabs. Restore hooks reattach that UUID before the shell reconnects. Live tab handles and selection remain local. Unloaded records are opened on demand; existing native tabs keep their back/forward history. Missing session history cannot be recovered from a URL alone.
+
+Edit `ui/`, not the generated `overlay/.../hydra/shell.ts`. For a packaged update after editing:
+
+```sh
+python3 tools/hydra.py unapply
+node tools/ui.mjs --package
+python3 tools/hydra.py apply
+python3 tools/hydra.py build
+```
+
+## Validation
+
+```sh
+npm run typecheck
+npm test
+python3 -m unittest discover -s tests -v
+node tools/workspace-smoke.mjs
+node tools/workspace-smoke.mjs --packaged
+node tools/smoke.mjs
+node tools/smoke.mjs --packaged
+```
+
+Smoke tests launch the actual compiled browser with a fresh profile, local test pages, and the probe extension. The default tests the development loader; `--packaged` tests bundled resources and the normal resource-loading path. Results, screenshots, browser output, and DevTools events are saved in a timestamped `.logs/smoke-*` directory. Build timing records are in `.logs/commands.jsonl`.
+
+Tests use Chromium's mock Keychain with isolated profiles; ordinary launches use the real macOS Keychain and may request access. Native popup checks require the test window to become active. `--skip-native-focus` is a diagnostic option that records a skipped popup check; it is not a full passing run. `--pause-on-failure` leaves a failed test browser open for inspection.
+
+## Updating Chromium
+
+```sh
+python3 tools/hydra.py check-update FULL_COMMIT_SHA
+```
+
+This fetches the candidate and tests the complete patch series against it without switching the checkout. It reports patch compatibility separately from build validation.
+
+To promote a candidate: unapply Hydra, change `upstream.json`, sync, apply, configure, build, and run smoke tests. Keep the old pin until those checks pass. Changes to Chromium files should be captured as small patches; Hydra implementation belongs in `overlay/`.
+
+`apply` and `unapply` preflight the complete series, refuse to overwrite existing overlay files, and preserve unrelated checkout edits. Unapply before changing patch definitions. If editing copied Hydra files directly in `.local/chromium/src`, preserve those edits in `overlay/` before reconciling the applied copy.
+
+See [the architecture plan](PLAN.md) and [build research](docs/macos-build-research.md). WebUI Browser remains experimental upstream; compatibility is established by tests, not by enabling its feature flag.

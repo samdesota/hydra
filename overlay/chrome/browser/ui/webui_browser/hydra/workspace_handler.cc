@@ -1,0 +1,119 @@
+// Copyright 2026 The Hydra Authors
+#include "chrome/browser/ui/webui_browser/hydra/workspace_handler.h"
+
+#include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/values.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/sessions/hydra_tab_identity.h"
+#include "chrome/browser/sessions/session_service.h"
+#include "chrome/browser/sessions/session_service_factory.h"
+#include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "components/sessions/content/session_tab_helper.h"
+#include "components/browser_apis/tab_strip/types/node_id.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/web_ui.h"
+#include "content/public/browser/web_ui_message_handler.h"
+
+namespace hydra {
+namespace {
+// Match the tab service's JS string representation (handle:type).
+std::string TabId(tabs::TabInterface* tab) {
+  return base::NumberToString(tab->GetHandle().raw_value()) + ":" +
+         base::NumberToString(static_cast<int>(tabs_api::NodeId::Type::kContent));
+}
+class WorkspaceHandler final : public content::WebUIMessageHandler {
+ public:
+  explicit WorkspaceHandler(BrowserWindowInterface* browser) : browser_(browser) {}
+  void RegisterMessages() override {
+    web_ui()->RegisterMessageCallback("hydraNativeTabs", base::BindRepeating(
+        &WorkspaceHandler::Snapshot, base::Unretained(this)));
+    web_ui()->RegisterMessageCallback("hydraBindTab", base::BindRepeating(
+        &WorkspaceHandler::Bind, base::Unretained(this)));
+    web_ui()->RegisterMessageCallback("hydraActivateTab", base::BindRepeating(
+        &WorkspaceHandler::Activate, base::Unretained(this)));
+  }
+ private:
+  void Save(content::WebContents* contents) {
+    auto* helper = sessions::SessionTabHelper::FromWebContents(contents);
+    auto* service = SessionServiceFactory::GetForProfile(browser_->GetProfile());
+    if (helper && service) {
+      service->AddTabExtraData(helper->window_id(), helper->session_id(),
+                              kTabIdentityKey, EnsureTabIdentity(contents));
+    }
+  }
+  template <typename F> void EachTab(F action) {
+    GlobalBrowserCollection::GetInstance()->ForEach([&](BrowserWindowInterface* window) {
+      if (window->GetProfile() != browser_->GetProfile()) return true;
+      auto* model = window->GetTabStripModel();
+      for (int i = 0; i < model->count(); ++i) action(window, model, i);
+      return true;
+    });
+  }
+  void Snapshot(const base::ListValue& args) {
+    if (args.size() != 1 || !args[0].is_string()) return;
+    AllowJavascript();
+    base::ListValue rows;
+    EachTab([&](BrowserWindowInterface* window, TabStripModel* model, int index) {
+      auto* tab = model->GetTabAtIndex(index);
+      auto* contents = tab->GetContents();
+      if (GetTabIdentity(contents).empty()) Save(contents);
+      rows.Append(base::DictValue()
+          .Set("id", EnsureTabIdentity(contents))
+          .Set("nativeId", TabId(tab))
+          .Set("local", window == browser_)
+          .Set("active", model->active_index() == index)
+          .Set("url", contents->GetLastCommittedURL().spec())
+          .Set("title", base::UTF16ToUTF8(contents->GetTitle())));
+    });
+    ResolveJavascriptCallback(args[0], rows);
+  }
+  void Bind(const base::ListValue& args) {
+    if (args.size() != 3 || !args[0].is_string() || !args[1].is_string() ||
+        !args[2].is_string()) return;
+    AllowJavascript();
+    const auto& id = args[2].GetString();
+    if (!base::Uuid::ParseLowercase(id).is_valid()) {
+      RejectJavascriptCallback(args[0], base::Value("Invalid Hydra tab UUID"));
+      return;
+    }
+    content::WebContents* target = nullptr;
+    bool duplicate = false;
+    EachTab([&](BrowserWindowInterface* window, TabStripModel* model, int index) {
+      auto* tab = model->GetTabAtIndex(index);
+      if (window == browser_ && TabId(tab) == args[1].GetString())
+        target = tab->GetContents();
+      else if (GetTabIdentity(tab->GetContents()) == id) duplicate = true;
+    });
+    if (!target || duplicate) {
+      RejectJavascriptCallback(args[0], base::Value("Missing tab or duplicate Hydra identity"));
+      return;
+    }
+    SetTabIdentity(target, id);
+    Save(target);
+    ResolveJavascriptCallback(args[0], base::Value(true));
+  }
+  void Activate(const base::ListValue& args) {
+    if (args.size() != 2 || !args[0].is_string() || !args[1].is_string()) return;
+    AllowJavascript();
+    bool found = false;
+    EachTab([&](BrowserWindowInterface* window, TabStripModel* model, int index) {
+      if (GetTabIdentity(model->GetWebContentsAt(index)) != args[1].GetString()) return;
+      model->ActivateTabAt(index);
+      window->GetWindow()->Activate();
+      found = true;
+    });
+    ResolveJavascriptCallback(args[0], base::Value(found));
+  }
+  raw_ptr<BrowserWindowInterface> browser_;
+};
+}  // namespace
+void InstallWorkspaceHandler(content::WebUI* web_ui, BrowserWindowInterface* browser) {
+  web_ui->AddMessageHandler(std::make_unique<WorkspaceHandler>(browser));
+}
+}  // namespace hydra

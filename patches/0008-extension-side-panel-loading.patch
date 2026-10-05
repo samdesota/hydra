@@ -1,0 +1,39 @@
+diff --git a/chrome/browser/ui/webui_browser/webui_browser_side_panel_ui.cc b/chrome/browser/ui/webui_browser/webui_browser_side_panel_ui.cc
+--- a/chrome/browser/ui/webui_browser/webui_browser_side_panel_ui.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_side_panel_ui.cc
+@@ -16,6 +16,8 @@
+ #include "chrome/browser/ui/views/side_panel/side_panel_web_ui_view.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
+ #include "content/public/browser/web_contents.h"
++#include "extensions/browser/extension_host.h"
++#include "extensions/browser/extension_host_registry.h"
+ #include "ui/views/controls/webview/webview.h"
+ #include "ui/views/view_class_properties.h"
+ #include "ui/views/view_utils.h"
+@@ -148,6 +150,15 @@
+   current_side_panel_view_->SetProperty(
+       views::kDetachedViewFocusManagerKey,
+       GetWebUIBrowserWindow()->widget()->GetFocusManager());
++  // ExtensionViewViews normally starts its renderer when attached to a
++  // native widget. SurfaceEmbed keeps this view detached, so start it here.
++  auto* contents = GetContainingWebContents(current_side_panel_view_.get());
++  auto* host = extensions::ExtensionHostRegistry::Get(contents->GetBrowserContext())
++                   ->GetExtensionHostForPrimaryMainFrame(
++                       contents->GetPrimaryMainFrame());
++  if (host && !host->has_loaded_once() && !contents->IsLoading()) {
++    host->CreateRendererSoon();
++  }
+   SetCurrentKey(unique_key);
+   GetWebUIBrowserWindow()->ShowSidePanel(entry->key());
+ 
+diff --git a/chrome/browser/ui/webui_browser/BUILD.gn b/chrome/browser/ui/webui_browser/BUILD.gn
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -151,6 +151,7 @@
+     "//components/surface_embed/browser",
+     "//components/surface_embed/common",
+     "//content/public/browser",
++    "//extensions/browser",
+     "//services/network/public/mojom",
+     "//ui/base",
+     "//ui/content_accelerators",

@@ -1,0 +1,11 @@
+# Small integration hooks, applied in order.
+0001-load-hydra-shell.patch
+0002-local-ui-development.patch
+0003-extension-side-panel-host.patch
+0004-shell-crash-recovery.patch
+0005-surface-controls-tab-visibility.patch
+0006-extension-window-services.patch
+0007-extension-popup-api.patch
+0008-extension-side-panel-loading.patch
+0009-surface-embed-parent-crash.patch
+0010-persistent-tab-identity.patch

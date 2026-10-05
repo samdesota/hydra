@@ -1,0 +1,238 @@
+:host { --hydra-paper: #f5f4ef;
+ --hydra-ink: #293d36;
+ background: var(--hydra-paper); }
+
+#topContainer { display: contents !important; }
+
+.titlebarDiv,
+ #bookmarkBar,
+ #searchBar > :not(#extensionsBar) { display: none !important; }
+
+#searchBar { display: contents; }
+
+#extensionsBar { position: absolute;
+ bottom: 42px;
+ left: 16px;
+ z-index: 5; }
+
+#main { position: absolute;
+ inset: 52px 0 0 224px;
+ border-top: 1px solid #dedfd8;
+ border-left: 1px solid #dedfd8;
+ border-radius: 12px 0 0;
+ overflow: hidden; }
+
+:host([hydra-empty]) #main { visibility: hidden; }
+
+#hydra-shell { position: absolute;
+ inset: 0;
+ pointer-events: none;
+ font: 13px system-ui;
+ color: var(--hydra-ink); }
+
+#hydra-shell button,
+ #hydra-shell input,
+ #hydra-shell dialog { font: inherit; }
+
+#hydra-shell button { cursor: pointer;
+ border: 0;
+ color: inherit;
+ background: transparent;
+ border-radius: 7px; }
+
+#hydra-shell button:hover { background: #e5e8df; }
+
+#hydra-shell button:focus-visible,
+ #hydra-shell input:focus-visible { outline: 2px solid #527666;
+ outline-offset: 2px; }
+
+.workspace-bar { height: 52px;
+ padding: 0 18px 0 84px;
+ display: flex;
+ align-items: center;
+ gap: 6px;
+ pointer-events: auto;
+ -webkit-app-region: drag; }
+
+.workspace-bar button,
+ .workspace-tabs { -webkit-app-region: no-drag; }
+
+.workspace-tabs { display: flex;
+ gap: 4px;
+ overflow-x: auto; }
+
+.workspace-tabs button { padding: 8px 16px;
+ white-space: nowrap;
+ color: #6e7770 !important; }
+
+.workspace-tabs button[aria-selected='true'] { background: #e0e7db !important;
+ color: #294c3a !important;
+ font-weight: 600 !important; }
+
+.icon-button { width: 28px;
+ height: 28px;
+ font-size: 19px !important;
+ flex-shrink: 0; }
+
+.brand { margin-left: auto;
+ padding-left: 20px;
+ font: 10px system-ui;
+ letter-spacing: 3px;
+ color: #7e897b; }
+
+.sidebar { position: absolute;
+ left: 0;
+ top: 52px;
+ bottom: 0;
+ width: 224px;
+ box-sizing: border-box;
+ padding: 20px 12px 84px;
+ display: flex;
+ flex-direction: column;
+ pointer-events: auto; }
+
+.workspace-heading { display: flex;
+ align-items: center;
+ justify-content: space-between;
+ padding: 0 8px 14px;
+ font-size: 12px;
+ font-weight: 600; }
+
+.new-tab { display: flex;
+ align-items: center;
+ gap: 12px;
+ padding: 9px 12px;
+ text-align: left;
+ color: #6a776b !important;
+ margin-bottom: 12px; }
+
+.new-tab span { font-size: 20px; }
+
+.tab-list { overflow: auto;
+ min-height: 0; }
+
+.tab-row { display: flex;
+ align-items: center;
+ margin: 3px 0;
+ border-radius: 8px;
+ min-height: 38px; }
+
+.tab-row.selected { background: #e2e9df; }
+
+.tab-select { display: flex;
+ align-items: center;
+ gap: 9px;
+ min-width: 0;
+ flex: 1;
+ padding: 10px;
+ text-align: left; }
+
+.tab-select > span:last-child { overflow: hidden;
+ text-overflow: ellipsis;
+ white-space: nowrap; }
+
+.tab-mark { color: #748e78; }
+
+.tab-close { padding: 6px;
+ margin-right: 4px;
+ opacity: 0; }
+
+.tab-row:hover .tab-close,
+ .tab-row:focus-within .tab-close { opacity: 1; }
+
+.sidebar-hint { color: #899286;
+ font-size: 12px;
+ line-height: 1.8;
+ padding: 6px 10px; }
+
+.sidebar-footer { position: absolute;
+ bottom: 16px;
+ left: 20px;
+ right: 16px;
+ display: flex;
+ justify-content: space-between;
+ color: #91998c;
+ font-size: 10px;
+ letter-spacing: 1px; }
+
+.empty-state { display: none;
+ position: absolute;
+ inset: 52px 0 0 224px;
+ align-items: center;
+ justify-content: center;
+ flex-direction: column;
+ background: #fafaf7;
+ border-radius: 12px 0 0;
+ border: 1px solid #e5e6df; }
+
+:host([hydra-empty]) .empty-state { display: flex; }
+
+.empty-glyph { font: italic 72px Georgia, serif;
+ color: #b8c8b5; }
+
+.empty-state h1 { font-size: 22px;
+ font-weight: 500;
+ margin: 18px 0 4px; }
+
+.empty-state p { color: #8b9487; }
+
+.empty-state button { pointer-events: auto;
+ margin-top: 18px;
+ background: #e2eadc !important;
+ padding: 12px 22px; }
+
+.empty-state button span { margin-left: 18px; }
+
+.error { position: absolute;
+ bottom: 20px;
+ left: 244px;
+ right: 20px;
+ background: #fbe5dd;
+ color: #823423;
+ padding: 12px;
+ border-radius: 8px;
+ pointer-events: auto;
+ z-index: 20; }
+
+#hydra-menu { pointer-events: auto;
+ padding: 26px;
+ border: 1px solid #d2dbcd;
+ border-radius: 14px;
+ background: #fafbf7;
+ color: #293d36;
+ width: 300px;
+ box-shadow: 0 20px 70px #20392a30; }
+
+#hydra-menu::backdrop { background: #20392a33; }
+
+#hydra-menu h2 { font-size: 18px;
+ margin: 0 0 24px; }
+
+#hydra-menu label { display: flex;
+ flex-direction: column;
+ gap: 8px; }
+
+#hydra-menu input { padding: 10px;
+ border: 1px solid #c7d3c0;
+ border-radius: 6px;
+ background: white; }
+
+.dialog-actions { margin-top: 24px;
+ display: flex;
+ justify-content: flex-end;
+ gap: 8px; }
+
+.dialog-actions button { padding: 8px 16px; }
+
+.dialog-actions button[type='submit'] { background: #dce8d5 !important; }
+
+:host([fullscreen-mode='tab']) #hydra-shell,
+ :host([fullscreen-mode='tab']) #extensionsBar { display: none; }
+
+:host([fullscreen-mode='tab']) #main { inset: 0;
+ border: 0;
+ border-radius: 0;
+ visibility: visible; }
+
+.workspace-bar,
+ .sidebar { background: var(--hydra-paper); }

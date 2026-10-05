@@ -1,0 +1,29 @@
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -60,6 +60,8 @@
+   sources = [
+     "hydra/dev_resources.cc",
+     "hydra/dev_resources.h",
++    "hydra/shell_recovery.cc",
++    "hydra/shell_recovery.h",
+     "bookmark_bar_page_handler.cc",
+     "bookmark_bar_page_handler.h",
+     "browser_elements_webui_browser.cc",
+--- a/chrome/browser/ui/webui_browser/webui_browser_ui.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_ui.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
+ 
+ #include "chrome/browser/ui/webui_browser/hydra/dev_resources.h"
++#include "chrome/browser/ui/webui_browser/hydra/shell_recovery.h"
+ 
+ #include <array>
+ 
+@@ -131,6 +132,7 @@
+   source->AddLocalizedStrings(kStrings);
+ 
+   hydra::ConfigureDevResources(source);
++  hydra::InstallShellRecovery(web_ui->GetWebContents());
+ 
+   source->AddLocalizedStrings(
+       SearchboxHandler::GetWebUIDataSourceDict(profile));

@@ -1,0 +1,162 @@
+import {nextPosition, type SavedTab} from './model';
+import type {openRepository} from './repository';
+
+export interface NativeTab {
+  id: string; nativeId: string; local: boolean; active: boolean; url: string; title: string;
+}
+export interface BrowserApi {
+  changes: EventTarget;
+  tabs: {
+    list(): {id: string; isActive: boolean}[];
+    create(url?: string): Promise<{id: string}>;
+    activate(id: string): Promise<void>;
+    close(id: string): Promise<void>;
+    navigate(id: string, url: string): Promise<void>;
+  };
+}
+export interface NativeBridge {
+  snapshot(): Promise<NativeTab[]>;
+  bind(nativeId: string, id: string): Promise<boolean>;
+  activate(id: string): Promise<boolean>;
+}
+export async function createController(
+    repository: Awaited<ReturnType<typeof openRepository>>, api: BrowserApi,
+    bridge: NativeBridge, report: (error: unknown) => void) {
+  let native: NativeTab[] = [];
+  let previous = new Set<string>();
+  let lastActive = '';
+  let workspaceId = sessionStorage.getItem('hydra.workspace') || '';
+  let selections: Record<string, string> = {};
+  try { selections = JSON.parse(sessionStorage.getItem('hydra.selections') || '{}'); } catch {}
+  const changes = new EventTarget();
+  let tail = Promise.resolve();
+  let disposed = false;
+  const emit = () => changes.dispatchEvent(new Event('change'));
+  const queued = <T>(action: () => Promise<T>) => {
+    const result = tail.then(action);
+    tail = result.then(() => {}, report);
+    return result;
+  };
+  const remember = () => {
+    sessionStorage.setItem('hydra.workspace', workspaceId);
+    sessionStorage.setItem('hydra.selections', JSON.stringify(selections));
+    emit();
+  };
+  async function reconcile() {
+    await repository.refresh();
+    native = await bridge.snapshot();
+    let state = repository.snapshot();
+    if (!state.workspaces.length) {
+      await repository.client.dispatch('putWorkspace', {id: crypto.randomUUID(), name: 'Personal', position: nextPosition([])});
+      state = repository.snapshot();
+    }
+    if (!state.workspaces.some(row => row.id === workspaceId)) workspaceId = state.workspaces[0]!.id;
+    const known = new Map(state.tabs.map(row => [row.id, row]));
+    let position = nextPosition(state.tabs);
+    const updates: SavedTab[] = [];
+    for (const tab of native) {
+      const saved = known.get(tab.id);
+      if (!saved && !tab.local) continue;
+      const row = saved ? {...saved, url: tab.url || saved.url, title: tab.title || saved.title} : {
+        id: tab.id, workspaceId, url: tab.url || 'about:blank', title: tab.title || 'New tab', position,
+      };
+      position = nextPosition([{position}]);
+      if (JSON.stringify(row) !== JSON.stringify(saved)) updates.push(row);
+    }
+    if (updates.length) await repository.client.dispatch('putTabs', updates);
+    // Absence at startup is not closure: native session restore can still be
+    // running, or the saved tab may simply have no local instance yet.
+    const removed = [...previous].filter(id => !native.some(row => row.id === id));
+    if (removed.length) await repository.client.dispatch('removeTabs', removed);
+    previous = new Set(native.filter(tab => tab.local).map(tab => tab.id));
+    const active = native.find(tab => tab.local && tab.active);
+    if (active && active.id !== lastActive) {
+      const saved = repository.snapshot().tabs.find(tab => tab.id === active.id);
+      if (saved) {
+        workspaceId = saved.workspaceId;
+        selections[workspaceId] = active.id;
+      }
+      lastActive = active.id;
+    }
+    remember();
+  }
+  async function select(id: string) {
+    const saved = repository.snapshot().tabs.find(row => row.id === id);
+    if (!saved) throw new Error('Tab no longer exists');
+    native = await bridge.snapshot();
+    const existing = native.find(row => row.id === id);
+    if (existing) {
+      if (existing.local) await api.tabs.activate(existing.nativeId);
+      else await bridge.activate(id);
+    } else {
+      const created = await api.tabs.create(saved.url);
+      await bridge.bind(created.id, id);
+    }
+    workspaceId = saved.workspaceId;
+    selections[workspaceId] = id;
+    await reconcile();
+    remember();
+  }
+  await reconcile();
+  const onNativeChange = () => { void queued(reconcile).catch(report); };
+  api.changes.addEventListener('change', onNativeChange);
+  const timer = setInterval(() => { if (!disposed) onNativeChange(); }, 1500);
+  return {
+    changes,
+    state: () => ({workspaceId, selectedId: selections[workspaceId] || '', native: [...native]}),
+    idle: () => tail,
+    reconcile: () => queued(reconcile),
+    selectTab: (id: string) => queued(() => select(id)),
+    selectWorkspace: (id: string) => queued(async () => {
+      const state = repository.snapshot();
+      if (!state.workspaces.some(row => row.id === id)) throw new Error('Workspace no longer exists');
+      workspaceId = id;
+      const target = state.tabs.find(tab => tab.id === selections[id] && tab.workspaceId === id) || state.tabs.find(tab => tab.workspaceId === id);
+      if (target) await select(target.id);
+      else remember();
+    }),
+    createWorkspace: (name: string) => queued(async () => {
+      const row = {id: crypto.randomUUID(), name, position: nextPosition(repository.snapshot().workspaces)};
+      await repository.client.dispatch('putWorkspace', row);
+      workspaceId = row.id;
+      remember();
+      return row;
+    }),
+    renameWorkspace: (id: string, name: string) => queued(async () => {
+      const row = repository.snapshot().workspaces.find(row => row.id === id);
+      if (!row) throw new Error('Workspace no longer exists');
+      await repository.client.dispatch('putWorkspace', {...row, name});
+      emit();
+    }),
+    createTab: (url = 'chrome://newtab/') => queued(async () => {
+      const row: SavedTab = {id: crypto.randomUUID(), workspaceId, url, title: 'New tab', position: nextPosition(repository.snapshot().tabs)};
+      await repository.client.dispatch('putTabs', [row]);
+      await select(row.id);
+      return row;
+    }),
+    moveTab: (id: string, target: string) => queued(async () => {
+      const state = repository.snapshot();
+      const row = state.tabs.find(tab => tab.id === id);
+      if (!row || !state.workspaces.some(workspace => workspace.id === target)) throw new Error('Missing tab or workspace');
+      await repository.client.dispatch('putTabs', [{...row, workspaceId: target, position: nextPosition(state.tabs)}]);
+      if (selections[workspaceId] === id) delete selections[workspaceId];
+      remember();
+    }),
+    closeTab: (id: string) => queued(async () => {
+      native = await bridge.snapshot();
+      const tab = native.find(row => row.id === id);
+      if (tab && !tab.local) throw new Error('Close this tab in its owning window');
+      if (tab) {
+        // Keep the shell alive when the final tab is closed.
+        if (api.tabs.list().length === 1) await api.tabs.create('chrome://newtab/');
+        await api.tabs.close(tab.nativeId);
+        // beforeunload can refuse a close; reconcile only confirmed closures.
+        await reconcile();
+      } else await repository.client.dispatch('removeTabs', [id]);
+      const remaining = repository.snapshot().tabs.filter(row => row.workspaceId === workspaceId && row.id !== id);
+      if (remaining[0]) await select(remaining[0].id);
+      else { delete selections[workspaceId]; remember(); }
+    }),
+    dispose() { disposed = true; clearInterval(timer); api.changes.removeEventListener('change', onNativeChange); },
+  };
+}

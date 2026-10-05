@@ -1,0 +1,90 @@
+--- a/chrome/browser/sessions/BUILD.gn
++++ b/chrome/browser/sessions/BUILD.gn
+@@ -44,4 +44,5 @@
+       "session_restore_metrics.h",
+       "session_restore_stats_collector.h",
++      "hydra_tab_identity.h",
+       "session_service.h",
+       "session_service_base.h",
+--- a/chrome/browser/sessions/session_service.cc
++++ b/chrome/browser/sessions/session_service.cc
+@@ -4,4 +4,5 @@
+ 
+ #include "chrome/browser/sessions/session_service.h"
++#include "chrome/browser/sessions/hydra_tab_identity.h"
+ 
+ #include <stddef.h>
+@@ -659,4 +660,7 @@
+       sessions::SessionTabHelper::FromWebContents(tab);
+   SessionID session_id(session_tab_helper->session_id());
++  command_storage_manager()->AppendRebuildCommand(
++      sessions::CreateAddTabExtraDataCommand(
++          session_id, hydra::kTabIdentityKey, hydra::EnsureTabIdentity(tab)));
+ 
+   const blink::UserAgentOverride& ua_override = tab->GetUserAgentOverride();
+--- a/chrome/browser/ui/browser_tabrestore.cc
++++ b/chrome/browser/ui/browser_tabrestore.cc
+@@ -4,4 +4,5 @@
+ 
+ #include "chrome/browser/ui/browser_tabrestore.h"
++#include "chrome/browser/sessions/hydra_tab_identity.h"
+ 
+ #include <map>
+@@ -83,4 +84,5 @@
+                                extension_app_id);
+ 
++  hydra::RestoreTabIdentity(web_contents.get(), extra_data);
+   glic::RestoreGlicStateFromExtraData(web_contents.get(), extra_data);
+   send_tab_to_self::SendTabToSelfActivationTracker::RestoreFromExtraData(
+--- a/chrome/browser/ui/browser_live_tab_context.cc
++++ b/chrome/browser/ui/browser_live_tab_context.cc
+@@ -4,4 +4,5 @@
+ 
+ #include "chrome/browser/ui/browser_live_tab_context.h"
++#include "chrome/browser/sessions/hydra_tab_identity.h"
+ 
+ #include <algorithm>
+@@ -198,4 +199,6 @@
+     int index) const {
+   std::map<std::string, std::string> extra_data;
++  extra_data[hydra::kTabIdentityKey] =
++      hydra::EnsureTabIdentity(tab_strip_model_->GetWebContentsAt(index));
+ 
+   glic::PopulateGlicExtraData(tab_strip_model_->GetTabAtIndex(index),
+--- a/chrome/browser/ui/webui_browser/webui_browser_ui.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_ui.cc
+@@ -4,4 +4,5 @@
+ 
+ #include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
++#include "chrome/browser/ui/webui_browser/hydra/workspace_handler.h"
+ 
+ #include "chrome/browser/ui/webui_browser/hydra/dev_resources.h"
+@@ -105,4 +106,5 @@
+   Profile* profile = Profile::FromWebUI(web_ui);
+   browser_ = webui_browser_window->browser();
++  hydra::InstallWorkspaceHandler(web_ui, browser_);
+ 
+   webui::SetBrowserWindowInterface(web_ui->GetWebContents(), browser_);
+@@ -118,4 +120,7 @@
+   source->AddResourcePaths(kTabStripApiResources);
+   source->AddResourcePaths(kWebuiToolbarSharedResources);
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::TrustedTypes,
++      std::string(webui::kDefaultTrustedTypesPolicies) + " hydra-shell;");
+ 
+   static constexpr webui::LocalizedString kStrings[] = {
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -61,4 +61,6 @@
+     "bookmark_bar_page_handler.cc",
+     "bookmark_bar_page_handler.h",
++    "hydra/workspace_handler.cc",
++    "hydra/workspace_handler.h",
+     "browser_elements_webui_browser.cc",
+     "find_bar_owner_webui_browser.cc",
+@@ -96,4 +98,5 @@
+     "//chrome/browser/profiles",
+     "//chrome/browser/resources/webui_browser:resources",
++    "//chrome/browser/sessions",
+     "//chrome/browser/resources/webui_toolbar_shared:resources",
+     "//chrome/browser/themes",

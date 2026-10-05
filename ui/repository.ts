@@ -1,0 +1,115 @@
+import {hydb, memoryStorage, storageMutation, type Query} from '@438d/hydb';
+import {hyapp, type GatewayClientTransport} from '@438d/hyapp';
+import {clientCommands, principal, readPolicies, schema, serverCommands, snapshotSchema,
+  tabs, tabsQuery, workspaces, workspaceQuery, type Snapshot} from './model';
+
+export interface Persistence {
+  read(): Promise<Snapshot | undefined>;
+  write(snapshot: Snapshot): Promise<void>;
+  lock<T>(operation: () => Promise<T>): Promise<T>;
+}
+export async function openBrowserPersistence(): Promise<Persistence> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open('hydra-workspaces', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('state');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error('Close other Hydra windows to upgrade workspace storage'));
+  });
+  db.onversionchange = () => db.close();
+  return {
+    read: () => new Promise((resolve, reject) => {
+      const request = db.transaction('state').objectStore('state').get('profile');
+      request.onsuccess = () => {
+        try { resolve(request.result === undefined ? undefined : snapshotSchema.parse(request.result)); }
+        catch (error) { reject(error); }
+      };
+      request.onerror = () => reject(request.error);
+    }),
+    write: snapshot => new Promise((resolve, reject) => {
+      const tx = db.transaction('state', 'readwrite', {durability: 'strict'});
+      tx.objectStore('state').put(snapshot, 'profile');
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error || new Error('Workspace write aborted'));
+      tx.onerror = () => reject(tx.error);
+    }),
+    lock: operation => navigator.locks.request('hydra-workspace-writer', operation),
+  };
+}
+
+async function materialize(snapshot: Snapshot) {
+  const storage = await memoryStorage({schema});
+  const mutations = [
+    ...snapshot.workspaces.map(row => storageMutation.insert(workspaces, row)),
+    ...snapshot.tabs.map(row => storageMutation.insert(tabs, row)),
+  ];
+  if (mutations.length) await storage.commit({expectedVersion: 0, mutations});
+  const database = await hydb.database({schema, storage});
+  const gateway = hyapp.gateway({database, principal, registry: serverCommands, readPolicies});
+  return {database, session: gateway.forPrincipal({scope: 'profile'})};
+}
+
+// HyDB's published persistent engines require Node. The WebUI instead stores
+// versioned, atomic profile snapshots in IndexedDB and uses HyDB for queries and
+// policy-checked commands. Web Locks serialize writers across browser windows.
+// Publish only after durable commit; a failed command/write leaves the old view.
+export async function openRepository(persistence: Persistence, notify = () => {}) {
+  let current: Snapshot = await persistence.read() || {version: 1, revision: 0, workspaces: [], tabs: []};
+  let view = await materialize(current);
+  const listeners = new Set<() => void>();
+  let tail: Promise<unknown> = Promise.resolve();
+  const serial = <T>(operation: () => Promise<T>): Promise<T> => {
+    const result = tail.then(operation);
+    tail = result.catch(() => {});
+    return result;
+  };
+  async function publish(snapshot: Snapshot, next: Awaited<ReturnType<typeof materialize>>) {
+    const old = view;
+    view = next;
+    current = snapshot;
+    for (const listener of listeners) listener();
+    await old.database.close();
+  }
+  const transport: GatewayClientTransport = {
+    fetch: query => view.session.fetch(query),
+    subscribe(query, listener, onError) {
+      let alive = true;
+      let generation = 0;
+      const update = () => {
+        const token = ++generation;
+        view.session.fetch(query).then(value => {
+          if (alive && token === generation) listener(value);
+        }).catch(error => { if (alive) onError?.(error); });
+      };
+      listeners.add(update);
+      update();
+      return () => { alive = false; listeners.delete(update); };
+    },
+    dispatch: request => serial(() => persistence.lock(async () => {
+      const previous = await persistence.read() || current;
+      const next = await materialize(previous);
+      try {
+        // HyApp checks command contracts and the local profile policy.
+        const result = await next.session.dispatch(request.command as keyof typeof serverCommands, request.input as never);
+        const snapshot: Snapshot = {version: 1, revision: previous.revision + 1,
+          workspaces: await next.database.fetch(workspaceQuery), tabs: await next.database.fetch(tabsQuery)};
+        await persistence.write(snapshot);
+        await publish(snapshot, next);
+        notify();
+        return {result, watermark: snapshot.revision};
+      } catch (error) {
+        await next.database.close();
+        throw error;
+      }
+    })),
+  };
+  return {
+    client: hyapp.gatewayClient({registry: clientCommands, transport}),
+    snapshot: () => structuredClone(current),
+    refresh: () => serial(async () => {
+      const snapshot = await persistence.read();
+      if (snapshot && snapshot.revision > current.revision) await publish(snapshot, await materialize(snapshot));
+    }),
+    close: async () => { await tail; listeners.clear(); await view.database.close(); },
+  };
+}

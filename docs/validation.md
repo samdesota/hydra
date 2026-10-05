@@ -1,0 +1,50 @@
+# Hydra validation
+
+## Solid workspace shell — October 5, 2026
+
+The shell now renders a SolidJS workspace bar and vertical tab sidebar. Native browser identity is joined to HyDB records through a UUID saved in Chromium session metadata. The URL bar remains deferred.
+
+- Native build and Chromium resource checks pass.
+- `npm run typecheck` passes; four repository tests cover reopen, distinct duplicate-URL identities, concurrent writers, failed durability, and invalid references.
+- All 18 existing browser regression checks pass with the new shell (the old address-bar check is replaced by checking that the minimal shell omits it). [Results](../.logs/smoke-2026-10-05T20-19-36.154Z/results.json).
+- Nine workspace checks pass in both development and packaged mode: tab movement, independent selections with concurrent writes across two windows, workspace creation/rename, empty state, duplicate URLs, HTML dialogs, shell reload, closing a duplicate, and full browser restart. [Development](../.logs/workspaces-2026-10-05T20-20-15.097Z/results.json), [packaged](../.logs/workspaces-2026-10-05T20-20-51.862Z/results.json). The restart test addresses a restored tab by its HyDB UUID and verifies that going back reaches its own distinct history.
+- Six patch-safety tests and the native bridge GN dependency check pass. All ten patches apply to the newer candidate below; it remains unbuilt. The stack changes 14 upstream files: 106 added lines and 30 removed.
+
+Persistence is local to the Chromium profile: versioned IndexedDB snapshots, HyDB queries/transactions, HyApp commands, Web Locks for serialized writes, and BroadcastChannel notifications. This is not cross-device replication. Every write currently materializes a HyDB view; large-dataset optimization and a persistent HyDB backend are future work. Existing native view hosts remain underneath the Solid presentation layer to preserve browser services and surfaces.
+
+![Solid workspace shell](../.logs/workspaces-2026-10-05T20-18-18.979Z/solid-workspace.png)
+
+## Original shell baseline
+
+
+Validated October 4, 2026 local time (artifact timestamps use October 5 UTC), on macOS arm64: Apple M5, 10 logical CPUs, 32 GB RAM, macOS 26.5.1, Xcode 26.6.
+
+Chromium pin: `1fab7d275c821b61fb946bff998127a766b2d035`.
+
+## Results
+
+The native Chromium app builds successfully. All **18 smoke checks pass without exclusions** in both modes:
+
+- [Development results](../.logs/smoke-2026-10-05T02-36-42.522Z/results.json)
+- [Packaged results](../.logs/smoke-2026-10-05T02-37-30.666Z/results.json)
+- [Patch safety tests](../.logs/patch-tests.log): all six pass.
+
+The smoke suite verifies the JS API, real top-level tab navigation, shell isolation, extension content scripts/messaging/storage/tab identity, request blocking, native action popups, extension side panels, HTML overlays and hit testing, two live split panes, native active-tab selection, keyboard input, simulated IME composition, Command-L, extension shortcuts, resizing, tab fullscreen, shell reload, tab closure, and renderer crash recovery. Menu accessibility is checked through the accessibility tree. Shell reload reads a changed development JS file while preserving page state.
+
+Screenshots were inspected for the menu, split panes, side panel, and recovered shell. [Split panes](../.logs/smoke-2026-10-05T02-36-42.522Z/split-panes.png) show two rendered pages; [menu overlay](../.logs/smoke-2026-10-05T02-36-42.522Z/menu-over-web-page.png) appears above website content.
+
+## Upstream maintenance
+
+Nine focused patches modify 10 upstream files (88 added lines, 30 removed). Hydra implementation is kept in eight separate overlay files. Patch tooling checks the whole series before applying, preserves unrelated edits, and refuses to overwrite modified overlay files.
+
+The complete final series also applies to newer candidate `922ed53d5bd72d4cfaa047fc14fb1b83fe480a92`. [Compatibility report](../.logs/upstream-check-922ed53d5bd72d4cfaa047fc14fb1b83fe480a92.json). That candidate has **not** been built or promoted; this proves patch compatibility only.
+
+## Diagnostics and remaining scope
+
+Browser output, DevTools events, network logs, screenshots, results, and reload timing are saved in each smoke directory. Build commands and durations are recorded in `.logs/commands.jsonl`. Deliberate shell crashes produce expected renderer failure messages; recovery is checked separately.
+
+Diagnostics identified a Keychain prompt blocking network setup, overlapping Blink generator process pools, and two native lifecycle assertions after a shell crash. Tests now use an isolated mock Keychain; normal profiles still use the real Keychain. The build wrapper serializes the outer binding actions, and patch 0009 fixes the two observed crash paths. A macOS notification dialog temporarily prevented native window activation; the final full runs passed after focus became available.
+
+This is an engineering prototype based on experimental upstream WebUI Browser. The probe covers representative current extension APIs, not the entire extension ecosystem. Chrome Web Store installation/distribution, third-party extension compatibility, screen-reader operation, real OS IME sessions, arbitrary transformed/clipped layouts, broad permission/download UI behavior, release signing, and long-running stability remain unvalidated. Some upstream browser UI methods are still incomplete. A browser-wide crash is not recovered by the shell-renderer recovery helper.
+
+See [measured build and development timings](macos-build-research.md#local-findings--october-4-2026).

@@ -1,0 +1,76 @@
+"""Shared paths and durable command logging for Hydra's local build."""
+import datetime
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+LOCAL = ROOT / ".local"
+CHECKOUT = LOCAL / "chromium"
+SRC = CHECKOUT / "src"
+DEPOT = LOCAL / "depot_tools"
+OUT = SRC / "out" / "Hydra"
+LOGS = ROOT / ".logs"
+MANIFEST = json.loads((ROOT / "upstream.json").read_text())
+
+
+def environment():
+    env = os.environ.copy()
+    env["PATH"] = str(DEPOT) + os.pathsep + env["PATH"]
+    env["DEPOT_TOOLS_UPDATE"] = "0"
+    env["PYTHONUNBUFFERED"] = "1"
+    return env
+
+
+def run(command, *, cwd=ROOT, label="command", env=None):
+    """Stream subprocess output to the console and a timestamped log."""
+    LOGS.mkdir(exist_ok=True)
+    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    path = LOGS / (timestamp + "-" + label + ".log")
+    command = [str(arg) for arg in command]
+    print("Log:", path, flush=True)
+    started = time.monotonic()
+    with path.open("w") as log:
+        log.write(json.dumps({"command": command, "cwd": str(cwd)}) + "\n")
+        log.flush()
+        process = subprocess.Popen(command, cwd=cwd, env=env or environment(),
+                                   stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True,
+                                   errors="replace", bufsize=1)
+        try:
+            for line in process.stdout:
+                log.write(line)
+                log.flush()
+                print(line, end="", flush=True)
+            code = process.wait()
+        except KeyboardInterrupt:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            raise
+        log.write("\nHYDRA_EXIT_CODE=" + str(code) + "\n")
+        elapsed = round(time.monotonic() - started, 3)
+        log.write("HYDRA_ELAPSED_SECONDS=" + str(elapsed) + "\n")
+    with (LOGS / "commands.jsonl").open("a") as metrics:
+        metrics.write(json.dumps({"label": label, "command": command,
+                                  "elapsed_seconds": elapsed, "exit_code": code,
+                                  "log": str(path)}) + "\n")
+    if code:
+        raise RuntimeError(f"{label} failed ({code}); see {path}")
+    return path
+
+
+def git_output(*args, cwd=SRC):
+    return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+
+
+def require_revision():
+    actual = git_output("rev-parse", "HEAD")
+    if actual != MANIFEST["revision"]:
+        raise RuntimeError(f"Upstream is {actual}, expected {MANIFEST['revision']}")

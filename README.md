@@ -40,6 +40,22 @@ The trusted shell exposes `window.hydra`. `hydra.tabs` can list, create, activat
 
 The upstream `cr-tab-webview` element is our initial embedded-tab component. Its DOM node stays attached while CSS controls its position and visibility. Menus use ordinary HTML dialogs above the embedded surfaces.
 
+## Design system sandbox
+
+```sh
+npm run design          # http://127.0.0.1:4173, rebuilds and reloads on edits
+npm run design:build    # static output in .local/design-system-build/
+npm run typecheck
+```
+
+The first design-system iteration lives in `ui/design-system/`: semantic light/dark color tokens, typography and spacing tokens, shared Solid controls, icons, and a persisted light/dark/system theme preference. `components.css` includes the tokens; import it once alongside components from `ui/design-system/index.ts`. Call `createTheme()` inside the root Solid component to initialize the theme and clean up its system-preference listener on disposal.
+
+`ui/sandbox/` presents interactive specimens and a miniature workspace preview. It includes button variants and states, labeled inputs and validation, selects, textareas, switches, checkboxes, segmented controls, sidebar items, badges, avatars, empty states, dialogs, and dismissible toasts. Dialogs use native modal focus handling, Escape dismissal, and focus restoration; segmented controls support arrow keys, Home, and End.
+
+This is a standalone visual review sandbox; its workspace actions are demonstrations. The current browser shell and HyDB state are unchanged. Adopting the approved components in the native shell is a separate iteration. The sandbox requires no Chromium rebuild, no new packages, and no external assets. Set `HYDRA_DESIGN_PORT` to use a different loopback port.
+
+Verified in the browser: both themes and persistence after reload, live field validation without losing focus, switches/checkboxes, dialog validation/submission/Escape/focus restoration, keyboard segmented selection, toast dismissal, component filtering, workspace preview navigation, and a 390px layout without page overflow. Typechecking and the static build pass.
+
 ## Workspace state
 
 `ui/model.ts` defines `workspaces(id, name, position)` and `tabs(id, workspaceId, url, title, position)`. IDs are UUIDs. Tab creation, renaming, moving between workspaces, closing, and navigation updates use HyApp commands; Solid reads through its gateway bindings. Drag a sidebar tab onto a workspace to move it. The URL bar is intentionally deferred; new tabs use Chromium’s new-tab page.

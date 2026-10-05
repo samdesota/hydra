@@ -1,0 +1,24 @@
+import type {JSX} from 'solid-js';
+export type IconName = 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'globe' | 'more' | 'warning';
+const paths: Record<IconName, () => JSX.Element> = {
+  plus: () => <path d="M12 5v14M5 12h14"/>, close: () => <path d="m6 6 12 12M18 6 6 18"/>,
+  search: () => <><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></>,
+  sun: () => <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></>,
+  moon: () => <path d="M20.4 14.7A8.5 8.5 0 0 1 9.3 3.6a8.5 8.5 0 1 0 11.1 11.1Z"/>,
+  monitor: () => <><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></>,
+  arrow: () => <path d="M4 12h16m-6-6 6 6-6 6"/>, check: () => <path d="m5 12 4 4L19 6"/>,
+  chevron: () => <path d="m8 5 7 7-7 7"/>, settings: () => <><path d="m9 3-1 3-3 1-2 3 2 2-1 3 2 3 3-1 2 3h3l1-3 3-1 2-3-2-2 1-3-2-3-3 1-2-3Z"/><circle cx="11.5" cy="11.5" r="3"/></>,
+  grid: () => <><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></>,
+  sliders: () => <><path d="M4 7h16M4 17h16"/><rect x="7" y="4" width="4" height="6" rx="1"/><rect x="14" y="14" width="4" height="6" rx="1"/></>,
+  layers: () => <><path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></>,
+  bell: () => <><path d="M5 16h14l-2-3V9a5 5 0 0 0-10 0v4Zm5 4h4"/></>,
+  copy: () => <><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V3H3v12h5"/></>,
+  external: () => <><path d="M14 3h7v7m0-7L10 14M10 3H3v18h18v-7"/></>,
+  folder: () => <path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10H3Z"/>,
+  globe: () => <><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></>,
+  more: () => <><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></>,
+  warning: () => <><path d="m12 3 10 18H2Z M12 9v5m0 3v.1"/></>,
+};
+export function Icon(props: {name: IconName; size?: number; class?: string}) {
+  return <svg class={`ds-icon ${props.class || ''}`} width={props.size || 18} height={props.size || 18} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{paths[props.name]()}</svg>;
+}

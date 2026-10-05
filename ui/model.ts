@@ -30,8 +30,12 @@ const inputs = {
   putWorkspace: workspaceRow,
   putTabs: z.array(tabRow),
   removeTabs: z.array(z.uuid()),
+  renameWorkspace: z.object({id: z.uuid(), name: workspaceRow.shape.name}),
+  removeWorkspace: z.object({id: z.uuid(), targetId: z.uuid()}),
 };
-export const serverCommands = hyapp.commandRegistry({
+// HyDB transactions expose keyed reads. Capture the same locked snapshot used
+// to materialize this command database so enumeration includes concurrent writes.
+export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistry({
   putWorkspace: factory.define({input: inputs.putWorkspace, async server({transaction}, row) {
     const {id: key, ...values} = row;
     if (await transaction.get(workspaces, [key])) await transaction.update(workspaces, [key], values);
@@ -45,6 +49,21 @@ export const serverCommands = hyapp.commandRegistry({
       else await transaction.insert(tabs, row);
     }
   }}),
+  renameWorkspace: factory.define({input: inputs.renameWorkspace, async server({transaction}, {id, name}) {
+    if (!await transaction.get(workspaces, [id])) throw new Error('Workspace no longer exists');
+    await transaction.update(workspaces, [id], {name});
+  }}),
+  removeWorkspace: factory.define({input: inputs.removeWorkspace, async server({transaction}, {id, targetId}) {
+    if (id === targetId) throw new Error('Keep at least one workspace');
+    if (!await transaction.get(workspaces, [id])) throw new Error('Workspace no longer exists');
+    if (!await transaction.get(workspaces, [targetId])) throw new Error('Destination workspace no longer exists');
+    let position = nextPosition(snapshot.tabs);
+    for (const row of snapshot.tabs.filter(tab => tab.workspaceId === id)) {
+      await transaction.update(tabs, [row.id], {workspaceId: targetId, position});
+      position = nextPosition([{position}]);
+    }
+    await transaction.delete(workspaces, [id]);
+  }}),
   removeTabs: factory.define({input: inputs.removeTabs, async server({transaction}, ids) {
     for (const key of ids) if (await transaction.get(tabs, [key])) await transaction.delete(tabs, [key]);
   }}),
@@ -52,6 +71,8 @@ export const serverCommands = hyapp.commandRegistry({
 export const clientCommands = hyapp.commandRegistry({
   putWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.putWorkspace})}),
   putTabs: clientFactory.define({contract: createCommandContract({input: inputs.putTabs})}),
+  renameWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.renameWorkspace})}),
+  removeWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.removeWorkspace})}),
   removeTabs: clientFactory.define({contract: createCommandContract({input: inputs.removeTabs})}),
 });
 export const nextPosition = (rows: {position: string}[]) =>

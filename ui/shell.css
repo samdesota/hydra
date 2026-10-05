@@ -22,7 +22,7 @@
 }
 .workspace-bar button, .workspace-tabs { -webkit-app-region: no-drag; }
 .workspace-tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.workspace-tab { color: var(--ds-text-secondary); font-size: 12px; padding: 0 13px; height: 32px; gap: 8px; max-width: 220px; }
+.workspace-tab { color: var(--ds-text-secondary); font-size: 12px; padding: 0 34px 0 13px; height: 32px; gap: 8px; max-width: 220px; }
 .workspace-tab > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .workspace-tab[aria-selected='true'] { background: var(--ds-surface); border-color: var(--ds-border); color: var(--ds-text); box-shadow: var(--ds-shadow-sm); }
 .brand { display: flex; align-items: center; gap: 8px; margin-left: auto; padding-left: 20px; font-size: 12px; letter-spacing: -.2px; color: var(--ds-text-secondary); }
@@ -34,8 +34,6 @@
   position: absolute; left: 0; top: var(--hydra-topbar); bottom: 0; width: var(--hydra-sidebar);
   padding: 19px 12px 164px; display: flex; flex-direction: column; pointer-events: auto;
 }
-.workspace-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px 13px; }
-.workspace-heading > span { font-size: 12px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .new-tab { justify-content: flex-start; padding-left: 10px; margin-bottom: 12px; gap: 10px; }
 .tab-list { overflow: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--ds-border-strong) transparent; }
 .tab-row { display: flex; align-items: center; margin: 3px 0; border-radius: var(--ds-radius-md); min-height: 37px; }
@@ -68,3 +66,21 @@
 .dialog-error { font-size: 12px; color: var(--ds-danger); }
 :host([fullscreen-mode='tab']) #hydra-shell, :host([fullscreen-mode='tab']) #extensionsBar { display: none; }
 :host([fullscreen-mode='tab']) #main { inset: 0; border: 0; border-radius: 0; visibility: visible; }
+
+.workspace-tab-group { position: relative; flex-shrink: 0; anchor-name: --workspace-tab; anchor-scope: --workspace-tab; }
+.workspace-caret { position: absolute; right: 5px; top: 4px; width: 24px !important; height: 24px !important; opacity: 0; pointer-events: none; }
+.workspace-caret > .ds-icon { transform: rotate(90deg); width: 13px; height: 13px; }
+.workspace-tab-group:hover .workspace-caret, .workspace-tab-group:focus-within .workspace-caret,
+.workspace-tab-group.menu-open .workspace-caret { opacity: 1; pointer-events: auto; }
+.workspace-menu {
+  position: fixed; position-anchor: --workspace-tab; top: anchor(bottom); left: anchor(left); right: auto; bottom: auto;
+  position-try-fallbacks: flip-inline; margin: 6px 0 0; width: 224px; max-width: calc(100vw - 24px); padding: 5px;
+  border: 1px solid var(--ds-border); border-radius: var(--ds-radius-lg); background: var(--ds-surface-raised);
+  color: var(--ds-text); box-shadow: var(--ds-shadow-lg); pointer-events: auto; -webkit-app-region: no-drag;
+}
+.workspace-menu > button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: var(--ds-radius-sm); background: transparent; color: inherit; text-align: left; font: 12px var(--ds-font); cursor: pointer; }
+.workspace-menu > button:hover, .workspace-menu > button:focus-visible { background: var(--ds-surface-hover); outline: none; }
+.workspace-menu > .workspace-remove { color: var(--ds-danger); }
+.workspace-menu > button:disabled { opacity: .4; cursor: not-allowed; background: transparent; }
+.workspace-menu > .ds-divider { margin: 4px 0; }
+@media (hover: none) { .workspace-caret { opacity: 1; pointer-events: auto; } }

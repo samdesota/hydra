@@ -60,10 +60,13 @@ async function screenshot(name) {
 async function clickShell(selector) {
   const point = await cdp.evaluate(shell, `(() => {
     const element = document.querySelector('webui-browser-app').shadowRoot.querySelector(${JSON.stringify(selector)});
+    if (!element) throw new Error('Control not found: ' + ${JSON.stringify(selector)});
+    element.scrollIntoView({block:'nearest',inline:'nearest'});
     const r = element.getBoundingClientRect();
     if (!r.width || !r.height) throw new Error('Control is not visible');
     return {x:r.x+r.width/2,y:r.y+r.height/2};
   })()`);
+  await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point}, shell);
   for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'left', clickCount:1, ...point}, shell);
 }
 async function loaded(url) {
@@ -86,6 +89,17 @@ try {
     await start();
     assert.equal(await cdp.evaluate(shell,"!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-bar')"),true);
     assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#address').getBoundingClientRect().width"),0);
+  });
+  await check('workspace caret appears on hover and protects the last workspace', async()=>{
+    assert.equal(await cdp.evaluate(shell, "!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-heading')"), false);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:600, y:400}, shell);
+    assert.equal(await cdp.evaluate(shell, "getComputedStyle(document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-caret')).opacity"), '0');
+    await clickShell('.workspace-caret');
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-menu').matches(':popover-open')"), true);
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-remove').disabled"), true);
+    await screenshot('workspace-caret-menu');
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27}, shell);
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.activeElement.classList.contains('workspace-caret')"), true);
   });
   await check('workspace creation, selection, rename and empty state',async()=>{
     work=await cdp.evaluate(shell,"hydra.workspaces.createWorkspace('Research')");
@@ -214,6 +228,47 @@ try {
       for(const session of [shell,other]) if (!await cdp.evaluate(session, `[${JSON.stringify(left.id)},${JSON.stringify(right.id)}].every(id=>hydra.database.snapshot().workspaces.some(w=>w.id===id))`)) return false;
       return true;
     });
+  });
+  await check('inactive workspace menu renames without switching and double-click renames', async()=>{
+    const selected = await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId');
+    const inactive = await cdp.evaluate(shell, `hydra.database.snapshot().workspaces.find(w=>w.id!==${JSON.stringify(selected)})`);
+    const caret = `.workspace-tab-group:has([data-workspace-id="${inactive.id}"]) .workspace-caret`;
+    await clickShell(caret);
+    assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'), selected);
+    await clickShell('.workspace-menu:popover-open [role="menuitem"]');
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu').open"), true);
+    await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu input').select()");
+    await cdp.send('Input.insertText', {text:'Menu renamed'}, shell);
+    await clickShell('#hydra-menu button[type="submit"]');
+    await until('inactive workspace renamed', ()=>cdp.evaluate(shell, `hydra.database.snapshot().workspaces.find(w=>w.id===${JSON.stringify(inactive.id)}).name==='Menu renamed'`));
+    assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'), selected);
+    const selector = `[data-workspace-id="${inactive.id}"]`;
+    await clickShell(selector);
+    const point=await cdp.evaluate(shell, `(() => {const r=document.querySelector('webui-browser-app').shadowRoot.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+20,y:r.y+r.height/2};})()`);
+    for(const type of ['mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent',{type,button:'left',clickCount:2,...point},shell);
+    assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu').open"),true);
+    assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu input').value"),'Menu renamed');
+    await cdp.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27},shell);
+  });
+  await check('workspace removal keeps live tab identity and propagates to another window', async()=>{
+    const source = await cdp.evaluate(shell, "hydra.workspaces.createWorkspace('Remove me')");
+    await cdp.evaluate(shell, `hydra.workspaces.moveTab(${JSON.stringify(first.id)},${JSON.stringify(source.id)})`);
+    await cdp.evaluate(shell, `hydra.workspaces.selectWorkspace(${JSON.stringify(source.id)})`);
+    const before = await cdp.evaluate(shell, `hydra.workspaces.state().native.find(t=>t.id===${JSON.stringify(first.id)}).nativeId`);
+    const otherTarget = (await cdp.send('Target.getTargets')).targetInfos.filter(t=>t.type!=='tab'&&t.url.startsWith('chrome://webui-browser'));
+    const sessions = await Promise.all(otherTarget.map(t=>cdp.attach(t.targetId)));
+    await clickShell(`.workspace-tab-group:has([data-workspace-id="${source.id}"]) .workspace-caret`);
+    await clickShell('.workspace-menu:popover-open .workspace-remove');
+    await screenshot('remove-workspace-dialog');
+    const targetId = await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-remove-workspace select').value");
+    await clickShell('#hydra-remove-workspace button[type="submit"]');
+    await until('workspace removed in every window', async()=>{
+      for(const session of sessions) if(await cdp.evaluate(session, `hydra.database.snapshot().workspaces.some(w=>w.id===${JSON.stringify(source.id)})`)) return false;
+      return true;
+    });
+    assert.equal(await cdp.evaluate(shell, `hydra.database.snapshot().tabs.find(t=>t.id===${JSON.stringify(first.id)}).workspaceId`),targetId);
+    assert.equal(await cdp.evaluate(shell, `hydra.workspaces.state().native.find(t=>t.id===${JSON.stringify(first.id)}).nativeId`),before);
+    assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'),targetId);
   });
   console.log('All workspace smoke tests passed.');
 } catch(error) {

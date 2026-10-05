@@ -1,6 +1,6 @@
 import {hydb, memoryStorage, storageMutation, type Query} from '@438d/hydb';
 import {hyapp, type GatewayClientTransport} from '@438d/hyapp';
-import {clientCommands, principal, readPolicies, schema, serverCommands, snapshotSchema,
+import {clientCommands, principal, readPolicies, schema, createServerCommands, snapshotSchema,
   tabs, tabsQuery, workspaces, workspaceQuery, type Snapshot} from './model';
 
 export interface Persistence {
@@ -45,7 +45,7 @@ async function materialize(snapshot: Snapshot) {
   ];
   if (mutations.length) await storage.commit({expectedVersion: 0, mutations});
   const database = await hydb.database({schema, storage});
-  const gateway = hyapp.gateway({database, principal, registry: serverCommands, readPolicies});
+  const gateway = hyapp.gateway({database, principal, registry: createServerCommands(snapshot), readPolicies});
   return {database, session: gateway.forPrincipal({scope: 'profile'})};
 }
 
@@ -90,7 +90,7 @@ export async function openRepository(persistence: Persistence, notify = () => {}
       const next = await materialize(previous);
       try {
         // HyApp checks command contracts and the local profile policy.
-        const result = await next.session.dispatch(request.command as keyof typeof serverCommands, request.input as never);
+        const result = await next.session.dispatch(request.command as keyof ReturnType<typeof createServerCommands>, request.input as never);
         const snapshot: Snapshot = {version: 1, revision: previous.revision + 1,
           workspaces: await next.database.fetch(workspaceQuery), tabs: await next.database.fetch(tabsQuery)};
         await persistence.write(snapshot);

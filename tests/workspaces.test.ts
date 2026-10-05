@@ -67,3 +67,54 @@ test('invalid workspace references fail without changing persisted state', async
   assert.equal(await storage.read(), undefined);
   await repository.close();
 });
+
+test('removing a workspace atomically moves tabs, including a concurrent window write', async () => {
+  const {storage} = persistence();
+  const left = await openRepository(storage), right = await openRepository(storage);
+  const source = workspace('Source'), target = workspace('Target');
+  await left.client.dispatch('putWorkspace', source);
+  await left.client.dispatch('putWorkspace', target);
+  const original = {id: crypto.randomUUID(), workspaceId: source.id, url: 'https://example.com', title: 'Keep me', position: '1'};
+  const concurrent = {...original, id: crypto.randomUUID(), title: 'Other window', position: '2'};
+  await left.client.dispatch('putTabs', [original]);
+  await right.client.dispatch('putTabs', [concurrent]);
+  // Left has not refreshed its view; removal must enumerate inside the disk lock.
+  await left.client.dispatch('removeWorkspace', {id: source.id, targetId: target.id});
+  await assert.rejects(right.client.dispatch('renameWorkspace', {id: source.id, name: 'Stale rename'}), /no longer exists/);
+  assert.equal(left.snapshot().workspaces.length, 1);
+  assert.equal(left.snapshot().workspaces[0].id, target.id);
+  assert.deepEqual(left.snapshot().tabs.map(row => row.id).sort(), [original.id, concurrent.id].sort());
+  assert.ok(left.snapshot().tabs.every(row => row.workspaceId === target.id && row.url === original.url));
+  await right.refresh();
+  assert.deepEqual(left.snapshot(), right.snapshot());
+  const reopened = await openRepository(storage);
+  assert.deepEqual(reopened.snapshot(), left.snapshot());
+  await left.close(); await right.close(); await reopened.close();
+});
+
+test('workspace removal rejects invalid destinations and protects the final workspace', async () => {
+  const {storage} = persistence();
+  const repository = await openRepository(storage);
+  const source = workspace('Only workspace');
+  await repository.client.dispatch('putWorkspace', source);
+  const before = repository.snapshot();
+  await assert.rejects(repository.client.dispatch('removeWorkspace', {id: source.id, targetId: source.id}), /at least one/);
+  await assert.rejects(repository.client.dispatch('removeWorkspace', {id: source.id, targetId: crypto.randomUUID()}), /Destination/);
+  assert.deepEqual(repository.snapshot(), before);
+  await repository.close();
+});
+
+test('a failed workspace removal leaves both the workspace and its tabs unchanged', async () => {
+  const disk = persistence();
+  const repository = await openRepository(disk.storage);
+  const source = workspace('Source'), target = workspace('Target');
+  await repository.client.dispatch('putWorkspace', source);
+  await repository.client.dispatch('putWorkspace', target);
+  await repository.client.dispatch('putTabs', [{id: crypto.randomUUID(), workspaceId: source.id, url: 'about:blank', title: 'Keep me', position: '1'}]);
+  const before = repository.snapshot();
+  disk.fail();
+  await assert.rejects(repository.client.dispatch('removeWorkspace', {id: source.id, targetId: target.id}), /Disk full/);
+  assert.deepEqual(repository.snapshot(), before);
+  assert.deepEqual(await disk.storage.read(), before);
+  await repository.close();
+});

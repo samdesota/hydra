@@ -1,6 +1,8 @@
 import type {JSX} from 'solid-js';
-export type IconName = 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'globe' | 'more' | 'warning';
+export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'globe' | 'more' | 'warning';
 const paths: Record<IconName, () => JSX.Element> = {
+  edit: () => <><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14Z"/></>,
+  trash: () => <><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></>,
   plus: () => <path d="M12 5v14M5 12h14"/>, close: () => <path d="m6 6 12 12M18 6 6 18"/>,
   search: () => <><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></>,
   sun: () => <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></>,

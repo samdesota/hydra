@@ -50,7 +50,13 @@ export async function createController(
       await repository.client.dispatch('putWorkspace', {id: crypto.randomUUID(), name: 'Personal', position: nextPosition([])});
       state = repository.snapshot();
     }
-    if (!state.workspaces.some(row => row.id === workspaceId)) workspaceId = state.workspaces[0]!.id;
+    if (!state.workspaces.some(row => row.id === workspaceId)) {
+      const activeId = native.find(tab => tab.local && tab.active)?.id;
+      const active = state.tabs.find(tab => tab.id === activeId);
+      workspaceId = active?.workspaceId || state.workspaces[0]!.id;
+      if (active) selections[workspaceId] = active.id;
+    }
+    for (const id of Object.keys(selections)) if (!state.workspaces.some(row => row.id === id)) delete selections[id];
     const known = new Map(state.tabs.map(row => [row.id, row]));
     let position = nextPosition(state.tabs);
     const updates: SavedTab[] = [];
@@ -123,10 +129,22 @@ export async function createController(
       return row;
     }),
     renameWorkspace: (id: string, name: string) => queued(async () => {
-      const row = repository.snapshot().workspaces.find(row => row.id === id);
-      if (!row) throw new Error('Workspace no longer exists');
-      await repository.client.dispatch('putWorkspace', {...row, name});
+      await repository.client.dispatch('renameWorkspace', {id, name});
       emit();
+    }),
+    removeWorkspace: (id: string, targetId: string) => queued(async () => {
+      const wasSelected = workspaceId === id;
+      const selected = selections[id];
+      await repository.client.dispatch('removeWorkspace', {id, targetId});
+      delete selections[id];
+      if (wasSelected) {
+        workspaceId = targetId;
+        const rows = repository.snapshot().tabs.filter(tab => tab.workspaceId === targetId);
+        const target = rows.find(tab => tab.id === selected) || rows.find(tab => tab.id === selections[targetId]) || rows[0];
+        if (target) await select(target.id);
+      }
+      await reconcile();
+      remember();
     }),
     createTab: (url = 'chrome://newtab/') => queued(async () => {
       const row: SavedTab = {id: crypto.randomUUID(), workspaceId, url, title: 'New tab', position: nextPosition(repository.snapshot().tabs)};

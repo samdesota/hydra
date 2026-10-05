@@ -12,8 +12,9 @@ import {connect, diagnostic} from './api.js';
 import {createLayout} from './layout.js';
 import {createController, type NativeTab} from './controller';
 import {openBrowserPersistence, openRepository} from './repository';
-import {tabsQuery, workspaceQuery} from './model';
-import {Avatar, Button, Dialog, EmptyState, Field, HuePicker, Icon, IconButton, Input, Segmented, createTheme, type ThemeMode} from './design-system';
+import {tabsQuery, workspaceQuery, type Workspace} from './model';
+import {WorkspaceTab} from './workspace-tab';
+import {Avatar, Button, Dialog, EmptyState, Field, HuePicker, Icon, IconButton, Input, Segmented, Select, createTheme, type ThemeMode} from './design-system';
 
 window.addEventListener('error', event => diagnostic('error', {message: event.message}));
 window.addEventListener('unhandledrejection', event => diagnostic('rejection', {message: String(event.reason?.stack || event.reason)}));
@@ -54,6 +55,10 @@ async function start() {
     const [name, setName] = createSignal('');
     const [saving, setSaving] = createSignal(false);
     const [editId, setEditId] = createSignal('');
+    const [removing, setRemoving] = createSignal<Workspace | null>(null);
+    const [destination, setDestination] = createSignal('');
+    const destinations = () => (workspaces.data() || []).filter(row => row.id !== removing()?.id);
+    const movingTabs = () => (tabs.data() || []).filter(tab => tab.workspaceId === removing()?.id).length;
     const update = () => {
       setSelection(controller.state());
       const current = controller.state();
@@ -65,9 +70,22 @@ async function start() {
     update();
     const current = () => workspaces.data()?.find(row => row.id === selection().workspaceId);
     const visibleTabs = () => (tabs.data() || []).filter(tab => tab.workspaceId === selection().workspaceId);
-    function edit(mode: 'create' | 'rename') {
-      setError(''); setEditId(selection().workspaceId);
-      setName(mode === 'rename' ? current()?.name || '' : ''); setEditing(mode);
+    function edit(mode: 'create' | 'rename', workspace = current()) {
+      if (saving()) return;
+      setError(''); setEditId(workspace?.id || '');
+      setName(mode === 'rename' ? workspace?.name || '' : ''); setEditing(mode);
+    }
+    function remove(workspace: Workspace) {
+      if (saving()) return;
+      setError(''); setRemoving(workspace);
+      setDestination((workspaces.data() || []).find(row => row.id !== workspace.id)?.id || '');
+    }
+    function restoreWorkspaceFocus(id: string) {
+      queueMicrotask(() => {
+        const button = mount.querySelector<HTMLButtonElement>(`[data-workspace-id="${id}"]`)
+          || mount.querySelector<HTMLButtonElement>(`[data-workspace-id="${selection().workspaceId}"]`);
+        button?.focus();
+      });
     }
     function selectWorkspaceWithKey(event: KeyboardEvent) {
       const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
@@ -85,21 +103,15 @@ async function start() {
     return <>
       <header class="workspace-bar" aria-label="Workspaces">
         <div class="workspace-tabs" role="tablist" aria-label="Workspaces" onKeyDown={selectWorkspaceWithKey}>
-          <For each={workspaces.data()}>{workspace =>
-            <Button class="workspace-tab" variant="ghost" role="tab" aria-selected={workspace.id === selection().workspaceId}
-              tabindex={workspace.id === selection().workspaceId ? 0 : -1} title={workspace.name}
-              data-workspace-id={workspace.id} onClick={() => act(() => controller.selectWorkspace(workspace.id))}
-              onDblClick={() => { setError(''); setEditId(workspace.id); setName(workspace.name); setEditing('rename'); }}>
-              <Icon name="grid" size={14}/><span>{workspace.name}</span>
-            </Button>
-          }</For>
+          <For each={workspaces.data()}>{workspace => <WorkspaceTab workspace={workspace}
+            selected={workspace.id === selection().workspaceId} canRemove={(workspaces.data()?.length || 0) > 1}
+            onSelect={() => act(() => controller.selectWorkspace(workspace.id))}
+            onRename={() => edit('rename', workspace)} onRemove={() => remove(workspace)}/>}</For>
         </div>
         <IconButton variant="ghost" size="sm" label="New workspace" icon="plus" onClick={() => edit('create')}/>
         <span class="brand"><span class="brand-mark" aria-hidden="true"><i/><i/><i/></span>hydra</span>
       </header>
       <aside class="sidebar" aria-label="Workspace tabs">
-        <div class="workspace-heading"><span>{current()?.name}</span>
-          <IconButton variant="ghost" size="sm" label="Rename workspace" icon="more" onClick={() => edit('rename')}/></div>
         <Button class="new-tab" variant="ghost" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={17}/>New tab</Button>
         <nav class="tab-list" aria-label="Tabs">
           <For each={visibleTabs()}>{tab => <div class="tab-row" classList={{selected: selection().selectedId === tab.id}}
@@ -124,8 +136,8 @@ async function start() {
       <div class="empty-state"><EmptyState icon="layers" title={current()?.name || 'Hydra'} description="A fresh space for your next idea.">
         <Button variant="primary" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={16}/>Open a tab</Button>
       </EmptyState></div>
-      <Show when={!editing() && (error() || workspaces.error() || tabs.error())}><div class="error" role="alert">{error() || String(workspaces.error() || tabs.error())}</div></Show>
-      <Dialog id="hydra-menu" open={editing() !== null} onClose={() => setEditing(null)}
+      <Show when={!editing() && !removing() && (error() || workspaces.error() || tabs.error())}><div class="error" role="alert">{error() || String(workspaces.error() || tabs.error())}</div></Show>
+      <Dialog id="hydra-menu" open={editing() !== null} onClose={() => { setEditing(null); restoreWorkspaceFocus(editId()); }}
         title={editing() === 'create' ? 'New workspace' : 'Rename workspace'} description="Keep work, life, and curiosity in their own spaces.">
         <form onSubmit={event => {
           event.preventDefault();
@@ -143,6 +155,30 @@ async function start() {
           <Field label="Name">{attrs => <Input {...attrs} autofocus value={name()} onInput={event => setName(event.currentTarget.value)} required maxlength={100} placeholder="e.g. Weekend projects"/>}</Field>
           <Show when={error()}><p class="dialog-error" role="alert">{error()}</p></Show>
           <div class="dialog-actions"><Button variant="ghost" onClick={() => setEditing(null)}>Cancel</Button><Button type="submit" variant="primary" loading={saving()} disabled={!name().trim()}>Save</Button></div>
+        </form>
+      </Dialog>
+      <Dialog id="hydra-remove-workspace" open={removing() !== null}
+        onClose={() => { const id = removing()?.id || ''; setRemoving(null); restoreWorkspaceFocus(id); }}
+        title={`Remove “${removing()?.name || 'workspace'}”?`}
+        description={movingTabs() ? 'Move its tabs to another workspace. Your open pages and history will stay intact.' : 'This workspace is empty. Your other workspaces will stay as they are.'}>
+        <form onSubmit={event => {
+          event.preventDefault();
+          const workspace = removing();
+          if (saving() || !workspace || !destination()) return;
+          setSaving(true);
+          act(async () => {
+            try { await controller.removeWorkspace(workspace.id, destination()); setRemoving(null); }
+            finally { setSaving(false); }
+          });
+        }}>
+          <Show when={movingTabs()}><Field label={`Move ${movingTabs()} ${movingTabs() === 1 ? 'tab' : 'tabs'} to`}>{attrs =>
+            <Select {...attrs} value={destination()} onChange={event => setDestination(event.currentTarget.value)}>
+              <For each={destinations()}>{workspace => <option value={workspace.id}>{workspace.name}</option>}</For>
+            </Select>
+          }</Field></Show>
+          <Show when={error()}><p class="dialog-error" role="alert">{error()}</p></Show>
+          <div class="dialog-actions"><Button variant="ghost" onClick={() => setRemoving(null)}>Cancel</Button>
+            <Button type="submit" variant="danger" loading={saving()} disabled={!destination()}>Remove workspace</Button></div>
         </form>
       </Dialog>
     </>;

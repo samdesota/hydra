@@ -1,5 +1,14 @@
 # Hydra validation
 
+## Workspace actions — October 5, 2026
+
+The sidebar no longer repeats the workspace title. Workspace tabs reveal a caret on hover or keyboard focus, with a top-layer menu for rename and removal. Double-click also opens rename. Inactive workspace menus do not change selection. Removal moves tabs to a chosen destination before deleting the workspace; the final workspace is protected. No native patches were added.
+
+- Typechecking and all seven repository tests pass. New tests cover concurrent tab writes during removal, stale rename rejection, invalid destinations, and atomic rollback after a disk failure.
+- All 13 [development browser checks](../.logs/workspaces-2026-10-05T22-54-47.742Z/results.json) pass, including hover visibility, Escape focus restoration, inactive rename, double-click rename, and removal across windows without changing live native tab identity.
+- The native build and all 13 [packaged browser checks](../.logs/workspaces-2026-10-05T22-56-14.275Z/results.json) pass with the same coverage.
+- Inspected the caret menu above a live page and the removal destination dialog in native Chromium.
+
 ## Shared design system integration — October 5, 2026
 
 The native shell now uses the shared Solid component library, slate-blue defaults, light/dark/system themes, and a customizable hue. The appearance controls sit below the tab sidebar; preferences survive shell reloads and browser restarts and propagate across windows in the same Chromium profile. Shell CSS bundles the shared tokens and components into the existing resource. The upstream patch series is unchanged.

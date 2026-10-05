@@ -25,6 +25,7 @@
     "test": "node tools/test-workspaces.mjs",
     "test:browser": "node tools/workspace-smoke.mjs",
     "design": "node tools/design-system.mjs",
-    "design:build": "node tools/design-system.mjs --build"
+    "design:build": "node tools/design-system.mjs --build",
+    "test:templates": "node --test tests/solid-trusted.test.mjs"
   }
 }

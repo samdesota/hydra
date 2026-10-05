@@ -219,7 +219,7 @@ try {
       "document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu').open"), true);
     await screenshot('menu-over-web-page');
     const ax = await cdp.send('Accessibility.getFullAXTree', {}, shell);
-    assert.ok(ax.nodes.some(node => node.role?.value === 'dialog' && node.name?.value === 'Workspace name'));
+    assert.ok(ax.nodes.some(node => node.role?.value === 'dialog' && node.name?.value === 'New workspace'));
     const overlayPoint = await cdp.evaluate(shell, `(() => {
       const menu=document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu');
       const r=menu.querySelector('button[type="button"]').getBoundingClientRect();

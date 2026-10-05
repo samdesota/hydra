@@ -13,6 +13,7 @@ import {createLayout} from './layout.js';
 import {createController, type NativeTab} from './controller';
 import {openBrowserPersistence, openRepository} from './repository';
 import {tabsQuery, workspaceQuery} from './model';
+import {Avatar, Button, Dialog, EmptyState, Field, HuePicker, Icon, IconButton, Input, Segmented, createTheme, type ThemeMode} from './design-system';
 
 window.addEventListener('error', event => diagnostic('error', {message: event.message}));
 window.addEventListener('unhandledrejection', event => diagnostic('rejection', {message: String(event.reason?.stack || event.reason)}));
@@ -45,12 +46,14 @@ async function start() {
   mount.id = 'hydra-shell'; app.shadowRoot.append(mount);
   const act = (action: () => unknown) => { setError(''); Promise.resolve().then(action).catch(report); };
   function Shell() {
+    const theme = createTheme(app);
     const workspaces = createGatewayQuery(repository.client, workspaceQuery);
     const tabs = createGatewayQuery(repository.client, tabsQuery);
     const [selection, setSelection] = createSignal(controller.state());
     const [editing, setEditing] = createSignal<'create' | 'rename' | null>(null);
     const [name, setName] = createSignal('');
-    let dialog!: HTMLDialogElement;
+    const [saving, setSaving] = createSignal(false);
+    const [editId, setEditId] = createSignal('');
     const update = () => {
       setSelection(controller.state());
       const current = controller.state();
@@ -63,50 +66,85 @@ async function start() {
     const current = () => workspaces.data()?.find(row => row.id === selection().workspaceId);
     const visibleTabs = () => (tabs.data() || []).filter(tab => tab.workspaceId === selection().workspaceId);
     function edit(mode: 'create' | 'rename') {
-      setEditing(mode); setName(mode === 'rename' ? current()?.name || '' : ''); dialog.showModal();
+      setError(''); setEditId(selection().workspaceId);
+      setName(mode === 'rename' ? current()?.name || '' : ''); setEditing(mode);
+    }
+    function selectWorkspaceWithKey(event: KeyboardEvent) {
+      const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+      const rows = workspaces.data() || [];
+      if (!keys.includes(event.key) || !rows.length) return;
+      event.preventDefault();
+      const focused = (event.target as HTMLElement).closest<HTMLElement>('[data-workspace-id]');
+      const index = rows.findIndex(row => row.id === focused?.dataset.workspaceId);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1
+        : (index + (event.key === 'ArrowLeft' ? -1 : 1) + rows.length) % rows.length;
+      const workspace = rows[next]!;
+      mount.querySelector<HTMLButtonElement>(`[data-workspace-id="${workspace.id}"]`)?.focus();
+      act(() => controller.selectWorkspace(workspace.id));
     }
     return <>
       <header class="workspace-bar" aria-label="Workspaces">
-        <div class="workspace-tabs" role="tablist" aria-label="Workspaces">
+        <div class="workspace-tabs" role="tablist" aria-label="Workspaces" onKeyDown={selectWorkspaceWithKey}>
           <For each={workspaces.data()}>{workspace =>
-            <button role="tab" aria-selected={workspace.id === selection().workspaceId}
+            <Button class="workspace-tab" variant="ghost" role="tab" aria-selected={workspace.id === selection().workspaceId}
+              tabindex={workspace.id === selection().workspaceId ? 0 : -1} title={workspace.name}
               data-workspace-id={workspace.id} onClick={() => act(() => controller.selectWorkspace(workspace.id))}
-              onDblClick={() => edit('rename')}>{workspace.name}</button>
+              onDblClick={() => { setError(''); setEditId(workspace.id); setName(workspace.name); setEditing('rename'); }}>
+              <Icon name="grid" size={14}/><span>{workspace.name}</span>
+            </Button>
           }</For>
         </div>
-        <button class="icon-button" aria-label="New workspace" onClick={() => edit('create')}>+</button>
-        <span class="brand">HYDRA</span>
+        <IconButton variant="ghost" size="sm" label="New workspace" icon="plus" onClick={() => edit('create')}/>
+        <span class="brand"><span class="brand-mark" aria-hidden="true"><i/><i/><i/></span>hydra</span>
       </header>
       <aside class="sidebar" aria-label="Workspace tabs">
         <div class="workspace-heading"><span>{current()?.name}</span>
-          <button class="icon-button" aria-label="Rename workspace" onClick={() => edit('rename')}>···</button></div>
-        <button class="new-tab" onClick={() => act(() => controller.createTab())}><span>+</span> New tab</button>
+          <IconButton variant="ghost" size="sm" label="Rename workspace" icon="more" onClick={() => edit('rename')}/></div>
+        <Button class="new-tab" variant="ghost" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={17}/>New tab</Button>
         <nav class="tab-list" aria-label="Tabs">
           <For each={visibleTabs()}>{tab => <div class="tab-row" classList={{selected: selection().selectedId === tab.id}}
             data-tab-id={tab.id} draggable="true" onDragStart={event => event.dataTransfer!.setData('text/hydra-tab', tab.id)}>
-            <button class="tab-select" title={tab.url} onClick={() => act(() => controller.selectTab(tab.id))}>
-              <span class="tab-mark">◇</span><span>{tab.title || 'New tab'}</span>
-            </button>
-            <button class="tab-close" aria-label={`Close ${tab.title}`} onClick={() => act(() => controller.closeTab(tab.id))}>×</button>
+            <Button variant="ghost" class="tab-select" title={tab.url} aria-current={selection().selectedId === tab.id ? 'page' : undefined}
+              onClick={() => act(() => controller.selectTab(tab.id))}>
+              <Icon class="tab-mark" name="globe" size={15}/><span>{tab.title || 'New tab'}</span>
+            </Button>
+            <IconButton class="tab-close" variant="ghost" size="sm" icon="close" label={`Close ${tab.title || 'New tab'}`} onClick={() => act(() => controller.closeTab(tab.id))}/>
           </div>}</For>
         </nav>
         <Show when={!visibleTabs().length}><p class="sidebar-hint">A little room to think.<br/>Open a tab to get started.</p></Show>
-        <div class="sidebar-footer"><span>YOUR SPACE</span><span>{visibleTabs().length} tabs</span></div>
+        <div class="sidebar-footer">
+          <div class="appearance-controls" aria-label="Appearance">
+            <Segmented label="Theme" iconsOnly value={theme.mode()} onChange={value => theme.setMode(value as ThemeMode)}
+              options={[{value: 'light', label: 'Light theme', icon: 'sun'}, {value: 'dark', label: 'Dark theme', icon: 'moon'}, {value: 'system', label: 'System theme', icon: 'monitor'}]}/>
+            <HuePicker value={theme.hue()} onChange={theme.setHue}/>
+          </div>
+          <div class="sidebar-profile"><Avatar name="Hydra" size="sm"/><span>Your space</span><span>{visibleTabs().length} {visibleTabs().length === 1 ? 'tab' : 'tabs'}</span></div>
+        </div>
       </aside>
-      <div class="empty-state"><div class="empty-glyph">h</div><h1>{current()?.name || 'Hydra'}</h1><p>A fresh space for your next idea.</p>
-        <button onClick={() => act(() => controller.createTab())}>Open a tab <span>↗</span></button></div>
-      <Show when={error() || workspaces.error() || tabs.error()}><div class="error" role="alert">{error() || String(workspaces.error() || tabs.error())}</div></Show>
-      <dialog ref={dialog} id="hydra-menu" aria-label="Workspace name">
-        <form onSubmit={event => { event.preventDefault(); act(async () => {
-          if (editing() === 'create') await controller.createWorkspace(name());
-          else await controller.renameWorkspace(selection().workspaceId, name());
-          dialog.close();
-        }); }}>
-          <h2>{editing() === 'create' ? 'New workspace' : 'Rename workspace'}</h2>
-          <label>Name<input autofocus value={name()} onInput={event => setName(event.currentTarget.value)} required maxlength={100}/></label>
-          <div class="dialog-actions"><button type="button" onClick={() => dialog.close()}>Cancel</button><button type="submit">Save</button></div>
+      <div class="empty-state"><EmptyState icon="layers" title={current()?.name || 'Hydra'} description="A fresh space for your next idea.">
+        <Button variant="primary" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={16}/>Open a tab</Button>
+      </EmptyState></div>
+      <Show when={!editing() && (error() || workspaces.error() || tabs.error())}><div class="error" role="alert">{error() || String(workspaces.error() || tabs.error())}</div></Show>
+      <Dialog id="hydra-menu" open={editing() !== null} onClose={() => setEditing(null)}
+        title={editing() === 'create' ? 'New workspace' : 'Rename workspace'} description="Keep work, life, and curiosity in their own spaces.">
+        <form onSubmit={event => {
+          event.preventDefault();
+          if (saving() || !name().trim()) return;
+          const mode = editing(), id = editId(), value = name().trim();
+          setSaving(true);
+          act(async () => {
+            try {
+              if (mode === 'create') await controller.createWorkspace(value);
+              else await controller.renameWorkspace(id, value);
+              setEditing(null);
+            } finally { setSaving(false); }
+          });
+        }}>
+          <Field label="Name">{attrs => <Input {...attrs} autofocus value={name()} onInput={event => setName(event.currentTarget.value)} required maxlength={100} placeholder="e.g. Weekend projects"/>}</Field>
+          <Show when={error()}><p class="dialog-error" role="alert">{error()}</p></Show>
+          <div class="dialog-actions"><Button variant="ghost" onClick={() => setEditing(null)}>Cancel</Button><Button type="submit" variant="primary" loading={saving()} disabled={!name().trim()}>Save</Button></div>
         </form>
-      </dialog>
+      </Dialog>
     </>;
   }
   render(Shell, mount);

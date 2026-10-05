@@ -90,16 +90,16 @@ export function Card(props: {children: JSX.Element; class?: string}) { return <d
 export function EmptyState(props: {icon?: IconName; title: string; description: string; children?: JSX.Element}) {
   return <div class="ds-empty"><span class="ds-empty-icon"><Icon name={props.icon || 'folder'} size={24}/></span><h3>{props.title}</h3><p>{props.description}</p>{props.children}</div>;
 }
-export function Dialog(props: {open: boolean; onClose: () => void; title: string; description?: string; children: JSX.Element}) {
+export function Dialog(props: {id?: string; open: boolean; onClose: () => void; title: string; description?: string; children: JSX.Element}) {
   let dialog!: HTMLDialogElement;
   let trigger: HTMLElement | null = null;
   const id = createUniqueId();
   createEffect(() => {
-    if (props.open && !dialog.open) { trigger = document.activeElement as HTMLElement; dialog.showModal(); }
+    if (props.open && !dialog.open) { trigger = (dialog.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement; dialog.showModal(); }
     else if (!props.open && dialog.open) dialog.close();
   });
   onCleanup(() => { if (dialog.open) dialog.close(); });
-  return <dialog ref={dialog} class="ds-dialog" aria-labelledby={`${id}-title`} aria-describedby={props.description ? `${id}-description` : undefined}
+  return <dialog ref={dialog} id={props.id} class="ds-dialog" aria-labelledby={`${id}-title`} aria-describedby={props.description ? `${id}-description` : undefined}
     onClose={() => { props.onClose(); trigger?.focus(); }} onClick={event => {
       if (event.target !== dialog) return;
       const r = dialog.getBoundingClientRect();

@@ -48,11 +48,11 @@ npm run design:build    # static output in .local/design-system-build/
 npm run typecheck
 ```
 
-The first design-system iteration lives in `ui/design-system/`: semantic light/dark color tokens, typography and spacing tokens, shared Solid controls, icons, and persisted light/dark/system and hue preferences. The default is slate blue; the toolbar Hue control provides a live 0–359° slider, five presets, and reset. Surface, border, text, and accent tokens use a shared `--ds-hue` with OKLCH lightness/chroma; status and avatar colors keep their semantic meaning. `components.css` includes the tokens; import it once alongside components from `ui/design-system/index.ts`. Call `createTheme()` inside the root Solid component to initialize the theme and clean up its system-preference listener on disposal. Its `hue()` and `setHue()` API powers the shared `HuePicker` component; hue persists independently from light/dark mode.
+The shared design system lives in `ui/design-system/`: semantic light/dark color tokens, typography and spacing tokens, shared Solid controls, icons, and persisted light/dark/system and hue preferences. The default is slate blue; the toolbar Hue control provides a live 0–359° slider, five presets, and reset. Surface, border, text, and accent tokens use a shared `--ds-hue` with OKLCH lightness/chroma; status and avatar colors keep their semantic meaning. `components.css` includes the tokens; import it once alongside components from `ui/design-system/index.ts`. Call `createTheme()` inside the root Solid component to initialize the theme and clean up its listeners on disposal. The native shell passes its shadow host to `createTheme(app)`; preferences also update across browser windows. Its `hue()` and `setHue()` API powers the shared `HuePicker` component; hue persists independently from light/dark mode.
 
 `ui/sandbox/` presents interactive specimens and a miniature workspace preview. It includes button variants and states, labeled inputs and validation, selects, textareas, switches, checkboxes, segmented controls, sidebar items, badges, avatars, empty states, dialogs, and dismissible toasts. Dialogs use native modal focus handling, Escape dismissal, and focus restoration; segmented controls support arrow keys, Home, and End.
 
-This is a standalone visual review sandbox; its workspace actions are demonstrations. The current browser shell and HyDB state are unchanged. Adopting the approved components in the native shell is a separate iteration. The sandbox requires no Chromium rebuild, no new packages, and no external assets. Set `HYDRA_DESIGN_PORT` to use a different loopback port.
+The native prototype uses the same components, tokens, dialogs, and appearance controls as the sandbox. Theme and hue controls live at the bottom of the sidebar and persist in the Chromium profile across restarts. The sandbox remains a standalone visual review surface with demo workspace actions; its preferences belong to its localhost origin. The sandbox requires no Chromium rebuild, no new packages, and no external assets. Set `HYDRA_DESIGN_PORT` to use a different loopback port.
 
 Verified in the browser: both themes and persistence after reload, live field validation without losing focus, switches/checkboxes, dialog validation/submission/Escape/focus restoration, keyboard segmented selection, toast dismissal, component filtering, workspace preview navigation, and a 390px layout without page overflow. Typechecking and the static build pass.
 
@@ -64,7 +64,7 @@ HyDB’s bundled persistent adapters require Node, which is not exposed to the s
 
 Chromium stores each UUID as `extra_data["hydra.tabId"]` in session records, including full session rebuilds and recently closed tabs. Restore hooks reattach that UUID before the shell reconnects. Live tab handles and selection remain local. Unloaded records are opened on demand; existing native tabs keep their back/forward history. Missing session history cannot be recovered from a URL alone.
 
-Edit `ui/`, not the generated `overlay/.../hydra/shell.ts`. For a packaged update after editing:
+Edit `ui/`, not the generated `overlay/.../hydra/shell.ts` or `shell.css`. Shell layout lives in `ui/shell.css`, which bundles the shared component styles. `ui:watch` observes shared components recursively. The Solid compiler registers static templates with a single private Trusted Types policy shared across modules; dynamic HTML templates are rejected and Chromium’s CSP remains unchanged. For a packaged update after editing:
 
 ```sh
 python3 tools/hydra.py unapply
@@ -78,6 +78,7 @@ python3 tools/hydra.py build
 ```sh
 npm run typecheck
 npm test
+npm run test:templates
 python3 -m unittest discover -s tests -v
 node tools/workspace-smoke.mjs
 node tools/workspace-smoke.mjs --packaged

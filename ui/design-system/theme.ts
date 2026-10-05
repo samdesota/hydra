@@ -3,7 +3,7 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 export const THEME_KEY = 'hydra.design.theme';
 export const HUE_KEY = 'hydra.design.hue';
 export const DEFAULT_HUE = 250;
-export function createTheme() {
+export function createTheme(target: HTMLElement = document.documentElement) {
   const media = matchMedia('(prefers-color-scheme: dark)');
   let saved: string | null = null;
   try { saved = localStorage.getItem(THEME_KEY); } catch {}
@@ -19,13 +19,30 @@ export function createTheme() {
   const apply = () => {
     const value = mode() === 'system' ? (media.matches ? 'dark' : 'light') : mode() as 'light' | 'dark';
     setResolved(value);
-    document.documentElement.dataset.theme = value;
-    document.documentElement.style.colorScheme = value;
-    document.documentElement.style.setProperty('--ds-hue', String(hue()));
+    target.dataset.theme = value;
+    target.style.colorScheme = value;
+    target.style.setProperty('--ds-hue', String(hue()));
   };
   apply();
   media.addEventListener('change', apply);
-  onCleanup(() => media.removeEventListener('change', apply));
+  const changed = (event: StorageEvent) => {
+    if (event.storageArea !== localStorage) return;
+    if (event.key === THEME_KEY || event.key === null) {
+      const value = localStorage.getItem(THEME_KEY);
+      setMode(value === 'light' || value === 'dark' ? value : 'system');
+    }
+    if (event.key === HUE_KEY || event.key === null) {
+      const stored = localStorage.getItem(HUE_KEY);
+      const value = stored?.trim() ? Number(stored) : NaN;
+      setHue(Number.isFinite(value) && value >= 0 && value <= 359 ? Math.round(value) : DEFAULT_HUE);
+    }
+    apply();
+  };
+  window.addEventListener('storage', changed);
+  onCleanup(() => {
+    media.removeEventListener('change', apply);
+    window.removeEventListener('storage', changed);
+  });
   return {mode, resolved, hue, setHue(value: number) {
     if (!Number.isFinite(value)) return;
     const next = Math.round(Math.max(0, Math.min(359, value)));

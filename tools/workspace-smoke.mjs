@@ -43,6 +43,7 @@ async function start() {
   cdp=await CDP.open(`ws://127.0.0.1:${port}${endpoint}`,events);
   const target=await until('shell target',async()=> (await cdp.send('Target.getTargets')).targetInfos.find(t=>t.type!=='tab'&&t.url.startsWith('chrome://webui-browser')));
   shell=await cdp.attach(target.targetId);
+  await cdp.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]}, shell);
   await until('Solid workspace shell',()=>cdp.evaluate(shell,"document.documentElement.dataset.hydraReady === 'true' && !!hydra.workspaces"));
 }
 async function stop() {
@@ -55,6 +56,15 @@ async function stop() {
 async function screenshot(name) {
   const {data}=await cdp.send('Page.captureScreenshot',{},shell);
   await writeFile(path.join(logs,name+'.png'),Buffer.from(data,'base64'));
+}
+async function clickShell(selector) {
+  const point = await cdp.evaluate(shell, `(() => {
+    const element = document.querySelector('webui-browser-app').shadowRoot.querySelector(${JSON.stringify(selector)});
+    const r = element.getBoundingClientRect();
+    if (!r.width || !r.height) throw new Error('Control is not visible');
+    return {x:r.x+r.width/2,y:r.y+r.height/2};
+  })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'left', clickCount:1, ...point}, shell);
 }
 async function loaded(url) {
   const target = await until('target ' + url, async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type !== 'tab' && t.url === url));
@@ -107,7 +117,32 @@ try {
     assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('dialog').open"),true);
     await cdp.send('Input.insertText',{text:'Overlay test'},shell);
     await screenshot('dialog-over-tab');
-    await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('dialog').close()");
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('dialog input').value"), 'Overlay test');
+    await clickShell('#hydra-menu button[type="submit"]');
+    await until('workspace saved from shared dialog', ()=>cdp.evaluate(shell, "hydra.database.snapshot().workspaces.some(w=>w.name==='Overlay test') && !document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu').open"));
+    await cdp.evaluate(shell, `hydra.workspaces.selectWorkspace(${JSON.stringify(work.id)})`);
+  });
+  await check('shared themes and hue popovers work over live website surfaces', async()=>{
+    await clickShell('[aria-label="Light theme"]');
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').dataset.theme"), 'light');
+    await clickShell('[aria-label="Customize theme hue"]');
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.ds-hue-popover').matches(':popover-open')"), true);
+    await clickShell('[aria-label="Lilac hue"]');
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '300');
+    await screenshot('light-hue-over-tab');
+    // Reset sits beyond the sidebar edge, directly over the embedded website.
+    await clickShell('.ds-hue-presets .ds-button');
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '250');
+    await clickShell('[aria-label="Lilac hue"]');
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27}, shell);
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27}, shell);
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.ds-hue-popover').matches(':popover-open')"), false);
+    await clickShell('[aria-label="Dark theme"]');
+    await screenshot('dark-themed-shell');
+    assert.equal(await cdp.evaluate(shell, `(() => {
+      const root=document.querySelector('webui-browser-app').shadowRoot;
+      return getComputedStyle(root.querySelector('#rootContainer')).backgroundColor;
+    })()`), 'oklch(0.225 0.018 300)');
   });
   await check('shell reload preserves saved IDs and live page state',async()=>{
     const {session}=await pageFor('first');
@@ -116,11 +151,14 @@ try {
     await cdp.send('Page.reload',{},shell);
     await until('reloaded Solid shell',()=>cdp.evaluate(shell,`!!window.hydra?.workspaces && performance.timeOrigin!==${before} && document.documentElement.dataset.hydraReady==='true'`));
     assert.equal(await cdp.evaluate(session,'window.created'),created);
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').dataset.theme"), 'dark');
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '300');
     assert.equal(await cdp.evaluate(shell,`hydra.database.snapshot().tabs.filter(t=>[${JSON.stringify(first.id)},${JSON.stringify(second.id)}].includes(t.id)).length`),2);
   });
   await check('browser restart restores exact UUIDs, workspaces, and distinct navigation histories',async()=>{
     await stop(); await start();
     await until('restored native identities',()=>cdp.evaluate(shell,`[${JSON.stringify(first.id)},${JSON.stringify(second.id)}].every(id=>hydra.workspaces.state().native.some(t=>t.id===id))`),30000);
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '300');
     const saved=await cdp.evaluate(shell,'hydra.database.snapshot()');
     assert.equal(saved.workspaces.find(w=>w.id===work.id).name,'Studio');
     for(const row of [first,second]) assert.equal(saved.tabs.find(t=>t.id===row.id).workspaceId,work.id);
@@ -153,6 +191,16 @@ try {
     const otherTarget = await until('second shell', async()=> (await cdp.send('Target.getTargets')).targetInfos.find(t=>!oldTargets.has(t.targetId) && t.type!=='tab' && t.url.startsWith('chrome://webui-browser')));
     const other = await cdp.attach(otherTarget.targetId);
     await until('second Solid shell',()=>cdp.evaluate(other, "document.documentElement.dataset.hydraReady==='true'"));
+    assert.equal(await cdp.evaluate(other, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '300');
+    await cdp.evaluate(other, `(() => {
+      const root = document.querySelector('webui-browser-app').shadowRoot;
+      root.querySelector('[aria-label="Light theme"]').click();
+      root.querySelector('[aria-label="Sage hue"]').click();
+    })()`);
+    await until('theme preferences shared between windows', ()=>cdp.evaluate(shell, `(() => {
+      const app = document.querySelector('webui-browser-app');
+      return app.dataset.theme === 'light' && app.style.getPropertyValue('--ds-hue') === '145';
+    })()`));
     const row = await cdp.evaluate(other, "hydra.workspaces.createWorkspace('Other window')");
     await until('shared workspace',()=>cdp.evaluate(shell, `hydra.database.snapshot().workspaces.some(w=>w.id===${JSON.stringify(row.id)})`));
     assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'), current);

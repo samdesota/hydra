@@ -1,5 +1,18 @@
 # Hydra validation
 
+## Shared design system integration — October 5, 2026
+
+The native shell now uses the shared Solid component library, slate-blue defaults, light/dark/system themes, and a customizable hue. The appearance controls sit below the tab sidebar; preferences survive shell reloads and browser restarts and propagate across windows in the same Chromium profile. Shell CSS bundles the shared tokens and components into the existing resource. The upstream patch series is unchanged.
+
+- Native packaged build succeeds, including Chromium's CSS correctness and TypeScript checks. Generated CSS retains esbuild formatting with only quote-style and rule-spacing checks exempted.
+- Typecheck, the standalone sandbox build, four repository tests, and two Trusted Types tests pass. The shared compiler runtime creates one private policy across component modules, admits only registered static templates, and rejects dynamic template input.
+- Ten native workspace checks pass in [development](../.logs/workspaces-2026-10-05T22-36-35.516Z/results.json) and [packaged mode](../.logs/workspaces-2026-10-05T22-40-36.255Z/results.json), covering theme/hue controls and hit testing over live pages, persistence, cross-window preferences, and the existing workspace/identity/history behavior. The packaged run also submits the shared workspace dialog and verifies the saved record.
+- All 18 [packaged browser regression checks](../.logs/smoke-2026-10-05T22-41-07.578Z/results.json) pass without exclusions, including native extension popups and side panels, input, resizing, fullscreen, split views, reload, and crash recovery.
+
+Inspected the default blue shell, the workspace dialog, and custom hues in both themes. Browser page surfaces remain attached throughout presentation changes.
+
+![The integrated browser shell](../.logs/workspaces-2026-10-05T22-40-36.255Z/solid-workspace.png)
+
 ## Solid workspace shell — October 5, 2026
 
 The shell now renders a SolidJS workspace bar and vertical tab sidebar. Native browser identity is joined to HyDB records through a UUID saved in Chromium session metadata. The URL bar remains deferred.

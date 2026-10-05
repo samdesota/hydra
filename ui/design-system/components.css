@@ -90,3 +90,24 @@
 .ds-spinner { width: 13px; height: 13px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: ds-spin .8s linear infinite; }
 @keyframes ds-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ds-spinner { animation: none; } }
+.ds-hue-picker { anchor-scope: --ds-hue-trigger; }
+.ds-hue-trigger { anchor-name: --ds-hue-trigger; font-size: var(--ds-text-sm); gap: 7px; height: 33px; padding: 0 10px; }
+.ds-hue-dot { width: 11px; height: 11px; border-radius: 50%; background: oklch(.7 .12 var(--ds-hue)); }
+.ds-hue-popover {
+  position: fixed; position-anchor: --ds-hue-trigger; top: anchor(bottom); right: anchor(right); left: auto; bottom: auto;
+  margin: 10px 0 0; width: 280px; max-width: calc(100vw - 32px); padding: 18px;
+  border: 1px solid var(--ds-border); border-radius: var(--ds-radius-lg); background: var(--ds-surface-raised);
+  color: var(--ds-text); box-shadow: var(--ds-shadow-lg); font: 13px/1.5 var(--ds-font);
+}
+.ds-hue-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ds-hue-heading label { font-weight: 500; }
+.ds-hue-heading output { color: var(--ds-text-muted); font: 11px var(--ds-mono); }
+.ds-hue-popover > p { margin: 5px 0 16px; color: var(--ds-text-secondary); font-size: 11px; }
+.ds-hue-range { display: block; appearance: none; width: 100%; height: 10px; margin: 10px 0 20px; border-radius: 20px; cursor: pointer; background: linear-gradient(to right in oklch increasing hue, oklch(.72 .12 0), oklch(.72 .12 359)); }
+.ds-hue-range::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; border: 3px solid var(--ds-surface-raised); border-radius: 50%; background: oklch(.65 .13 var(--ds-hue)); box-shadow: 0 0 0 1px var(--ds-border-strong); }
+.ds-hue-range:focus-visible, .ds-hue-presets button:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: 4px; }
+.ds-hue-presets { display: flex; align-items: center; gap: 8px; }
+.ds-hue-presets > button:not(.ds-button) { display: grid; place-items: center; width: 25px; height: 25px; padding: 3px; border: 1px solid transparent; border-radius: 50%; background: transparent; cursor: pointer; }
+.ds-hue-presets > button[aria-pressed="true"] { border-color: var(--ds-text-secondary); }
+.ds-hue-presets > button > span { width: 17px; height: 17px; border-radius: 50%; background: oklch(.7 .1 var(--ds-preset-hue)); }
+.ds-hue-presets > .ds-button { margin-left: auto; }

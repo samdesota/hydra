@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import patches
+import signing
 from upstream import check_update
 
 from common import (CHECKOUT, DEPOT, LOCAL, LOGS, MANIFEST, OUT, ROOT, SRC,
@@ -82,6 +83,8 @@ def build(targets):
             cwd=SRC, label="bindings")
     run([DEPOT / "autoninja", "-C", "out/Hydra", "--fast_local", *targets], cwd=SRC,
         label="build")
+    if "chrome" in targets:
+        signing.sign_if_configured()
 
 
 def ui():
@@ -92,6 +95,7 @@ def launch(extra):
     binary = OUT / "Chromium.app/Contents/MacOS/Chromium"
     if not binary.exists():
         raise RuntimeError("No Chromium build; run build first")
+    binary = signing.sign_if_configured() / "Contents/MacOS/Chromium"
     LOGS.mkdir(exist_ok=True)
     development = "--dev" in extra
     extra = [arg for arg in extra if arg != "--dev"]
@@ -124,13 +128,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["doctor", "bootstrap", "sync",
                                            "apply", "unapply", "check-update",
-                                           "configure", "build", "ui", "run"])
+                                           "configure", "build", "ui", "run", "signing", "sign"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     if options.command == "build":
         build(options.args or ["chrome"])
     elif options.command == "run":
         launch(options.args)
+    elif options.command == "signing":
+        if len(options.args) != 1:
+            parser.error("signing requires a certificate SHA-1 fingerprint")
+        signing.configure_identity(options.args[0])
+    elif options.command == "sign":
+        signing.sign_if_configured()
     elif options.command in ("apply", "unapply"):
         require_revision()
         getattr(patches, options.command)()

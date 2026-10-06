@@ -1,0 +1,28 @@
+--- a/chrome/browser/ui/webui/chrome_web_ui_controller_factory.cc
++++ b/chrome/browser/ui/webui/chrome_web_ui_controller_factory.cc
+@@ -9,6 +9,7 @@
+ #include <memory>
+ #include <utility>
+ 
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/location.h"
+@@ -341,6 +342,17 @@
+ // static
+ bool ChromeWebUIControllerFactory::IsWebUIAllowedToMakeNetworkRequests(
+     const url::Origin& origin) {
++#if !defined(OFFICIAL_BUILD)
++  // Hydra's capture widget connects only to the local Factory service.
++  // The development WebUI CSP constrains the network origin to port 4310.
++  if (origin.scheme() == "chrome" && origin.host() == "webui-browser") {
++    const base::FilePath directory =
++        base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("hydra-ui-dir");
++    if (!directory.empty() && directory.IsAbsolute()) {
++      return true;
++    }
++  }
++#endif
+   // Allowlist to work around exceptional cases.
+   //
+   // If you are adding a new host to this list, please file a corresponding bug

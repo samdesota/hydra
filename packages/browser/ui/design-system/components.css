@@ -26,7 +26,7 @@
 .ds-icon { display: inline-block; vertical-align: middle; }
 .ds-button:focus-visible, .ds-input:focus-visible, .ds-switch:focus-visible, .ds-checkbox:focus-visible,
 .ds-segmented button:focus-visible, .ds-nav-item:focus-visible, a:focus-visible {
-  outline: 2px solid var(--ds-focus); outline-offset: 3px;
+  outline: 1px solid var(--ds-focus); outline-offset: 1px;
 }
 .ds-badge { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; font-size: var(--ds-text-xs); line-height: 1; font-weight: 500; border-radius: var(--ds-radius-sm); }
 .ds-badge--neutral { background: var(--ds-surface-muted); color: var(--ds-text-secondary); }
@@ -105,7 +105,7 @@
 .ds-hue-popover > p { margin: 5px 0 16px; color: var(--ds-text-secondary); font-size: 11px; }
 .ds-hue-range { display: block; appearance: none; width: 100%; height: 10px; margin: 10px 0 20px; border-radius: 20px; cursor: pointer; background: linear-gradient(to right in oklch increasing hue, oklch(.72 .12 0), oklch(.72 .12 359)); }
 .ds-hue-range::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; border: 3px solid var(--ds-surface-raised); border-radius: 50%; background: oklch(.65 .13 var(--ds-hue)); box-shadow: 0 0 0 1px var(--ds-border-strong); }
-.ds-hue-range:focus-visible, .ds-hue-presets button:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: 4px; }
+.ds-hue-range:focus-visible, .ds-hue-presets button:focus-visible { outline: 1px solid var(--ds-focus); outline-offset: 1px; }
 .ds-hue-presets { display: flex; align-items: center; gap: 8px; }
 .ds-hue-presets > button:not(.ds-button) { display: grid; place-items: center; width: 25px; height: 25px; padding: 3px; border: 1px solid transparent; border-radius: 50%; background: transparent; cursor: pointer; }
 .ds-hue-presets > button[aria-pressed="true"] { border-color: var(--ds-text-secondary); }

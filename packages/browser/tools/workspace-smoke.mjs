@@ -89,6 +89,12 @@ try {
     assert.equal(await cdp.evaluate(shell,"!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-bar')"),true);
     assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#address').getBoundingClientRect().width"),0);
   });
+  await check('capture widget is embedded only in the development shell', async()=>{
+    assert.equal(await cdp.evaluate(shell, "!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.factory-capture-widget')"), !process.argv.includes('--packaged'));
+    if (process.env.FACTORY_SMOKE === '1') {
+      assert.equal(await cdp.evaluate(shell, "(async()=>{const response=await fetch('http://127.0.0.1:4310/api/config');return response.ok && typeof (await response.json()).token==='string';})()"), true);
+    }
+  });
   await check('workspace caret appears on hover and protects the last workspace', async()=>{
     assert.equal(await cdp.evaluate(shell, "!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-heading')"), false);
     await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:600, y:400}, shell);
@@ -124,13 +130,27 @@ try {
     assert.notEqual(first.id,second.id);
     await screenshot('solid-workspace');
   });
+  if (!process.argv.includes('--packaged')) await check('Hyper T reaches capture from a focused web page without repeating', async()=>{
+    const page = await pageFor('second');
+    await cdp.evaluate(shell, "window.captureShortcutCount=0; window.captureShortcutProbe=e=>{e.stopImmediatePropagation();window.captureShortcutCount++;};window.addEventListener('factory-capture',window.captureShortcutProbe,true)");
+    try {
+      await cdp.evaluate(page.session, "document.querySelector('#value').focus()");
+      const key = {type:'rawKeyDown',key:'T',code:'KeyT',windowsVirtualKeyCode:84,nativeVirtualKeyCode:17,modifiers:15};
+      await cdp.send('Input.dispatchKeyEvent',key,page.session);
+      await until('Hyper T routed into shell',()=>cdp.evaluate(shell,'window.captureShortcutCount===1'));
+      await cdp.send('Input.dispatchKeyEvent',{...key,autoRepeat:true},page.session);
+      await cdp.send('Input.dispatchKeyEvent',{...key,type:'keyUp'},page.session);
+      assert.equal(await cdp.evaluate(shell,'window.captureShortcutCount'),1);
+      assert.equal(await cdp.evaluate(shell,"!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.fc-trigger')"),false);
+    } finally {await cdp.evaluate(shell,"window.removeEventListener('factory-capture',window.captureShortcutProbe,true);delete window.captureShortcutProbe;delete window.captureShortcutCount");}
+  });
   await check('HTML dialog overlays the website and accepts input',async()=>{
     const point=await cdp.evaluate(shell,`(() => {const r=document.querySelector('webui-browser-app').shadowRoot.querySelector('[aria-label="New workspace"]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
     for(const type of ['mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...point},shell);
-    assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('dialog').open"),true);
+    assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu').open"),true);
     await cdp.send('Input.insertText',{text:'Overlay test'},shell);
     await screenshot('dialog-over-tab');
-    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('dialog input').value"), 'Overlay test');
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu input').value"), 'Overlay test');
     await clickShell('#hydra-menu button[type="submit"]');
     await until('workspace saved from shared dialog', ()=>cdp.evaluate(shell, "hydra.database.snapshot().workspaces.some(w=>w.name==='Overlay test') && !document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu').open"));
     await cdp.evaluate(shell, `hydra.workspaces.selectWorkspace(${JSON.stringify(work.id)})`);

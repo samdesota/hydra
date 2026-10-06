@@ -1,5 +1,6 @@
 // Copyright 2026 The Hydra Authors
 #include "chrome/browser/ui/webui_browser/hydra/workspace_handler.h"
+#include "chrome/browser/ui/webui_browser/hydra/dev_resources.h"
 
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
@@ -31,6 +32,7 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
  public:
   explicit WorkspaceHandler(BrowserWindowInterface* browser) : browser_(browser) {}
   void RegisterMessages() override {
+    ConfigureDevRequests(web_ui());
     web_ui()->RegisterMessageCallback("hydraNativeTabs", base::BindRepeating(
         &WorkspaceHandler::Snapshot, base::Unretained(this)));
     web_ui()->RegisterMessageCallback("hydraBindTab", base::BindRepeating(

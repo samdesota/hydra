@@ -3,7 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "description": "Hydra browser and Factory development tools",
-  "workspaces": ["packages/*"],
+  "workspaces": [
+    "packages/*"
+  ],
   "engines": {
     "node": ">=24.11.0"
   },
@@ -19,6 +21,8 @@
     "test:patches": "npm run test:patches --workspace=@hydra/browser --",
     "test:templates": "npm run test:templates --workspace=@hydra/browser --",
     "design": "npm run design --workspace=@hydra/browser --",
-    "design:build": "npm run design:build --workspace=@hydra/browser --"
+    "design:build": "npm run design:build --workspace=@hydra/browser --",
+    "factory": "npm run dev --workspace=@hydra/factory --",
+    "factory:build": "npm run build --workspace=@hydra/factory --"
   }
 }

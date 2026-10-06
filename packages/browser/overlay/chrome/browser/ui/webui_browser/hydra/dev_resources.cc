@@ -11,8 +11,21 @@
 #include "base/memory/ref_counted_memory.h"
 #include "base/task/thread_pool.h"
 #include "content/public/browser/web_ui_data_source.h"
+#include "content/public/browser/web_ui.h"
+#include "services/network/public/mojom/content_security_policy.mojom.h"
 
 namespace hydra {
+
+void ConfigureDevRequests(content::WebUI* web_ui) {
+#if !defined(OFFICIAL_BUILD)
+  const base::FilePath directory =
+      base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("hydra-ui-dir");
+  if (!directory.empty() && directory.IsAbsolute()) {
+    // WebUI requires a requestable scheme as well as the exact-origin CSP.
+    web_ui->AddRequestableScheme("http");
+  }
+#endif
+}
 
 void ConfigureDevResources(content::WebUIDataSource* source) {
 #if !defined(OFFICIAL_BUILD)
@@ -21,6 +34,13 @@ void ConfigureDevResources(content::WebUIDataSource* source) {
   if (directory.empty() || !directory.IsAbsolute()) {
     return;
   }
+  // The local capture widget is available only with the development UI loader.
+  source->OverrideContentSecurityPolicy(
+      network::mojom::CSPDirectiveName::ConnectSrc,
+      "connect-src 'self' http://127.0.0.1:4310;");
+  source->OverrideContentSecurityPolicy(
+      network::mojom::CSPDirectiveName::ImgSrc,
+      "img-src 'self' chrome://resources chrome://theme data:;");
   source->SetRequestFilter(
       base::BindRepeating([](const std::string& path) {
         // Exact allowlist: no arbitrary file access, query strings, or traversal.

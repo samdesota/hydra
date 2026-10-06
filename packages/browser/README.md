@@ -26,6 +26,21 @@ Build output, profiles, and Chromium source live in ignored `.local/` at the mon
 
 The build wrapper enables Siso's fast local mode and prepares Blink bindings with one outer job. Each generator already uses a CPU-sized worker pool; the prepass avoids multiplying those pools on a single Mac. The main C++ build retains normal parallelism.
 
+## Development signing
+
+Use a persistent Apple Development signing identity to retain Keychain approvals across native rebuilds:
+
+```sh
+security find-identity -v -p codesigning
+python3 tools/hydra.py signing CERTIFICATE_SHA1
+python3 tools/hydra.py sign
+python3 tools/hydra.py run --dev
+```
+
+The identity fingerprint is saved only in ignored root `.local/signing.json`; its private key stays in your macOS Keychain. Full `build` and `run` commands automatically prepare and verify the signed app. Quit Hydra before replacing a signed native build. UI-only reloads require no re-signing.
+
+The signed app lives in `~/Library/Caches/Hydra/Development/Chromium.app`, outside synced Documents folders whose Finder metadata can invalidate signatures. Component-build libraries are linked to the original build output. The existing root `.local/profile` is reused. This is local development signing, without distribution notarization or hardened-runtime changes. Choose **Always Allow** once if Keychain asks about the newly signed app.
+
 ## Code layout
 
 - `ui/`: Solid components, HyDB schema, HyApp commands, profile persistence, and tab coordination.
@@ -40,6 +55,12 @@ The build wrapper enables Siso's fast local mode and prepares Blink bindings wit
 The trusted shell exposes `window.hydra`. `hydra.tabs` can list, create, activate, navigate, close, and retrieve the DOM surface of a real tab. `hydra.layout.split(leftId, rightId, ratio)` arranges two existing surfaces; `single()` restores ordinary tab switching. Website content cannot access this API.
 
 The upstream `cr-tab-webview` element is our initial embedded-tab component. Its DOM node stays attached while CSS controls its position and visibility. Menus use ordinary HTML dialogs above the embedded surfaces.
+
+## Development task capture
+
+Run `npm run factory` from the repository root alongside Hydra in `--dev` mode. **Hyper+T** (Control+Option+Shift+Command+T) opens the macOS screenshot picker, then asks for a description. Factory generates a task using your signed-in Codex CLI and saves the screenshot with it. See [Factory setup](../factory/README.md#capture-widget). The development network permission is restricted by CSP to `http://127.0.0.1:4310` and is disabled in official builds.
+
+After rebuilding the native changes, relaunch Hydra once. Widget-only changes can use the usual UI reload. With Factory running, `FACTORY_SMOKE=1 npm run test:browser` also checks the real shell-to-Factory connection.
 
 ## Design system sandbox
 

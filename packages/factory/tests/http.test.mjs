@@ -1,0 +1,30 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {hyapp} from '@438d/hyapp';
+import {httpGatewayTransport} from '@438d/hyapp/http';
+import {openStore} from '../server/store.mjs';
+import {createFactoryServer} from '../server/http.mjs';
+import {clientCommands, reads, taskQuery} from '../src/model.ts';
+
+test('HTTP gateway persists validated commands and rejects cross-origin or unauthenticated access', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'factory-http-'));
+  const store = await openStore(directory);
+  const server = createFactoryServer(store);
+  t.after(async () => {server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await store.close(); await rm(directory, {recursive: true});});
+  await new Promise((resolve, reject) => {server.once('error', reject); server.listen(0, '127.0.0.1', resolve);});
+  const base = `http://127.0.0.1:${server.address().port}`;
+  assert.equal((await fetch(base+'/api/config', {headers: {origin: 'https://untrusted.example'}})).status, 403);
+  const {token} = await (await fetch(base+'/api/config')).json();
+  const unauthorized = await fetch(base+'/api/hyapp/reads/tasks');
+  assert.equal(unauthorized.ok, false);
+  const client = hyapp.gatewayClient({registry: clientCommands, transport: httpGatewayTransport({reads, baseUrl:base+'/api/hyapp', headers: () => ({'x-factory-token': token})})});
+  const id = crypto.randomUUID();
+  await client.dispatch('createTask', {id, title: 'From the browser', description: '', criteria: 'Saves', verification:'', repository:'/tmp/repo', status:'todo', priority:'medium', labels:[]});
+  const [task] = await client.fetch(taskQuery);
+  assert.equal(task.id, id); assert.equal(task.title, 'From the browser');
+  await client.dispatch('moveTask', {id, revision:task.revision, status:'planning'});
+  assert.equal((await store.session.fetch(taskQuery))[0].status, 'planning');
+});

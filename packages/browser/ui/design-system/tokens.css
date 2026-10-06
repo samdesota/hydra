@@ -22,7 +22,7 @@
   --ds-warning-soft: #fbf0d8;
   --ds-danger: #ab4144;
   --ds-danger-soft: #fbecee;
-  --ds-focus: oklch(.54 .095 var(--ds-hue));
+  --ds-focus: oklch(.54 .025 var(--ds-hue));
   --ds-sage: #e2ecd5;
   --ds-on-sage: #456136;
   --ds-peach: #f6e5d9;
@@ -56,7 +56,7 @@
   --ds-warning-soft: #403726;
   --ds-danger: #f1a5a7;
   --ds-danger-soft: #442d30;
-  --ds-focus: oklch(.85 .075 var(--ds-hue));
+  --ds-focus: oklch(.62 .025 var(--ds-hue));
   --ds-sage: #3d4b32;
   --ds-on-sage: #cadab5;
   --ds-peach: #4d3e33;

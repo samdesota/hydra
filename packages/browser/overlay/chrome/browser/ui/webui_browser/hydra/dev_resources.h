@@ -7,12 +7,14 @@
 
 namespace content {
 class WebUIDataSource;
+class WebUI;
 }
 
 namespace hydra {
 // Optional local JS/CSS loading, only in non-official builds. It preserves the
-// trusted WebUI origin and never exposes a network development server.
+// trusted WebUI origin. Factory requests are limited by its development CSP.
 void ConfigureDevResources(content::WebUIDataSource* source);
+void ConfigureDevRequests(content::WebUI* web_ui);
 }
 
 #endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_HYDRA_DEV_RESOURCES_H_

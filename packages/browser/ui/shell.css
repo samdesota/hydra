@@ -1,3 +1,4 @@
+@import '../../factory/widget/capture-widget.css';
 @import './design-system/components.css';
 
 :host { --hydra-sidebar: 224px; --hydra-topbar: 52px; background: var(--ds-canvas); }
@@ -84,3 +85,6 @@
 .workspace-menu > button:disabled { opacity: .4; cursor: not-allowed; background: transparent; }
 .workspace-menu > .ds-divider { margin: 4px 0; }
 @media (hover: none) { .workspace-caret { opacity: 1; pointer-events: auto; } }
+
+
+.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}

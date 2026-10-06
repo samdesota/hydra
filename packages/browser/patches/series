@@ -9,3 +9,5 @@
 0008-extension-side-panel-loading.patch
 0009-surface-embed-parent-crash.patch
 0010-persistent-tab-identity.patch
+0011-development-factory-connection.patch
+0012-development-capture-shortcut.patch

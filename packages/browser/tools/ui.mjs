@@ -15,7 +15,7 @@ export async function buildUi() {
     absWorkingDir: root,
     entryPoints: [path.join(root, 'ui/main.tsx')], bundle: true, write: false,
     platform: 'browser', format: 'esm', target: 'chrome140', minify: process.argv.includes('--package'),
-    conditions: ['browser'], define: {'process.env.HYOS_BOOT_TRACE': '"0"', 'process.env.NODE_ENV': '"production"'},
+    conditions: ['browser'], define: {'__FACTORY_DEV__': process.argv.includes('--package') ? 'false' : 'true', 'process.env.HYOS_BOOT_TRACE': '"0"', 'process.env.NODE_ENV': '"production"'},
     external: ['../webui_browser.js', 'chrome://*'],
     plugins: [{name: 'solid', setup(builder) {
       builder.onResolve({filter: /^hydra:static-html$/}, () => ({path: path.join(root, 'tools/solid-trusted-runtime.mjs')}));
@@ -50,6 +50,7 @@ if (process.argv.includes('--watch')) {
   let pending = Promise.resolve();
   const changed = () => { clearTimeout(timer); timer = setTimeout(() => { pending = pending.then(buildUi).catch(console.error); }, 100); };
   watch(path.join(root, 'ui'), {recursive: true}, changed);
+  watch(path.join(root, '../factory/widget'), {recursive: true}, changed);
   watch(source, (_event, name) => { if (name !== 'shell.ts' && name !== 'shell.css') changed(); });
   console.log('Watching shell sources. Run node tools/reload-ui.mjs to reload.');
 }

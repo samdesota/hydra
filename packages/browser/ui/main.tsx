@@ -13,6 +13,8 @@ import {createLayout} from './layout.js';
 import {createController, type NativeTab} from './controller';
 import {openBrowserPersistence, openRepository} from './repository';
 import {tabsQuery, workspaceQuery, type Workspace} from './model';
+import {CaptureWidget} from '../../factory/widget/capture-widget';
+declare const __FACTORY_DEV__: boolean;
 import {WorkspaceTab} from './workspace-tab';
 import {Avatar, Button, Dialog, EmptyState, Field, HuePicker, Icon, IconButton, Input, Segmented, Select, createTheme, type ThemeMode} from './design-system';
 
@@ -124,7 +126,9 @@ async function start() {
           </div>}</For>
         </nav>
         <Show when={!visibleTabs().length}><p class="sidebar-hint">A little room to think.<br/>Open a tab to get started.</p></Show>
+        <Show when={__FACTORY_DEV__}><CaptureWidget context={() => {const tab = selection().native.find(t => t.local && t.active); return tab ? `Hydra browser: ${tab.title} (${tab.url})` : 'Hydra browser shell';}}/></Show>
         <div class="sidebar-footer">
+
           <div class="appearance-controls" aria-label="Appearance">
             <Segmented label="Theme" iconsOnly value={theme.mode()} onChange={value => theme.setMode(value as ThemeMode)}
               options={[{value: 'light', label: 'Light theme', icon: 'sun'}, {value: 'dark', label: 'Dark theme', icon: 'moon'}, {value: 'system', label: 'System theme', icon: 'monitor'}]}/>

@@ -1,6 +1,6 @@
 # Factory: high-level product and implementation plan
 
-Status: task-board milestone implemented. This document describes the full proposed workflow; Codex planning, execution, verification, and merge stages remain future work.
+Status: task board and interactive planning terminals implemented. Structured plan versions/approval, execution, verification, and merge stages remain future work.
 
 Factory is a local application for defining development tasks, collaborating with Codex on a plan, running the approved work, and reviewing evidence before merging. It replaces the issue-board workflow with an interface we own, built around our repositories and Mac build environment.
 

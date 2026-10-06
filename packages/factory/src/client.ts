@@ -8,6 +8,6 @@ export async function connect() {
   const client = hyapp.gatewayClient({registry: clientCommands, transport: httpGatewayTransport({
     reads, headers: () => ({'x-factory-token': config.token}),
   })});
-  return {client, repository: config.repository};
+  return {client, token: config.token, repository: config.repository};
 }
 export type Connection = Awaited<ReturnType<typeof connect>>;

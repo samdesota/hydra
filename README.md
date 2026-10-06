@@ -7,7 +7,7 @@ An npm-workspaces monorepo for the Hydra browser and Factory development tools.
 | Package | Purpose |
 | --- | --- |
 | [`@hydra/browser`](packages/browser/README.md) | macOS Chromium fork with a SolidJS browser shell, native integration, build tools, and tests. |
-| [`@hydra/factory`](packages/factory/README.md) | Local task board and editor; agent planning and review workflows will follow. |
+| [`@hydra/factory`](packages/factory/README.md) | Local task board, editor, and interactive Codex planning sessions; build and review workflows will follow. |
 
 Browser sources, overlays, patches, documentation, and scripts live in `packages/browser/`. Factory owns its application under `packages/factory/`. Each package declares its own dependencies; npm manages them through one root lockfile.
 

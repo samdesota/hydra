@@ -3,10 +3,11 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {createNodeGatewayHttpHandler} from '@438d/hyapp/node';
+import {sessionRequest, attachSessionSockets} from './session-http.mjs';
 import {reads} from '../src/model.ts';
 import {output, repoRoot} from './paths.mjs';
 
-export function createFactoryServer(store, {captureService} = {}) {
+export function createFactoryServer(store, {captureService, sessionService} = {}) {
   const token = randomUUID();
   const gateway = createNodeGatewayHttpHandler({gateway: store.gateway, reads, maxBodyBytes: 128 * 1024,
     principal(req) {
@@ -15,7 +16,7 @@ export function createFactoryServer(store, {captureService} = {}) {
     }, onError: error => console.error('Factory:', error.message),
   });
   const assets = {'/': ['index.html', 'text/html'], '/main.js': ['main.js', 'text/javascript'], '/main.css': ['main.css', 'text/css']};
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     try {
       const port = req.socket.localPort;
       const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
@@ -60,6 +61,7 @@ export function createFactoryServer(store, {captureService} = {}) {
         } catch (error) {res.writeHead(400).end(JSON.stringify({error: error.message}));}
         return;
       }
+      if (sessionService && await sessionRequest(req, res, sessionService, token, pathname)) return;
       if (await gateway(req, res)) return;
       if (req.method === 'GET' && assets[pathname]) {
         const [file, type] = assets[pathname];
@@ -74,4 +76,7 @@ export function createFactoryServer(store, {captureService} = {}) {
       res.end('Factory could not complete the request.');
     }
   });
+  const disconnect = sessionService ? attachSessionSockets(server, sessionService, token) : () => {};
+  server.disconnectTerminals = disconnect;
+  return server;
 }

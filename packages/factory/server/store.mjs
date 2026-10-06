@@ -1,16 +1,16 @@
 import {hydb} from '@438d/hydb';
-import {openNodeStorage} from '@438d/hydb/node';
+import {openNodeStorage, ddl, defineMigration} from '@438d/hydb/node';
 import {hyapp} from '@438d/hyapp';
 import {z} from 'zod';
-import {schema, tasks, counters, inputs, taskQuery} from '../src/model.ts';
+import {schema, tasks, counters, inputs, taskQuery, sessions} from '../src/model.ts';
 
 export async function openStore(directory) {
-  const storage = await openNodeStorage({schema, directory});
+  const storage = await openNodeStorage({schema, directory, migrations: [defineMigration({id: '0001-sessions', steps: [ddl.addTable(sessions)]})]});
   const database = await hydb.database({schema, storage});
   const principal = z.object({scope: z.literal('local')});
   const writes = hydb.writePolicy(principal);
-  const factory = hyapp.commandFactory({principal, defaultPolicy: [writes.allowAll(tasks), writes.allowAll(counters)]});
-  const readPolicies = [hydb.readPolicy(principal).allowAll(tasks), hydb.readPolicy(principal).allowAll(counters)];
+  const factory = hyapp.commandFactory({principal, defaultPolicy: [writes.allowAll(tasks), writes.allowAll(counters), writes.allowAll(sessions)]});
+  const readPolicies = [hydb.readPolicy(principal).allowAll(tasks), hydb.readPolicy(principal).allowAll(counters), hydb.readPolicy(principal).allowAll(sessions)];
   async function update(transaction, input, values) {
     const current = await transaction.get(tasks, [input.id]);
     if (!current) throw new Error('This task no longer exists.');
@@ -43,11 +43,11 @@ export async function openStore(directory) {
   const legacyTasks = (await database.fetch(taskQuery)).filter(task => replacements.has(task.status));
   if (legacyTasks.length) {
     try {
-      await database.transact({principalSchema: principal, principal: {scope: 'local'}, defaultPolicy: [writes.allowAll(tasks), writes.allowAll(counters)]}, async transaction => {
+      await database.transact({principalSchema: principal, principal: {scope: 'local'}, defaultPolicy: [writes.allowAll(tasks), writes.allowAll(counters), writes.allowAll(sessions)]}, async transaction => {
         for (const task of legacyTasks) await update(transaction, task, {status: replacements.get(task.status)});
       });
     } catch (error) {await database.close(); throw error;}
   }
   const gateway = hyapp.gateway({database, principal, registry, readPolicies});
-  return {database, gateway, session: gateway.forPrincipal({scope: 'local'}), close: () => database.close()};
+  return {transact: callback => database.transact({principalSchema: principal, principal: {scope: 'local'}, defaultPolicy: [writes.allowAll(tasks), writes.allowAll(counters), writes.allowAll(sessions)]}, callback), database, gateway, session: gateway.forPrincipal({scope: 'local'}), close: () => database.close()};
 }

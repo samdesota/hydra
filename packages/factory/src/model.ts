@@ -16,9 +16,17 @@ export const tasks = hydb.table('tasks', {
   revision: integer().notNull(), createdAt: text().notNull(), updatedAt: text().notNull(),
 });
 export const counters = hydb.table('counters', {id: id().primaryKey(), value: integer().notNull()});
-export const schema = hydb.schema({tasks, counters});
+export const sessions = hydb.table('sessions', {
+  id: id().primaryKey(), taskId: text().notNull(), kind: text().notNull(),
+  state: text().notNull(), snapshot: json<{title: string; description: string; revision: number; worktree?: string; branch?: string; baseCommit?: string}>().notNull(),
+  createdAt: text().notNull(), updatedAt: text().notNull(), endedAt: text().notNull(),
+  exitCode: integer().notNull(), error: text().notNull(),
+});
+export type Session = InferRow<typeof sessions>;
+export const sessionQuery = hydb.query(sessions).orderBy(row => row.createdAt.asc()).many();
+export const schema = hydb.schema({tasks, counters, sessions});
 export const taskQuery = hydb.query(tasks).orderBy(row => row.number.desc()).many();
-export const reads = hyapp.gatewayReadRegistry({tasks: taskQuery});
+export const reads = hyapp.gatewayReadRegistry({tasks: taskQuery, sessions: sessionQuery});
 export type Task = InferRow<typeof tasks>;
 export const taskFields = z.object({
   title: z.string().trim().min(1, 'A title is required').max(200),

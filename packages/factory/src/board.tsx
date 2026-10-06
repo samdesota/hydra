@@ -1,9 +1,9 @@
 import {For, Show} from 'solid-js';
 import {Icon} from './icons';
-import {statuses, statusNames, type Status, type Task} from './model';
+import {statuses, statusNames, type Status, type Task, type Session} from './model';
 
 export function StatusMark(props: {status: string}) {return <span class={`status-mark ${props.status}`} aria-hidden="true">{props.status === 'done' ? '✓' : ''}</span>;}
-export function TaskCard(props: {selected?: boolean; task: Task; open: (task: Task) => void; draggable?: boolean; move?: (id: string, status: Status) => void}) {
+export function TaskCard(props: {sessions: Session[]; selected?: boolean; task: Task; open: (task: Task) => void; draggable?: boolean; move?: (id: string, status: Status) => void}) {
   const task = () => props.task;
   let start: {x: number; y: number} | undefined;
   let dragged = false;
@@ -33,25 +33,36 @@ export function TaskCard(props: {selected?: boolean; task: Task; open: (task: Ta
     title="Open task · Alt + left/right arrow to change status"
     onClick={e => {if (dragged) {e.preventDefault(); return;} props.open(task());}}>
 
-    <div class="card-meta"><span>FAC-{task().number}</span></div>
+    <div class="card-meta"><span>FAC-{task().number}</span><SessionBadge sessions={props.sessions} taskId={task().id}/></div>
     <div class="card-title">{task().title}</div>
     <Show when={task().description}><p class="card-description">{task().description}</p></Show>
   </button>;
 }
-export function Board(props: {selectedId?: string; tasks: Task[]; archived: boolean; filtered: boolean; open: (task: Task) => void; create: (status: Status) => void; move: (id: string, status: Status) => void; busy: boolean}) {
+export function Board(props: {sessions: Session[]; selectedId?: string; tasks: Task[]; archived: boolean; filtered: boolean; open: (task: Task) => void; create: (status: Status) => void; move: (id: string, status: Status) => void; busy: boolean}) {
   return <div class="board"><For each={statuses}>{status => {
     const rows = () => props.tasks.filter(task => task.status === status);
     return <section class="column" data-column={status} aria-label={statusNames[status]}>
       <header class="column-heading"><StatusMark status={status}/><h2>{statusNames[status]}</h2><span class="count">{rows().length}</span><Show when={!props.archived}><button class="icon-button" aria-label={`Add task to ${statusNames[status]}`} onClick={() => props.create(status)}><Icon name="plus" size={15}/></button></Show></header>
-      <div class="column-cards"><For each={rows()}>{task => <TaskCard selected={props.selectedId === task.id} task={task} open={props.open} draggable={!props.archived && !props.busy} move={props.move}/>}</For>
+      <div class="column-cards"><For each={rows()}>{task => <TaskCard sessions={props.sessions} selected={props.selectedId === task.id} task={task} open={props.open} draggable={!props.archived && !props.busy} move={props.move}/>}</For>
       <Show when={!rows().length}><div class="column-empty"><span class="empty-lines"><i/><i/><i/></span><p>{props.filtered ? 'No matching tasks' : 'No tasks yet'}</p></div></Show>
       <Show when={!props.archived}><button class="add-card" onClick={() => props.create(status)}><Icon name="plus" size={14}/>Add task</button></Show></div>
     </section>;
   }}</For></div>;
 }
-export function TaskList(props: {selectedId?: string; tasks: Task[]; open: (task: Task) => void}) {
+export function TaskList(props: {sessions: Session[]; selectedId?: string; tasks: Task[]; open: (task: Task) => void}) {
   return <div class="task-list"><For each={statuses}>{status => {
     const rows = () => props.tasks.filter(task => task.status === status);
-    return <Show when={rows().length}><section><header class="list-group"><StatusMark status={status}/>{statusNames[status]}<span class="count">{rows().length}</span></header><For each={rows()}>{task => <button class="task-row" classList={{selected: props.selectedId === task.id}} aria-current={props.selectedId === task.id ? 'true' : undefined} onClick={() => props.open(task)}><span class="row-id">FAC-{task.number}</span><span class="row-title">{task.title}</span><span class="row-date">{new Date(task.updatedAt).toLocaleDateString(undefined, {month: 'short', day: 'numeric'})}</span></button>}</For></section></Show>;
+    return <Show when={rows().length}><section><header class="list-group"><StatusMark status={status}/>{statusNames[status]}<span class="count">{rows().length}</span></header><For each={rows()}>{task => <button class="task-row" classList={{selected: props.selectedId === task.id}} aria-current={props.selectedId === task.id ? 'true' : undefined} onClick={() => props.open(task)}><span class="row-id">FAC-{task.number}</span><span class="row-title">{task.title}</span><SessionBadge sessions={props.sessions} taskId={task.id}/><span class="row-date">{new Date(task.updatedAt).toLocaleDateString(undefined, {month: 'short', day: 'numeric'})}</span></button>}</For></section></Show>;
   }}</For><Show when={!props.tasks.length}><div class="list-empty"><Icon name="list" size={30}/><h2>No tasks here yet</h2><p>Create a task or adjust your filters to get started.</p></div></Show></div>;
+}
+
+function SessionBadge(props: {sessions: Session[]; taskId: string}) {
+  const state = () => {
+    const rows = props.sessions.filter(row => row.taskId === props.taskId);
+    const running = rows.filter(row => row.state === 'running').length;
+    if (running) return running > 1 ? `${running} running` : 'running';
+    if (rows.some(row => row.state === 'starting')) return 'starting';
+    return rows.at(-1)?.state;
+  };
+  return <Show when={state()}><span class="session-badge" title="Session process status"><span class={`session-dot ${state()?.includes('running') ? 'running' : state()}`}/>{state()}</span></Show>;
 }

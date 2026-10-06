@@ -76,6 +76,30 @@ class PatchSafetyTest(unittest.TestCase):
             self.unapply()
         self.assertEqual((self.src / "owned/ui.js").read_text(), "original UI\n")
 
+    def test_generated_refresh_preserves_checkout_and_unapply_record(self):
+        self.apply()
+        (self.root / "overlay/owned/ui.js").write_text("rebuilt UI\n")
+        patches.refresh_generated(["owned/ui.js"], self.root, self.src, self.state)
+        self.assertEqual((self.src / "owned/ui.js").read_text(), "rebuilt UI\n")
+        self.assertEqual((self.src / "unrelated.txt").read_text(), "user work\n")
+        self.unapply()
+        self.assertFalse((self.src / "owned/ui.js").exists())
+
+    def test_generated_refresh_refuses_checkout_edits(self):
+        self.apply()
+        (self.src / "owned/ui.js").write_text("important edit\n")
+        (self.root / "overlay/owned/ui.js").write_text("rebuilt UI\n")
+        with self.assertRaisesRegex(RuntimeError, "preserve edits"):
+            patches.refresh_generated(["owned/ui.js"], self.root, self.src, self.state)
+        self.assertEqual((self.src / "owned/ui.js").read_text(), "important edit\n")
+
+    def test_generated_refresh_refuses_unapplied_source_changes(self):
+        self.apply()
+        (self.root / "overlay/owned/native.cc").write_text("new native code\n")
+        with self.assertRaisesRegex(RuntimeError, "unapply and apply"):
+            patches.refresh_generated(["owned/ui.js"], self.root, self.src, self.state)
+        self.assertEqual((self.src / "owned/ui.js").read_text(), "original UI\n")
+
     def test_dependent_patches_are_checked_and_reversed_in_order(self):
         (self.root / "patches/second.patch").write_text(''.join(difflib.unified_diff(
             ["after\n"], ["final\n"], fromfile="a/upstream.txt", tofile="b/upstream.txt")))

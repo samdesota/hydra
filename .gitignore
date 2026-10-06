@@ -6,3 +6,7 @@ __pycache__/
 node_modules/
 
 packages/browser/tests/extension/_metadata/
+
+# Packaged UI bundles, generated automatically by Hydra apply/build.
+packages/browser/overlay/chrome/browser/resources/webui_browser/hydra/shell.ts
+packages/browser/overlay/chrome/browser/resources/webui_browser/hydra/shell.css

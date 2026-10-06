@@ -55,6 +55,37 @@ def apply(root=ROOT, src=SRC, state=LOCAL / "applied.json"):
     print(f"Applied {len(patches)} patches and {len(owned)} Hydra files")
 
 
+def refresh_generated(names, root=ROOT, src=SRC, state=LOCAL / "applied.json"):
+    """Refresh build outputs only after checking the applied checkout is unmodified."""
+    if not state.exists():
+        raise RuntimeError("Run apply before building Chromium")
+    recorded = json.loads(state.read_text())
+    verify_files(src, recorded)
+    expected = {str(p.relative_to(root / "overlay")): digest(p)
+                for p in (root / "overlay").rglob("*") if p.is_file()}
+    if (recorded["patches"] != {p.name: digest(p) for p in series(root)}
+            or set(expected) != set(recorded["files"])
+            or any(expected[name] != sha for name, sha in recorded["files"].items()
+                   if name not in names)):
+        raise RuntimeError("Hydra sources changed; unapply and apply before building")
+    for name in names:
+        if name not in expected:
+            raise RuntimeError(f"Generated resource missing: {name}")
+    originals = {name: (src / name).read_bytes() for name in names}
+    try:
+        for name in names:
+            if expected[name] != recorded["files"][name]:
+                shutil.copyfile(root / "overlay" / name, src / name)
+        updated = {**recorded, "files": expected}
+        temporary = state.with_suffix(".tmp")
+        temporary.write_text(json.dumps(updated, indent=2) + "\n")
+        temporary.replace(state)
+    except Exception:
+        for name, content in originals.items():
+            (src / name).write_bytes(content)
+        raise
+
+
 def verify_files(src, recorded):
     for name, sha in recorded["files"].items():
         target = src / name

@@ -71,8 +71,17 @@ def configure():
     run([DEPOT / "gn", "gen", "out/Hydra"], cwd=SRC, label="gn")
 
 
+def package_ui():
+    run(["node", ROOT / "tools/ui.mjs", "--package"], label="ui-package")
+
+
 def build(targets):
     require_revision()
+    package_ui()
+    patches.refresh_generated([
+        "chrome/browser/resources/webui_browser/hydra/shell.ts",
+        "chrome/browser/resources/webui_browser/hydra/shell.css",
+    ])
     if not all(target.startswith("chrome/browser/resources/") for target in targets):
         # Upstream splits Blink generation for remote workers; each local
         # action also spawns a full CPU-sized Python pool. Running those
@@ -143,6 +152,8 @@ def main():
         signing.sign_if_configured()
     elif options.command in ("apply", "unapply"):
         require_revision()
+        if options.command == "apply":
+            package_ui()
         getattr(patches, options.command)()
     elif options.command == "check-update":
         if len(options.args) != 1:

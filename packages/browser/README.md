@@ -15,7 +15,6 @@ Requires an Apple Silicon Mac, Xcode, Git, Python 3.9+, and Node 24.11+ for the 
 ```sh
 python3 tools/hydra.py bootstrap
 python3 tools/hydra.py sync
-node tools/ui.mjs --package
 python3 tools/hydra.py apply
 python3 tools/hydra.py configure
 python3 tools/hydra.py build
@@ -90,11 +89,10 @@ HyDB’s bundled persistent adapters require Node, which is not exposed to the s
 
 Chromium stores each UUID as `extra_data["hydra.tabId"]` in session records, including full session rebuilds and recently closed tabs. Restore hooks reattach that UUID before the shell reconnects. Live tab handles and selection remain local. Unloaded records are opened on demand; existing native tabs keep their back/forward history. Missing session history cannot be recovered from a URL alone.
 
-Edit `ui/`, not the generated `overlay/.../hydra/shell.ts` or `shell.css`. Shell layout lives in `ui/shell.css`, which bundles the shared component styles. `ui:watch` observes shared components recursively. The Solid compiler registers static templates with a single private Trusted Types policy shared across modules; dynamic HTML templates are rejected and Chromium’s CSP remains unchanged. For a packaged update after editing:
+`apply` and `build` automatically generate the packaged UI from the lockfile-installed dependencies. Generated bundles are ignored by Git. Edit `ui/`, not the generated `overlay/.../hydra/shell.ts` or `shell.css`. Shell layout lives in `ui/shell.css`, which bundles the shared component styles. `ui:watch` observes shared components recursively. The Solid compiler registers static templates with a single private Trusted Types policy shared across modules; dynamic HTML templates are rejected and Chromium’s CSP remains unchanged. For a packaged UI update after editing, run `python3 tools/hydra.py build`; it safely refreshes the generated resources in the applied checkout. Changes to native overlays or patch definitions still require:
 
 ```sh
 python3 tools/hydra.py unapply
-node tools/ui.mjs --package
 python3 tools/hydra.py apply
 python3 tools/hydra.py build
 ```

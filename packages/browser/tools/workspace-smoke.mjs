@@ -68,6 +68,41 @@ async function clickShell(selector) {
   await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point}, shell);
   for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'left', clickCount:1, ...point}, shell);
 }
+async function sidebarWidth(session = shell) {
+  return cdp.evaluate(session, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.sidebar').getBoundingClientRect().width");
+}
+async function resizeSidebar(width, session = shell, cancel = false) {
+  const point = await cdp.evaluate(session, `(() => {
+    const root = document.querySelector('webui-browser-app').shadowRoot;
+    const r = root.querySelector('.sidebar-resizer').getBoundingClientRect();
+    return {x:r.x+r.width/2, y:r.y+80};
+  })()`);
+  const before = await sidebarWidth(session);
+  const revision = await cdp.evaluate(session, 'hydra.database.snapshot().revision');
+  await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point}, session);
+  await cdp.send('Input.dispatchMouseEvent', {type:'mousePressed', button:'left', clickCount:1, ...point}, session);
+  const end = {...point, x:point.x + width - before};
+  await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', button:'left', buttons:1, ...end}, session);
+  const resized = await sidebarWidth(session);
+  assert.ok(Math.abs(resized - Math.max(200, Math.min(480, width))) < 1, `expected width ${width}, got ${resized}`);
+  assert.equal(await cdp.evaluate(session, 'hydra.database.snapshot().revision'), revision, 'dragging must not write every movement');
+  const contentLeft = await cdp.evaluate(session, `(() => {
+    const app = document.querySelector('webui-browser-app');
+    return app.shadowRoot.querySelector(app.hasAttribute('hydra-empty') ? '.empty-state' : '#main').getBoundingClientRect().left - app.getBoundingClientRect().left;
+  })()`);
+  assert.ok(Math.abs(contentLeft - resized) < 1, 'content follows the sidebar while dragging');
+  if (cancel) await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27}, session);
+  await cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased', button:'left', clickCount:1, ...end}, session);
+  if (cancel) {
+    assert.equal(await sidebarWidth(session), before);
+    assert.equal(await cdp.evaluate(session, 'hydra.database.snapshot().revision'), revision);
+  } else if (resized !== before) {
+    await until('sidebar default saved', () => cdp.evaluate(session, `hydra.database.snapshot().preferences.find(p=>p.id==='profile')?.sidebarWidth===${resized}`));
+  }
+  await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:point.x+20, y:point.y}, session);
+  assert.equal(await sidebarWidth(session), cancel ? before : resized, 'release stops resizing');
+  assert.equal(await cdp.evaluate(session, "!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.sidebar-resize-shield:popover-open')"), false);
+}
 async function loaded(url) {
   const target = await until('target ' + url, async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type !== 'tab' && t.url === url));
   const session = await cdp.attach(target.targetId);
@@ -89,6 +124,25 @@ try {
     assert.equal(await cdp.evaluate(shell,"!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-bar')"),true);
     assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#address').getBoundingClientRect().width"),0);
   });
+  await check('New Tab sidebar drags both ways, clamps, and cancels without saving', async()=>{
+    assert.equal(await sidebarWidth(), 224);
+    await resizeSidebar(304);
+    await resizeSidebar(260, shell, true);
+    await resizeSidebar(224);
+    await resizeSidebar(150);
+    await resizeSidebar(600);
+    await resizeSidebar(224);
+    await screenshot('resizable-new-tab');
+  });
+  await check('sidebar separator supports keyboard resizing', async()=>{
+    await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.sidebar-resizer').focus()");
+    for (const [key, windowsVirtualKeyCode, expected] of [['ArrowRight',39,234], ['ArrowLeft',37,224], ['Home',36,200], ['End',35,480]]) {
+      for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key, code:key, windowsVirtualKeyCode}, shell);
+      assert.equal(await sidebarWidth(), expected);
+      await until('keyboard width saved', ()=>cdp.evaluate(shell, `hydra.database.snapshot().preferences.find(p=>p.id==='profile')?.sidebarWidth===${expected}`));
+    }
+    await resizeSidebar(224);
+  });
   await check('capture widget is embedded only in the development shell', async()=>{
     assert.equal(await cdp.evaluate(shell, "!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.factory-capture-widget')"), !process.argv.includes('--packaged'));
     if (process.env.FACTORY_SMOKE === '1') {
@@ -109,6 +163,8 @@ try {
   await check('workspace creation, selection, rename and empty state',async()=>{
     work=await cdp.evaluate(shell,"hydra.workspaces.createWorkspace('Research')");
     assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').hasAttribute('hydra-empty')"),true);
+    await resizeSidebar(280);
+    await resizeSidebar(224);
     await cdp.evaluate(shell,`hydra.workspaces.renameWorkspace(${JSON.stringify(work.id)},'Studio')`);
     await screenshot('empty-workspace');
   });
@@ -130,7 +186,16 @@ try {
     assert.notEqual(first.id,second.id);
     await screenshot('solid-workspace');
   });
-  if (!process.argv.includes('--packaged')) await check('Hyper T reaches capture from a focused web page without repeating', async()=>{
+  await check('sidebar resizing updates the live page viewport without reloading it', async()=>{
+    const page = await pageFor('second');
+    const before = await cdp.evaluate(page.session, '({width:innerWidth,created:window.created})');
+    await resizeSidebar(304);
+    await until('embedded page resized', async()=>Math.abs(await cdp.evaluate(page.session, 'innerWidth') - (before.width - 80)) < 2);
+    assert.equal(await cdp.evaluate(page.session, 'window.created'), before.created);
+    await resizeSidebar(224);
+  });
+  if (process.argv.includes('--skip-capture-shortcut')) console.log('SKIP capture shortcut (requested; opens the native screenshot picker)');
+  if (!process.argv.includes('--packaged') && !process.argv.includes('--skip-capture-shortcut')) await check('Hyper T reaches capture from a focused web page without repeating', async()=>{
     const page = await pageFor('second');
     await cdp.evaluate(shell, "window.captureShortcutCount=0; window.captureShortcutProbe=e=>{e.stopImmediatePropagation();window.captureShortcutCount++;};window.addEventListener('factory-capture',window.captureShortcutProbe,true)");
     try {
@@ -145,9 +210,8 @@ try {
     } finally {await cdp.evaluate(shell,"window.removeEventListener('factory-capture',window.captureShortcutProbe,true);delete window.captureShortcutProbe;delete window.captureShortcutCount");}
   });
   await check('HTML dialog overlays the website and accepts input',async()=>{
-    const point=await cdp.evaluate(shell,`(() => {const r=document.querySelector('webui-browser-app').shadowRoot.querySelector('[aria-label="New workspace"]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
-    for(const type of ['mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...point},shell);
-    assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu').open"),true);
+    await clickShell('[aria-label="New workspace"]');
+    await until('workspace dialog open', ()=>cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu').open"));
     await cdp.send('Input.insertText',{text:'Overlay test'},shell);
     await screenshot('dialog-over-tab');
     assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu input').value"), 'Overlay test');
@@ -178,11 +242,13 @@ try {
     })()`), 'oklch(0.225 0.018 300)');
   });
   await check('shell reload preserves saved IDs and live page state',async()=>{
+    await resizeSidebar(304);
     const {session}=await pageFor('first');
     const created=await cdp.evaluate(session,'window.created');
     const before=await cdp.evaluate(shell,'performance.timeOrigin');
     await cdp.send('Page.reload',{},shell);
     await until('reloaded Solid shell',()=>cdp.evaluate(shell,`!!window.hydra?.workspaces && performance.timeOrigin!==${before} && document.documentElement.dataset.hydraReady==='true'`));
+    assert.equal(await sidebarWidth(), 304);
     assert.equal(await cdp.evaluate(session,'window.created'),created);
     assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').dataset.theme"), 'dark');
     assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '300');
@@ -190,6 +256,7 @@ try {
   });
   await check('browser restart restores exact UUIDs, workspaces, and distinct navigation histories',async()=>{
     await stop(); await start();
+    assert.equal(await sidebarWidth(), 304);
     await until('restored native identities',()=>cdp.evaluate(shell,`[${JSON.stringify(first.id)},${JSON.stringify(second.id)}].every(id=>hydra.workspaces.state().native.some(t=>t.id===id))`),30000);
     assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '300');
     const saved=await cdp.evaluate(shell,'hydra.database.snapshot()');
@@ -202,6 +269,7 @@ try {
     await cdp.evaluate(shell,`hydra.workspaces.selectTab(${JSON.stringify(first.id)})`);
     await cdp.evaluate(shell, `hydra.tabs.back(hydra.workspaces.state().native.find(t=>t.id===${JSON.stringify(first.id)}).nativeId)`);
     await until('back navigation after restore',()=>cdp.evaluate(one.session,`location.href===${JSON.stringify(origin+'/first')}`));
+    await resizeSidebar(224);
     await screenshot('restored-workspace');
   });
   await check('closing one duplicate tab preserves the other record',async()=>{
@@ -247,6 +315,28 @@ try {
       for(const session of [shell,other]) if (!await cdp.evaluate(session, `[${JSON.stringify(left.id)},${JSON.stringify(right.id)}].every(id=>hydra.database.snapshot().workspaces.some(w=>w.id===id))`)) return false;
       return true;
     });
+    await resizeSidebar(314, other);
+    await until('default reaches original repository', ()=>cdp.evaluate(shell, "hydra.database.snapshot().preferences.find(p=>p.id==='profile')?.sidebarWidth===314"));
+    assert.equal(await sidebarWidth(shell), 224, 'existing window keeps its width');
+    const targetsBefore = new Set((await cdp.send('Target.getTargets')).targetInfos.map(t=>t.targetId));
+    const thirdPage = await cdp.send('Target.createTarget', {url:'about:blank', newWindow:true});
+    try {
+      const thirdTarget = await until('third shell', async()=> (await cdp.send('Target.getTargets')).targetInfos.find(t=>!targetsBefore.has(t.targetId) && t.type!=='tab' && t.url.startsWith('chrome://webui-browser')));
+      const third = await cdp.attach(thirdTarget.targetId);
+      await until('third Solid shell', ()=>cdp.evaluate(third, "document.documentElement.dataset.hydraReady==='true'"));
+      assert.equal(await sidebarWidth(third), 314, 'new window inherits latest completed resize');
+      await resizeSidebar(284, shell);
+      await until('new default reaches third repository', ()=>cdp.evaluate(third, "hydra.database.snapshot().preferences.find(p=>p.id==='profile')?.sidebarWidth===284"));
+      assert.equal(await sidebarWidth(other), 314);
+      assert.equal(await sidebarWidth(third), 314);
+      const {windowId} = await cdp.send('Browser.getWindowForTarget', {targetId:thirdPage.targetId});
+      await cdp.send('Browser.setWindowBounds', {windowId, bounds:{width:500, height:760}});
+      await until('sidebar fits narrow window', async()=>await sidebarWidth(third) < 314);
+      assert.equal(await cdp.evaluate(third, "hydra.database.snapshot().preferences.find(p=>p.id==='profile').sidebarWidth"), 284, 'window resizing does not overwrite the saved default');
+      await cdp.send('Browser.setWindowBounds', {windowId, bounds:{width:1280, height:850}});
+      await until('window restores its own preferred width', async()=>await sidebarWidth(third) === 314);
+    } finally {await cdp.send('Target.closeTarget', {targetId:thirdPage.targetId});}
+    await resizeSidebar(224, shell);
   });
   await check('inactive workspace menu renames without switching and double-click renames', async()=>{
     const selected = await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId');

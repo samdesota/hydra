@@ -36,6 +36,17 @@
   padding: 19px 12px 164px; display: flex; flex-direction: column; pointer-events: auto;
 }
 .new-tab { justify-content: flex-start; padding-left: 10px; margin-bottom: 12px; gap: 10px; }
+.sidebar-resizer {
+  position: absolute; top: var(--hydra-topbar); bottom: 8px; left: calc(var(--hydra-sidebar) - 6px);
+  width: 6px; z-index: 11; pointer-events: auto; cursor: col-resize; touch-action: none;
+  user-select: none; -webkit-app-region: no-drag; outline: none;
+}
+.sidebar-resizer:focus-visible { box-shadow: inset -2px 0 var(--ds-accent); }
+.sidebar-resize-shield {
+  position: fixed; inset: 0; margin: 0; padding: 0; border: 0; width: auto; height: auto;
+  background: transparent; pointer-events: auto; cursor: col-resize;
+  user-select: none; touch-action: none; -webkit-app-region: no-drag;
+}
 .tab-list { overflow: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--ds-border-strong) transparent; }
 .tab-row { display: flex; align-items: center; margin: 3px 0; border-radius: var(--ds-radius-md); min-height: 37px; }
 .tab-row:hover { background: var(--ds-surface-muted); }

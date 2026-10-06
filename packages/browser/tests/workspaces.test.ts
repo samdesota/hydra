@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {openRepository, type Persistence} from '../ui/repository';
-import type {Snapshot} from '../ui/model';
+import {snapshotSchema, type Snapshot} from '../ui/model';
 
 function persistence() {
   let snapshot: Snapshot | undefined;
@@ -15,6 +15,57 @@ function persistence() {
   return {storage, fail: () => { fail = true; }};
 }
 const workspace = (name: string) => ({id: crypto.randomUUID(), name, position: '0000000000001024'});
+
+test('legacy profiles acquire preferences without losing workspace or tab data', async () => {
+  const work = workspace('Existing');
+  const tab = {id: crypto.randomUUID(), workspaceId: work.id, url: 'about:blank', title: 'Existing', position: '1'};
+  const legacy = {version: 1, revision: 7, workspaces: [work], tabs: [tab]};
+  const {storage} = persistence();
+  await storage.write(snapshotSchema.parse(legacy));
+  const repository = await openRepository(storage);
+  assert.deepEqual(repository.snapshot().preferences, []);
+  await repository.client.dispatch('setSidebarWidth', 300);
+  assert.deepEqual(repository.snapshot().workspaces, [work]);
+  assert.deepEqual(repository.snapshot().tabs, [tab]);
+  assert.equal(repository.snapshot().version, 2);
+  assert.equal(repository.snapshot().revision, 8);
+  await repository.close();
+  const reopened = await openRepository(storage);
+  assert.deepEqual(reopened.snapshot().preferences, [{id: 'profile', sidebarWidth: 300}]);
+  await reopened.close();
+});
+
+test('latest sidebar default survives other windows writing workspace data', async () => {
+  const {storage} = persistence();
+  const left = await openRepository(storage), right = await openRepository(storage);
+  await left.client.dispatch('setSidebarWidth', 280);
+  await right.client.dispatch('putWorkspace', workspace('Other window'));
+  await right.client.dispatch('setSidebarWidth', 360);
+  await left.client.dispatch('putWorkspace', workspace('Original window'));
+  await right.refresh();
+  assert.deepEqual(left.snapshot(), right.snapshot());
+  assert.deepEqual(left.snapshot().preferences, [{id: 'profile', sidebarWidth: 360}]);
+  assert.equal(left.snapshot().workspaces.length, 2);
+  await left.close(); await right.close();
+  const reopened = await openRepository(storage);
+  assert.deepEqual(reopened.snapshot().preferences, [{id: 'profile', sidebarWidth: 360}]);
+  await reopened.close();
+});
+
+test('invalid or failed sidebar saves leave the persisted default unchanged', async () => {
+  const disk = persistence();
+  const repository = await openRepository(disk.storage);
+  await repository.client.dispatch('setSidebarWidth', 300);
+  const before = repository.snapshot();
+  for (const value of [NaN, Infinity, 199, 481, 250.5]) {
+    await assert.rejects(repository.client.dispatch('setSidebarWidth', value));
+  }
+  disk.fail();
+  await assert.rejects(repository.client.dispatch('setSidebarWidth', 320), /Disk full/);
+  assert.deepEqual(repository.snapshot(), before);
+  assert.deepEqual(await disk.storage.read(), before);
+  await repository.close();
+});
 
 test('workspace and duplicate-URL tab identities survive reopen', async () => {
   const {storage} = persistence();

@@ -4,6 +4,8 @@ A macOS Chromium fork with a JavaScript browser shell and DOM-embedded browser t
 
 The shell uses SolidJS for a top workspace bar and vertical tab sidebar. Workspace/tab records live in HyDB with local profile persistence; Chromium retains each tab’s native navigation history. See [validation results and limits](docs/validation.md).
 
+Drag the sidebar’s right edge to resize it, or focus the separator and use the arrow keys, Home, or End. Each window keeps its own width. Finishing a resize saves the default for new windows in HyDB; existing windows keep their widths. The initial default is 224px, with a 200–480px range that also adapts to smaller windows. Escape cancels an active drag.
+
 ## Local build
 
 Run the commands below from `packages/browser/` unless noted. Run `npm ci` once at the repository root to install all workspace dependencies. Root shortcuts are listed in the [monorepo README](../../README.md).
@@ -113,6 +115,8 @@ node tools/smoke.mjs --packaged
 Smoke tests launch the actual compiled browser with a fresh profile, local test pages, and the probe extension. The default tests the development loader; `--packaged` tests bundled resources and the normal resource-loading path. Results, screenshots, browser output, and DevTools events are saved in a timestamped `.logs/smoke-*` directory. Build timing records are in `.logs/commands.jsonl`.
 
 Tests use Chromium's mock Keychain with isolated profiles; ordinary launches use the real macOS Keychain and may request access. Native popup checks require the test window to become active. `--skip-native-focus` is a diagnostic option that records a skipped popup check; it is not a full passing run. `--pause-on-failure` leaves a failed test browser open for inspection.
+
+For sidebar and workspace checks without invoking the native screenshot picker, use `npm run test:browser -- --skip-capture-shortcut`. This explicitly skips the capture-shortcut check; it is not a full regression run.
 
 ## Updating Chromium
 

@@ -1,4 +1,4 @@
-import {hydb, id, text, index} from '@438d/hydb';
+import {hydb, id, text, index, integer} from '@438d/hydb';
 import {createClientCommandFactory, createCommandContract, hyapp} from '@438d/hyapp';
 import {z} from 'zod';
 
@@ -9,24 +9,38 @@ export const tabs = hydb.table('tabs', {
   id: id().primaryKey(), workspaceId: id().notNull().references(() => workspaces.id),
   url: text().notNull(), title: text().notNull(), position: text().notNull(),
 }, columns => [index('tabs_workspace').on(columns.workspaceId)]);
-export const schema = hydb.schema({workspaces, tabs});
+export const DEFAULT_SIDEBAR_WIDTH = 224;
+export const MIN_SIDEBAR_WIDTH = 200;
+export const MAX_SIDEBAR_WIDTH = 480;
+export const preferences = hydb.table('preferences', {
+  id: text().primaryKey(), sidebarWidth: integer().notNull(),
+});
+export const preferencesQuery = hydb.query(preferences).many();
+export const sidebarWidthInput = z.number().int().min(MIN_SIDEBAR_WIDTH).max(MAX_SIDEBAR_WIDTH);
+const preferenceRow = z.object({id: z.string(), sidebarWidth: sidebarWidthInput});
+export const schema = hydb.schema({workspaces, tabs, preferences});
 export const workspaceQuery = hydb.query(workspaces).orderBy(row => row.position.asc()).many();
 export const tabsQuery = hydb.query(tabs).orderBy(row => row.position.asc()).many();
 export const workspaceRow = z.object({id: z.uuid(), name: z.string().trim().min(1).max(100), position: z.string()});
 export const tabRow = z.object({id: z.uuid(), workspaceId: z.uuid(), url: z.string(), title: z.string(), position: z.string()});
-export const snapshotSchema = z.object({version: z.literal(1), revision: z.number().int().nonnegative(),
+const legacySnapshotSchema = z.object({version: z.literal(1), revision: z.number().int().nonnegative(),
   workspaces: z.array(workspaceRow), tabs: z.array(tabRow)});
+export const snapshotSchema = z.union([
+  legacySnapshotSchema.extend({version: z.literal(2), preferences: z.array(preferenceRow)}),
+  legacySnapshotSchema.transform(snapshot => ({...snapshot, version: 2 as const, preferences: []})),
+]);
 export type Workspace = z.infer<typeof workspaceRow>;
 export type SavedTab = z.infer<typeof tabRow>;
 export type Snapshot = z.infer<typeof snapshotSchema>;
 // This is the trusted, local profile boundary. A remote transport will need
 // authenticated principals and ownership policies before it can be exposed.
 export const principal = z.object({scope: z.literal('profile')});
-export const readPolicies = [hydb.readPolicy(principal).allowAll(workspaces), hydb.readPolicy(principal).allowAll(tabs)];
+export const readPolicies = [hydb.readPolicy(principal).allowAll(workspaces), hydb.readPolicy(principal).allowAll(tabs), hydb.readPolicy(principal).allowAll(preferences)];
 const writes = hydb.writePolicy(principal);
-const factory = hyapp.commandFactory({principal, defaultPolicy: [writes.allowAll(workspaces), writes.allowAll(tabs)]});
+const factory = hyapp.commandFactory({principal, defaultPolicy: [writes.allowAll(workspaces), writes.allowAll(tabs), writes.allowAll(preferences)]});
 const clientFactory = createClientCommandFactory();
 const inputs = {
+  setSidebarWidth: sidebarWidthInput,
   putWorkspace: workspaceRow,
   putTabs: z.array(tabRow),
   removeTabs: z.array(z.uuid()),
@@ -36,6 +50,10 @@ const inputs = {
 // HyDB transactions expose keyed reads. Capture the same locked snapshot used
 // to materialize this command database so enumeration includes concurrent writes.
 export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistry({
+  setSidebarWidth: factory.define({input: inputs.setSidebarWidth, async server({transaction}, sidebarWidth) {
+    if (await transaction.get(preferences, ['profile'])) await transaction.update(preferences, ['profile'], {sidebarWidth});
+    else await transaction.insert(preferences, {id: 'profile', sidebarWidth});
+  }}),
   putWorkspace: factory.define({input: inputs.putWorkspace, async server({transaction}, row) {
     const {id: key, ...values} = row;
     if (await transaction.get(workspaces, [key])) await transaction.update(workspaces, [key], values);
@@ -69,6 +87,7 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
   }}),
 });
 export const clientCommands = hyapp.commandRegistry({
+  setSidebarWidth: clientFactory.define({contract: createCommandContract({input: inputs.setSidebarWidth})}),
   putWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.putWorkspace})}),
   putTabs: clientFactory.define({contract: createCommandContract({input: inputs.putTabs})}),
   renameWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.renameWorkspace})}),

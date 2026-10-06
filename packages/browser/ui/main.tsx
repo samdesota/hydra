@@ -16,6 +16,7 @@ import {tabsQuery, workspaceQuery, type Workspace} from './model';
 import {CaptureWidget} from '../../factory/widget/capture-widget';
 declare const __FACTORY_DEV__: boolean;
 import {WorkspaceTab} from './workspace-tab';
+import {SidebarResizer} from './sidebar-resizer';
 import {Avatar, Button, Dialog, EmptyState, Field, HuePicker, Icon, IconButton, Input, Segmented, Select, createTheme, type ThemeMode} from './design-system';
 
 window.addEventListener('error', event => diagnostic('error', {message: event.message}));
@@ -113,7 +114,7 @@ async function start() {
         <IconButton variant="ghost" size="sm" label="New workspace" icon="plus" onClick={() => edit('create')}/>
         <span class="brand"><span class="brand-mark" aria-hidden="true"><i/><i/><i/></span>hydra</span>
       </header>
-      <aside class="sidebar" aria-label="Workspace tabs">
+      <aside id="hydra-sidebar" class="sidebar" aria-label="Workspace tabs">
         <Button class="new-tab" variant="ghost" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={17}/>New tab</Button>
         <nav class="tab-list" aria-label="Tabs">
           <For each={visibleTabs()}>{tab => <div class="tab-row" classList={{selected: selection().selectedId === tab.id}}
@@ -137,6 +138,8 @@ async function start() {
           <div class="sidebar-profile"><Avatar name="Hydra" size="sm"/><span>Your space</span><span>{visibleTabs().length} {visibleTabs().length === 1 ? 'tab' : 'tabs'}</span></div>
         </div>
       </aside>
+      <SidebarResizer host={app} initialWidth={repository.snapshot().preferences.find(row => row.id === 'profile')?.sidebarWidth}
+        save={width => act(() => repository.client.dispatch('setSidebarWidth', width))}/>
       <div class="empty-state"><EmptyState icon="layers" title={current()?.name || 'Hydra'} description="A fresh space for your next idea.">
         <Button variant="primary" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={16}/>Open a tab</Button>
       </EmptyState></div>
@@ -196,7 +199,7 @@ async function start() {
     if (target && id) { event.preventDefault(); act(() => controller.moveTab(id, target.dataset.workspaceId!)); }
   });
   document.documentElement.dataset.hydraReady = 'true';
-  diagnostic('shell-ready', {framework: 'solid', schemaVersion: 1});
+  diagnostic('shell-ready', {framework: 'solid', schemaVersion: repository.snapshot().version});
 }
 start().catch(error => {
   diagnostic('startup-failed', {message: String(error.stack || error)});

@@ -5,4 +5,4 @@ __pycache__/
 .DS_Store
 node_modules/
 
-tests/extension/_metadata/
+packages/browser/tests/extension/_metadata/

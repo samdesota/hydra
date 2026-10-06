@@ -1,12 +1,11 @@
 import {createWriteStream} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {repoRoot} from './paths.mjs';
 import {CDP, until} from './cdp.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const log = createWriteStream(path.join(root, '.logs/ui-reload.jsonl'), {flags: 'a'});
-const [port, endpoint] = (await readFile(path.join(root, '.local/profile/DevToolsActivePort'), 'utf8')).trim().split('\n');
+const log = createWriteStream(path.join(repoRoot, '.logs/ui-reload.jsonl'), {flags: 'a'});
+const [port, endpoint] = (await readFile(path.join(repoRoot, '.local/profile/DevToolsActivePort'), 'utf8')).trim().split('\n');
 const cdp = await CDP.open(`ws://127.0.0.1:${port}${endpoint}`, log);
 try {
   const {targetInfos} = await cdp.send('Target.getTargets');

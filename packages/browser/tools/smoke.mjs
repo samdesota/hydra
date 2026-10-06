@@ -5,21 +5,20 @@ import {createWriteStream} from 'node:fs';
 import {cp, mkdir, readFile, writeFile} from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {root, repoRoot} from './paths.mjs';
 import {CDP, until} from './cdp.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const development = !process.argv.includes('--packaged');
 const skipNativeFocus = process.argv.includes('--skip-native-focus');
 const skipExtensionUi = skipNativeFocus;
 if (development) await import('./ui.mjs');
 const stamp = new Date().toISOString().replaceAll(':', '-');
-const logs = path.join(root, '.logs', 'smoke-' + stamp);
-const profile = path.join(root, '.local', 'test-profiles', stamp);
+const logs = path.join(repoRoot, '.logs', 'smoke-' + stamp);
+const profile = path.join(repoRoot, '.local', 'test-profiles', stamp);
 await mkdir(logs, {recursive: true});
 await mkdir(profile, {recursive: true});
 const uiResources = path.join(logs, 'ui');
-if (development) await cp(path.join(root, '.local/ui-dev'), uiResources, {recursive: true});
+if (development) await cp(path.join(repoRoot, '.local/ui-dev'), uiResources, {recursive: true});
 const events = createWriteStream(path.join(logs, 'cdp.jsonl'));
 const output = createWriteStream(path.join(logs, 'browser.log'));
 const results = [];
@@ -44,7 +43,7 @@ const server = http.createServer((request, response) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
-const binary = path.join(root, '.local/chromium/src/out/Hydra/Chromium.app/Contents/MacOS/Chromium');
+const binary = path.join(repoRoot, '.local/chromium/src/out/Hydra/Chromium.app/Contents/MacOS/Chromium');
 const extension = path.join(root, 'tests/extension');
 const child = spawn(binary, [
   `--user-data-dir=${profile}`, '--remote-debugging-port=0',

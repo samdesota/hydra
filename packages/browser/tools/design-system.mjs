@@ -4,11 +4,10 @@ import {transformAsync} from '@babel/core';
 import solid from 'babel-preset-solid';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {root, repoRoot} from './paths.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const serve = !process.argv.includes('--build');
-const output = path.join(root, serve ? '.local/design-system' : '.local/design-system-build');
+const output = path.join(repoRoot, serve ? '.local/design-system' : '.local/design-system-build');
 const html = path.join(root, 'ui/sandbox/index.html');
 await mkdir(output, {recursive: true});
 const ctx = await context({

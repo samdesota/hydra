@@ -6,13 +6,13 @@ import solidTrusted from './solid-trusted.mjs';
 import {watch} from 'node:fs';
 import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import {root, repoRoot} from './paths.mjs';
 const source = path.join(root, 'overlay/chrome/browser/resources/webui_browser/hydra');
-const output = path.join(root, '.local/ui-dev');
+const output = path.join(repoRoot, '.local/ui-dev');
 export async function buildUi() {
   const start = performance.now();
   const result = await build({
+    absWorkingDir: root,
     entryPoints: [path.join(root, 'ui/main.tsx')], bundle: true, write: false,
     platform: 'browser', format: 'esm', target: 'chrome140', minify: process.argv.includes('--package'),
     conditions: ['browser'], define: {'process.env.HYOS_BOOT_TRACE': '"0"', 'process.env.NODE_ENV': '"production"'},

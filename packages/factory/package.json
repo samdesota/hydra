@@ -1,0 +1,6 @@
+{
+  "name": "@hydra/factory",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Issue tracking, coding-agent execution, and review for local development"
+}

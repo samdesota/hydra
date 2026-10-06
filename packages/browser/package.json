@@ -1,0 +1,35 @@
+{
+  "name": "@hydra/browser",
+  "version": "0.0.0",
+  "private": true,
+  "description": "JavaScript shell for the Hydra Chromium fork",
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "dependencies": {
+    "@438d/hyapp": "0.1.3",
+    "@438d/hydb": "0.3.0",
+    "solid-js": "1.9.15",
+    "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "@babel/core": "7.29.7",
+    "babel-preset-solid": "1.9.15",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  },
+  "scripts": {
+    "hydra": "python3 tools/hydra.py",
+    "ui:reload": "node tools/reload-ui.mjs",
+    "test:smoke": "node tools/smoke.mjs",
+    "test:patches": "python3 -m unittest discover -s tests -v",
+    "ui": "node tools/ui.mjs",
+    "ui:watch": "node tools/ui.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node tools/test-workspaces.mjs",
+    "test:browser": "node tools/workspace-smoke.mjs",
+    "design": "node tools/design-system.mjs",
+    "design:build": "node tools/design-system.mjs --build",
+    "test:templates": "node --test tests/solid-trusted.test.mjs"
+  }
+}

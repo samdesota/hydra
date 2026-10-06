@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 
-from common import LOCAL, ROOT, SRC
+from common import LOCAL, REPO_ROOT, ROOT, SRC
 
 
 def digest(path):
@@ -98,7 +98,10 @@ def invoke(src, patches, *, reverse=False):
 def touched_paths(patches):
     touched = set()
     for patch in patches:
-        stats = subprocess.check_output(["git", "apply", "--numstat", str(patch)], text=True)
+        # Git filters paths when invoked from a repository subdirectory.
+        # Read every patch path regardless of the caller's working directory.
+        stats = subprocess.check_output(["git", "apply", "--numstat", str(patch)],
+                                        cwd=REPO_ROOT, text=True)
         for line in stats.splitlines():
             name = line.split("\t", 2)[2]
             path = Path(name)

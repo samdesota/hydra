@@ -4,13 +4,12 @@ import {createWriteStream} from 'node:fs';
 import {mkdir, readFile, writeFile, rm} from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {repoRoot} from './paths.mjs';
 import {CDP, until} from './cdp.mjs';
 import './ui.mjs';
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const stamp = new Date().toISOString().replaceAll(':', '-');
-const logs = path.join(root, '.logs', 'workspaces-' + stamp);
-const profile = path.join(root, '.local/test-profiles', 'workspaces-' + stamp);
+const logs = path.join(repoRoot, '.logs', 'workspaces-' + stamp);
+const profile = path.join(repoRoot, '.local/test-profiles', 'workspaces-' + stamp);
 await mkdir(logs, {recursive:true}); await mkdir(profile, {recursive:true});
 console.log('Artifacts:', logs);
 const events = createWriteStream(path.join(logs, 'cdp.jsonl'));
@@ -31,10 +30,10 @@ async function check(name, action) {
 }
 async function start() {
   await rm(path.join(profile,'DevToolsActivePort'),{force:true});
-  child=spawn(path.join(root,'.local/chromium/src/out/Hydra/Chromium.app/Contents/MacOS/Chromium'),[
+  child=spawn(path.join(repoRoot,'.local/chromium/src/out/Hydra/Chromium.app/Contents/MacOS/Chromium'),[
     `--user-data-dir=${profile}`,'--remote-debugging-port=0','--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
     '--restore-last-session','--no-first-run','--no-default-browser-check','--use-mock-keychain','--enable-logging=stderr',
-    ...(!process.argv.includes('--packaged') ? ['--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',`--hydra-ui-dir=${path.join(root,'.local/ui-dev')}`]:[]),
+    ...(!process.argv.includes('--packaged') ? ['--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',`--hydra-ui-dir=${path.join(repoRoot,'.local/ui-dev')}`]:[]),
     '--window-size=1280,850',
   ],{stdio:['ignore','pipe','pipe']});
   child.stdout.pipe(browserLog,{end:false});child.stderr.pipe(browserLog,{end:false});

@@ -5,8 +5,8 @@
 The sidebar no longer repeats the workspace title. Workspace tabs reveal a caret on hover or keyboard focus, with a top-layer menu for rename and removal. Double-click also opens rename. Inactive workspace menus do not change selection. Removal moves tabs to a chosen destination before deleting the workspace; the final workspace is protected. No native patches were added.
 
 - Typechecking and all seven repository tests pass. New tests cover concurrent tab writes during removal, stale rename rejection, invalid destinations, and atomic rollback after a disk failure.
-- All 13 [development browser checks](../.logs/workspaces-2026-10-05T22-54-47.742Z/results.json) pass, including hover visibility, Escape focus restoration, inactive rename, double-click rename, and removal across windows without changing live native tab identity.
-- The native build and all 13 [packaged browser checks](../.logs/workspaces-2026-10-05T22-56-14.275Z/results.json) pass with the same coverage.
+- All 13 [development browser checks](../../../.logs/workspaces-2026-10-05T22-54-47.742Z/results.json) pass, including hover visibility, Escape focus restoration, inactive rename, double-click rename, and removal across windows without changing live native tab identity.
+- The native build and all 13 [packaged browser checks](../../../.logs/workspaces-2026-10-05T22-56-14.275Z/results.json) pass with the same coverage.
 - Inspected the caret menu above a live page and the removal destination dialog in native Chromium.
 
 ## Shared design system integration — October 5, 2026
@@ -15,12 +15,12 @@ The native shell now uses the shared Solid component library, slate-blue default
 
 - Native packaged build succeeds, including Chromium's CSS correctness and TypeScript checks. Generated CSS retains esbuild formatting with only quote-style and rule-spacing checks exempted.
 - Typecheck, the standalone sandbox build, four repository tests, and two Trusted Types tests pass. The shared compiler runtime creates one private policy across component modules, admits only registered static templates, and rejects dynamic template input.
-- Ten native workspace checks pass in [development](../.logs/workspaces-2026-10-05T22-36-35.516Z/results.json) and [packaged mode](../.logs/workspaces-2026-10-05T22-40-36.255Z/results.json), covering theme/hue controls and hit testing over live pages, persistence, cross-window preferences, and the existing workspace/identity/history behavior. The packaged run also submits the shared workspace dialog and verifies the saved record.
-- All 18 [packaged browser regression checks](../.logs/smoke-2026-10-05T22-41-07.578Z/results.json) pass without exclusions, including native extension popups and side panels, input, resizing, fullscreen, split views, reload, and crash recovery.
+- Ten native workspace checks pass in [development](../../../.logs/workspaces-2026-10-05T22-36-35.516Z/results.json) and [packaged mode](../../../.logs/workspaces-2026-10-05T22-40-36.255Z/results.json), covering theme/hue controls and hit testing over live pages, persistence, cross-window preferences, and the existing workspace/identity/history behavior. The packaged run also submits the shared workspace dialog and verifies the saved record.
+- All 18 [packaged browser regression checks](../../../.logs/smoke-2026-10-05T22-41-07.578Z/results.json) pass without exclusions, including native extension popups and side panels, input, resizing, fullscreen, split views, reload, and crash recovery.
 
 Inspected the default blue shell, the workspace dialog, and custom hues in both themes. Browser page surfaces remain attached throughout presentation changes.
 
-![The integrated browser shell](../.logs/workspaces-2026-10-05T22-40-36.255Z/solid-workspace.png)
+![The integrated browser shell](../../../.logs/workspaces-2026-10-05T22-40-36.255Z/solid-workspace.png)
 
 ## Solid workspace shell — October 5, 2026
 
@@ -28,13 +28,13 @@ The shell now renders a SolidJS workspace bar and vertical tab sidebar. Native b
 
 - Native build and Chromium resource checks pass.
 - `npm run typecheck` passes; four repository tests cover reopen, distinct duplicate-URL identities, concurrent writers, failed durability, and invalid references.
-- All 18 existing browser regression checks pass with the new shell (the old address-bar check is replaced by checking that the minimal shell omits it). [Results](../.logs/smoke-2026-10-05T20-19-36.154Z/results.json).
-- Nine workspace checks pass in both development and packaged mode: tab movement, independent selections with concurrent writes across two windows, workspace creation/rename, empty state, duplicate URLs, HTML dialogs, shell reload, closing a duplicate, and full browser restart. [Development](../.logs/workspaces-2026-10-05T20-20-15.097Z/results.json), [packaged](../.logs/workspaces-2026-10-05T20-20-51.862Z/results.json). The restart test addresses a restored tab by its HyDB UUID and verifies that going back reaches its own distinct history.
+- All 18 existing browser regression checks pass with the new shell (the old address-bar check is replaced by checking that the minimal shell omits it). [Results](../../../.logs/smoke-2026-10-05T20-19-36.154Z/results.json).
+- Nine workspace checks pass in both development and packaged mode: tab movement, independent selections with concurrent writes across two windows, workspace creation/rename, empty state, duplicate URLs, HTML dialogs, shell reload, closing a duplicate, and full browser restart. [Development](../../../.logs/workspaces-2026-10-05T20-20-15.097Z/results.json), [packaged](../../../.logs/workspaces-2026-10-05T20-20-51.862Z/results.json). The restart test addresses a restored tab by its HyDB UUID and verifies that going back reaches its own distinct history.
 - Six patch-safety tests and the native bridge GN dependency check pass. All ten patches apply to the newer candidate below; it remains unbuilt. The stack changes 14 upstream files: 106 added lines and 30 removed.
 
 Persistence is local to the Chromium profile: versioned IndexedDB snapshots, HyDB queries/transactions, HyApp commands, Web Locks for serialized writes, and BroadcastChannel notifications. This is not cross-device replication. Every write currently materializes a HyDB view; large-dataset optimization and a persistent HyDB backend are future work. Existing native view hosts remain underneath the Solid presentation layer to preserve browser services and surfaces.
 
-![Solid workspace shell](../.logs/workspaces-2026-10-05T20-18-18.979Z/solid-workspace.png)
+![Solid workspace shell](../../../.logs/workspaces-2026-10-05T20-18-18.979Z/solid-workspace.png)
 
 ## Original shell baseline
 
@@ -47,19 +47,19 @@ Chromium pin: `1fab7d275c821b61fb946bff998127a766b2d035`.
 
 The native Chromium app builds successfully. All **18 smoke checks pass without exclusions** in both modes:
 
-- [Development results](../.logs/smoke-2026-10-05T02-36-42.522Z/results.json)
-- [Packaged results](../.logs/smoke-2026-10-05T02-37-30.666Z/results.json)
-- [Patch safety tests](../.logs/patch-tests.log): all six pass.
+- [Development results](../../../.logs/smoke-2026-10-05T02-36-42.522Z/results.json)
+- [Packaged results](../../../.logs/smoke-2026-10-05T02-37-30.666Z/results.json)
+- [Patch safety tests](../../../.logs/patch-tests.log): all six pass.
 
 The smoke suite verifies the JS API, real top-level tab navigation, shell isolation, extension content scripts/messaging/storage/tab identity, request blocking, native action popups, extension side panels, HTML overlays and hit testing, two live split panes, native active-tab selection, keyboard input, simulated IME composition, Command-L, extension shortcuts, resizing, tab fullscreen, shell reload, tab closure, and renderer crash recovery. Menu accessibility is checked through the accessibility tree. Shell reload reads a changed development JS file while preserving page state.
 
-Screenshots were inspected for the menu, split panes, side panel, and recovered shell. [Split panes](../.logs/smoke-2026-10-05T02-36-42.522Z/split-panes.png) show two rendered pages; [menu overlay](../.logs/smoke-2026-10-05T02-36-42.522Z/menu-over-web-page.png) appears above website content.
+Screenshots were inspected for the menu, split panes, side panel, and recovered shell. [Split panes](../../../.logs/smoke-2026-10-05T02-36-42.522Z/split-panes.png) show two rendered pages; [menu overlay](../../../.logs/smoke-2026-10-05T02-36-42.522Z/menu-over-web-page.png) appears above website content.
 
 ## Upstream maintenance
 
 Nine focused patches modify 10 upstream files (88 added lines, 30 removed). Hydra implementation is kept in eight separate overlay files. Patch tooling checks the whole series before applying, preserves unrelated edits, and refuses to overwrite modified overlay files.
 
-The complete final series also applies to newer candidate `922ed53d5bd72d4cfaa047fc14fb1b83fe480a92`. [Compatibility report](../.logs/upstream-check-922ed53d5bd72d4cfaa047fc14fb1b83fe480a92.json). That candidate has **not** been built or promoted; this proves patch compatibility only.
+The complete final series also applies to newer candidate `922ed53d5bd72d4cfaa047fc14fb1b83fe480a92`. [Compatibility report](../../../.logs/upstream-check-922ed53d5bd72d4cfaa047fc14fb1b83fe480a92.json). That candidate has **not** been built or promoted; this proves patch compatibility only.
 
 ## Diagnostics and remaining scope
 

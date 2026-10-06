@@ -8,12 +8,13 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCAL = ROOT / ".local"
+REPO_ROOT = ROOT.parents[1]
+LOCAL = REPO_ROOT / ".local"
 CHECKOUT = LOCAL / "chromium"
 SRC = CHECKOUT / "src"
 DEPOT = LOCAL / "depot_tools"
 OUT = SRC / "out" / "Hydra"
-LOGS = ROOT / ".logs"
+LOGS = REPO_ROOT / ".logs"
 MANIFEST = json.loads((ROOT / "upstream.json").read_text())
 
 

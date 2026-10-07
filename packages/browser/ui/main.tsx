@@ -17,6 +17,7 @@ import {CaptureWidget} from '../../factory/widget/capture-widget';
 declare const __FACTORY_DEV__: boolean;
 import {WorkspaceTab} from './workspace-tab';
 import {SidebarResizer} from './sidebar-resizer';
+import {TabFavicon} from './tab-favicon';
 import {Avatar, Button, Dialog, EmptyState, Field, HuePicker, Icon, IconButton, Input, Segmented, Select, createTheme, type ThemeMode} from './design-system';
 
 window.addEventListener('error', event => diagnostic('error', {message: event.message}));
@@ -121,7 +122,7 @@ async function start() {
             data-tab-id={tab.id} draggable="true" onDragStart={event => event.dataTransfer!.setData('text/hydra-tab', tab.id)}>
             <Button variant="ghost" class="tab-select" title={tab.url} aria-current={selection().selectedId === tab.id ? 'page' : undefined}
               onClick={() => act(() => controller.selectTab(tab.id))}>
-              <Icon class="tab-mark" name="globe" size={15}/><span>{tab.title || 'New tab'}</span>
+              <TabFavicon src={selection().native.find(native => native.id === tab.id)?.faviconUrl}/><span>{tab.title || 'New tab'}</span>
             </Button>
             <IconButton class="tab-close" variant="ghost" size="sm" icon="close" label={`Close ${tab.title || 'New tab'}`} onClick={() => act(() => controller.closeTab(tab.id))}/>
           </div>}</For>

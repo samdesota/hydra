@@ -2,6 +2,73 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {openRepository, type Persistence} from '../ui/repository';
 import {snapshotSchema, type Snapshot} from '../ui/model';
+import {createController, type BrowserApi, type NativeTab} from '../ui/controller';
+import {createTabFaviconCache} from '../ui/tab-favicon-state';
+
+test('same-site navigation retains the last real favicon until its replacement arrives', () => {
+  const cache = createTabFaviconCache();
+  const tab: NativeTab = {id: 'saved-tab', nativeId: '1:2', local: true, active: true,
+    url: 'https://example.com/first', title: 'Page', faviconValid: true, faviconUrl: 'blue'};
+  const update = (changes: Partial<NativeTab>) => cache.update([{...tab, ...changes}], [])[0].faviconUrl;
+  assert.equal(update({}), 'blue');
+  assert.equal(update({url: 'https://example.com/next', faviconValid: false, faviconUrl: ''}), 'blue');
+  assert.equal(update({url: 'https://example.com/next', faviconValid: true, faviconUrl: 'red'}), 'red');
+  assert.equal(update({url: 'https://example.com/no-icon', faviconValid: false, faviconUrl: ''}), 'red');
+  assert.equal(update({url: 'https://other.example/next', faviconValid: false, faviconUrl: ''}), '');
+  assert.equal(update({url: 'https://example.com/return', faviconValid: false, faviconUrl: ''}), '');
+  assert.equal(update({}), 'blue');
+  cache.update([], []);
+  assert.equal(update({faviconValid: false, faviconUrl: ''}), '', 'closing clears retained images');
+});
+
+test('favicon retention stays separate for tabs and extension origins', () => {
+  const cache = createTabFaviconCache();
+  const tab: NativeTab = {id: 'one', nativeId: '1:2', local: true, active: true,
+    url: 'chrome-extension://one/page.html', title: 'Extension', faviconValid: true, faviconUrl: 'icon'};
+  cache.update([tab], []);
+  const result = cache.update([{...tab, faviconValid: false, faviconUrl: '', url: 'chrome-extension://one/next.html'},
+    {...tab, id: 'two', faviconValid: false, faviconUrl: ''}], []);
+  assert.deepEqual(result.map(tab => tab.faviconUrl), ['icon', '']);
+  assert.equal(cache.update([{...tab, url: 'chrome-extension://two/page.html', faviconValid: false, faviconUrl: ''}], [])[0].faviconUrl, '');
+});
+
+test('live favicons follow native tab identity and updates without persisting images', async () => {
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  }});
+  const repository = await openRepository(persistence().storage);
+  const rows: NativeTab[] = [1, 2].map(index => ({id: crypto.randomUUID(), nativeId: `${index}:0`,
+    local: true, active: index === 1, url: 'https://same.example/', title: 'Same page'}));
+  let live: ReturnType<BrowserApi['tabs']['list']> = rows.map((row, index) => ({
+    id: row.nativeId, isActive: row.active, favicon: {dataUrl: `data:image/png;base64,icon${index}`},
+  }));
+  const api: BrowserApi = {changes: new EventTarget(), tabs: {
+    list: () => live, create: async () => { throw new Error('Unexpected create'); },
+    activate: async () => {}, close: async () => {}, navigate: async () => {},
+  }};
+  const errors: unknown[] = [];
+  const controller = await createController(repository, api, {
+    snapshot: async () => rows, bind: async () => true, activate: async () => true,
+  }, error => errors.push(error));
+  try {
+    assert.deepEqual(controller.state().native.map(tab => tab.faviconUrl), live.map(tab => tab.favicon?.dataUrl));
+    const saved = repository.snapshot();
+    live = [{id: rows[1].nativeId, isActive: false, favicon: {dataUrl: 'data:image/png;base64,new'}}];
+    api.changes.dispatchEvent(new Event('change'));
+    await controller.idle();
+    assert.deepEqual(controller.state().native.map(tab => tab.faviconUrl), [undefined, 'data:image/png;base64,new']);
+    assert.deepEqual(repository.snapshot(), saved, 'favicon changes must not write profile data');
+    assert.deepEqual(errors, []);
+  } finally {
+    controller.dispose();
+    await repository.close();
+    if (previousStorage) Object.defineProperty(globalThis, 'sessionStorage', previousStorage);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});
 
 function persistence() {
   let snapshot: Snapshot | undefined;

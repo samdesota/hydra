@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "Hydra compatibility probe",
   "version": "1.0.0",
+  "icons": {"32": "icon.png"},
   "permissions": ["tabs", "storage", "contextMenus", "scripting", "sidePanel", "declarativeNetRequest"],
   "host_permissions": ["http://127.0.0.1/*"],
   "background": {"service_worker": "worker.js"},

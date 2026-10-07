@@ -59,13 +59,10 @@
 .tab-row:hover .tab-close, .tab-row:focus-within .tab-close { opacity: 1; }
 .sidebar-hint { color: var(--ds-text-muted); font-size: 12px; line-height: 1.8; padding: 6px 10px; }
 .sidebar-footer { position: absolute; bottom: 16px; left: 18px; right: 14px; display: grid; gap: 14px; border-top: 1px solid var(--ds-border); padding-top: 14px; }
-.appearance-controls { display: flex; align-items: center; gap: 8px; }
-.appearance-controls .ds-segmented button { padding: 0 8px; min-height: 25px; }
-.appearance-controls .ds-hue-trigger { padding: 0 8px; }
+.appearance-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.settings-appearance h3 { margin: 0 0 12px; font-size: 13px; font-weight: 550; }
 .sidebar-profile { display: flex; align-items: center; gap: 9px; font-size: 11px; color: var(--ds-text-secondary); }
-.sidebar-profile > span:last-child { margin-left: auto; font: 10px var(--ds-mono); color: var(--ds-text-muted); }
-/* Open upward from the sidebar. The top layer stays above live tab surfaces. */
-.sidebar .ds-hue-popover { top: auto; bottom: anchor(top); left: anchor(left); right: auto; margin: 0 0 10px; }
+.sidebar-profile .settings-trigger { margin-left: auto; }
 .empty-state { display: none; position: absolute; inset: var(--hydra-topbar) 8px 8px var(--hydra-sidebar); border-radius: var(--ds-radius-lg); border: 1px solid var(--ds-border); background: var(--ds-surface); align-items: center; justify-content: center; }
 :host([hydra-empty]) .empty-state { display: flex; }
 .empty-state .ds-empty-icon { color: var(--ds-accent-text); background: var(--ds-accent-soft); width: 60px; height: 60px; border-radius: var(--ds-radius-xl); }

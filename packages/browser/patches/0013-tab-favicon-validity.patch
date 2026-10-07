@@ -1,0 +1,14 @@
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -147,4 +147,5 @@
+     "//components/browser_apis/tab_strip/resources",
+     "//components/browser_apis/ui_controllers/toolbar:mojom",
++    "//components/favicon/content",
+     "//components/guest_contents/browser",
+     "//components/input",
+@@ -158,4 +159,5 @@
+     "//services/network/public/mojom",
+     "//ui/base",
++    "//ui/gfx",
+     "//ui/content_accelerators",
+     "//ui/views",

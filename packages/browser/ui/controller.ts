@@ -1,13 +1,16 @@
 import {nextPosition, type SavedTab} from './model';
 import type {openRepository} from './repository';
+import {createTabFaviconCache} from './tab-favicon-state';
 
 export interface NativeTab {
   id: string; nativeId: string; local: boolean; active: boolean; url: string; title: string;
+  faviconUrl?: string;
+  faviconValid?: boolean;
 }
 export interface BrowserApi {
   changes: EventTarget;
   tabs: {
-    list(): {id: string; isActive: boolean}[];
+    list(): {id: string; isActive: boolean; favicon?: {dataUrl: string}}[];
     create(url?: string): Promise<{id: string}>;
     activate(id: string): Promise<void>;
     close(id: string): Promise<void>;
@@ -23,6 +26,7 @@ export async function createController(
     repository: Awaited<ReturnType<typeof openRepository>>, api: BrowserApi,
     bridge: NativeBridge, report: (error: unknown) => void) {
   let native: NativeTab[] = [];
+  const faviconCache = createTabFaviconCache();
   let previous = new Set<string>();
   let lastActive = '';
   let workspaceId = sessionStorage.getItem('hydra.workspace') || '';
@@ -45,6 +49,9 @@ export async function createController(
   async function reconcile() {
     await repository.refresh();
     native = await bridge.snapshot();
+    // Chromium supplies rasterized page and extension icons. Keep them live,
+    // outside the persisted workspace records, and match by native identity.
+    native = faviconCache.update(native, api.tabs.list());
     let state = repository.snapshot();
     if (!state.workspaces.length) {
       await repository.client.dispatch('putWorkspace', {id: crypto.randomUUID(), name: 'Personal', position: nextPosition([])});

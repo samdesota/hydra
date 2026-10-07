@@ -18,15 +18,38 @@ export const tasks = hydb.table('tasks', {
 export const counters = hydb.table('counters', {id: id().primaryKey(), value: integer().notNull()});
 export const sessions = hydb.table('sessions', {
   id: id().primaryKey(), taskId: text().notNull(), kind: text().notNull(),
-  state: text().notNull(), snapshot: json<{title: string; description: string; revision: number; worktree?: string; branch?: string; baseCommit?: string}>().notNull(),
+  state: text().notNull(), snapshot: json<{title: string; description: string; revision: number; worktree?: string; branch?: string; baseCommit?: string; baselineTree?: string; threadId?: string}>().notNull(),
   createdAt: text().notNull(), updatedAt: text().notNull(), endedAt: text().notNull(),
-  exitCode: integer().notNull(), error: text().notNull(),
+  exitCode: integer().notNull(), error: text().notNull(), activity: text(), completedTurn: text(), readTurn: text(),
 });
 export type Session = InferRow<typeof sessions>;
+export function sessionUnread(session: Session): boolean {return !!session.completedTurn && session.completedTurn !== session.readTurn;}
+export function sessionActivity(session: Session): string {
+  if (session.state !== 'running') return session.state;
+  return session.activity || 'unknown';
+}
 export const sessionQuery = hydb.query(sessions).orderBy(row => row.createdAt.asc()).many();
-export const schema = hydb.schema({tasks, counters, sessions});
+export type Check = {id: string; command: string[]; cwd: string; startedAt: string; endedAt: string; exitCode: number; output: string; truncated: boolean};
+export type MergeResult = {state: 'pending' | 'pushed'; commit: string; remote: string; sourceCommit?: string; error: string; pushedAt?: string};
+export type Evidence = {summary?: string; checks?: Check[]; screenshots?: string[]; merge?: MergeResult};
+export type Walkthrough = {diagram: string; summary: string; sections: {title: string; body: string; references: {path: string; line: number; endLine?: number | null; side: 'old' | 'new'}[]}[]; verification: string; gaps: string[]; fileOrder: string[]};
+export const implementationRuns = hydb.table('implementationRuns', {
+  id: id().primaryKey(), taskId: text().notNull(), sessionId: text().notNull(), state: text().notNull(),
+  baseline: text().notNull(), context: json<{title: string; description: string; planning: string; worktree: string; threadId: string; requestId: string}>().notNull(),
+  evidence: json<Evidence>().notNull(), error: text().notNull(), createdAt: text().notNull(), updatedAt: text().notNull(),
+});
+export const reviews = hydb.table('reviews', {
+  id: id().primaryKey(), taskId: text().notNull(), sessionId: text().notNull(), state: text().notNull(),
+  sourceTree: text().notNull(), content: json<Walkthrough | null>(), threadId: text().notNull(),
+  stale: boolean().notNull(), error: text().notNull(), createdAt: text().notNull(), updatedAt: text().notNull(),
+});
+export type ImplementationRun = InferRow<typeof implementationRuns>;
+export type Review = InferRow<typeof reviews>;
+export const runQuery = hydb.query(implementationRuns).orderBy(row => row.createdAt.asc()).many();
+export const reviewQuery = hydb.query(reviews).orderBy(row => row.createdAt.asc()).many();
+export const schema = hydb.schema({tasks, counters, sessions, implementationRuns, reviews});
 export const taskQuery = hydb.query(tasks).orderBy(row => row.number.desc()).many();
-export const reads = hyapp.gatewayReadRegistry({tasks: taskQuery, sessions: sessionQuery});
+export const reads = hyapp.gatewayReadRegistry({tasks: taskQuery, sessions: sessionQuery, runs: runQuery, reviews: reviewQuery});
 export type Task = InferRow<typeof tasks>;
 export const taskFields = z.object({
   title: z.string().trim().min(1, 'A title is required').max(200),
@@ -36,6 +59,7 @@ export const taskFields = z.object({
 });
 export type TaskFields = z.infer<typeof taskFields>;
 export const inputs = {
+  markSessionRead: z.object({id: z.uuid(), turnId: z.string().min(1).max(200)}),
   createTask: taskFields.extend({id: z.uuid()}),
   updateTask: taskFields.extend({id: z.uuid(), revision: z.number().int().positive()}),
   moveTask: z.object({id: z.uuid(), revision: z.number().int().positive(), status: z.enum(statuses)}),
@@ -43,6 +67,7 @@ export const inputs = {
 };
 const clientFactory = createClientCommandFactory();
 export const clientCommands = hyapp.commandRegistry({
+  markSessionRead: clientFactory.define({contract: createCommandContract({input: inputs.markSessionRead})}),
   createTask: clientFactory.define({contract: createCommandContract({input: inputs.createTask})}),
   updateTask: clientFactory.define({contract: createCommandContract({input: inputs.updateTask})}),
   moveTask: clientFactory.define({contract: createCommandContract({input: inputs.moveTask})}),

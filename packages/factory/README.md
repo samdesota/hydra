@@ -1,6 +1,6 @@
 # Factory
 
-A local task board for Hydra. Supports task definitions, manual organization, and interactive Codex planning sessions. Agent execution, automated verification, and merging are future milestones.
+A local task board for Hydra. Supports task definitions, interactive Codex planning and implementation sessions, change reviews, and merging to origin/main.
 
 ## Run
 
@@ -61,9 +61,11 @@ See the [product plan](PLAN.md) for subsequent milestones.
 
 ## Planning sessions
 
-Open a saved task and click **Start Session**. Factory saves pending edits, creates a dedicated Git worktree and starts a local Codex CLI there, and opens an interactive terminal tab. Codex receives the task snapshot, captured screenshots, and the repository-owned `skills/factory-plan/SKILL.md`. Planning runs use a read-only sandbox and produce a short plan for discussion; build/merge automation remains future work.
+Open a saved task and click **Start Session**. Factory saves pending edits, creates a dedicated Git worktree and starts a local Codex CLI there, and opens an interactive terminal tab. Codex receives the task snapshot, captured screenshots, and the repository-owned `skills/factory-plan/SKILL.md`. Planning runs use a read-only sandbox and produce a short plan for discussion. Continue with /implement, then review and merge from Change Summary.
 
-Sessions are separate HyDB records linked to tasks. Starting planning moves a To Do task to Planning. Badges show process lifecycle: Starting, Running, Stopped, or Failed. Running includes waiting for user input; it does not claim the agent is actively thinking. Multiple sessions are supported, with a limit of four simultaneous processes.
+Sessions are separate HyDB records linked to tasks. Starting planning moves a To Do task to Planning. Badges show actual Codex activity: Working during a turn, Waiting for approval or input, and Idle when ready for another prompt. Starting, Stopped, and Failed still identify session lifecycle; Unknown means activity is unavailable. Each terminal connects to its own local Codex app-server, whose structured runtime status Factory polls every 750 ms. Working badges use a spinner. A blue dot on the task and session tab marks a completed agent response as unread. Unread state persists across reloads and is cleared only when that session’s latest terminal output is visible in the focused app; opening Details or Change Summary does not clear it. If you scroll up in a session, it remains unread until you return to the latest output. Read state is shared across local Factory windows.
+
+Terminal output and an open process do not imply agent work. This requires a Codex CLI supporting `app-server --listen` and `--remote` (verified with bundled 0.153.0). Multiple sessions are supported, with a limit of four simultaneous processes.
 
 Tab switches, closing the task panel, and browser reloads do not stop a process. Use **Stop session** to end it. Factory shutdown stops its sessions; after a crash/restart, interrupted records become Stopped. Stopped session tabs retain terminal history (up to 4 MiB per session) but are not automatically resumed. Start a new session to plan again.
 
@@ -72,3 +74,29 @@ Factory uses `FACTORY_CODEX_BIN` when provided, otherwise the Codex executable b
 Terminal traffic uses same-origin, token-authenticated WebSockets. Session records and logs live alongside the existing local Factory database, and schema migration preserves existing tasks.
 
 Each new session gets a `codex/factory-…` branch and a worktree under the database’s `worktrees/` directory. It starts from the current HEAD plus a copy of tracked and untracked, non-ignored changes. The main checkout and index are left untouched. Worktrees remain after sessions stop for inspection and future build work. Existing sessions retain their original working directory; start a new session to use a worktree.
+
+
+## Implementation and change review
+
+When a plan is ready, type `/implement` at the start of the idle Factory terminal prompt, or use the **/implement** button. Factory resumes the same Codex conversation in its existing worktree with workspace-write access and changes the task to **Ready to Build**. The implementation skill is at `skills/implement/SKILL.md`. Stopped sessions can be resumed through the button. Only one implementation or pending walkthrough per task can run at a time.
+
+Factory registers its skills with each session's Codex app-server. You can also invoke **`$implement`** directly in Codex or select **implement** from **`/skills`**. The native skill ends its turn with a handoff; Factory verifies the explicit invocation in the structured conversation and activates the same implementation workflow as the button. `/implement` remains a Factory terminal shortcut, not a native Codex slash command. Restart Factory after upgrading the server; new or resumed runtimes receive the registered skills without changing your global Codex configuration.
+
+The skill records checks through `skills/implement/scripts/verify.mjs` and submits an explicit completion request through `complete.mjs`. This local completion hook uses an atomic inbox file; merely ending a turn or closing a terminal does not complete a task. A blocked report remains visible without claiming the work is finished. Completion waits for the implementation turn to become idle before capturing its changes.
+
+Factory freezes the full tracked/nonignored source and Git diff using a temporary index, leaving the real index untouched. A baseline captured when the worktree is created excludes inherited uncommitted changes; older sessions acquire their baseline when implementation first begins. New files, deletions, renames, and binary patches are retained. Baselines and review snapshots are pinned under `refs/factory/` and detached review checkouts are retained for later inspection.
+
+A separate `@openai/codex-sdk` session reads the frozen source and uses `skills/implementation-walkthrough/SKILL.md` to generate a diagram-first walkthrough and ordered file list. It uses the configured Codex executable and local Codex sign-in, runs read-only, and cannot invoke the implementation hook. The response is validated against the exact file manifest and line ranges; the model never rewrites the raw patch.
+
+Open **Change Summary** to view the walkthrough, jump from code references to diff lines, inspect actual check exit codes/output and available screenshots, or download the original patch. The task moves to **In Review** once generation succeeds for the current revision. Generation happens in the background; failed walkthroughs offer **Retry walkthrough**. Factory resumes queued/interrupted walkthrough jobs after restart, without restarting code edits. Repeating `/implement` creates a new review revision and marks older summaries outdated; later worktree edits also mark their summary outdated. Merge the current revision using **Merge changes** in the Change Summary toolbar.
+
+Run/session IDs, review revisions, generation state, Codex reviewer thread ID, and evidence metadata persist through HyDB/HyApp. Source snapshots, patches, completion inboxes, and screenshots live below the Factory database's `implementations/` directory. Do not remove that directory independently of the database.
+
+
+## Merge and push
+
+On the latest, non-outdated Change Summary, click **Merge changes**. Factory fetches `origin/main` and opens a confirmation modal. For uncommitted worktree changes, it generates an editable commit message with Codex; if generation is unavailable, it supplies a task-title suggestion and says so. Clean worktrees keep their existing commits. The modal includes the complete branch diff, including inherited changes or earlier commits beyond the summary.
+
+**Commit, merge and push** commits all uncommitted, nonignored worktree changes, merges the task branch into the fetched `origin/main` in an isolated checkout, and performs a normal push to `origin/main`. Your current checkout and local `main` branch are left untouched. Factory requires the original task branch, an idle agent, and files matching the reviewed snapshot. Changes to the branch or remote after preview require a fresh confirmation. Git identity, signing, hooks, remote authentication, and branch protections still apply.
+
+Conflicts stop the merge without changing remote main; any task commit already created is retained. Resolve conflicts in the task branch and generate a new summary. Failed pushes retain the local merge and offer **Retry push**, including after restart. If remote main has diverged from a pending merge, Factory asks for manual reconciliation instead of overwriting it. The task moves to **Done** only after a successful push. A successful merge is recorded persistently to prevent duplicate merges.

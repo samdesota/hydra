@@ -7,9 +7,11 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {WebSocket} from 'ws';
 import {z} from 'zod';
-import {hydb} from '@438d/hydb';
+import {hydb, id as idColumn, text, integer, json} from '@438d/hydb';
 import {openNodeStorage} from '@438d/hydb/node';
 import {openStore} from '../server/store.mjs';
+import {agentActivity, completedTurn} from '../server/agent-runtime.mjs';
+import {sessionActivity, sessionUnread} from '../src/model.ts';
 import {createSessionService} from '../server/sessions.mjs';
 import {createFactoryServer} from '../server/http.mjs';
 import {taskQuery, sessionQuery, tasks, counters} from '../src/model.ts';
@@ -23,11 +25,11 @@ async function repositoryAt(directory) {
   await exec('git',['-C',repository,'-c','user.name=Test','-c','user.email=test@example.com','commit','-m','Initial']);
   return repository;
 }
-async function fixture(t, launch) {
+async function fixture(t, launch, startRuntime = async () => ({args: [], close: async () => {}})) {
   const directory = await mkdtemp(path.join(tmpdir(), 'factory-sessions-'));
   const repository = await repositoryAt(directory);
   const store = await openStore(directory);
-  const service = await createSessionService(store, directory, {launch, repository});
+  const service = await createSessionService(store, directory, {launch, repository, startRuntime});
   t.after(async () => {await service.close(); await store.close(); await rm(directory, {recursive:true, force:true});});
   const taskId = crypto.randomUUID();
   await store.session.dispatch('createTask', {...fields, id:taskId});
@@ -86,12 +88,12 @@ test('a legacy database upgrades without losing tasks; restart reconciles interr
   let store=await openStore(directory);
   assert.equal((await store.session.fetch(taskQuery))[0].title,fields.title);
   const repository=await repositoryAt(directory);
-  const runtime=fake(); let service=await createSessionService(store,directory,{launch:runtime.launch, repository});
+  const runtime=fake(); let service=await createSessionService(store,directory,{launch:runtime.launch, repository, startRuntime:async()=>({args:[],close:async()=>{}})});
   const session=await service.start({id:crypto.randomUUID(),taskId:id,revision:1});
   runtime.launches[0].pty.emit('Saved plan');
   // Simulate process loss while persisted state still says running.
   await new Promise(r=>setTimeout(r,30)); await store.close();
-  store=await openStore(directory); service=await createSessionService(store,directory,{launch:runtime.launch, repository});
+  store=await openStore(directory); service=await createSessionService(store,directory,{launch:runtime.launch, repository, startRuntime:async()=>({args:[],close:async()=>{}})});
   assert.equal((await store.session.fetch(taskQuery))[0].title,fields.title);
   assert.equal((await store.session.fetch(sessionQuery))[0].state,'stopped');
   const output=[]; (await service.attach(session.id,m=>output.push(m)))();
@@ -138,4 +140,99 @@ test('each session uses an isolated worktree containing current source changes',
   assert.equal(await readFile(path.join(second.snapshot.worktree,'source.txt'),'utf8'),'working copy');
   await service.close();
   assert.equal((await store.session.fetch(sessionQuery))[0].snapshot.worktree,first.snapshot.worktree);
+});
+
+test('agent activity follows turns independently of terminal output and process lifetime', async t => {
+  const runtime = fake(); const observers = []; let closed = 0;
+  const {store, service, taskId} = await fixture(t, runtime.launch, async (bin, cwd, notify) => {
+    observers.push(notify); return {args: ['--remote', 'ws://127.0.0.1:12345'], close: async () => {closed++;}};
+  });
+  const one = await service.start({id: crypto.randomUUID(), taskId, revision: 1});
+  const two = await service.start({id: crypto.randomUUID(), taskId, revision: 2});
+  const row = async id => (await store.session.fetch(sessionQuery)).find(row => row.id === id);
+  assert.equal(sessionActivity(await row(one.id)), 'unknown');
+  assert.ok(runtime.launches[0].args.includes('--remote'));
+  for (const activity of ['working', 'idle', 'working', 'waiting', 'unknown', 'idle']) {
+    observers[0](activity);
+    await eventually(async () => (await row(one.id)).activity === activity);
+    assert.equal((await row(one.id)).state, 'running');
+    assert.equal(sessionActivity(await row(one.id)), activity);
+    assert.equal(sessionActivity(await row(two.id)), 'unknown');
+  }
+  runtime.launches[0].pty.emit('Background terminal redraw');
+  assert.equal(sessionActivity(await row(one.id)), 'idle');
+  await service.stop(one.id);
+  await eventually(async () => (await row(one.id)).state === 'stopped');
+  observers[0]('working'); // Late activity must not revive a terminated session.
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(sessionActivity(await row(one.id)), 'stopped');
+  assert.equal(closed, 1);
+  await service.close(); assert.equal(closed, 2);
+});
+
+test('Codex runtime status distinguishes work, approvals, input, idle, and unavailable', () => {
+  assert.equal(agentActivity({type: 'active', activeFlags: []}), 'working');
+  for (const flag of ['waitingOnApproval', 'waitingOnUserInput']) assert.equal(agentActivity({type: 'active', activeFlags: [flag]}), 'waiting');
+  assert.equal(agentActivity({type: 'idle'}), 'idle');
+  assert.equal(agentActivity({type: 'systemError'}), 'failed');
+  assert.equal(agentActivity({type: 'notLoaded'}), 'unknown');
+  assert.equal(agentActivity(null), 'unknown');
+});
+
+test('existing session records migrate with history and worktree metadata intact', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'factory-activity-migration-'));
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  const oldSessions = hydb.table('sessions', {
+    id: idColumn().primaryKey(), taskId: text().notNull(), kind: text().notNull(),
+    state: text().notNull(), snapshot: json().notNull(),
+    createdAt: text().notNull(), updatedAt: text().notNull(), endedAt: text().notNull(),
+    exitCode: integer().notNull(), error: text().notNull(),
+  });
+  const schema = hydb.schema({tasks, counters, sessions: oldSessions});
+  const db = await hydb.database({schema, storage: await openNodeStorage({schema, directory})});
+  const principal = z.object({scope: z.literal('local')});
+  const record = {id: crypto.randomUUID(), taskId: crypto.randomUUID(), kind: 'plan', state: 'stopped', snapshot: {title: 'Preserve me', description: 'A plan', revision: 1, worktree: '/retained/worktree'}, createdAt: '2026-10-06', updatedAt: '2026-10-06', endedAt: '2026-10-06', exitCode: 0, error: ''};
+  await db.transact({principalSchema: principal, principal: {scope: 'local'}, defaultPolicy: [hydb.writePolicy(principal).allowAll(oldSessions), hydb.writePolicy(principal).allowAll(tasks), hydb.writePolicy(principal).allowAll(counters)]}, tx => tx.insert(oldSessions, record));
+  await db.close();
+  const store = await openStore(directory);
+  try {
+    const [row] = await store.session.fetch(sessionQuery);
+    assert.deepEqual(row, {...record, activity: null, completedTurn: null, readTurn: null});
+    assert.equal(sessionActivity(row), 'stopped');
+  } finally {await store.close();}
+});
+
+
+test('completed turns become unread per session; repeated polls and stale acknowledgements are safe', async t => {
+  const runtime = fake(), completions = [], observers = [];
+  const {store, service, taskId} = await fixture(t, runtime.launch, async (bin, cwd, activity, implement, completed) => {
+    observers.push(activity); completions.push(completed); return {args: [], close: async () => {}};
+  });
+  const first = await service.start({id: crypto.randomUUID(), taskId, revision: 1});
+  const second = await service.start({id: crypto.randomUUID(), taskId, revision: 2});
+  const row = async id => (await store.session.fetch(sessionQuery)).find(row => row.id === id);
+  observers[0]('idle');
+  await eventually(async () => (await row(first.id)).activity === 'idle');
+  assert.equal(sessionUnread(await row(first.id)), false);
+  completions[0]('thread:turn-1');
+  await eventually(async () => sessionUnread(await row(first.id)));
+  assert.equal(sessionUnread(await row(second.id)), false);
+  await store.session.dispatch('markSessionRead', {id: first.id, turnId: 'thread:turn-1'});
+  completions[0]('thread:turn-1');
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(sessionUnread(await row(first.id)), false);
+  completions[0]('thread:turn-2'); completions[1]('other:turn-1');
+  await eventually(async () => (await row(first.id)).completedTurn === 'thread:turn-2' && sessionUnread(await row(second.id)));
+  await store.session.dispatch('markSessionRead', {id: first.id, turnId: 'thread:turn-1'});
+  assert.equal(sessionUnread(await row(first.id)), true);
+  await store.session.dispatch('markSessionRead', {id: first.id, turnId: 'thread:turn-2'});
+  assert.equal(sessionUnread(await row(first.id)), false); assert.equal(sessionUnread(await row(second.id)), true);
+  await service.stop(first.id); await eventually(async () => (await row(first.id)).state === 'stopped');
+  completions[0]('late:turn'); await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal((await row(first.id)).completedTurn, 'thread:turn-2');
+});
+test('completion detection ignores unfinished, failed and interrupted turns', () => {
+  for (const status of ['inProgress', 'failed', 'interrupted']) assert.equal(completedTurn({id: 'thread', turns: [{id: 'turn', status}]}), undefined);
+  assert.equal(completedTurn({id: 'thread', turns: []}), undefined);
+  assert.equal(completedTurn({id: 'thread', turns: [{id: 'fast-turn', status: 'completed'}]}), 'thread:fast-turn');
 });

@@ -6,7 +6,7 @@ import path from 'node:path';
 import {openStore} from '../server/store.mjs';
 import {hydb} from '@438d/hydb';
 import {z} from 'zod';
-import {taskQuery, tasks, counters, sessions, statuses} from '../src/model.ts';
+import {sessionQuery, sessionUnread, taskQuery, tasks, counters, sessions, implementationRuns, reviews, statuses} from '../src/model.ts';
 const fields = {title: 'Test the tab sidebar', description: 'Keep native tabs alive.', criteria: 'Switching preserves history.', verification: 'Run workspace smoke tests.', repository: '/tmp/hydra', status: 'todo', priority: 'high', labels: ['browser']};
 async function fixture(t) {
   const directory = await mkdtemp(path.join(tmpdir(), 'factory-test-'));
@@ -58,7 +58,7 @@ test('legacy statuses migrate durably, including archived tasks, without repeat 
   const ids = legacy.map(() => crypto.randomUUID());
   const principal = z.object({scope: z.literal('local')});
   for (const id of ids) await f.store.session.dispatch('createTask', {...fields, id});
-  await f.store.database.transact({principalSchema: principal, principal: {scope: 'local'}, defaultPolicy: [hydb.writePolicy(principal).allowAll(tasks), hydb.writePolicy(principal).allowAll(counters), hydb.writePolicy(principal).allowAll(sessions)]}, async transaction => {
+  await f.store.database.transact({principalSchema: principal, principal: {scope: 'local'}, defaultPolicy: [hydb.writePolicy(principal).allowAll(tasks), hydb.writePolicy(principal).allowAll(counters), hydb.writePolicy(principal).allowAll(sessions), hydb.writePolicy(principal).allowAll(implementationRuns), hydb.writePolicy(principal).allowAll(reviews)]}, async transaction => {
     for (const [i, id] of ids.entries()) await transaction.update(tasks, [id], {status: legacy[i], archived: i === 2});
   });
   await f.reopen();
@@ -72,4 +72,15 @@ test('legacy statuses migrate durably, including archived tasks, without repeat 
   let revision = rows[0].revision;
   for (const status of statuses) await f.store.session.dispatch('moveTask', {id: ids[0], revision: revision++, status});
   for (const status of ['backlog', 'in_progress']) await assert.rejects(f.store.session.dispatch('moveTask', {id: ids[0], revision, status}));
+});
+
+
+test('unread and read session completions survive reopening the database', async t => {
+  const f = await fixture(t), id = crypto.randomUUID();
+  await f.store.transact(tx => tx.insert(sessions, {id, taskId: crypto.randomUUID(), kind: 'plan', state: 'stopped', snapshot: {title: 'Unread', description: '', revision: 1}, createdAt: '2026-10-07', updatedAt: '2026-10-07', endedAt: '', exitCode: 0, error: '', completedTurn: 'thread:turn-1'}));
+  await f.reopen();
+  assert.equal(sessionUnread((await f.store.session.fetch(sessionQuery))[0]), true);
+  await f.store.session.dispatch('markSessionRead', {id, turnId: 'thread:turn-1'});
+  await f.reopen();
+  assert.equal(sessionUnread((await f.store.session.fetch(sessionQuery))[0]), false);
 });

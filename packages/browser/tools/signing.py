@@ -53,6 +53,19 @@ def signing_targets(app):
     return sorted(files) + sorted(bundles, key=lambda item: (-len(item.parts), str(item))) + [app]
 
 
+def refresh_library_links():
+    """Keep component libraries reachable when the checkout moves."""
+    for library in OUT.glob("*.dylib"):
+        destination = SIGNED_DIR / library.name
+        if destination.is_symlink():
+            if destination.readlink() == library:
+                continue
+            destination.unlink()
+        elif destination.exists():
+            raise RuntimeError("Refusing to replace non-symlink: " + str(destination))
+        destination.symlink_to(library)
+
+
 def sign_if_configured():
     if not CONFIG.exists():
         return SOURCE_APP
@@ -72,6 +85,7 @@ def sign_if_configured():
                                "=certificate leaf = H\"" + identity + "\"", str(APP)],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if verified.returncode == 0 and previous == {"source": fingerprint, "identity": identity}:
+        refresh_library_links()
         print("Hydra signature is current")
         return APP
     running = subprocess.check_output(["ps", "-axo", "comm"], text=True).splitlines()
@@ -83,13 +97,7 @@ def sign_if_configured():
         shutil.rmtree(APP)
     run(["cp", "-cR", SOURCE_APP, APP], label="sign-copy")
     # Component builds load their development dylibs beside the app bundle.
-    for library in OUT.glob("*.dylib"):
-        destination = SIGNED_DIR / library.name
-        if destination.is_symlink():
-            destination.unlink()
-        elif destination.exists():
-            raise RuntimeError("Refusing to replace non-symlink: " + str(destination))
-        destination.symlink_to(library)
+    refresh_library_links()
     # Finder metadata in generated bundles is rejected by codesign. Preserve
     # all other attributes, including quarantine; remove only these two.
     for attribute in ("com.apple.FinderInfo", "com.apple.ResourceFork"):

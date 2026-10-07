@@ -1,13 +1,15 @@
 import {createMemo, createSignal, createEffect, For, onCleanup, onMount, Show} from 'solid-js';
 import {createGatewayQuery} from '@438d/hyapp/solid';
 import type {Connection} from './client';
-import {taskQuery, sessionQuery, statuses, statusNames, type Task, type Status} from './model';
+import {taskQuery, sessionQuery, runQuery, reviewQuery, statuses, statusNames, type Task, type Status} from './model';
 import {Board, TaskList} from './board';
 import {TaskEditor} from './editor';
 import {CaptureWidget} from '../widget/capture-widget';
 import {Icon} from './icons';
 
 export function App(props: {connection: Connection}) {
+  const runRows = createGatewayQuery(props.connection.client, runQuery);
+  const reviewRows = createGatewayQuery(props.connection.client, reviewQuery);
   const sessionRows = createGatewayQuery(props.connection.client, sessionQuery);
   const query = createGatewayQuery(props.connection.client, taskQuery);
   const [view, setView] = createSignal(localStorage.getItem('factory.view') === 'board' ? 'board' : 'list');
@@ -71,7 +73,7 @@ export function App(props: {connection: Connection}) {
     <main><header class="topbar"><h1>{archived() ? 'Archive' : 'All tasks'}<span>{tasks().filter(t => t.archived === archived()).length}</span></h1><div class="topbar-actions"><button class="text-button archive-navigation" onClick={() => navigate(!archived())}><Icon name={archived() ? 'board' : 'archive'}/>{archived() ? 'All tasks' : 'Archive'}</button><button class="button primary new-task" onClick={() => open({})}><Icon name="plus"/>New task</button></div></header>
       <div class="toolbar"><div class="view-switch" role="group" aria-label="Task view"><button aria-pressed={view() === 'board'} onClick={() => chooseView('board')}><Icon name="board"/>Board</button><button aria-pressed={view() === 'list'} onClick={() => chooseView('list')}><Icon name="list"/>List</button></div><span class="toolbar-divider"/><label class="search"><Icon name="search"/><input ref={searchInput} aria-label="Search tasks" placeholder="Search tasks…" value={search()} onInput={e => setSearch(e.currentTarget.value)}/><kbd>/</kbd></label><div class="filters"><Icon name="filter"/><select aria-label="Filter status" value={statusFilter()} onChange={e => setStatusFilter(e.currentTarget.value)}><option value="all">Status</option><For each={statuses}>{s => <option value={s}>{statusNames[s]}</option>}</For></select><Show when={filtered()}><button class="text-button" onClick={() => {setSearch(''); setStatusFilter('all');}}>Clear</button></Show></div></div>
       <Show when={error() || query.error()}><div class="error-banner" role="alert">{error() || 'Connection interrupted. Your saved tasks are safe.'}<button class="button" onClick={() => location.reload()}>Reconnect</button></div></Show>
-      <Show when={!query.loading()} fallback={<div class="loading">Loading your workspace…</div>}><Show when={view() === 'board'} fallback={<TaskList sessions={sessionRows.data() || []} selectedId={editor()?.task?.id} tasks={visible()} open={task => open({task})}/>}><Board sessions={sessionRows.data() || []} selectedId={editor()?.task?.id} tasks={visible()} archived={archived()} filtered={filtered()} open={task => open({task})} create={status => open({status})} move={(id, status) => void move(id, status)} busy={busy()}/></Show></Show>
+      <Show when={!query.loading()} fallback={<div class="loading">Loading your workspace…</div>}><Show when={view() === 'board'} fallback={<TaskList reviews={reviewRows.data() || []} sessions={sessionRows.data() || []} selectedId={editor()?.task?.id} tasks={visible()} open={task => open({task})}/>}><Board reviews={reviewRows.data() || []} sessions={sessionRows.data() || []} selectedId={editor()?.task?.id} tasks={visible()} archived={archived()} filtered={filtered()} open={task => open({task})} create={status => open({status})} move={(id, status) => void move(id, status)} busy={busy()}/></Show></Show>
 
     </main>
     <Show when={editor()}><div class="panel-divider" role="separator" aria-label="Resize task panel" aria-orientation="vertical" aria-valuemin={30} aria-valuemax={65} aria-valuenow={Math.round(panelWidth())} aria-valuetext={`${Math.round(panelWidth())}% task panel width`} tabindex="0"
@@ -85,6 +87,6 @@ export function App(props: {connection: Connection}) {
         resizePanel(event.key === 'Home' ? 30 : event.key === 'End' ? 65 : panelWidth() + (event.key === 'ArrowLeft' ? 1 : -1) * (event.shiftKey ? 5 : 1));
         localStorage.setItem('factory.panelWidth', String(panelWidth()));
       }}/></Show>
-    <Show when={editor()} keyed>{value => <TaskEditor sessions={sessionRows.data() || []} connection={props.connection} task={value.task} status={value.status} close={close} saved={notify} registerLeave={guard => {requestLeave = guard;}}/>}</Show><Show when={notice()}><div class="toast" role="status"><span>✓</span>{notice()}</div></Show>
+    <Show when={editor()} keyed>{value => <TaskEditor runs={runRows.data() || []} reviews={reviewRows.data() || []} sessions={sessionRows.data() || []} connection={props.connection} task={value.task} status={value.status} close={close} saved={notify} registerLeave={guard => {requestLeave = guard;}}/>}</Show><Show when={notice()}><div class="toast" role="status"><span>✓</span>{notice()}</div></Show>
   </div>;
 }

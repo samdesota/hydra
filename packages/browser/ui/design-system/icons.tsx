@@ -1,6 +1,7 @@
 import type {JSX} from 'solid-js';
-export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'globe' | 'more' | 'warning';
+export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'globe' | 'more' | 'warning' | 'reload';
 const paths: Record<IconName, () => JSX.Element> = {
+  reload: () => <><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5M20 12l-3-5"/></>,
   edit: () => <><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14Z"/></>,
   trash: () => <><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></>,
   plus: () => <path d="M12 5v14M5 12h14"/>, close: () => <path d="m6 6 12 12M18 6 6 18"/>,

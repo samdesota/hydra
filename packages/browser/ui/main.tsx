@@ -117,7 +117,7 @@ async function start() {
         <span class="brand"><span class="brand-mark" aria-hidden="true"><i/><i/><i/></span>hydra</span>
       </header>
       <aside id="hydra-sidebar" class="sidebar" aria-label="Workspace tabs">
-        <Button class="new-tab" variant="ghost" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={17}/>New tab</Button>
+        <Button class="new-tab" variant="ghost" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={15}/>New tab</Button>
         <nav class="tab-list" aria-label="Tabs">
           <For each={visibleTabs()}>{tab => <div class="tab-row" classList={{selected: selection().selectedId === tab.id}}
             data-tab-id={tab.id} draggable="true" onDragStart={event => event.dataTransfer!.setData('text/hydra-tab', tab.id)}>

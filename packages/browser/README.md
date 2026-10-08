@@ -99,6 +99,8 @@ python3 tools/hydra.py build
 
 ## Validation
 
+For custom agent screenshots and UI interaction, see [Headless browser automation](docs/headless-automation.md).
+
 ```sh
 npm run typecheck
 npm test
@@ -110,11 +112,21 @@ node tools/smoke.mjs
 node tools/smoke.mjs --packaged
 ```
 
-Smoke tests launch the actual compiled browser with a fresh profile, local test pages, and the probe extension. The default tests the development loader; `--packaged` tests bundled resources and the normal resource-loading path. Results, screenshots, browser output, and DevTools events are saved in a timestamped `.logs/smoke-*` directory. Build timing records are in `.logs/commands.jsonl`.
+Both browser test harnesses run **headlessly by default**: the actual compiled Hydra browser renders its shell, embedded pages, and screenshots without displaying windows or activating the macOS app. Each run uses an isolated profile and local test pages; the smoke suite also loads the probe extension. The default tests the development loader; `--packaged` tests bundled resources and the normal resource-loading path. Results, screenshots, browser output, and DevTools events are saved in timestamped `.logs/smoke-*` and `.logs/workspaces-*` directories. Build timing records are in `.logs/commands.jsonl`.
 
-Tests use Chromium's mock Keychain with isolated profiles; ordinary launches use the real macOS Keychain and may request access. Native popup checks require the test window to become active. `--skip-native-focus` is a diagnostic option that records a skipped popup check; it is not a full passing run. `--pause-on-failure` leaves a failed test browser open for inspection.
+To display test windows, explicitly pass `--headed` (commands below run from the repository root):
 
-For sidebar and workspace checks without invoking the native screenshot picker, use `npm run test:browser -- --skip-capture-shortcut`. This explicitly skips the capture-shortcut check; it is not a full regression run.
+```sh
+npm run test:smoke -- --headed
+npm run test:browser -- --headed
+npm run test:smoke -- --packaged --headed
+```
+
+The workspace suite skips the native capture-shortcut check in headless mode because it can open the macOS screenshot picker. The skip and reason are recorded in `results.json`; use `npm run test:browser -- --headed` for that desktop check. Packaged runs omit it because the shortcut is development-only. `--skip-capture-shortcut` remains available for headed runs.
+
+Tests use Chromium's mock Keychain; ordinary launches use the real macOS Keychain and may request access. Extension popups, side panels, keyboard commands, and tab fullscreen are exercised headlessly. Headed smoke tests activate the test app for native focus checks. `--skip-native-focus` disables that activation and records a skipped popup check; it is not a full passing run. `--pause-on-failure` requires `--headed` and leaves a failed smoke-test browser open for inspection.
+
+The binary defaults to `.local/chromium/src/out/Hydra/Chromium.app/Contents/MacOS/Chromium`. Set `HYDRA_TEST_BINARY` to an absolute executable path when testing a worktree against a separately built Hydra binary. Development runs still bundle this worktree's UI; packaged runs use the chosen binary's bundled UI. Rebuild native changes before treating those runs as verification of them.
 
 ## Updating Chromium
 

@@ -1,5 +1,17 @@
 # Hydra validation
 
+## Headless harness defaults — October 7, 2026
+
+Both browser harnesses now use unified Chromium headless mode by default. `--headed` opts into desktop windows; the development capture-shortcut check is explicitly skipped headlessly. Headless smoke coverage still includes extension popups, side panels, simulated IME input, keyboard commands, resizing, fullscreen, and shell crash recovery.
+
+- All 18 development smoke checks and all 18 packaged smoke checks passed.
+- All 17 development workspace checks passed, with one recorded capture-shortcut skip. Restart and multiple-window checks passed. A repeat with macOS window observation recorded zero visible windows and zero test-app activations in 252 samples across both browser processes.
+- Inspected the development smoke screenshot: shell and both live split panes render together.
+- Seven launch-configuration checks passed, including headed selection and rejecting headless `--pause-on-failure`. Actual headed desktop checks were not run during this task.
+- The packaged workspace run failed at the sidebar-resizer check: the available binary's bundled UI lacks `.sidebar-resizer`. Development runs use this worktree's freshly bundled UI and pass that check. Packaged workspace validation needs a refreshed native build; it is not reported as passing.
+
+Runs used the existing Hydra Chromium 157.0.8086.0 binary via `HYDRA_TEST_BINARY`; no native code changed. The first development workspace run also exposed a timing-sensitive assertion that counted unrelated tab reconciliation as a resize write. It now checks that saved sidebar preferences stay unchanged during drag/cancel, while retaining the save-on-release assertion.
+
 ## Workspace actions — October 5, 2026
 
 The sidebar no longer repeats the workspace title. Workspace tabs reveal a caret on hover or keyboard focus, with a top-layer menu for rename and removal. Double-click also opens rename. Inactive workspace menus do not change selection. Removal moves tabs to a chosen destination before deleting the workspace; the final workspace is protected. No native patches were added.

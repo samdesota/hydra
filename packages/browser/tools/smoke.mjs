@@ -7,6 +7,7 @@ import http from 'node:http';
 import path from 'node:path';
 import {root, repoRoot} from './paths.mjs';
 import {CDP, until} from './cdp.mjs';
+import {headless, displayArgs, browserBinary} from './test-browser.mjs';
 
 const development = !process.argv.includes('--packaged');
 const skipNativeFocus = process.argv.includes('--skip-native-focus');
@@ -43,9 +44,9 @@ const server = http.createServer((request, response) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
-const binary = path.join(repoRoot, '.local/chromium/src/out/Hydra/Chromium.app/Contents/MacOS/Chromium');
 const extension = path.join(root, 'tests/extension');
-const child = spawn(binary, [
+const child = spawn(browserBinary, [
+  ...displayArgs,
   `--user-data-dir=${profile}`, '--remote-debugging-port=0',
   '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
   ...(development ? [
@@ -69,6 +70,7 @@ let shell;
 let page;
 
 function activateTestApplication() {
+  if (headless || skipNativeFocus) return;
   // A CLI-launched macOS app can have a visible window without being the
   // active application. Activate only this test process before focus checks.
   const result = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e',
@@ -115,14 +117,16 @@ try {
     shell = await cdp.attach(info.targetId);
     await until('Hydra API', () => cdp.evaluate(shell, "!!window.hydra && document.documentElement.dataset.hydraReady === 'true'"));
     assert.equal(await cdp.evaluate(shell, 'hydra.version'), 1);
-    activateTestApplication();
-    const workerInfo = await target(info => info.type === 'service_worker' && info.url.endsWith('/worker.js'));
-    const worker = await cdp.attach(workerInfo.targetId);
-    await cdp.evaluate(worker, `(async () => {
-      const [window] = await chrome.windows.getAll({windowTypes: ['normal']});
-      if (!window) throw new Error('Test browser window is missing');
-      await chrome.windows.update(window.id, {focused: true});
-    })()`);
+    if (!headless && !skipNativeFocus) {
+      activateTestApplication();
+      const workerInfo = await target(info => info.type === 'service_worker' && info.url.endsWith('/worker.js'));
+      const worker = await cdp.attach(workerInfo.targetId);
+      await cdp.evaluate(worker, `(async () => {
+        const [window] = await chrome.windows.getAll({windowTypes: ['normal']});
+        if (!window) throw new Error('Test browser window is missing');
+        await chrome.windows.update(window.id, {focused: true});
+      })()`);
+    }
   });
 
   let first;
@@ -184,7 +188,10 @@ try {
     });
 
   } else {
-    results.push({name: 'extension action popup', skipped: true});
+    const reason = '--skip-native-focus requested';
+    results.push({name: 'extension action popup', skipped: true, reason});
+    console.log('SKIP extension action popup:', reason);
+    await writeFile(path.join(logs, 'results.json'), JSON.stringify(results, null, 2));
   }
 
   await check('extension side panel', async () => {

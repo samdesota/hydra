@@ -128,6 +128,28 @@ try {
     assert.equal(await cdp.evaluate(shell,"!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-bar')"),true);
     assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#address').getBoundingClientRect().width"),0);
   });
+  await check('New Tab settings replaces the tab count and restores focus after dismissal', async()=>{
+    assert.equal(await cdp.evaluate(shell, `(() => {
+      const root = document.querySelector('webui-browser-app').shadowRoot;
+      return !!root.querySelector('.sidebar-profile [aria-label="Settings"]') &&
+        !root.querySelector('.sidebar .appearance-controls') &&
+        !/[0-9]+ tabs?/.test(root.querySelector('.sidebar-profile').textContent);
+    })()`), true);
+    await screenshot('new-tab-settings-button');
+    await clickShell('[aria-label="Settings"]');
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-settings').open"), true);
+    await screenshot('new-tab-settings-modal');
+    await clickShell('[aria-label="System theme"]');
+    for (const value of ['dark', 'light']) {
+      await cdp.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme',value}]}, shell);
+      await until('system theme follows OS', ()=>cdp.evaluate(shell, `document.querySelector('webui-browser-app').dataset.theme === '${value}'`));
+    }
+    await clickShell('#hydra-settings [aria-label="Close dialog"]');
+    await until('settings focus restored', ()=>cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.activeElement?.getAttribute('aria-label') === 'Settings'"));
+    await clickShell('[aria-label="Settings"]');
+    for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key:'Escape', code:'Escape', windowsVirtualKeyCode:27}, shell);
+    await until('Escape closes settings', ()=>cdp.evaluate(shell, "!document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-settings').open"));
+  });
   await check('New Tab sidebar drags both ways, clamps, and cancels without saving', async()=>{
     assert.equal(await sidebarWidth(), 224);
     await resizeSidebar(304);
@@ -231,6 +253,7 @@ try {
     await cdp.evaluate(shell, `hydra.workspaces.selectWorkspace(${JSON.stringify(work.id)})`);
   });
   await check('shared themes and hue popovers work over live website surfaces', async()=>{
+    await clickShell('[aria-label="Settings"]');
     await clickShell('[aria-label="Light theme"]');
     assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').dataset.theme"), 'light');
     await clickShell('[aria-label="Customize theme hue"]');
@@ -238,19 +261,21 @@ try {
     await clickShell('[aria-label="Lilac hue"]');
     assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '300');
     await screenshot('light-hue-over-tab');
-    // Reset sits beyond the sidebar edge, directly over the embedded website.
+    // The Hue popover stays interactive above the settings modal.
     await clickShell('.ds-hue-presets .ds-button');
     assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '250');
     await clickShell('[aria-label="Lilac hue"]');
     await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27}, shell);
     await cdp.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27}, shell);
     assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.ds-hue-popover').matches(':popover-open')"), false);
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-settings').open"), true);
     await clickShell('[aria-label="Dark theme"]');
     await screenshot('dark-themed-shell');
     assert.equal(await cdp.evaluate(shell, `(() => {
       const root=document.querySelector('webui-browser-app').shadowRoot;
       return getComputedStyle(root.querySelector('#rootContainer')).backgroundColor;
     })()`), 'oklch(0.225 0.018 300)');
+    await clickShell('#hydra-settings [aria-label="Close dialog"]');
   });
   await check('shell reload preserves saved IDs and live page state',async()=>{
     await resizeSidebar(304);
@@ -306,8 +331,10 @@ try {
     assert.equal(await cdp.evaluate(other, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '300');
     await cdp.evaluate(other, `(() => {
       const root = document.querySelector('webui-browser-app').shadowRoot;
+      root.querySelector('[aria-label="Settings"]').click();
       root.querySelector('[aria-label="Light theme"]').click();
       root.querySelector('[aria-label="Sage hue"]').click();
+      root.querySelector('#hydra-settings [aria-label="Close dialog"]').click();
     })()`);
     await until('theme preferences shared between windows', ()=>cdp.evaluate(shell, `(() => {
       const app = document.querySelector('webui-browser-app');

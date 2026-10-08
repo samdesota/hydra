@@ -17,9 +17,12 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/browser_apis/tab_strip/types/node_id.h"
+#include "components/favicon/content/content_favicon_driver.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_message_handler.h"
+#include "ui/base/webui/web_ui_util.h"
+#include "ui/gfx/image/image.h"
 
 namespace hydra {
 namespace {
@@ -64,6 +67,9 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
     EachTab([&](BrowserWindowInterface* window, TabStripModel* model, int index) {
       auto* tab = model->GetTabAtIndex(index);
       auto* contents = tab->GetContents();
+      auto* favicon = favicon::ContentFaviconDriver::FromWebContents(contents);
+      const bool favicon_valid = favicon && favicon->FaviconIsValid();
+      const gfx::Image icon = favicon_valid ? favicon->GetFavicon() : gfx::Image();
       if (GetTabIdentity(contents).empty()) Save(contents);
       rows.Append(base::DictValue()
           .Set("id", EnsureTabIdentity(contents))
@@ -71,6 +77,9 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
           .Set("local", window == browser_)
           .Set("active", model->active_index() == index)
           .Set("url", contents->GetLastCommittedURL().spec())
+          .Set("faviconValid", favicon_valid && !icon.IsEmpty())
+          .Set("faviconUrl", icon.IsEmpty() ? std::string() :
+               webui::GetBitmapDataUrl(*icon.ToSkBitmap()))
           .Set("title", base::UTF16ToUTF8(contents->GetTitle())));
     });
     ResolveJavascriptCallback(args[0], rows);

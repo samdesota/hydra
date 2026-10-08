@@ -110,9 +110,14 @@ node tools/workspace-smoke.mjs
 node tools/workspace-smoke.mjs --packaged
 node tools/smoke.mjs
 node tools/smoke.mjs --packaged
+node tools/favicon-smoke.mjs
 ```
 
-Both browser test harnesses run **headlessly by default**: the actual compiled Hydra browser renders its shell, embedded pages, and screenshots without displaying windows or activating the macOS app. Each run uses an isolated profile and local test pages; the smoke suite also loads the probe extension. The default tests the development loader; `--packaged` tests bundled resources and the normal resource-loading path. Results, screenshots, browser output, and DevTools events are saved in timestamped `.logs/smoke-*` and `.logs/workspaces-*` directories. Build timing records are in `.logs/commands.jsonl`.
+The sidebar retains the last real favicon while navigating within the same origin (scheme, hostname, and port), including pages that supply no replacement. Moving to a different origin clears the retained icon. This uses native favicon-validity metadata and requires rebuilding Chromium after applying the native overlay and patch. Retained icons stay in memory and are cleared when a tab closes.
+
+The favicon smoke test checks same-origin retention with a delayed replacement, cross-origin clearing, live page icons, icon changes and navigation, broken-image and missing-icon fallbacks, and extension manifest icons, then captures light/dark screenshots. Use `--binary /absolute/path/to/Chromium` to test a worktree UI against an existing native build, or `--one-password /absolute/path/to/extension/version` to check an installed 1Password extension in a fresh profile. `--package` tests the minified packaged UI bundle through the development loader; it does not verify the native packaged-resource loading path.
+
+The smoke and workspace test harnesses run **headlessly by default**: the actual compiled Hydra browser renders its shell, embedded pages, and screenshots without displaying windows or activating the macOS app. Each run uses an isolated profile and local test pages; the smoke suite also loads the probe extension. The default tests the development loader; `--packaged` tests bundled resources and the normal resource-loading path. Results, screenshots, browser output, and DevTools events are saved in timestamped `.logs/smoke-*` and `.logs/workspaces-*` directories. Build timing records are in `.logs/commands.jsonl`.
 
 To display test windows, explicitly pass `--headed` (commands below run from the repository root):
 

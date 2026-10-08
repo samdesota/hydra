@@ -17,6 +17,7 @@ import {CaptureWidget} from '../../factory/widget/capture-widget';
 declare const __FACTORY_DEV__: boolean;
 import {WorkspaceTab} from './workspace-tab';
 import {SidebarResizer} from './sidebar-resizer';
+import {TabFavicon} from './tab-favicon';
 import {Avatar, Button, Dialog, EmptyState, Field, HuePicker, Icon, IconButton, Input, Segmented, Select, createTheme, type ThemeMode} from './design-system';
 
 window.addEventListener('error', event => diagnostic('error', {message: event.message}));
@@ -51,6 +52,7 @@ async function start() {
   const act = (action: () => unknown) => { setError(''); Promise.resolve().then(action).catch(report); };
   function Shell() {
     const theme = createTheme(app);
+    const [settingsOpen, setSettingsOpen] = createSignal(false);
     const workspaces = createGatewayQuery(repository.client, workspaceQuery);
     const tabs = createGatewayQuery(repository.client, tabsQuery);
     const [selection, setSelection] = createSignal(controller.state());
@@ -115,13 +117,13 @@ async function start() {
         <span class="brand"><span class="brand-mark" aria-hidden="true"><i/><i/><i/></span>hydra</span>
       </header>
       <aside id="hydra-sidebar" class="sidebar" aria-label="Workspace tabs">
-        <Button class="new-tab" variant="ghost" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={17}/>New tab</Button>
+        <Button class="new-tab" variant="ghost" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={15}/>New tab</Button>
         <nav class="tab-list" aria-label="Tabs">
           <For each={visibleTabs()}>{tab => <div class="tab-row" classList={{selected: selection().selectedId === tab.id}}
             data-tab-id={tab.id} draggable="true" onDragStart={event => event.dataTransfer!.setData('text/hydra-tab', tab.id)}>
             <Button variant="ghost" class="tab-select" title={tab.url} aria-current={selection().selectedId === tab.id ? 'page' : undefined}
               onClick={() => act(() => controller.selectTab(tab.id))}>
-              <Icon class="tab-mark" name="globe" size={15}/><span>{tab.title || 'New tab'}</span>
+              <TabFavicon src={selection().native.find(native => native.id === tab.id)?.faviconUrl}/><span>{tab.title || 'New tab'}</span>
             </Button>
             <IconButton class="tab-close" variant="ghost" size="sm" icon="close" label={`Close ${tab.title || 'New tab'}`} onClick={() => act(() => controller.closeTab(tab.id))}/>
           </div>}</For>
@@ -129,13 +131,9 @@ async function start() {
         <Show when={!visibleTabs().length}><p class="sidebar-hint">A little room to think.<br/>Open a tab to get started.</p></Show>
         <Show when={__FACTORY_DEV__}><CaptureWidget context={() => {const tab = selection().native.find(t => t.local && t.active); return tab ? `Hydra browser: ${tab.title} (${tab.url})` : 'Hydra browser shell';}}/></Show>
         <div class="sidebar-footer">
-
-          <div class="appearance-controls" aria-label="Appearance">
-            <Segmented label="Theme" iconsOnly value={theme.mode()} onChange={value => theme.setMode(value as ThemeMode)}
-              options={[{value: 'light', label: 'Light theme', icon: 'sun'}, {value: 'dark', label: 'Dark theme', icon: 'moon'}, {value: 'system', label: 'System theme', icon: 'monitor'}]}/>
-            <HuePicker value={theme.hue()} onChange={theme.setHue}/>
+          <div class="sidebar-profile"><Avatar name="Hydra" size="sm"/><span>Your space</span>
+            <IconButton class="settings-trigger" variant="ghost" size="sm" label="Settings" icon="settings" aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}/>
           </div>
-          <div class="sidebar-profile"><Avatar name="Hydra" size="sm"/><span>Your space</span><span>{visibleTabs().length} {visibleTabs().length === 1 ? 'tab' : 'tabs'}</span></div>
         </div>
       </aside>
       <SidebarResizer host={app} initialWidth={repository.snapshot().preferences.find(row => row.id === 'profile')?.sidebarWidth}
@@ -144,6 +142,16 @@ async function start() {
         <Button variant="primary" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={16}/>Open a tab</Button>
       </EmptyState></div>
       <Show when={!editing() && !removing() && (error() || workspaces.error() || tabs.error())}><div class="error" role="alert">{error() || String(workspaces.error() || tabs.error())}</div></Show>
+      <Dialog id="hydra-settings" open={settingsOpen()} onClose={() => setSettingsOpen(false)} title="Settings" description="Make Hydra feel like your space.">
+        <section class="settings-appearance" aria-labelledby="settings-appearance-heading">
+          <h3 id="settings-appearance-heading">Appearance</h3>
+          <div class="appearance-controls">
+            <Segmented label="Theme" iconsOnly value={theme.mode()} onChange={value => theme.setMode(value as ThemeMode)}
+              options={[{value: 'light', label: 'Light theme', icon: 'sun'}, {value: 'dark', label: 'Dark theme', icon: 'moon'}, {value: 'system', label: 'System theme', icon: 'monitor'}]}/>
+            <HuePicker value={theme.hue()} onChange={theme.setHue}/>
+          </div>
+        </section>
+      </Dialog>
       <Dialog id="hydra-menu" open={editing() !== null} onClose={() => { setEditing(null); restoreWorkspaceFocus(editId()); }}
         title={editing() === 'create' ? 'New workspace' : 'Rename workspace'} description="Keep work, life, and curiosity in their own spaces.">
         <form onSubmit={event => {

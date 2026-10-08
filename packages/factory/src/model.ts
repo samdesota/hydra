@@ -32,10 +32,10 @@ export const sessionQuery = hydb.query(sessions).orderBy(row => row.createdAt.as
 export type Check = {id: string; command: string[]; cwd: string; startedAt: string; endedAt: string; exitCode: number; output: string; truncated: boolean};
 export type MergeResult = {state: 'pending' | 'pushed'; commit: string; remote: string; sourceCommit?: string; error: string; pushedAt?: string};
 export type Evidence = {summary?: string; checks?: Check[]; screenshots?: string[]; merge?: MergeResult};
-export type Walkthrough = {diagram: string; summary: string; sections: {title: string; body: string; references: {path: string; line: number; endLine?: number | null; side: 'old' | 'new'}[]}[]; verification: string; gaps: string[]; fileOrder: string[]};
+export type Walkthrough = {commitMessage?: string; diagram: string; summary: string; sections: {title: string; body: string; references: {path: string; line: number; endLine?: number | null; side: 'old' | 'new'}[]}[]; verification: string; gaps: string[]; fileOrder: string[]};
 export const implementationRuns = hydb.table('implementationRuns', {
   id: id().primaryKey(), taskId: text().notNull(), sessionId: text().notNull(), state: text().notNull(),
-  baseline: text().notNull(), context: json<{title: string; description: string; planning: string; worktree: string; threadId: string; requestId: string}>().notNull(),
+  baseline: text().notNull(), context: json<{title: string; description: string; planning: string; worktree: string; threadId: string; requestId: string; rootRunId?: string}>().notNull(),
   evidence: json<Evidence>().notNull(), error: text().notNull(), createdAt: text().notNull(), updatedAt: text().notNull(),
 });
 export const reviews = hydb.table('reviews', {

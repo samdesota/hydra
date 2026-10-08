@@ -50,8 +50,12 @@ export function createMergeService({load, save, executable, generate = generateC
     let message = '', warning = '';
     if (dirty && !pending) {
       try {
-        const uncommitted = await command(item.cwd, ['diff', '--no-ext-diff', '--no-textconv', item.head, item.tree]);
-        message = messageSchema.parse(await generate({executable, source: item.source, title: item.title, patch: uncommitted}));
+        if (item.commitMessage) message = messageSchema.parse(item.commitMessage);
+        else {
+          // Older summaries have no saved suggestion; keep their existing fallback.
+          const uncommitted = await command(item.cwd, ['diff', '--no-ext-diff', '--no-textconv', item.head, item.tree]);
+          message = messageSchema.parse(await generate({executable, source: item.source, title: item.title, patch: uncommitted}));
+        }
       }
       catch {message = `Implement ${item.title.replace(/[\r\n]/g, ' ').slice(0, 150)}`; warning = 'Message generation was unavailable. Review or edit this suggested message.';}
     }

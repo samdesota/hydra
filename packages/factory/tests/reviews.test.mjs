@@ -21,13 +21,17 @@ async function repository(directory) {
   const repo = path.join(directory, 'repo'); await mkdir(repo); await git(repo, ['init']);
   await writeFile(path.join(repo, '.gitignore'), 'ignored\n'); await writeFile(path.join(repo, 'source.txt'), 'before\n');
   await git(repo, ['add', '.']); await git(repo, ['-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-m', 'Initial']);
+  const origin = path.join(directory, 'origin.git');
+  await git(repo, ['init', '--bare', origin]);
+  await git(repo, ['remote', 'add', 'origin', origin]);
+  await git(repo, ['push', 'origin', 'HEAD:refs/heads/main']);
   return repo;
 }
-function answer(files) {return {diagram: 'flowchart LR\n A[Input] --> B[Greeting]', summary: 'Adds a greeting.', sections: [{title: 'Greeting', body: 'The greeting changes.', references: files.length ? [{path: files[0].path, line: 1, side: files[0].newLines ? 'new' : 'old'}] : []}], verification: 'See recorded checks.', gaps: [], fileOrder: files.map(file => file.path).reverse()};}
+function answer(files) {return {commitMessage: 'Add reviewed greeting', diagram: 'flowchart LR\n A[Input] --> B[Greeting]', summary: 'Adds a greeting.', sections: [{title: 'Greeting', body: 'The greeting changes.', references: files.length ? [{path: files[0].path, line: 1, side: files[0].newLines ? 'new' : 'old'}] : []}], verification: 'See recorded checks.', gaps: [], fileOrder: files.map(file => file.path).reverse()};}
 async function fixture(t, generate) {
   const directory = await mkdtemp(path.join(tmpdir(), 'factory-review-')), repo = await repository(directory), store = await openStore(path.join(directory, 'db'));
   const calls = [], launches = [], requests = [];
-  const reviewService = await createReviewService(store, directory, {interval: 100000, generateMessage: async () => 'Add greeting', generate: generate || (async input => {
+  const reviewService = await createReviewService(store, directory, {interval: 100000, onMerged: taskId => sessionService.merged(taskId), generateMessage: async () => 'Add greeting', generate: generate || (async input => {
     calls.push(input); await input.onThread('independent-thread'); return answer(JSON.parse(await readFile(path.join(input.directory, 'diff.json'), 'utf8')).files);
   })});
   const threadId = crypto.randomUUID();
@@ -98,7 +102,7 @@ test('completion queues a separate walkthrough, preserves raw patch, updates In 
   await eventually(async () => (await f.store.session.fetch(reviewQuery))[0]?.state === 'ready');
   assert.equal(f.calls.length, 1); assert.notEqual(f.calls[0].source, f.session.snapshot.worktree);
   assert.equal((await f.store.session.fetch(taskQuery))[0].status, 'in_review');
-  const review = (await f.store.session.fetch(reviewQuery))[0]; assert.equal(review.threadId, 'independent-thread');
+  const review = (await f.store.session.fetch(reviewQuery))[0]; assert.equal(review.threadId, 'independent-thread'); assert.equal(review.content.commitMessage, 'Add reviewed greeting');
   assert.match((await f.reviewService.diff(run.id)).raw, /\+greeting/);
   await f.reviewService.tick(); assert.equal(f.calls.length, 1);
   await f.sessionService.implement(f.session.id, crypto.randomUUID());
@@ -151,9 +155,9 @@ test('verification helper records a real failure and completion helper writes on
   const {readdir} = await import('node:fs/promises');
   const check = JSON.parse(await readFile(path.join(inbox, 'checks', (await readdir(path.join(inbox, 'checks')))[0]), 'utf8'));
   assert.equal(check.exitCode, 2); assert.match(check.output, /test evidence/);
-  const id = crypto.randomUUID();
+  const id = crypto.randomUUID(), repo = await repository(inbox);
   const send = summary => new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [new URL('../skills/implement/scripts/complete.mjs', import.meta.url).pathname, '--run', id, '--inbox', inbox], {stdio: ['pipe', 'ignore', 'pipe']});
+    const child = spawn(process.execPath, [new URL('../skills/implement/scripts/complete.mjs', import.meta.url).pathname, '--run', id, '--inbox', inbox], {cwd: repo, stdio: ['pipe', 'ignore', 'pipe']});
     child.once('error', reject); child.once('exit', code => code === 0 ? resolve() : reject(new Error('Hook failed'))); child.stdin.end(JSON.stringify({outcome: 'complete', summary}));
   });
   await send('First completion'); await send('Duplicate');
@@ -213,7 +217,7 @@ test('review merge endpoints persist successful push and mark task Done', async 
   const f = await fixture(t), remote = path.join(f.directory, 'remote.git');
   await mkdir(remote); await git(remote, ['init', '--bare']);
   await git(f.repo, ['config', 'user.name', 'Test']); await git(f.repo, ['config', 'user.email', 'test@localhost']);
-  await git(f.repo, ['remote', 'add', 'origin', remote]); await git(f.repo, ['push', 'origin', 'HEAD:refs/heads/main']);
+  await git(f.repo, ['remote', 'set-url', 'origin', remote]); await git(f.repo, ['push', 'origin', 'HEAD:refs/heads/main']);
   const run = await f.sessionService.implement(f.session.id, crypto.randomUUID());
   await writeFile(path.join(f.session.snapshot.worktree, 'source.txt'), 'greeting\n'); await complete(f, run);
   await eventually(async () => (await f.store.session.fetch(reviewQuery))[0]?.state === 'ready');
@@ -223,11 +227,90 @@ test('review merge endpoints persist successful push and mark task Done', async 
   const base = `http://127.0.0.1:${server.address().port}`, {token} = await (await fetch(`${base}/api/config`)).json();
   const post = (action, data) => fetch(`${base}/api/reviews/${run.id}/${action}`, {method: 'POST', headers: {'x-factory-token': token, 'content-type': 'application/json'}, body: JSON.stringify(data)});
   const prepared = await post('prepare-merge', {}); assert.equal(prepared.status, 200);
-  const draft = await prepared.json(); assert.equal(draft.message, 'Add greeting');
+  const draft = await prepared.json(); assert.equal(draft.message, 'Add reviewed greeting');
   assert.equal((await f.store.session.fetch(taskQuery))[0].status, 'in_review');
   const merged = await post('merge', {token: draft.token, message: 'Add reviewed greeting'}); assert.equal(merged.status, 200);
   const result = await merged.json(); assert.equal(result.state, 'pushed');
+  assert.equal((await f.store.session.fetch(sessionQuery))[0].state, 'merged');
+  await assert.rejects(f.sessionService.resume(f.session.id), /already been merged/);
   assert.equal((await f.store.session.fetch(taskQuery))[0].status, 'done');
   assert.equal((await f.store.session.fetch(runQuery))[0].evidence.merge.commit, (await git(remote, ['rev-parse', 'main'])).trim());
   assert.equal((await post('merge', {token: draft.token})).status, 200);
+});
+
+async function submitRevision(f, run, id, summary = 'Revised the greeting.') {
+  const helper = new URL('../skills/implement/scripts/complete.mjs', import.meta.url).pathname;
+  await new Promise((resolve, reject) => {
+    let stderr = '';
+    const child = spawn(process.execPath, [helper, '--run', run.id, '--inbox', path.join(f.directory, 'implementations', run.id, 'inbox'), '--revision', id], {cwd: f.session.snapshot.worktree, stdio: ['pipe', 'ignore', 'pipe']});
+    child.stderr.on('data', data => {stderr += data;}); child.once('error', reject);
+    child.once('exit', code => code === 0 ? resolve() : reject(new Error(stderr)));
+    child.stdin.end(JSON.stringify({outcome: 'complete', summary, screenshots: []}));
+  });
+}
+test('explicit revisions keep the same session, regenerate full reviews and commit messages, and deduplicate submissions', async t => {
+  const f = await fixture(t), original = await f.sessionService.implement(f.session.id, crypto.randomUUID());
+  await writeFile(path.join(f.session.snapshot.worktree, 'source.txt'), 'initial implementation\n'); await complete(f, original);
+  await eventually(async () => (await f.store.session.fetch(reviewQuery))[0]?.state === 'ready');
+  assert.equal((await f.store.session.fetch(sessionQuery))[0].state, 'running');
+  await writeFile(path.join(f.session.snapshot.worktree, 'extra.txt'), 'revision one\n');
+  await f.reviewService.tick(); assert.equal((await f.store.session.fetch(runQuery)).length, 1);
+  const revision = crypto.randomUUID();
+  await submitRevision(f, original, revision); await submitRevision(f, original, revision, 'Duplicate'); await f.reviewService.tick();
+  await eventually(async () => (await f.store.session.fetch(reviewQuery)).find(row => row.id === revision)?.state === 'ready');
+  const [first, second] = await f.store.session.fetch(runQuery);
+  assert.equal(second.baseline, first.baseline); assert.equal(second.sessionId, first.sessionId);
+  assert.equal(second.evidence.summary, 'Revised the greeting.');
+  const diff = await f.reviewService.diff(revision);
+  assert.deepEqual(diff.files.map(file => file.path), ['extra.txt', 'source.txt']);
+  assert.match(diff.raw, /initial implementation/);
+  assert.equal((await f.store.session.fetch(reviewQuery))[0].stale, true);
+  assert.equal((await f.store.session.fetch(reviewQuery))[1].content.commitMessage, 'Add reviewed greeting');
+  assert.equal((await f.store.session.fetch(sessionQuery))[0].state, 'running'); assert.equal(f.launches.length, 2);
+  const third = crypto.randomUUID();
+  await writeFile(path.join(f.session.snapshot.worktree, 'extra.txt'), 'revision two\n'); await submitRevision(f, original, third); await f.reviewService.tick();
+  await eventually(async () => (await f.store.session.fetch(reviewQuery)).find(row => row.id === third)?.state === 'ready');
+  assert.equal(f.calls.length, 3); assert.equal(f.launches.length, 2);
+  assert.equal((await f.store.session.fetch(taskQuery))[0].status, 'in_review');
+});
+test('a revision freezes source at the explicit hook, even if later unsubmitted edits arrive before polling', async t => {
+  const f = await fixture(t), run = await f.sessionService.implement(f.session.id, crypto.randomUUID());
+  await writeFile(path.join(f.session.snapshot.worktree, 'source.txt'), 'first\n'); await complete(f, run);
+  await eventually(async () => (await f.store.session.fetch(reviewQuery))[0]?.state === 'ready');
+  const revision = crypto.randomUUID(); await writeFile(path.join(f.session.snapshot.worktree, 'source.txt'), 'submitted\n');
+  await submitRevision(f, run, revision); await writeFile(path.join(f.session.snapshot.worktree, 'source.txt'), 'not submitted\n');
+  await f.reviewService.tick();
+  await eventually(async () => (await f.store.session.fetch(reviewQuery)).find(row => row.id === revision)?.state === 'ready');
+  assert.match((await f.reviewService.diff(revision)).raw, /\+submitted/);
+  assert.doesNotMatch((await f.reviewService.diff(revision)).raw, /not submitted/);
+  assert.equal((await f.store.session.fetch(reviewQuery)).find(row => row.id === revision).stale, true);
+});
+test('stopped implementation resumes the same conversation without starting a new implementation revision', async t => {
+  const f = await fixture(t), run = await f.sessionService.implement(f.session.id, crypto.randomUUID());
+  await writeFile(path.join(f.session.snapshot.worktree, 'source.txt'), 'first\n'); await complete(f, run);
+  await eventually(async () => (await f.store.session.fetch(reviewQuery))[0]?.state === 'ready');
+  await f.sessionService.stop(f.session.id);
+  await eventually(async () => (await f.store.session.fetch(sessionQuery))[0].state === 'stopped');
+  await f.sessionService.resume(f.session.id);
+  assert.equal((await f.store.session.fetch(runQuery)).length, 1);
+  assert.equal(f.launches.length, 3); assert.ok(f.launches.at(-1).args.includes(run.context.threadId));
+  assert.match(f.launches.at(-1).args.at(-1), /--revision/);
+  assert.equal(f.launches.at(-1).options.cwd, f.session.snapshot.worktree);
+});
+
+test('failed push leaves the revision session open; successful retry closes it', async t => {
+  const f = await fixture(t), remote = path.join(f.directory, 'remote.git');
+  await mkdir(remote); await git(remote, ['init', '--bare']);
+  await git(f.repo, ['config','user.name','Test']); await git(f.repo, ['config','user.email','test@localhost']);
+  await git(f.repo, ['remote','set-url','origin',remote]); await git(f.repo, ['push','origin','HEAD:refs/heads/main']);
+  const run = await f.sessionService.implement(f.session.id, crypto.randomUUID());
+  await writeFile(path.join(f.session.snapshot.worktree,'source.txt'),'ready to merge\n'); await complete(f,run);
+  await eventually(async ()=>(await f.store.session.fetch(reviewQuery))[0]?.state==='ready');
+  const hook=path.join(remote,'hooks/pre-receive'); await writeFile(hook,'#!/bin/sh\nexit 1\n',{mode:0o755});
+  const draft=await f.reviewService.prepareMerge(run.id);
+  await assert.rejects(f.reviewService.merge(run.id,{token:draft.token,message:draft.message}),/push.*failed/);
+  assert.equal((await f.store.session.fetch(sessionQuery))[0].state,'running');
+  await rm(hook); const retry=await f.reviewService.prepareMerge(run.id);
+  await f.reviewService.merge(run.id,{token:retry.token});
+  assert.equal((await f.store.session.fetch(sessionQuery))[0].state,'merged');
 });

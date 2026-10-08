@@ -23,6 +23,10 @@ async function repositoryAt(directory) {
   await writeFile(path.join(repository,'source.txt'),'original');
   await exec('git',['-C',repository,'add','.']);
   await exec('git',['-C',repository,'-c','user.name=Test','-c','user.email=test@example.com','commit','-m','Initial']);
+  const origin = path.join(directory, 'origin.git');
+  await exec('git',['init','--bare',origin]);
+  await exec('git',['-C',repository,'remote','add','origin',origin]);
+  await exec('git',['-C',repository,'push','origin','HEAD:refs/heads/main']);
   return repository;
 }
 async function fixture(t, launch, startRuntime = async () => ({args: [], close: async () => {}})) {
@@ -117,8 +121,20 @@ test('terminal sockets require both local origin and token, reconnect to the sam
   assert.equal(runtime.launches.length,1);
 });
 
-test('each session uses an isolated worktree containing current source changes', async t => {
+test('each session fetches latest origin main and excludes local commits, index and untracked changes', async t => {
   const runtime=fake(); const {store,service,taskId,repository}=await fixture(t,runtime.launch);
+  const upstream=path.join(path.dirname(repository),'upstream');
+  await exec('git',['clone','--branch','main',path.join(path.dirname(repository),'origin.git'),upstream]);
+  const advance = async content => {
+    await writeFile(path.join(upstream,'source.txt'),content);
+    await exec('git',['-C',upstream,'-c','user.name=Test','-c','user.email=test@example.com','commit','-am','Remote update']);
+    await exec('git',['-C',upstream,'push','origin','main']);
+    return (await exec('git',['-C',upstream,'rev-parse','HEAD'])).stdout.trim();
+  };
+  const latest = await advance('remote update');
+  await writeFile(path.join(repository,'local-only.txt'),'local commit');
+  await exec('git',['-C',repository,'add','.']);
+  await exec('git',['-C',repository,'-c','user.name=Test','-c','user.email=test@example.com','commit','-m','Local only']);
   await writeFile(path.join(repository,'source.txt'),'staged');
   await exec('git',['-C',repository,'add','source.txt']);
   await writeFile(path.join(repository,'source.txt'),'working copy');
@@ -128,18 +144,33 @@ test('each session uses an isolated worktree containing current source changes',
   assert.equal(first.state,'running');
   assert.equal(runtime.launches[0].options.cwd,first.snapshot.worktree);
   assert.equal(runtime.launches[0].args[1],first.snapshot.worktree);
-  assert.equal(await readFile(path.join(first.snapshot.worktree,'source.txt'),'utf8'),'working copy');
-  assert.equal(await readFile(path.join(first.snapshot.worktree,'new.txt'),'utf8'),'untracked source');
+  assert.equal(first.snapshot.baseCommit,latest);
+  assert.equal(await readFile(path.join(first.snapshot.worktree,'source.txt'),'utf8'),'remote update');
+  assert.equal((await exec('git',['-C',first.snapshot.worktree,'status','--porcelain'])).stdout,'');
+  await assert.rejects(readFile(path.join(first.snapshot.worktree,'local-only.txt')), {code:'ENOENT'});
+  await assert.rejects(readFile(path.join(first.snapshot.worktree,'new.txt')), {code:'ENOENT'});
   assert.equal((await exec('git',['-C',first.snapshot.worktree,'branch','--show-current'])).stdout.trim(),first.snapshot.branch);
   await writeFile(path.join(first.snapshot.worktree,'source.txt'),'isolated change');
   assert.equal(await readFile(path.join(repository,'source.txt'),'utf8'),'working copy');
   assert.equal((await exec('git',['-C',repository,'show',':source.txt'])).stdout,'staged');
   assert.equal((await exec('git',['-C',repository,'status','--porcelain'])).stdout,before);
+  const newer = await advance('newer remote update');
   const second=await service.start({id:crypto.randomUUID(),taskId,revision:2});
+  assert.equal(second.snapshot.baseCommit,newer);
   assert.notEqual(second.snapshot.worktree,first.snapshot.worktree);
-  assert.equal(await readFile(path.join(second.snapshot.worktree,'source.txt'),'utf8'),'working copy');
+  assert.equal(await readFile(path.join(second.snapshot.worktree,'source.txt'),'utf8'),'newer remote update');
   await service.close();
   assert.equal((await store.session.fetch(sessionQuery))[0].snapshot.worktree,first.snapshot.worktree);
+});
+
+test('failed fetch never launches a session from cached origin main or local HEAD', async t => {
+  const runtime=fake(); const {service,taskId,repository}=await fixture(t,runtime.launch);
+  await exec('git',['-C',repository,'remote','set-url','origin',path.join(repository,'missing.git')]);
+  const failed=await service.start({id:crypto.randomUUID(),taskId,revision:1});
+  assert.equal(failed.state,'failed');
+  assert.match(failed.error,/fetch/);
+  assert.equal(runtime.launches.length,0);
+  assert.doesNotMatch((await exec('git',['-C',repository,'branch','--list'])).stdout,/codex\/factory/);
 });
 
 test('agent activity follows turns independently of terminal output and process lifetime', async t => {

@@ -115,3 +115,14 @@ test('non-fast-forward retry cannot overwrite remote main after a failed push', 
   await assert.rejects(f.service.prepare(f.id), /advanced after the failed push/);
   assert.equal(await head(f.origin, 'main'), remoteHead);
 });
+
+
+test('merge preview reuses the saved walkthrough commit message without another generation', async t => {
+  const f = await fixture(t);
+  f.item.commitMessage = 'Describe the reviewed change\n\nPrepared with the walkthrough.';
+  const first = await f.service.prepare(f.id), reopened = await createMergeService(f.deps).prepare(f.id);
+  assert.equal(first.message, f.item.commitMessage); assert.equal(reopened.message, first.message);
+  assert.equal(f.generations.length, 0);
+  await f.service.merge(f.id, {token: first.token, message: 'User-edited message'});
+  assert.equal((await git(f.worktree, ['log', '-1', '--format=%s'])).trim(), 'User-edited message');
+});

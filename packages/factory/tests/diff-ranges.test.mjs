@@ -21,7 +21,7 @@ const patch = `diff --git a/code.ts b/code.ts
 \\ No newline at end of file
 `;
 const files = [{path: 'code.ts', patch, oldLines: 21, newLines: 22}];
-const result = reference => ({diagram: 'flowchart TB\n A --> B', summary: 'Change', sections: [{title: 'Change', body: 'Explanation', references: [reference]}], verification: 'Not run.', gaps: [], fileOrder: ['code.ts']});
+const result = reference => ({commitMessage: 'Update code', diagram: 'flowchart TB\n A --> B', summary: 'Change', sections: [{title: 'Change', body: 'Explanation', references: [reference]}], verification: 'Not run.', gaps: [], fileOrder: ['code.ts']});
 test('inline ranges retain both sides of replacements and the original line numbers', () => {
   const excerpt = diffRange(patch, 'new', 3, 4);
   assert.deepEqual(excerpt.map(line => line.text), ['@@ -2,4 +2,5 @@', '-old one', '-old two', '+new one', '+new two', '+new three']);

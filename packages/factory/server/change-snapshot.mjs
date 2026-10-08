@@ -19,8 +19,8 @@ export async function captureTree(cwd) {
 }
 export async function pinTree(cwd, tree, ref) {await git(cwd, ['update-ref', ref, tree]);}
 
-export async function snapshotChanges(cwd, baseline, directory, runId) {
-  const tree = await captureTree(cwd);
+export async function snapshotChanges(cwd, baseline, directory, runId, submittedTree) {
+  const tree = submittedTree || await captureTree(cwd);
   await pinTree(cwd, tree, `refs/factory/reviews/${runId}`);
   const args = ['--no-ext-diff', '--no-textconv', '--find-renames', baseline, tree];
   const raw = await git(cwd, ['diff', '--binary', '--full-index', ...args]);
@@ -45,7 +45,7 @@ export async function snapshotChanges(cwd, baseline, directory, runId) {
   if (await access(source).then(() => true, () => false)) {
     if ((await git(source, ['rev-parse', 'HEAD^{tree}'])).trim() !== tree) throw new Error('Interrupted snapshot differs from the current worktree. Start a new implementation revision.');
   } else await git(cwd, ['worktree', 'add', '--detach', source, commit]);
-  if (await captureTree(cwd) !== tree) throw new Error('Files changed while capturing the review. Start a new implementation revision.');
+  if (!submittedTree && await captureTree(cwd) !== tree) throw new Error('Files changed while capturing the review. Start a new implementation revision.');
   const result = {tree, baseline, files, source};
   await writeFile(path.join(directory, 'diff.json'), JSON.stringify(result));
   return result;

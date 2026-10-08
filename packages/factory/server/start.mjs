@@ -24,8 +24,9 @@ export async function start(dispose = async () => {}) {
   let store, sessionService, reviewService;
   try {
     store = await openStore(dataDirectory);
-    reviewService = await createReviewService(store, dataDirectory, {executable: await codexExecutable()});
+    reviewService = await createReviewService(store, dataDirectory, {executable: await codexExecutable(), startPaused: true, onMerged: taskId => sessionService.merged(taskId)});
     sessionService = await createSessionService(store, dataDirectory, {reviewService});
+    reviewService.start();
     const server = createFactoryServer(store, {captureService: createCaptureService(store, dataDirectory), sessionService, reviewService});
     await new Promise((resolve, reject) => {server.once('error', reject); server.listen(Number(process.env.FACTORY_PORT || 4310), '127.0.0.1', resolve);});
     console.log(`Factory: http://127.0.0.1:${server.address().port}`);

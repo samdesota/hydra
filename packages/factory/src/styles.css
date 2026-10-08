@@ -31,3 +31,5 @@ h1>span{font-size:11px;font-weight:400;color:#858792}
 .session-badge{font-size:10px;color:#9a9da7;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .session-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#777b87;flex-shrink:0}.session-dot.working{background:#87c5a0}.session-dot.starting,.session-dot.waiting,.session-dot.summarizing{background:#d8af66}.session-dot.failed{background:#e39595}
 .session-dot.working{width:10px;height:10px;background:transparent;border:1.5px solid #87c5a044;border-top-color:#87c5a0;animation:session-spin .8s linear infinite}.unread-dot{display:inline-block;width:7px;height:7px;flex-shrink:0;border-radius:50%;background:#579dff;box-shadow:0 0 0 2px #579dff15}.card-meta>.unread-dot{margin-left:auto}.task-row>.unread-dot{margin-left:6px}@keyframes session-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.session-dot.working{animation:none}}
+
+.revision-hint{margin:0;padding:7px 12px;font-size:11px;color:var(--muted);border-bottom:1px solid var(--line);line-height:1.5}

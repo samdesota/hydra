@@ -1,18 +1,19 @@
+import {connectSessionHost} from './session-host-client.mjs';
 import {codexExecutable} from './codex-executable.mjs';
 import {captureTree, pinTree} from './change-snapshot.mjs';
 import {createAgentRuntime} from './agent-runtime.mjs';
 import {spawn} from 'node-pty';
-import {mkdir, readFile, appendFile, stat} from 'node:fs/promises';
+import {mkdir, readFile, appendFile, writeFile, stat} from 'node:fs/promises';
 import path from 'node:path';
 import {z} from 'zod';
-import {sessions, sessionQuery, tasks} from '../src/model.ts';
+import {sessions, sessionQuery, runQuery, tasks} from '../src/model.ts';
 import {prepareWorktree} from './worktrees.mjs';
 import {repoRoot, packageRoot} from './paths.mjs';
 
 const startInput = z.object({id: z.uuid(), taskId: z.uuid(), revision: z.number().int().positive()});
 const active = state => ['starting', 'running'].includes(state);
 const maxLog = 4 * 1024 * 1024;
-export async function createSessionService(store, directory, {launch = spawn, repository = repoRoot, startRuntime = createAgentRuntime, reviewService} = {}) {
+export async function createSessionService(store, directory, {launch = spawn, repository = repoRoot, startRuntime = createAgentRuntime, reviewService, persistent = launch === spawn && startRuntime === createAgentRuntime, connectHost = connectSessionHost} = {}) {
   const executable = await codexExecutable();
   const folder = path.join(directory, 'sessions');
   await mkdir(folder, {recursive: true});
@@ -24,21 +25,24 @@ export async function createSessionService(store, directory, {launch = spawn, re
   async function patch(id, values) {
     await store.transact(tx => tx.update(sessions, [id], {...values, updatedAt: new Date().toISOString()}));
   }
-  // PTYs belong to this server lifetime; never report stale processes as live.
-  for (const row of await rows()) if (active(row.state)) await patch(row.id, {state: 'stopped', endedAt: new Date().toISOString(), error: 'Factory restarted; start a new planning session to continue.'});
+  const recovering = (await rows()).filter(row => active(row.state));
   function publish(entry, message) {for (const listener of entry.listeners) listener(message);}
   async function finish(id, entry, exitCode, error = '') {
     if (entry.finished) return;
     entry.finished = true;
     clearTimeout(entry.killTimer);
-    await entry.runtime?.close();
+    await entry.runtime?.close().catch(() => {});
+    await entry.host?.shutdown().catch(() => {});
     await reviewService?.interrupted(id);
     await entry.writes;
-    await patch(id, {state: error || (exitCode !== 0 && !entry.stopping) ? 'failed' : 'stopped', exitCode, endedAt: new Date().toISOString(), error});
+    await patch(id, {state: entry.merged ? 'merged' : error || (exitCode !== 0 && !entry.stopping) ? 'failed' : 'stopped', exitCode, endedAt: new Date().toISOString(), error});
     publish(entry, {type: 'exit', exitCode});
   }
-  function launchTerminal(id, entry, args) {
-    const pty = entry.pty = launch(executable, args, {name: 'xterm-256color', cols: entry.cols, rows: entry.rows, cwd: entry.snapshot.worktree, env: {...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor'}});
+  async function launchTerminal(id, entry, args, attach = false) {
+    const launcher = entry.host ? (...values) => entry.host.launch(...values, attach) : launch;
+    const pty = entry.pty = await launcher(executable, args, {name: 'xterm-256color', cols: entry.cols, rows: entry.rows, cwd: entry.snapshot.worktree, env: {...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor'}});
+    if (pty.cols) entry.cols = pty.cols; if (pty.rows) entry.rows = pty.rows;
+    if (pty.history !== undefined) {entry.log = pty.history; entry.bytes = Buffer.byteLength(entry.log); await writeFile(logFile(id), entry.log);}
     entry.pty.onData(data => {
       if (entry.pty !== pty) return;
       if (entry.bytes < maxLog) {
@@ -51,7 +55,9 @@ export async function createSessionService(store, directory, {launch = spawn, re
     pty.onExit(({exitCode}) => {if (entry.pty !== pty) return; void serial(() => finish(id, entry, exitCode, entry.logError || '')).catch(console.error);});
   }
   async function runtimeFor(id, entry) {
-    return startRuntime(executable, entry.snapshot.worktree, (activity, threadId) => {
+    if (persistent && !entry.host) entry.host = await connectHost(path.join(folder, id));
+    const runtime = entry.host ? entry.host.runtime : startRuntime;
+    return runtime(executable, entry.snapshot.worktree, (activity, threadId) => {
       void serial(async () => {
         if (entry.finished || (entry.activity === activity && (!threadId || entry.snapshot.threadId === threadId))) return;
         entry.activity = activity;
@@ -106,7 +112,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
             if (await stat(file).catch(() => null)) args.push('--image', file);
           }
           args.push('--', prompt);
-          launchTerminal(value.id, entry, args);
+          await launchTerminal(value.id, entry, args);
           await store.transact(async tx => {
             await tx.update(sessions, [value.id], {state: 'running', updatedAt: new Date().toISOString()});
             const current = await tx.get(tasks, [task.id]);
@@ -127,6 +133,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
       if (existingRun) return existingRun;
       const session = (await rows()).find(row => row.id === id);
       if (!session?.snapshot.worktree) throw new Error('This session has no worktree.');
+      if (session.state === 'merged') throw new Error('This task has already been merged.');
       let entry = processes.get(id), revived = false;
       if (!entry || entry.finished) {
         if ([...processes.values()].filter(entry => !entry.finished).length >= 4) throw new Error('Stop a session before resuming another.');
@@ -141,12 +148,12 @@ export async function createSessionService(store, directory, {launch = spawn, re
         planning = await entry.runtime.planningContext(entry.snapshot.threadId);
         result = await reviewService.begin(session, planning, requestId);
       } catch (error) {
-        if (revived) {entry.finished = true; await entry.runtime.close();}
+        if (revived) {entry.finished = true; await entry.runtime.close(); await entry.host?.shutdown();}
         throw error;
       }
       if (result.existing) return result.run;
       try {
-        const previous = entry.pty; entry.pty = undefined; previous?.kill('SIGTERM');
+        const previous = entry.pty; entry.pty = undefined; await previous?.kill('SIGTERM');
         await entry.runtime.close();
         entry.runtime = await runtimeFor(id, entry);
         entry.snapshot.threadId = planning.threadId;
@@ -154,13 +161,42 @@ export async function createSessionService(store, directory, {launch = spawn, re
         await patch(id, {kind: 'implement', state: 'starting', activity: 'starting', endedAt: '', error: '', snapshot: entry.snapshot});
         publish(entry, {type: 'output', data: '\r\nStarting implementation in the task worktree…\r\n'});
         const args = ['resume', ...entry.runtime.args, '--cd', entry.snapshot.worktree, '--sandbox', 'workspace-write', '--ask-for-approval', 'on-request', '--add-dir', result.inbox, '--no-alt-screen', planning.threadId, result.prompt];
-        launchTerminal(id, entry, args);
+        await launchTerminal(id, entry, args);
         await patch(id, {state: 'running'});
         return result.run;
       } catch (error) {
         await reviewService.failed(result.run.id, error.message);
         await finish(id, entry, -1, `Could not start implementation: ${error.message}`);
         throw error;
+      }
+    });},
+    resume(id) {return serial(async () => {
+      z.uuid().parse(id);
+      if (closing) throw new Error('Factory is shutting down.');
+      const session = (await rows()).find(row => row.id === id);
+      if (!session?.snapshot.threadId || !session.snapshot.worktree) throw new Error('No saved conversation to resume.');
+      if (session.state === 'merged') throw new Error('This task has already been merged.');
+      if (processes.get(id) && !processes.get(id).finished) return session;
+      if ([...processes.values()].filter(entry => !entry.finished).length >= 4) throw new Error('Stop a session before resuming another.');
+      const entry = {listeners: processes.get(id)?.listeners || new Set(), log: await readFile(logFile(id), 'utf8').catch(() => ''), bytes: 0, writes: Promise.resolve(), finished: false, stopping: false, cols: 100, rows: 30, snapshot: {...session.snapshot}};
+      entry.bytes = Buffer.byteLength(entry.log); processes.set(id, entry);
+      try {
+        entry.runtime = await runtimeFor(id, entry);
+        const context = await reviewService?.revisionContext(id);
+        const args = ['resume', ...entry.runtime.args, '--cd', entry.snapshot.worktree, '--sandbox', session.kind === 'implement' ? 'workspace-write' : 'read-only', '--ask-for-approval', session.kind === 'implement' ? 'on-request' : 'never', '--no-alt-screen'];
+        if (context) args.push('--add-dir', context.inbox);
+        args.push(entry.snapshot.threadId);
+        if (context) args.push(context.prompt);
+        await launchTerminal(id, entry, args);
+        await patch(id, {state: 'running', activity: 'unknown', endedAt: '', error: ''});
+      } catch (error) {await finish(id, entry, -1, error.message); throw error;}
+      return (await rows()).find(row => row.id === id);
+    });},
+    merged(taskId) {return serial(async () => {
+      for (const session of (await rows()).filter(row => row.taskId === taskId)) {
+        const entry = processes.get(session.id);
+        if (entry && !entry.finished) {entry.merged = true; entry.stopping = true; await entry.pty?.kill('SIGTERM'); await finish(session.id, entry, 0);}
+        else await patch(session.id, {state: 'merged', endedAt: new Date().toISOString(), error: ''});
       }
     });},
     async attach(id, listener) {
@@ -187,18 +223,37 @@ export async function createSessionService(store, directory, {launch = spawn, re
       z.uuid().parse(id);
       const entry = processes.get(id);
       if (!entry || entry.finished || entry.stopping) return;
-      entry.stopping = true; entry.pty.kill('SIGTERM');
+      entry.stopping = true; await entry.pty.kill('SIGTERM');
       entry.killTimer = setTimeout(() => {if (!entry.finished) entry.pty.kill('SIGKILL');}, 2000);
     });},
     async close() {
       closing = true;
       await serial(async () => {
         for (const [id, entry] of processes) if (!entry.finished) {
-          entry.stopping = true; entry.pty?.kill('SIGKILL'); await finish(id, entry, -1);
+          if (entry.host) {await entry.writes; entry.host.detach(); entry.finished = true;}
+          else {entry.stopping = true; entry.pty?.kill('SIGKILL'); await finish(id, entry, -1);}
         }
       });
       await queue;
     },
   };
+  for (const session of recovering) {
+    const entry = {listeners: new Set(), log: '', bytes: 0, writes: Promise.resolve(), finished: false, stopping: false, cols: 100, rows: 30, snapshot: {...session.snapshot}};
+    try {
+      if (!persistent) throw new Error('Session host unavailable.');
+      entry.host = await connectHost(path.join(folder, session.id), {create: false});
+      const state = await entry.host.status();
+      if (!state.running) {await entry.host.shutdown(); throw new Error('Session process has exited.');}
+      processes.set(session.id, entry);
+      entry.runtime = await runtimeFor(session.id, entry);
+      await launchTerminal(session.id, entry, [], true);
+    } catch {
+      entry.host?.detach(); processes.delete(session.id);
+      await patch(session.id, {state: 'stopped', endedAt: new Date().toISOString(), error: 'Session host is unavailable. Resume this conversation to continue.'});
+      await reviewService?.interrupted(session.id);
+    }
+  }
+  await queue;
+  for (const run of await store.database.fetch(runQuery)) if (run.evidence.merge?.state === 'pushed') await service.merged(run.taskId);
   return service;
 }

@@ -23,12 +23,12 @@
 #hydra-shell { position: absolute; inset: 0; pointer-events: none; font: 13px/1.5 var(--ds-font); color: var(--ds-text); -webkit-font-smoothing: antialiased; }
 #hydra-shell * { box-sizing: border-box; }
 .workspace-bar {
-  height: var(--hydra-topbar); padding: 0 18px 0 84px; display: flex; align-items: center; gap: 7px;
+  height: var(--hydra-topbar); padding: 0 18px 0 84px; display: flex; align-items: center; gap: 4px;
   pointer-events: auto; -webkit-app-region: drag;
 }
 .workspace-bar button, .workspace-tabs { -webkit-app-region: no-drag; }
 .workspace-tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.workspace-tab { color: var(--ds-text-secondary); font-size: 12px; padding: 0 34px 0 13px; height: 32px; gap: 8px; max-width: 220px; }
+.workspace-tab { color: var(--ds-text-secondary); font-size: 12px; padding: 0 26px 0 13px; height: 32px; gap: 8px; max-width: 220px; }
 .workspace-tab > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .workspace-tab[aria-selected='true'] { background: var(--ds-surface); border-color: var(--ds-border); color: var(--ds-text); box-shadow: var(--ds-shadow-sm); }
 .brand { display: flex; align-items: center; gap: 8px; margin-left: auto; padding-left: 20px; font-size: 12px; letter-spacing: -.2px; color: var(--ds-text-secondary); }
@@ -83,7 +83,8 @@
 :host([fullscreen-mode='tab']) #main { inset: 0; border: 0; border-radius: 0; visibility: visible; }
 
 .workspace-tab-group { position: relative; flex-shrink: 0; anchor-name: --workspace-tab; anchor-scope: --workspace-tab; }
-.workspace-caret { position: absolute; right: 5px; top: 4px; width: 24px !important; height: 24px !important; opacity: 0; pointer-events: none; }
+.workspace-caret { position: absolute; right: 5px; top: 6px; width: 20px !important; height: 20px !important; opacity: 0; pointer-events: none; }
+.workspace-caret:hover { background: transparent; color: var(--ds-text); }
 .workspace-caret > .ds-icon { transform: rotate(90deg); width: 13px; height: 13px; }
 .workspace-tab-group:hover .workspace-caret, .workspace-tab-group:focus-within .workspace-caret,
 .workspace-tab-group.menu-open .workspace-caret { opacity: 1; pointer-events: auto; }

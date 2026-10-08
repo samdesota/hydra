@@ -1,14 +1,19 @@
 @import '../../factory/widget/capture-widget.css';
 @import './design-system/components.css';
 
-:host { --hydra-sidebar: 224px; --hydra-topbar: 52px; background: var(--ds-canvas); }
+:host {
+  --hydra-sidebar: 224px; --hydra-topbar: 52px;
+  --hydra-footer-bottom: 16px; --hydra-footer-height: 44px;
+  --hydra-extensions-bottom: calc(var(--hydra-footer-bottom) + var(--hydra-footer-height) + 12px);
+  background: var(--ds-canvas);
+}
 /* Upstream adopted stylesheets follow linked sheets in the shadow cascade. */
 #rootContainer, :host([inactive]) #rootContainer { background: var(--ds-canvas) !important; }
 #contentRegion { border-top: 0; }
 #topContainer { display: contents !important; }
 .titlebarDiv, #bookmarkBar, #searchBar > :not(#extensionsBar) { display: none !important; }
 #searchBar { display: contents; }
-#extensionsBar { position: absolute; bottom: 126px; left: 18px; z-index: 5; }
+#extensionsBar { position: absolute; bottom: var(--hydra-extensions-bottom); left: 18px; z-index: 5; }
 #main {
   position: absolute; inset: var(--hydra-topbar) 8px 8px var(--hydra-sidebar);
   border: 1px solid var(--ds-border); border-radius: var(--ds-radius-lg); overflow: hidden;
@@ -33,7 +38,7 @@
 .brand-mark i:nth-child(3) { height: 12px; align-self: end; }
 .sidebar {
   position: absolute; left: 0; top: var(--hydra-topbar); bottom: 0; width: var(--hydra-sidebar);
-  padding: 19px 12px 164px; display: flex; flex-direction: column; pointer-events: auto;
+  padding: 19px 12px calc(var(--hydra-extensions-bottom) + 38px); display: flex; flex-direction: column; pointer-events: auto;
 }
 .new-tab { justify-content: flex-start; padding-left: 10px; gap: 10px; color: var(--ds-text-muted); }
 .sidebar-resizer {
@@ -59,7 +64,7 @@
 .tab-close { margin-right: 3px; opacity: 0; }
 .tab-row:hover .tab-close, .tab-row:focus-within .tab-close { opacity: 1; }
 .sidebar-hint { color: var(--ds-text-muted); font-size: 12px; line-height: 1.8; padding: 6px 10px; }
-.sidebar-footer { position: absolute; bottom: 16px; left: 18px; right: 14px; display: grid; gap: 14px; border-top: 1px solid var(--ds-border); padding-top: 14px; }
+.sidebar-footer { position: absolute; bottom: var(--hydra-footer-bottom); height: var(--hydra-footer-height); left: 18px; right: 14px; display: grid; gap: 14px; border-top: 1px solid var(--ds-border); padding-top: 14px; }
 .appearance-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .settings-appearance h3 { margin: 0 0 12px; font-size: 13px; font-weight: 550; }
 .sidebar-profile { display: flex; align-items: center; gap: 9px; font-size: 11px; color: var(--ds-text-secondary); }

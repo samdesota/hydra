@@ -35,7 +35,7 @@
   position: absolute; left: 0; top: var(--hydra-topbar); bottom: 0; width: var(--hydra-sidebar);
   padding: 19px 12px 164px; display: flex; flex-direction: column; pointer-events: auto;
 }
-.new-tab { justify-content: flex-start; padding-left: 10px; margin-bottom: 12px; gap: 10px; }
+.new-tab { justify-content: flex-start; padding-left: 10px; gap: 10px; color: var(--ds-text-muted); }
 .sidebar-resizer {
   position: absolute; top: var(--hydra-topbar); bottom: 8px; left: calc(var(--hydra-sidebar) - 6px);
   width: 6px; z-index: 11; pointer-events: auto; cursor: col-resize; touch-action: none;

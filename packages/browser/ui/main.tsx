@@ -18,6 +18,7 @@ declare const __FACTORY_DEV__: boolean;
 import {WorkspaceTab} from './workspace-tab';
 import {SidebarResizer} from './sidebar-resizer';
 import {TabFavicon} from './tab-favicon';
+import {NavigationBar} from './navigation-bar';
 import {Avatar, Button, Dialog, EmptyState, Field, HuePicker, Icon, IconButton, Input, Segmented, Select, createTheme, type ThemeMode} from './design-system';
 
 window.addEventListener('error', event => diagnostic('error', {message: event.message}));
@@ -116,8 +117,10 @@ async function start() {
         <IconButton variant="ghost" size="sm" label="New workspace" icon="plus" onClick={() => edit('create')}/>
         <span class="brand"><span class="brand-mark" aria-hidden="true"><i/><i/><i/></span>hydra</span>
       </header>
+      <NavigationBar api={api.tabs} report={report} run={act}
+        tab={selection().native.find(tab => tab.local && tab.active && tab.id === selection().selectedId)}/>
       <aside id="hydra-sidebar" class="sidebar" aria-label="Workspace tabs">
-        <Button class="new-tab" variant="ghost" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={17}/>New tab</Button>
+        <Button class="new-tab" variant="ghost" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={15}/>New tab</Button>
         <nav class="tab-list" aria-label="Tabs">
           <For each={visibleTabs()}>{tab => <div class="tab-row" classList={{selected: selection().selectedId === tab.id}}
             data-tab-id={tab.id} draggable="true" onDragStart={event => event.dataTransfer!.setData('text/hydra-tab', tab.id)}>

@@ -6,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import {repoRoot} from './paths.mjs';
 import {CDP, until} from './cdp.mjs';
+import {headless, displayArgs, browserBinary} from './test-browser.mjs';
 import './ui.mjs';
 const stamp = new Date().toISOString().replaceAll(':', '-');
 const logs = path.join(repoRoot, '.logs', 'workspaces-' + stamp);
@@ -30,7 +31,8 @@ async function check(name, action) {
 }
 async function start() {
   await rm(path.join(profile,'DevToolsActivePort'),{force:true});
-  child=spawn(path.join(repoRoot,'.local/chromium/src/out/Hydra/Chromium.app/Contents/MacOS/Chromium'),[
+  child=spawn(browserBinary,[
+    ...displayArgs,
     `--user-data-dir=${profile}`,'--remote-debugging-port=0','--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
     '--restore-last-session','--no-first-run','--no-default-browser-check','--use-mock-keychain','--enable-logging=stderr',
     ...(!process.argv.includes('--packaged') ? ['--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',`--hydra-ui-dir=${path.join(repoRoot,'.local/ui-dev')}`]:[]),
@@ -75,17 +77,22 @@ async function resizeSidebar(width, session = shell, cancel = false) {
   const point = await cdp.evaluate(session, `(() => {
     const root = document.querySelector('webui-browser-app').shadowRoot;
     const r = root.querySelector('.sidebar-resizer').getBoundingClientRect();
-    return {x:r.x+r.width/2, y:r.y+80};
+    // Keep the drag in the same part of the page when toolbar height changes.
+    // New Tab's untrusted header has a native focus crash even on the baseline.
+    const content = root.querySelector('#main');
+    return {x:r.x+r.width/2, y:content.getBoundingClientRect().top+80};
   })()`);
   const before = await sidebarWidth(session);
-  const revision = await cdp.evaluate(session, 'hydra.database.snapshot().revision');
+  // Other windows can reconcile tabs during a drag; inspect the saved resize
+  // preference rather than treating every database write as a resize write.
+  const preferences = await cdp.evaluate(session, 'hydra.database.snapshot().preferences');
   await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point}, session);
   await cdp.send('Input.dispatchMouseEvent', {type:'mousePressed', button:'left', clickCount:1, ...point}, session);
   const end = {...point, x:point.x + width - before};
   await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', button:'left', buttons:1, ...end}, session);
   const resized = await sidebarWidth(session);
   assert.ok(Math.abs(resized - Math.max(200, Math.min(480, width))) < 1, `expected width ${width}, got ${resized}`);
-  assert.equal(await cdp.evaluate(session, 'hydra.database.snapshot().revision'), revision, 'dragging must not write every movement');
+  assert.deepEqual(await cdp.evaluate(session, 'hydra.database.snapshot().preferences'), preferences, 'dragging must not save the sidebar width');
   const contentLeft = await cdp.evaluate(session, `(() => {
     const app = document.querySelector('webui-browser-app');
     return app.shadowRoot.querySelector(app.hasAttribute('hydra-empty') ? '.empty-state' : '#main').getBoundingClientRect().left - app.getBoundingClientRect().left;
@@ -95,7 +102,7 @@ async function resizeSidebar(width, session = shell, cancel = false) {
   await cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased', button:'left', clickCount:1, ...end}, session);
   if (cancel) {
     assert.equal(await sidebarWidth(session), before);
-    assert.equal(await cdp.evaluate(session, 'hydra.database.snapshot().revision'), revision);
+    assert.deepEqual(await cdp.evaluate(session, 'hydra.database.snapshot().preferences'), preferences, 'cancel must not save the sidebar width');
   } else if (resized !== before) {
     await until('sidebar default saved', () => cdp.evaluate(session, `hydra.database.snapshot().preferences.find(p=>p.id==='profile')?.sidebarWidth===${resized}`));
   }
@@ -216,8 +223,15 @@ try {
     assert.equal(await cdp.evaluate(page.session, 'window.created'), before.created);
     await resizeSidebar(224);
   });
-  if (process.argv.includes('--skip-capture-shortcut')) console.log('SKIP capture shortcut (requested; opens the native screenshot picker)');
-  if (!process.argv.includes('--packaged') && !process.argv.includes('--skip-capture-shortcut')) await check('Hyper T reaches capture from a focused web page without repeating', async()=>{
+  const captureSkipReason = process.argv.includes('--packaged') ? 'development-only shortcut' :
+    headless ? 'native screenshot picker requires --headed' :
+    process.argv.includes('--skip-capture-shortcut') ? '--skip-capture-shortcut requested' : null;
+  const captureCheck = 'Hyper T reaches capture from a focused web page without repeating';
+  if (captureSkipReason) {
+    console.log('SKIP', captureCheck + ':', captureSkipReason);
+    results.push({name:captureCheck, skipped:true, reason:captureSkipReason});
+    await writeFile(path.join(logs,'results.json'),JSON.stringify(results,null,2));
+  } else await check(captureCheck, async()=>{
     const page = await pageFor('second');
     await cdp.evaluate(shell, "window.captureShortcutCount=0; window.captureShortcutProbe=e=>{e.stopImmediatePropagation();window.captureShortcutCount++;};window.addEventListener('factory-capture',window.captureShortcutProbe,true)");
     try {
@@ -406,7 +420,7 @@ try {
     assert.equal(await cdp.evaluate(shell, `hydra.workspaces.state().native.find(t=>t.id===${JSON.stringify(first.id)}).nativeId`),before);
     assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'),targetId);
   });
-  console.log('All workspace smoke tests passed.');
+  console.log(results.some(result=>result.skipped) ? 'Selected workspace smoke tests passed; exclusions are recorded in results.json.' : 'All workspace smoke tests passed.');
 } catch(error) {
   console.error(error.stack);
   await screenshot('failure').catch(()=>{});

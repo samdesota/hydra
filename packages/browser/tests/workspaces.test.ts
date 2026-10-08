@@ -1,3 +1,4 @@
+import {navigationUrl} from '../ui/navigation';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {openRepository, type Persistence} from '../ui/repository';
@@ -235,4 +236,17 @@ test('a failed workspace removal leaves both the workspace and its tabs unchange
   assert.deepEqual(repository.snapshot(), before);
   assert.deepEqual(await disk.storage.read(), before);
   await repository.close();
+});
+
+
+test('address input normalizes URLs and rejects unsupported protocols', () => {
+  assert.equal(navigationUrl(' example.com/path?q=1 '), 'https://example.com/path?q=1');
+  assert.equal(navigationUrl('localhost:8080/page'), 'https://localhost:8080/page');
+  assert.equal(navigationUrl('example.com:8443'), 'https://example.com:8443/');
+  assert.equal(navigationUrl('http://127.0.0.1:1234/page'), 'http://127.0.0.1:1234/page');
+  assert.equal(navigationUrl('chrome://newtab/'), 'chrome://newtab/');
+  assert.equal(navigationUrl('about:blank'), 'about:blank');
+  for (const input of ['', 'not a host', 'javascript:alert(1)', 'data:text/html,hello', 'file:///tmp/test']) {
+    assert.throws(() => navigationUrl(input));
+  }
 });

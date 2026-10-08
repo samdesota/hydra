@@ -27,6 +27,7 @@
     "ui:watch": "node tools/ui.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "node tools/test-workspaces.mjs",
+    "test:navigation": "node tools/navigation-smoke.mjs",
     "test:browser": "node tools/workspace-smoke.mjs",
     "design": "node tools/design-system.mjs",
     "design:build": "node tools/design-system.mjs --build",

@@ -11,7 +11,7 @@ import {createSessionService} from '../server/sessions.mjs';
 import {createFactoryServer} from '../server/http.mjs';
 import {captureTree, snapshotChanges, git} from '../server/change-snapshot.mjs';
 import {validateWalkthrough} from '../server/walkthrough.mjs';
-import {taskQuery, runQuery, reviewQuery, sessionQuery, reviews} from '../src/model.ts';
+import {taskQuery, runQuery, reviewQuery, sessionQuery, reviews, sessions} from '../src/model.ts';
 import {implementShortcut} from '../src/implement-shortcut.ts';
 const exec = promisify(execFile);
 const fields = {title: 'Implement a greeting', description: 'Add a greeting and test it.', criteria: '', verification: '', repository: '', status: 'todo', priority: 'none', labels: []};
@@ -68,6 +68,9 @@ test('snapshot includes all changes while excluding inherited and ignored files;
   await writeFile(path.join(repo, 'source.txt'), 'implementation\n'); await writeFile(path.join(repo, 'new.txt'), 'new file\n'); await writeFile(path.join(repo, 'ignored'), 'build output');
   const snapshot = await snapshotChanges(repo, baseline, path.join(directory, 'review'), crypto.randomUUID());
   assert.deepEqual(snapshot.files.map(file => file.path), ['new.txt', 'source.txt']);
+  assert.equal(snapshot.files.find(file => file.path === 'source.txt').oldLines, 1);
+  assert.equal(snapshot.files.find(file => file.path === 'source.txt').newLines, 1);
+  assert.equal(snapshot.files.find(file => file.path === 'new.txt').oldLines, 0);
   assert.equal(await git(repo, ['diff', '--cached']), index);
   assert.match(snapshot.files.find(file => file.path === 'source.txt').patch, /-inherited change/);
   await writeFile(path.join(repo, 'source.txt'), 'later edits\n');
@@ -170,7 +173,7 @@ test('review endpoints enforce authentication and reject foreign origins', async
   const base = `http://127.0.0.1:${server.address().port}`, id = crypto.randomUUID();
   assert.equal((await fetch(`${base}/api/reviews/${id}/diff`)).status, 401);
   assert.equal((await fetch(`${base}/api/reviews/${id}/retry`, {method: 'POST'})).status, 401);
-  for (const action of ['prepare-merge', 'merge']) {
+  for (const action of ['prepare-merge', 'merge', 'refresh']) {
     assert.equal((await fetch(`${base}/api/reviews/${id}/${action}`, {method: 'POST'})).status, 401);
     assert.equal((await fetch(`${base}/api/reviews/${id}/${action}`, {method: 'POST', headers: {origin: 'https://example.com'}})).status, 403);
   }
@@ -313,4 +316,107 @@ test('failed push leaves the revision session open; successful retry closes it',
   await rm(hook); const retry=await f.reviewService.prepareMerge(run.id);
   await f.reviewService.merge(run.id,{token:retry.token});
   assert.equal((await f.store.session.fetch(sessionQuery))[0].state,'merged');
+});
+
+ test('frozen completions generate reviews while the agent remains active, including revisions', async t => {
+  const f = await fixture(t), run = await f.sessionService.implement(f.session.id, crypto.randomUUID());
+  await eventually(async () => (await f.store.session.fetch(sessionQuery))[0].activity === 'idle');
+  const cwd = f.session.snapshot.worktree;
+  await writeFile(path.join(cwd, 'source.txt'), 'submitted initial\n');
+  const tree = await captureTree(cwd);
+  await f.store.transact(tx => tx.update(sessions, [f.session.id], {activity: 'working'}));
+  await writeFile(path.join(f.directory, 'implementations', run.id, 'inbox/completion.json'), JSON.stringify({runId: run.id, sourceTree: tree, outcome: 'complete', summary: 'Ready', screenshots: []}));
+  await writeFile(path.join(cwd, 'source.txt'), 'later edit\n');
+  await f.reviewService.tick();
+  await eventually(async () => (await f.store.session.fetch(reviewQuery))[0]?.state === 'ready');
+  assert.match((await f.reviewService.diff(run.id)).raw, /submitted initial/);
+  assert.equal((await f.store.session.fetch(reviewQuery))[0].stale, true);
+  for (const activity of ['working', 'waiting', 'unknown']) {
+    await f.store.transact(tx => tx.update(sessions, [f.session.id], {activity}));
+    const id = crypto.randomUUID();
+    await submitRevision(f, run, id); await f.reviewService.tick();
+    await eventually(async () => (await f.store.session.fetch(reviewQuery)).find(row => row.id === id)?.state === 'ready');
+    const session = (await f.store.session.fetch(sessionQuery))[0];
+    assert.equal(session.state, 'running'); assert.equal(session.activity, activity);
+    assert.equal((await f.store.session.fetch(reviewQuery)).find(row => row.id === id).content.commitMessage, 'Add reviewed greeting');
+  }
+  assert.equal(f.launches.length, 2);
+});
+
+test('manual summary refresh snapshots edits, prevents duplicates, preserves history and leaves the session open', async t => {
+  let release, started;
+  const startedPromise = new Promise(resolve => {started = resolve;});
+  let generation = 0;
+  const f = await fixture(t, async input => {
+    if (++generation === 2) {started(); await new Promise(resolve => {release = resolve;});}
+    return answer(JSON.parse(await readFile(path.join(input.directory, 'diff.json'), 'utf8')).files);
+  });
+  const run = await f.sessionService.implement(f.session.id, crypto.randomUUID());
+  const cwd = f.session.snapshot.worktree;
+  await writeFile(path.join(cwd, 'source.txt'), 'initial\n'); await complete(f, run);
+  await eventually(async () => (await f.store.session.fetch(reviewQuery))[0]?.state === 'ready');
+  assert.deepEqual(await f.reviewService.refresh(run.id), {id: run.id});
+  await writeFile(path.join(cwd, 'source.txt'), 'manual revision\n');
+  // Ordinary edits never create another review automatically.
+  await f.reviewService.tick(); assert.equal((await f.store.session.fetch(reviewQuery)).length, 1);
+  const server = createFactoryServer(f.store, {reviewService: f.reviewService});
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {server.closeAllConnections(); server.close();});
+  const base = `http://127.0.0.1:${server.address().port}`, {token} = await (await fetch(`${base}/api/config`)).json();
+  const response = await fetch(`${base}/api/reviews/${run.id}/refresh`, {method: 'POST', headers: {'x-factory-token': token}});
+  assert.equal(response.status, 200);
+  const next = await response.json();
+  await assert.rejects(f.reviewService.refresh(run.id), /latest revision/);
+  await assert.rejects(f.reviewService.refresh(next.id), /already in progress/);
+  await f.reviewService.tick(); await startedPromise;
+  try {
+    await writeFile(path.join(cwd, 'source.txt'), 'later unsubmitted edit\n');
+    assert.match((await f.reviewService.diff(next.id)).raw, /manual revision/);
+  } finally {release();}
+  await eventually(async () => (await f.store.session.fetch(reviewQuery)).find(row => row.id === next.id)?.state === 'ready');
+  const history = await f.store.session.fetch(reviewQuery);
+  assert.equal(history.length, 2); assert.ok(history.every(row => row.stale));
+  assert.equal(history[1].content.commitMessage, 'Add reviewed greeting');
+  const latestRun = (await f.store.session.fetch(runQuery)).at(-1);
+  assert.equal(latestRun.baseline, run.baseline); assert.deepEqual(latestRun.evidence.checks, []);
+  assert.equal((await f.store.session.fetch(sessionQuery))[0].state, 'running');
+  // Explicit agent regeneration still works from its original inbox after a manual update.
+  const requested = crypto.randomUUID(); await submitRevision(f, run, requested); await f.reviewService.tick();
+  await eventually(async () => (await f.store.session.fetch(reviewQuery)).find(row => row.id === requested)?.state === 'ready');
+  assert.equal((await f.store.session.fetch(reviewQuery)).length, 3);
+});
+
+test('each new summary fetches main, preserves frozen reviews, and never falls back after fetch failure', async t => {
+  const f = await fixture(t), run = await f.sessionService.implement(f.session.id, crypto.randomUUID());
+  const upstream = path.join(f.directory, 'upstream');
+  await git(f.repo, ['clone', '--branch', 'main', path.join(f.directory, 'origin.git'), upstream]);
+  async function advance(text) {
+    await writeFile(path.join(upstream, 'remote.txt'), text);
+    await git(upstream, ['add', '.']);
+    await git(upstream, ['-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-m', 'Advance main']);
+    await git(upstream, ['push', 'origin', 'main']);
+    return (await git(upstream, ['rev-parse', 'HEAD'])).trim();
+  }
+  const firstMain = await advance('first main\n');
+  const cwd = f.session.snapshot.worktree, head = await git(cwd, ['rev-parse', 'HEAD']);
+  await writeFile(path.join(cwd, 'source.txt'), 'task edit\n'); await complete(f, run);
+  await eventually(async () => (await f.store.session.fetch(reviewQuery))[0]?.state === 'ready');
+  const initial = await f.reviewService.diff(run.id);
+  assert.equal(initial.baseCommit, firstMain); assert.match(initial.raw, /-first main/);
+  const secondMain = await advance('second main\n');
+  // Even unchanged task files need a new comparison when remote main advances.
+  const next = await f.reviewService.refresh(run.id); assert.notEqual(next.id, run.id);
+  await f.reviewService.tick();
+  await eventually(async () => (await f.store.session.fetch(reviewQuery)).find(row => row.id === next.id)?.state === 'ready');
+  assert.equal((await f.reviewService.diff(next.id)).baseCommit, secondMain);
+  assert.deepEqual(await f.reviewService.diff(run.id), initial);
+  const thirdMain = await advance('third main\n'), revision = crypto.randomUUID();
+  await submitRevision(f, run, revision); await f.reviewService.tick();
+  await eventually(async () => (await f.store.session.fetch(reviewQuery)).find(row => row.id === revision)?.state === 'ready');
+  assert.equal((await f.reviewService.diff(revision)).baseCommit, thirdMain);
+  assert.equal(await git(cwd, ['rev-parse', 'HEAD']), head);
+  assert.equal(await readFile(path.join(cwd, 'source.txt'), 'utf8'), 'task edit\n');
+  await git(f.repo, ['remote', 'set-url', 'origin', path.join(f.directory, 'missing.git')]);
+  await assert.rejects(f.reviewService.refresh(revision), /Could not fetch origin\/main/);
+  assert.equal((await f.store.session.fetch(reviewQuery)).length, 3);
 });

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {diffRange, patchLines} from '../src/diff-ranges.ts';
-import {validateWalkthrough, walkthroughSchema} from '../server/walkthrough.mjs';
+import {validateWalkthrough, walkthroughSchema, generateValidatedWalkthrough} from '../server/walkthrough.mjs';
 import {z} from 'zod';
 const patch = `diff --git a/code.ts b/code.ts
 --- a/code.ts
@@ -48,4 +48,27 @@ test('new ranges must be present in the patch; legacy single-line references rem
   assert.equal(validateWalkthrough(result(legacy), files).sections[0].references[0].endLine, null);
   const schema = z.toJSONSchema(walkthroughSchema);
   assert.ok(schema.properties.sections.items.properties.references.items.required.includes('endLine'));
+});
+
+test('walkthrough corrects an out-of-diff reference before returning the complete result', async () => {
+  const prompts = [], invalid = result({path: 'code.ts', line: 21, endLine: 23, side: 'new'});
+  const corrected = result({path: 'code.ts', line: 21, endLine: 22, side: 'new'});
+  const thread = {async runStreamed(prompt) {
+    prompts.push(prompt);
+    return {events: (async function* () {
+      yield {type: 'item.completed', item: {type: 'agent_message', text: JSON.stringify(prompts.length === 1 ? invalid : corrected)}};
+      yield {type: 'turn.completed'};
+    })()};
+  }};
+  assert.deepEqual(await generateValidatedWalkthrough(thread, 'Explain', files, {}), corrected);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /Invalid walkthrough diff range: code.ts:21-23/);
+  assert.match(prompts[1], /\[21,22\]/);
+  let attempts = 0;
+  thread.runStreamed = async () => {attempts++; return {events: (async function* () {
+    yield {type: 'item.completed', item: {type: 'agent_message', text: JSON.stringify(invalid)}};
+    yield {type: 'turn.completed'};
+  })()};};
+  await assert.rejects(generateValidatedWalkthrough(thread, 'Explain', files, {}), /Invalid walkthrough diff range/);
+  assert.equal(attempts, 3);
 });

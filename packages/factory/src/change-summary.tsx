@@ -49,6 +49,11 @@ export function ChangeSummary(props: {connection: Connection; runs: Implementati
     try {await sessionAction(props.connection, `/api/reviews/${review()!.id}/retry`, {});}
     catch (error) {setError(String(error));} finally {setBusy(false);}
   }
+  async function refresh() {
+    setBusy(true); setError('');
+    try {await sessionAction(props.connection, `/api/reviews/${review()!.id}/refresh`, {}); setSelected('');}
+    catch (error) {setError(String(error));} finally {setBusy(false);}
+  }
   function download() {
     const blob = new Blob([diff()?.raw || ''], {type: 'text/plain'}), url = URL.createObjectURL(blob), link = document.createElement('a');
     link.href = url; link.download = `factory-${run()?.id}.patch`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -57,7 +62,7 @@ export function ChangeSummary(props: {connection: Connection; runs: Implementati
     <div class="change-toolbar"><div class="description-tabs"><button type="button" aria-pressed={view() === 'walkthrough'} onClick={() => setView('walkthrough')}>Walkthrough</button><button type="button" aria-pressed={view() === 'diff'} onClick={() => setView('diff')}>Diff <Show when={diff()}>{diff()?.files.length}</Show></button></div><select aria-label="Review revision" value={run()?.id || ''} onChange={event => setSelected(event.currentTarget.value)}><For each={props.runs}>{(row, index) => <option value={row.id}>Revision {index() + 1}</option>}</For></select><Show when={review()} keyed>{row => <MergeChanges connection={props.connection} run={run()!} review={row} latest={run()?.id === props.runs.at(-1)?.id}/>}</Show></div>
     <div class="change-scroll">
       <Show when={run()} fallback={<p class="muted">Run /implement in a session to create a change summary.</p>}>
-        <Show when={review()?.stale || (run() && run()?.id !== props.runs.at(-1)?.id)}><p class="review-notice">Outdated revision. This summary describes the saved changes, not subsequent edits.</p></Show>
+        <Show when={review()?.stale || (run() && run()?.id !== props.runs.at(-1)?.id)}><div class="review-notice"><p>Change summary outdated</p><Show when={run()?.id === props.runs.at(-1)?.id && !run()?.evidence.merge}><button type="button" class="button" disabled={busy() || ['queued', 'generating'].includes(review()?.state || '')} onClick={refresh}>{busy() ? 'Updating…' : 'Update summary'}</button></Show></div></Show>
         <Show when={['queued', 'generating'].includes(review()?.state || '')}><p class="review-progress" role="status"><span class="review-spinner"/>Generating independent walkthrough… You can keep working elsewhere.</p></Show>
         <Show when={!review()}><p role="status">{run()?.state === 'implementing' ? 'Implementation in progress. The summary will appear after the completion hook runs.' : run()?.error || 'Waiting for the completion hook…'}</p></Show>
         <Show when={review()?.state === 'failed'}><div class="review-notice" role="alert"><p>{review()?.error}</p><button type="button" class="button" disabled={busy()} onClick={retry}>Retry walkthrough</button></div></Show>

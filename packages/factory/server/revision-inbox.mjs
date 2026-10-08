@@ -22,7 +22,7 @@ export async function receiveRevisions(store, root) {
   candidates.sort((a, b) => a.report.submittedAt.localeCompare(b.report.submittedAt));
   for (const {parent, source, report} of candidates) {
     const session = sessions.find(row => row.id === parent.sessionId);
-    if (!session || session.state === 'merged' || (['starting', 'running'].includes(session.state) && session.activity !== 'idle')) continue;
+    if (!session || session.state === 'merged' || (!report.sourceTree && ['starting', 'running'].includes(session.state) && session.activity !== 'idle')) continue;
     const current = await store.database.fetch(runQuery), latest = current.filter(row => row.taskId === parent.taskId).at(-1);
     const origin = parent.context.rootRunId || parent.id;
     if (latest?.sessionId !== parent.sessionId || (latest.context.rootRunId || latest.id) !== origin || current.some(row => row.id === report.runId)) continue;

@@ -31,7 +31,7 @@ export async function snapshotChanges(cwd, baseline, directory, runId, submitted
     const newPath = /^[RC]/.test(status) ? names[i++] : oldPath;
     const patch = await git(cwd, ['diff', '--binary', '--full-index', ...args, '--', ...new Set([oldPath, newPath])]);
     const lines = async (tree, file) => {
-      try {const content = await git(cwd, ['show', `${tree}:${file}`]); return content.split('\n').length;} catch {return 0;}
+      try {const content = await git(cwd, ['show', `${tree}:${file}`]); return content ? content.split('\n').length - (content.endsWith('\n') ? 1 : 0) : 0;} catch {return 0;}
     };
     files.push({path: newPath, oldPath, status, patch, oldLines: await lines(baseline, oldPath), newLines: await lines(tree, newPath)});
   }

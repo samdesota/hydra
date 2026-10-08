@@ -3,7 +3,7 @@ import path from 'node:path';
 import {z} from 'zod';
 import {randomUUID} from 'node:crypto';
 import {implementationRuns as runs, reviews, runQuery, reviewQuery, sessionQuery, taskQuery, tasks} from '../src/model.ts';
-import {captureTree, pinTree, snapshotChanges} from './change-snapshot.mjs';
+import {captureTree, pinTree, snapshotChanges, git} from './change-snapshot.mjs';
 import {generateWalkthrough, validateWalkthrough} from './walkthrough.mjs';
 import {packageRoot} from './paths.mjs';
 import {receiveRevisions} from './revision-inbox.mjs';
@@ -17,7 +17,7 @@ export async function createReviewService(store, directory, {executable, generat
   const runRows = () => store.database.fetch(runQuery), reviewRows = () => store.database.fetch(reviewQuery);
   const folder = id => path.join(root, z.uuid().parse(id));
   const patch = (table, id, values) => store.transact(tx => tx.update(table, [id], {...values, updatedAt: now()}));
-  let suspended = startPaused;
+  let suspended = startPaused, refreshing = false;
   let closed = false, polling = false, worker, controller, lastAudit = 0;
   const active = new Set(['implementing', 'reviewing']);
   const merging = createMergeService({executable, generate: generateMessage,
@@ -30,7 +30,7 @@ export async function createReviewService(store, directory, {executable, generat
       return {cwd: run.context.worktree, tree: review.sourceTree, baseline: run.baseline, source: path.join(folder(id), 'source'), title: run.context.title,
         commitMessage: review.content?.commitMessage, branch: session?.snapshot.branch, merge: run.evidence.merge,
         ready: !closed && review.state === 'ready' && !review.stale && all.filter(row => row.taskId === run.taskId).at(-1)?.id === id && !!task && !task.archived,
-        active: sessions.some(row => row.taskId === run.taskId && row.state === 'running' && row.activity !== 'idle')};
+        active: refreshing || sessions.some(row => row.taskId === run.taskId && row.state === 'running' && row.activity !== 'idle')};
     },
     async save(id, merge) {
       await store.transact(async tx => {
@@ -69,23 +69,41 @@ export async function createReviewService(store, directory, {executable, generat
     }
     return {summary: report.summary, checks, screenshots};
   }
+  async function fetchMain(cwd) {
+    try {
+      await git(cwd, ['fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main']);
+      const commit = (await git(cwd, ['rev-parse', 'refs/remotes/origin/main^{commit}'])).trim();
+      return {commit, tree: (await git(cwd, ['rev-parse', `${commit}^{tree}`])).trim()};
+    } catch (error) {throw new Error(`Could not fetch origin/main for the change summary: ${error.message}`);}
+  }
+  async function snapshotAgainstMain(cwd, destination, id, tree, main) {
+    await pinTree(cwd, main.commit, `refs/factory/review-bases/${id}`);
+    const snapshot = {...await snapshotChanges(cwd, main.tree, destination, id, tree), baseCommit: main.commit};
+    await writeFile(path.join(destination, 'diff.json'), JSON.stringify(snapshot));
+    return snapshot;
+  }
   async function receive(run) {
     const file = path.join(folder(run.id), 'inbox/completion.json');
     let raw; try {raw = await readFile(file, 'utf8');} catch (error) {if (error.code === 'ENOENT') return; throw error;}
     if (raw.length > 65536) throw new Error('Completion report too large.');
     const session = (await store.database.fetch(sessionQuery)).find(row => row.id === run.sessionId);
-    if (['starting', 'running'].includes(session?.state) && session.activity !== 'idle') return;
     const report = reportSchema.parse(JSON.parse(raw));
+    // Frozen submissions are independent of the agent turn. Legacy reports need a quiet worktree.
+    if (!report.sourceTree && ['starting', 'running'].includes(session?.state) && session.activity !== 'idle') return;
     if (report.runId !== run.id) throw new Error('Completion belongs to a different run.');
     const evidence = await evidenceFor(run, report);
     if (report.outcome === 'blocked') {await patch(runs, run.id, {state: 'blocked', evidence, error: report.summary}); return;}
     const destination = folder(run.id);
     let snapshot;
     try {snapshot = JSON.parse(await readFile(path.join(destination, 'diff.json'), 'utf8'));}
-    catch (error) {if (error.code !== 'ENOENT') throw error; snapshot = await snapshotChanges(run.context.worktree, run.baseline, destination, run.id, report.sourceTree);}
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      const tree = report.sourceTree || await captureTree(run.context.worktree);
+      snapshot = await snapshotAgainstMain(run.context.worktree, destination, run.id, tree, await fetchMain(run.context.worktree));
+    }
     await writeFile(path.join(destination, 'context.json'), JSON.stringify({task: {title: run.context.title, description: run.context.description}, planning: run.context.planning, evidence}, null, 2));
     await store.transact(async tx => {
-      await tx.update(runs, [run.id], {state: 'reviewing', evidence, error: '', updatedAt: now()});
+      await tx.update(runs, [run.id], {state: 'reviewing', baseline: snapshot.baseline, evidence, error: '', updatedAt: now()});
       if (!await tx.get(reviews, [run.id])) await tx.insert(reviews, {id: run.id, taskId: run.taskId, sessionId: run.sessionId, state: 'queued', sourceTree: snapshot.tree, content: null, threadId: '', stale: false, error: '', createdAt: now(), updatedAt: now()});
     });
   }
@@ -112,7 +130,7 @@ export async function createReviewService(store, directory, {executable, generat
     } finally {controller = undefined;}
   }
   async function tick() {
-    if (closed || suspended || polling) return;
+    if (closed || suspended || polling || refreshing) return;
     polling = true;
     try {
       if (!merging.isBusy()) await receiveRevisions(store, root);
@@ -135,9 +153,43 @@ export async function createReviewService(store, directory, {executable, generat
   }
   const timer = setInterval(() => void tick(), interval);
   return {
+    async refresh(id) {
+      if (closed || suspended || refreshing || polling || merging.isBusy()) throw new Error('Factory is busy. Try updating the summary again shortly.');
+      refreshing = true;
+      try {
+        const all = await runRows(), parent = all.find(row => row.id === id);
+        const previous = await reviewRows(), review = previous.find(row => row.id === id);
+        if (!parent || !review) throw new Error('Change summary not found.');
+        if (all.filter(row => row.taskId === parent.taskId).at(-1)?.id !== id) throw new Error('Open the latest revision to update its summary.');
+        if (all.some(row => row.taskId === parent.taskId && active.has(row.state))) throw new Error('A summary or implementation is already in progress.');
+        if (parent.evidence.merge) throw new Error('Finish the pending merge before updating the summary.');
+        const task = (await store.database.fetch(taskQuery)).find(row => row.id === parent.taskId);
+        if (!task || task.archived || task.status === 'done') throw new Error('Only an unmerged active task can update its summary.');
+        const sourceTree = await captureTree(parent.context.worktree);
+        const main = await fetchMain(parent.context.worktree);
+        if (main.tree === parent.baseline && sourceTree === review.sourceTree && review.state === 'ready' && !review.stale) return {id};
+        const next = randomUUID(), destination = folder(next);
+        await mkdir(path.join(destination, 'inbox'), {recursive: true});
+        await snapshotAgainstMain(parent.context.worktree, destination, next, sourceTree, main);
+        // Earlier checks describe an older snapshot; never present them as validation of new edits.
+        const evidence = {summary: 'User requested a summary of the current changes. No new verification evidence was submitted with this manual update.', checks: [], screenshots: []};
+        const context = {...parent.context, title: task.title, description: task.description, rootRunId: parent.context.rootRunId || parent.id, requestId: next};
+        await writeFile(path.join(destination, 'context.json'), JSON.stringify({task: {title: task.title, description: task.description}, planning: context.planning, evidence}, null, 2));
+        const timestamp = new Date(Math.max(Date.now(), Date.parse(parent.createdAt) + 1)).toISOString();
+        await store.transact(async tx => {
+          const current = await tx.get(tasks, [task.id]);
+          if (!current || current.archived || current.status === 'done') throw new Error('This task is no longer active.');
+          await tx.insert(runs, {id: next, taskId: task.id, sessionId: parent.sessionId, baseline: main.tree, context, evidence, state: 'reviewing', error: '', createdAt: timestamp, updatedAt: timestamp});
+          await tx.insert(reviews, {id: next, taskId: task.id, sessionId: parent.sessionId, state: 'queued', sourceTree, content: null, threadId: '', stale: false, error: '', createdAt: timestamp, updatedAt: timestamp});
+          for (const old of previous) if (old.taskId === task.id && !old.stale) await tx.update(reviews, [old.id], {stale: true, updatedAt: timestamp});
+          await tx.update(tasks, [task.id], {status: 'ready_to_build', revision: current.revision + 1, updatedAt: timestamp});
+        });
+        return {id: next};
+      } finally {refreshing = false;}
+    },
     async existing(sessionId, requestId) {return (await runRows()).find(run => run.sessionId === sessionId && run.context.requestId === requestId);},
     async begin(session, planning, requestId) {
-      if (merging.isBusy()) throw new Error('Wait for the current merge to finish before implementing.');
+      if (merging.isBusy() || refreshing) throw new Error('Wait for the current merge or summary update to finish before implementing.');
       z.uuid().parse(requestId);
       const all = await runRows(), existing = all.find(run => run.sessionId === session.id && run.context.requestId === requestId);
       if (existing) return {run: existing, existing: true};
@@ -158,14 +210,14 @@ export async function createReviewService(store, directory, {executable, generat
         for (const review of previousReviews) if (review.taskId === task.id && !review.stale) await tx.update(reviews, [review.id], {stale: true, updatedAt: now()});
       });
       const helpers = path.join(packageRoot, 'skills/implement/scripts');
-      const prompt = `The user invoked /implement. Use the implement skill at ${path.join(packageRoot, 'skills/implement/SKILL.md')}. This explicitly supersedes the planning-only instructions. Implement the task and agreed plan from this conversation. Work only in ${session.snapshot.worktree}.\n\nTask: ${run.context.title}\n${run.context.description}\n\nRun ID: ${id}\nRun inbox: ${inbox}\nVerification helper: ${path.join(helpers, 'verify.mjs')}\nCompletion helper: ${path.join(helpers, 'complete.mjs')}\nInvoke the completion helper with --run ${id} --inbox ${JSON.stringify(inbox)}, passing the completion JSON on stdin. Finish edits and checks before invoking it. Then await feedback in this same session while Factory generates the independent walkthrough. For each later revision, follow the revision workflow in the implement skill: allocate a new UUID, record checks under ${inbox}/revisions/<UUID>, and call the same completion helper with --run ${id} --inbox ${JSON.stringify(inbox)} --revision <UUID> only when the requested revision is ready. Never end the session after submitting.`;
+      const prompt = `The user invoked /implement. Use the implement skill at ${path.join(packageRoot, 'skills/implement/SKILL.md')}. This explicitly supersedes the planning-only instructions. Implement the task and agreed plan from this conversation. Work only in ${session.snapshot.worktree}.\n\nTask: ${run.context.title}\n${run.context.description}\n\nRun ID: ${id}\nRun inbox: ${inbox}\nVerification helper: ${path.join(helpers, 'verify.mjs')}\nCompletion helper: ${path.join(helpers, 'complete.mjs')}\nInvoke the completion helper with --run ${id} --inbox ${JSON.stringify(inbox)}, passing the completion JSON on stdin. Finish edits and checks before invoking it. Then send a brief final response and end your current turn immediately. Do not poll, sleep, or keep working to stay available; Factory keeps the conversation open and generates the walkthrough independently. For later revisions, finish edits and checks, give a final response, and end the turn without submitting another summary. The user normally clicks Update summary in Factory. Only if the user explicitly asks to regenerate the change summary, follow the revision workflow: allocate a new UUID, record checks under ${inbox}/revisions/<UUID>, and call the same completion helper with --run ${id} --inbox ${JSON.stringify(inbox)} --revision <UUID> only when the requested revision is ready. End the turn after each submission; do not exit the terminal or terminate the agent process.`;
       return {run, inbox, prompt, existing: false};
     },
     async revisionContext(sessionId) {
       const run = (await runRows()).filter(row => row.sessionId === sessionId).at(-1);
       if (!run) return undefined;
       const inbox = path.join(folder(run.id), 'inbox'), helper = path.join(packageRoot, 'skills/implement/scripts/complete.mjs');
-      return {inbox, prompt: `Continue this same task conversation; keep the session open for feedback until Factory merges it. Read the implement skill at ${path.join(packageRoot, 'skills/implement/SKILL.md')} for the revision workflow. Do not edit until the user requests changes. For each requested revision allocate a fresh UUID, record checks under ${inbox}/revisions/<UUID>, and explicitly submit completion with node ${helper} --run ${run.id} --inbox ${JSON.stringify(inbox)} --revision <UUID>, passing the completion JSON on stdin. A discussion turn ending is not revision completion.`};
+      return {inbox, prompt: `Continue this same task conversation; keep the session open for feedback until Factory merges it. Read the implement skill at ${path.join(packageRoot, 'skills/implement/SKILL.md')} for the revision workflow. Do not edit until the user requests changes. For ordinary revisions, finish edits and checks and end the turn without submitting a summary; the user clicks Update summary in Factory. Only when the user explicitly requests summary regeneration, allocate a fresh UUID, record checks under ${inbox}/revisions/<UUID>, and explicitly submit completion with node ${helper} --run ${run.id} --inbox ${JSON.stringify(inbox)} --revision <UUID>, passing the completion JSON on stdin. After submitting, send a brief final response and end your current turn immediately. Do not poll or sleep waiting for feedback. Ending a turn keeps the conversation open. A discussion turn ending is not revision completion.`};
     },
     async interrupted(sessionId) {for (const run of await runRows()) if (run.sessionId === sessionId && run.state === 'implementing') await patch(runs, run.id, {state: 'interrupted', error: 'Session stopped. Resume this conversation to continue.'});},
     async failed(id, error) {await patch(runs, id, {state: 'failed', error});},
@@ -186,6 +238,6 @@ export async function createReviewService(store, directory, {executable, generat
     prepareMerge: merging.prepare,
     merge: merging.merge,
     tick,
-    async close() {closed = true; clearInterval(timer); controller?.abort(); while (polling || merging.isBusy()) await new Promise(resolve => setTimeout(resolve, 10)); await worker;},
+    async close() {closed = true; clearInterval(timer); controller?.abort(); while (polling || refreshing || merging.isBusy()) await new Promise(resolve => setTimeout(resolve, 10)); await worker;},
   };
 }

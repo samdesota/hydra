@@ -77,7 +77,10 @@ async function resizeSidebar(width, session = shell, cancel = false) {
   const point = await cdp.evaluate(session, `(() => {
     const root = document.querySelector('webui-browser-app').shadowRoot;
     const r = root.querySelector('.sidebar-resizer').getBoundingClientRect();
-    return {x:r.x+r.width/2, y:r.y+80};
+    // Keep the drag in the same part of the page when toolbar height changes.
+    // New Tab's untrusted header has a native focus crash even on the baseline.
+    const content = root.querySelector('#main');
+    return {x:r.x+r.width/2, y:content.getBoundingClientRect().top+80};
   })()`);
   const before = await sidebarWidth(session);
   // Other windows can reconcile tabs during a drag; inspect the saved resize

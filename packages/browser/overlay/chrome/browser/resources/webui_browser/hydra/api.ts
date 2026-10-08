@@ -102,6 +102,11 @@ export async function connect(app: WebuiBrowserAppElement) {
       async back(id: string) { (await guest(id)).goBack(); },
       async forward(id: string) { (await guest(id)).goForward(); },
       async reload(id: string) { (await guest(id)).reload(); },
+      async history(id: string) {
+        const remote = await guest(id);
+        const [back, forward] = await Promise.all([remote.canGoBack(), remote.canGoForward()]);
+        return {canGoBack: back.canGoBack, canGoForward: forward.canGoForward};
+      },
       surface,
     }),
   });

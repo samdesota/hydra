@@ -1,7 +1,7 @@
 @import '../../factory/widget/capture-widget.css';
 @import './design-system/components.css';
 
-:host { --hydra-sidebar: 224px; --hydra-topbar: 52px; background: var(--ds-canvas); }
+:host { --hydra-sidebar: 224px; --hydra-topbar: 52px; --hydra-navigation: 44px; background: var(--ds-canvas); }
 /* Upstream adopted stylesheets follow linked sheets in the shadow cascade. */
 #rootContainer, :host([inactive]) #rootContainer { background: var(--ds-canvas) !important; }
 #contentRegion { border-top: 0; }
@@ -10,7 +10,7 @@
 #searchBar { display: contents; }
 #extensionsBar { position: absolute; bottom: 126px; left: 18px; z-index: 5; }
 #main {
-  position: absolute; inset: var(--hydra-topbar) 8px 8px var(--hydra-sidebar);
+  position: absolute; inset: calc(var(--hydra-topbar) + var(--hydra-navigation)) 8px 8px var(--hydra-sidebar);
   border: 1px solid var(--ds-border); border-radius: var(--ds-radius-lg); overflow: hidden;
   background: var(--ds-surface); box-shadow: var(--ds-shadow-sm);
 }
@@ -22,6 +22,16 @@
   pointer-events: auto; -webkit-app-region: drag;
 }
 .workspace-bar button, .workspace-tabs { -webkit-app-region: no-drag; }
+.navigation-bar {
+  position: absolute; top: var(--hydra-topbar); left: var(--hydra-sidebar); right: 8px;
+  height: var(--hydra-navigation); display: flex; align-items: center; gap: 4px; padding: 0 0 8px;
+  pointer-events: auto; -webkit-app-region: no-drag;
+}
+.navigation-back .ds-icon { transform: rotate(180deg); }
+.address-form { flex: 1; min-width: 0; margin-left: 4px; }
+.address-form .ds-input-wrap { width: 100%; }
+.address-form .ds-input { height: 32px; font-size: 12px; }
+:host([hydra-empty]) .navigation-bar { display: none; }
 .workspace-tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .workspace-tab { color: var(--ds-text-secondary); font-size: 12px; padding: 0 34px 0 13px; height: 32px; gap: 8px; max-width: 220px; }
 .workspace-tab > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

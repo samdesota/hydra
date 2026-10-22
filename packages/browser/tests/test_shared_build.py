@@ -79,6 +79,17 @@ class SharedBuildTest(unittest.TestCase):
         self.assertEqual((self.src / 'unrelated').read_text(), 'preserve me')
         patches.verify_files(self.src, applied)
 
+    def test_patch_switch_preserves_unchanged_source_timestamps(self):
+        self.sync()
+        existing = self.src / 'file.cc'
+        before = existing.stat().st_mtime_ns
+        (self.src / 'other.cc').write_text('old\n')
+        (self.root / 'patches/two.patch').write_text('--- a/other.cc\n+++ b/other.cc\n@@ -1 +1 @@\n-old\n+new\n')
+        (self.root / 'patches/series').write_text('one.patch\ntwo.patch\n')
+        self.sync()
+        self.assertEqual(existing.stat().st_mtime_ns, before)
+        self.assertEqual((self.src / 'other.cc').read_text(), 'new\n')
+
     def test_conflicting_patch_restores_previous_native_sources(self):
         self.sync()
         (self.root / 'patches/one.patch').write_text(self.patch_text.replace('-original', '-missing'))

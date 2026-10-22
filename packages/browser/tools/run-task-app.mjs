@@ -1,4 +1,4 @@
-// Build the task's UI, using the shared native build and an isolated task profile.
+// Build the task's UI, using a shared native build and an isolated runtime and an isolated task profile.
 import {spawn} from 'node:child_process';
 import path from 'node:path';
 import {validateDevResources} from './dev-resource-limits.mjs';
@@ -13,6 +13,6 @@ async function run(command, args) {
 }
 await run(process.execPath, [path.join(worktree, 'packages/browser/tools/ui.mjs')]);
 await validateDevResources(path.join(worktree, '.local/ui-dev'));
-await run('python3', [path.join(repository, 'packages/browser/tools/shared_build.py'),
+await run('python3', [path.join(repository, 'packages/browser/tools/task_build.py'),
   '--repository', repository, '--worktree', worktree, '--launch',
   ...(process.argv.includes('--allow-large-build') ? ['--allow-large-build'] : [])]);

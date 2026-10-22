@@ -11,8 +11,9 @@ class WebUI;
 }
 
 namespace hydra {
-// Optional local JS/CSS loading, only in non-official builds. It preserves the
-// trusted WebUI origin. Factory requests are limited by its development CSP.
+// Configure the isolated whiteboard preview source and shell policy. Also
+// enable optional local JS/CSS loading in non-official builds; Factory requests
+// are limited by the development CSP.
 void ConfigureDevResources(content::WebUIDataSource* source);
 void ConfigureDevRequests(content::WebUI* web_ui);
 }

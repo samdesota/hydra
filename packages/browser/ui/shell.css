@@ -1,8 +1,10 @@
+@import '../../whiteboard/src/styles.css';
 @import '../../factory/widget/capture-widget.css';
 @import './design-system/components.css';
 @import './external-link-chooser.css';
 
 :host {
+  position: fixed; inset: 0; overflow: clip; overscroll-behavior: none;
   /* Keep navigation and window dragging in the native 40px title bar. */
   --workspace-tab-divider: var(--ds-border);
   --workspace-tab-bg: var(--ds-canvas);
@@ -24,7 +26,7 @@
   background: var(--ds-surface); box-shadow: none;
 }
 :host([hydra-empty]) #main { visibility: hidden; }
-#hydra-shell { position: absolute; inset: 0; pointer-events: none; font: 13px/1.5 var(--ds-font); color: var(--ds-text); -webkit-font-smoothing: antialiased; }
+#hydra-shell { position: absolute; inset: 0; overflow: clip; overscroll-behavior: none; pointer-events: none; font: 13px/1.5 var(--ds-font); color: var(--ds-text); -webkit-font-smoothing: antialiased; }
 #hydra-shell * { box-sizing: border-box; }
 .shell-titlebar { position: absolute; inset: 0 0 auto; height: var(--hydra-topbar); pointer-events: auto; -webkit-app-region: drag; }
 .workspace-bar {
@@ -134,3 +136,14 @@
 .emoji-choices button:hover, .emoji-choices button[aria-pressed='true'] { background: var(--ds-accent-soft); border-color: var(--ds-accent); }
 .emoji-choices button:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: -2px; }
 .emoji-empty { color: var(--ds-text-secondary); margin-bottom: 0; }
+
+.new-tab-controls { display: flex; position: relative; align-items: center; }
+.new-tab-controls .new-tab { flex: 1; }
+.new-tab-arrow .ds-icon { transform: rotate(90deg); }
+.new-tab-menu { position: absolute; top: 100%; left: 0; right: 0; padding: 5px; z-index: 15; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface); box-shadow: var(--ds-shadow-md); }
+.new-tab-menu > button { width: 100%; justify-content: flex-start; }
+.whiteboard-host { -webkit-app-region: no-drag; position: absolute; inset: 0 0 var(--hydra-workspace-bar) var(--hydra-sidebar); pointer-events: auto; overflow: hidden; }
+:host([hydra-empty]) .empty-state.has-whiteboard { display: none; }
+
+#rootContainer, #contentRegion { min-height: 0; overflow: clip !important; overscroll-behavior: none; }
+.tab-list, .workspace-tabs, #extensionsBar { overscroll-behavior: contain; }

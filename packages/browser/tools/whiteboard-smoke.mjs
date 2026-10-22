@@ -1,0 +1,360 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createWriteStream} from 'node:fs';
+import {mkdir, mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
+import path from 'node:path';
+import {CDP, until} from './cdp.mjs';
+import {repoRoot} from './paths.mjs';
+import {browserBinary, displayArgs} from './test-browser.mjs';
+import './ui.mjs';
+import {viewerFixture} from './whiteboard-viewer-fixture.mjs';
+const logRoot = path.join(repoRoot, '.logs');
+await mkdir(logRoot, {recursive: true});
+const artifacts = await mkdtemp(path.join(logRoot, 'whiteboard-'));
+const profile = path.join(artifacts, 'profile');
+await mkdir(profile);
+const browserLog = createWriteStream(path.join(artifacts, 'browser.log'));
+const events = createWriteStream(path.join(artifacts, 'cdp.jsonl'));
+const root = "document.querySelector('webui-browser-app').shadowRoot";
+let child, exited, cdp, shell;
+let launches = 0;
+const viewer = await viewerFixture();
+const results = [];
+async function start() {
+  await rm(path.join(profile, 'DevToolsActivePort'), {force: true});
+  child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
+    '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
+    '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
+    `--hydra-ui-dir=${path.join(repoRoot, '.local/ui-dev')}`, '--restore-last-session',
+    '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--enable-logging=stderr', '--window-size=1440,950', ...(launches++ === 0 ? ['about:blank'] : [])], {stdio: ['ignore', 'pipe', 'pipe']});
+  let launchError;
+  child.on('error', error => {launchError = error;});
+  exited = new Promise(resolve => child.once('close', resolve));
+  child.stdout.pipe(browserLog, {end: false}); child.stderr.pipe(browserLog, {end: false});
+  const active = await until('debugging port', async () => {if (launchError) throw launchError; return readFile(path.join(profile, 'DevToolsActivePort'), 'utf8');}, 30000);
+  const [port, endpoint] = active.trim().split('\n');
+  cdp = await CDP.open(`ws://127.0.0.1:${port}${endpoint}`, events);
+  const target = await until('Hydra shell', async () => (await cdp.send('Target.getTargets')).targetInfos.find(target => target.type !== 'tab' && target.url.startsWith('chrome://webui-browser')));
+  shell = await cdp.attach(target.targetId);
+  await until('shell ready', () => cdp.evaluate(shell, "document.documentElement.dataset.hydraReady === 'true' && !!window.hydra"));
+}
+async function stop() {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const kill = setTimeout(() => child.kill('SIGKILL'), 5000);
+  try {await cdp?.send('Browser.close').catch(() => {}); await exited;}
+  finally {clearTimeout(kill); cdp?.socket.close();}
+}
+async function check(name, action) {
+  try {await action(); results.push({name, passed: true}); console.log('PASS', name);}
+  catch (error) {results.push({name, passed: false, error: String(error.stack)}); throw error;}
+  finally {await writeFile(path.join(artifacts, 'results.json'), JSON.stringify(results, null, 2));}
+}
+async function screenshot(name) {
+  const {data} = await cdp.send('Page.captureScreenshot', {format: 'png'}, shell);
+  const file = path.join(artifacts, name + '.png'); await writeFile(file, Buffer.from(data, 'base64')); console.log(file);
+}
+const element = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
+async function point(selector) {
+  return cdp.evaluate(shell, `(() => {const node = ${element(selector)}; if (!node) throw new Error('Missing control'); const r = node.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+}
+async function click(selector) {
+  const p = await point(selector);
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, ...p}, shell);
+}
+async function fill(selector, text) {
+  await click(selector);
+  await cdp.evaluate(shell, `${element(selector)}.select()`);
+  await cdp.send('Input.insertText', {text}, shell);
+}
+async function drag(selector, dx, dy, cancel = false) {
+  const p = await point(selector);
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...p}, shell);
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, ...p}, shell);
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', button: 'left', buttons: 1, x: p.x + dx, y: p.y + dy}, shell);
+  if (cancel) await cdp.send('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27}, shell);
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', button: 'left', clickCount: 1, x: p.x + dx, y: p.y + dy}, shell);
+}
+async function saved() {await until('saved', () => cdp.evaluate(shell, `${element('.wb')}?.dataset.saveState === 'Saved locally'`));}
+async function board() {
+  return cdp.evaluate(shell, `new Promise((resolve,reject)=>{const r=indexedDB.open('hydra-whiteboards',1);r.onsuccess=()=>{const db=r.result;const q=db.transaction('state').objectStore('state').get('profile');q.onsuccess=()=>{resolve(q.result.boards[0]);db.close();};q.onerror=()=>reject(q.error);};r.onerror=()=>reject(r.error);})`);
+}
+try {
+  await start();
+  let boardTab, markdownId, codeId, beforeRestart;
+  await check('new-tab arrow creates a persistent whiteboard without a native tab', async () => {
+    const nativeCount = await cdp.evaluate(shell, 'hydra.tabs.list().length');
+    await click('[aria-label="New tab options"]'); await screenshot('new-tab-menu');
+    await click('.new-tab-menu [role="menuitem"]');
+    await until('whiteboard', () => cdp.evaluate(shell, `!!${element('.wb')}`));
+    assert.equal(await cdp.evaluate(shell, 'hydra.tabs.list().length'), nativeCount);
+    boardTab = await cdp.evaluate(shell, 'hydra.workspaces.state().selectedId');
+    await screenshot('empty-whiteboard');
+    await fill('[aria-label="Whiteboard title"]', 'Launch ideas'); await click('.wb-toolbar'); await saved();
+    assert.equal((await board()).title, 'Launch ideas');
+  });
+  await check('Markdown edits, safe rendering, dragging and resizing persist', async () => {
+    const origin = await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect();return {x:r.x+r.width/2-170,y:r.y+r.height/2-140};})()`);
+    for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type,button:'left',clickCount,...origin},shell);
+    await until('card', async () => (await board()).cards.length === 1);
+    markdownId = (await board()).cards[0].id;
+    const selector = `[data-card-id="${markdownId}"]`;
+    await until('inline editor focused', () => cdp.evaluate(shell, `${element(selector + ' [contenteditable]')} === ${root}.activeElement`));
+    for (const text of ['#', ' ', 'Launch ideas']) await cdp.send('Input.insertText', {text}, shell);
+    assert.equal(await cdp.evaluate(shell, `${element(selector + ' h1')}.textContent`), 'Launch ideas');
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13},shell);
+    for (const text of ['A calm place to ', '**think together*', '*', '.']) await cdp.send('Input.insertText', {text}, shell);
+    assert.equal(await cdp.evaluate(shell, `${element(selector + ' strong')}.textContent`), 'think together');
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13},shell);
+    await cdp.send('Input.insertText', {text:'<script>window.whiteboardXss = true</script>'},shell);
+    await click('.wb-toolbar'); await saved();
+    assert.equal(await cdp.evaluate(shell, `${element('[aria-label="Edit markdown card"]')} === null`), true);
+    assert.equal(await cdp.evaluate(shell, `${element('.wb-footer,.wb-add')} === null`), true);
+    assert.equal(await cdp.evaluate(shell, `${element('.wb-toolbar')}.getBoundingClientRect().top`), 12);
+    assert.equal(await cdp.evaluate(shell, 'window.whiteboardXss'), undefined);
+    assert.equal(await cdp.evaluate(shell, `${element(selector + ' .wb-markdown script')} === null`), true);
+    await click(selector + ' [contenteditable]');
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'End',code:'End',windowsVirtualKeyCode:35,modifiers:4},shell);
+    await cdp.evaluate(shell, `(() => {const data=new DataTransfer();data.setData('text/plain','\\n\\n- Pasted Markdown');${element(selector + ' [contenteditable]')}.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));})()`);
+    await until('Markdown paste', () => cdp.evaluate(shell, `${element(selector + ' [contenteditable]')}.textContent.includes('Pasted Markdown')`));
+    await saved();
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'z',code:'KeyZ',windowsVirtualKeyCode:90,modifiers:4},shell);
+    await until('undo pasted content', () => cdp.evaluate(shell, `!${element(selector + ' [contenteditable]')}.textContent.includes('Pasted Markdown')`));
+    await click('.wb-toolbar'); await saved();
+    const before = (await board()).cards[0];
+    await drag(selector + ' .wb-card-top', -290, -140); await saved();
+    await until('drag persisted', async () => (await board()).cards[0].x !== before.x);
+    assert.equal(Math.round((await board()).cards[0].x - before.x), -290);
+    await drag(selector + ' .wb-resize', 30, 80); await saved();
+    await until('resize persisted', async () => (await board()).cards[0].height > before.height);
+    await screenshot('markdown-card');
+  });
+  await check('image upload embeds a portable asset', async () => {
+    // Feed a real raster fixture through the upload input, including FileReader.
+    await cdp.evaluate(shell, `(() => {const canvas=document.createElement('canvas');canvas.width=480;canvas.height=280;const context=canvas.getContext('2d');context.fillStyle='#e4dcff';context.fillRect(0,0,480,280);context.fillStyle='#7759cd';context.beginPath();context.arc(240,140,85,0,Math.PI*2);context.fill();context.fillStyle='white';context.font='24px sans-serif';context.fillText('A bright idea',171,148);return new Promise(resolve=>canvas.toBlob(blob=>{const input=${element('.wb-file')};const transfer=new DataTransfer();transfer.items.add(new File([blob],'idea.png',{type:'image/png'}));input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));resolve();}));})()`);
+    await until('image saved', async () => (await board()).assets.length === 1);
+    const image = (await board()).cards.find(card => card.kind === 'image');
+    await drag(`[data-card-id="${image.id}"] .wb-card-top`, 130, -140); await saved();
+    assert.ok((await board()).assets[0].data.startsWith('data:image/png;base64,'));
+  });
+  await check('frameless images expand into a board-sized viewer with independent zoom and pan', async () => {
+    const image = (await board()).cards.find(card => card.kind === 'image');
+    const selector = `[data-card-id="${image.id}"]`;
+    assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element(selector)}).borderWidth`), '0px');
+    assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element(selector)}).backgroundColor`), 'rgba(0, 0, 0, 0)');
+    assert.equal(await cdp.evaluate(shell, `${element(selector + ' figcaption')} === null`), true);
+    const snapshot = await board();
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',...await point(selector + ' img')},shell);
+    await screenshot('frameless-image-hover');
+    await click(selector + ' [aria-label="Expand image"]');
+    await until('image overlay', () => cdp.evaluate(shell, `!!${element('.wb-image-viewer')}`));
+    assert.equal(await cdp.evaluate(shell, `(() => {const a=${element('.wb-image-viewer')}.getBoundingClientRect(),b=${element('.wb')}.getBoundingClientRect();return a.x===b.x&&a.y===b.y&&a.width===b.width&&a.height===b.height;})()`), true);
+    assert.equal(await cdp.evaluate(shell, `${element('.wb-viewport')}.inert`), true);
+    await screenshot('expanded-image-fit');
+    await click('[aria-label="Zoom image in"]');
+    assert.equal(await cdp.evaluate(shell, `${element('[aria-label="Fit image"]')}.textContent`), 'Fit · 125%');
+    const original = await cdp.evaluate(shell, `${element('.wb-image-viewer img')}.style.transform`);
+    await drag('.wb-image-viewer-canvas', 70, 35);
+    assert.notEqual(await cdp.evaluate(shell, `${element('.wb-image-viewer img')}.style.transform`), original);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',deltaX:20,deltaY:30,...await point('.wb-image-viewer-canvas')},shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',deltaX:0,deltaY:-30,modifiers:2,...await point('.wb-image-viewer-canvas')},shell);
+    await until('pinch zoom image', () => cdp.evaluate(shell, `${element('[aria-label="Fit image"]')}.textContent !== 'Fit · 125%'`));
+    await screenshot('expanded-image-zoom-pan');
+    assert.deepEqual(await board(), snapshot, 'viewing never mutates card geometry or contents');
+    await click('[aria-label="Fit image"]');
+    assert.equal(await cdp.evaluate(shell, `${element('.wb-image-viewer img')}.style.transform`), 'translate(0px, 0px) scale(1)');
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27},shell);
+    await until('image overlay closed', () => cdp.evaluate(shell, `!${element('.wb-image-viewer')}`));
+    assert.equal(await cdp.evaluate(shell, `${root}.activeElement === ${element(selector + ' [aria-label="Expand image"]')}`), true);
+    await click(selector + ' [aria-label="Expand image"]');
+    await drag('.wb-image-viewer-canvas', 25, 20);
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27},shell);
+    await until('Escape after image pan', () => cdp.evaluate(shell, `!${element('.wb-image-viewer')}`));
+    await click(selector + ' [aria-label="Expand image"]'); await click('[aria-label="Close expanded image"]');
+  });
+  await check('code card runs interactively inside an isolated preview', async () => {
+    const menuPoint = await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect();return {x:r.x+r.width/2-170,y:r.y+r.height/2+180};})()`);
+    for (const type of ['mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent',{type,button:'right',clickCount:1,...menuPoint},shell);
+    await until('card menu', () => cdp.evaluate(shell, `${element('.wb-context-menu')}.matches(':popover-open')`));
+    await screenshot('card-context-menu');
+    await click('.wb-context-menu button:nth-child(3)');
+    await until('code saved', async () => (await board()).cards.some(card => card.kind === 'code'));
+    codeId = (await board()).cards.find(card => card.kind === 'code').id;
+    const selector = `[data-card-id="${codeId}"]`;
+    const previous = (await board()).cards.find(card => card.id === codeId);
+    await drag(selector + ' .wb-card-top', 130, -115);
+    await until('code card drag crosses iframe and persists', async () => (await board()).cards.find(card => card.id === codeId).y === previous.y - 115);
+    await saved();
+    const target = await until('untrusted code preview target', async () => (await cdp.send('Target.getTargets')).targetInfos.find(target => target.url.startsWith('chrome-untrusted://hydra-whiteboard-preview/')));
+    const frame = await cdp.attach(target.targetId);
+    await until('code executed', () => cdp.evaluate(frame, "!!document.querySelector('#count')?.onclick"));
+    const p = await cdp.evaluate(frame, "(() => {const r=document.querySelector('#count').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()");
+    const offset = await cdp.evaluate(shell, `(() => {const r=${element(selector + ' iframe')}.getBoundingClientRect();return {x:r.x,y:r.y};})()`);
+    await click(selector + ' .wb-widget-shield');
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, x: offset.x + p.x, y: offset.y + p.y}, shell);
+    await until('widget click', () => cdp.evaluate(frame, "document.querySelector('#count').textContent === 'Clicked 1 times'"));
+    assert.equal(await cdp.evaluate(frame, "(() => {try {return !!parent.document;} catch {return false;}})()"), false);
+    assert.equal(await cdp.evaluate(frame, "(() => {try {localStorage.setItem('escape','1');return true;} catch {return false;}})()"), false);
+    assert.equal(await cdp.evaluate(frame, "typeof chrome?.send"), 'undefined');
+    assert.equal(await cdp.evaluate(frame, "fetch('https://example.com').then(()=>true,()=>false)"), false);
+    await screenshot('all-card-types');
+  });
+  await check('zoomed dragging, cancellation and canvas panning work', async () => {
+    const selector = `[data-card-id="${markdownId}"]`;
+    const previous = (await board()).cards.find(card => card.id === markdownId);
+    await drag(selector + ' .wb-card-top', 70, 20, true);
+    assert.deepEqual((await board()).cards.find(card => card.id === markdownId), previous, 'Escape cancels without writing');
+    assert.equal(await cdp.evaluate(shell, `${root}.querySelectorAll('[popover]:popover-open').length`), 0);
+    await click('[aria-label="Zoom in"]');
+    assert.equal(await cdp.evaluate(shell, `${element('[aria-label="Reset view"]')}.textContent`), '120%');
+    await drag(selector + ' .wb-card-top', 24, 12);
+    await until('zoomed movement persisted', async () => Math.abs((await board()).cards.find(card => card.id === markdownId).x - previous.x - 20) < .1);
+    assert.ok(Math.abs((await board()).cards.find(card => card.id === markdownId).y - previous.y - 10) < .1);
+    await click('[aria-label="Reset view"]');
+    // Pan from an empty portion of the viewport, avoiding cards and frames.
+    const origin = await cdp.evaluate(shell, `${element('.wb-world')}.style.transform`);
+    const viewport = await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect(); return {x:r.x+40,y:r.y+100};})()`);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',clickCount:1,...viewport}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',button:'left',buttons:1,x:viewport.x+30,y:viewport.y+20}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',clickCount:1,x:viewport.x+30,y:viewport.y+20}, shell);
+    assert.notEqual(await cdp.evaluate(shell, `${element('.wb-world')}.style.transform`), origin);
+    await click('[aria-label="Reset view"]');
+  });
+  await check('card body drags until Markdown is focused, top margin always drags, blur restores dragging', async () => {
+    const selector = `[data-card-id="${markdownId}"]`;
+    const card = async () => (await board()).cards.find(card => card.id === markdownId);
+    await click('.wb-toolbar');
+    const before = await card();
+    await drag(selector + ' .wb-rich-host', 25, 15);
+    await until('body drag persisted', async () => (await card()).x === before.x + 25);
+    await click(selector + ' .wb-rich-editor p');
+    assert.equal(await cdp.evaluate(shell, `${element(selector)}.classList.contains('wb-text-active')`), true);
+    const focused = await card();
+    await drag(selector + ' .wb-rich-editor p', 65, 0);
+    assert.equal((await card()).x, focused.x);
+    assert.ok(await cdp.evaluate(shell, `(${root}.getSelection?.() || window.getSelection()).toString().length > 0`), 'drag selects text');
+    await drag(selector + ' .wb-card-top', 15, 10);
+    await until('top margin drag while editing', async () => (await card()).x === focused.x + 15);
+    await click(selector + ' .wb-rich-editor p');
+    await click('.wb-toolbar');
+    assert.equal(await cdp.evaluate(shell, `${element(selector)}.classList.contains('wb-text-active')`), false);
+    const blurred = await card();
+    await drag(selector + ' .wb-rich-host', -40, -25);
+    await until('blur restores body drag', async () => (await card()).x === blurred.x - 40);
+    assert.equal(await cdp.evaluate(shell, `${element('.wb-drag')} === null`), true);
+  });
+  await check('minimal cards reveal controls on hover and wheel gestures cannot scroll the shell', async () => {
+    const selector = `[data-card-id="${markdownId}"]`;
+    const empty = await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect();return {x:r.x+30,y:r.y+100};})()`);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',...empty},shell);
+    await click('.wb-toolbar');
+    assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element(selector + ' .wb-card-controls')}).opacity`), '0');
+    assert.equal(await cdp.evaluate(shell, `${element('.wb-card-header,.wb-logo,.wb-eyebrow')} === null`), true);
+    assert.ok(await cdp.evaluate(shell, `${element('.wb-toolbar')}.getBoundingClientRect().height <= 48`));
+    await screenshot('minimal-cards');
+    const handle = await point(selector + ' .wb-card-top');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',...handle},shell);
+    assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element(selector + ' .wb-card-controls')}).opacity`), '1');
+    await screenshot('hover-card-controls');
+    const original = await cdp.evaluate(shell, `${element('.wb-world')}.style.transform`);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',deltaX:120,deltaY:160,...empty},shell);
+    await until('wheel pans canvas', () => cdp.evaluate(shell, `${element('.wb-world')}.style.transform !== ${JSON.stringify(original)}`));
+    // Exercise blank canvas, card content and header, including large diagonal deltas.
+    for (const location of [empty, await point(selector + ' .wb-card-content'), await point('.wb-toolbar')]) {
+      await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',deltaX:700,deltaY:900,...location},shell);
+    }
+    await cdp.evaluate(shell, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    assert.equal(await cdp.evaluate(shell, `window.scrollX === 0 && window.scrollY === 0 && [document.documentElement,document.body,${root}.host,${element('#rootContainer')},${element('#hydra-shell')}].every(node => node.scrollTop === 0 && node.scrollLeft === 0)`), true);
+    assert.equal(await cdp.evaluate(shell, `${element('.wb-toolbar')}.getBoundingClientRect().top`), 12);
+    await click('[aria-label="Reset view"]');
+  });
+  await check('floating bars receive input and grid tracks pan and zoom', async () => {
+    assert.equal(await cdp.evaluate(shell, `${element('.wb-status')} === null`), true);
+    for (const selector of ['.whiteboard-host','.wb-identity','.wb-toolbar-end','[aria-label="Whiteboard title"]','[aria-label="Zoom in"]']) {
+      assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element(selector)}).getPropertyValue('-webkit-app-region')`), 'no-drag');
+    }
+    assert.notEqual(await cdp.evaluate(shell, `getComputedStyle(${element('.wb-identity')}).backdropFilter`), 'none');
+    await fill('[aria-label="Whiteboard title"]', 'Floating ideas'); await click('.wb-toolbar'); await saved();
+    assert.equal((await board()).title, 'Floating ideas');
+    await click('[aria-label="Zoom in"]');
+    assert.equal(await cdp.evaluate(shell, `${element('.wb-viewport')}.style.backgroundSize`), '26.4px 26.4px');
+    const position = await cdp.evaluate(shell, `${element('.wb-viewport')}.style.backgroundPosition`);
+    const p = await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect();return {x:r.x+40,y:r.y+100};})()`);
+    await cdp.send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:43,deltaY:61,...p},shell);
+    await until('grid pans', () => cdp.evaluate(shell, `${element('.wb-viewport')}.style.backgroundPosition !== ${JSON.stringify(position)}`));
+    assert.equal(await cdp.evaluate(shell, `(() => {const viewport=${element('.wb-viewport')}; const matrix=new DOMMatrix(getComputedStyle(${element('.wb-world')}).transform); return parseFloat(viewport.style.backgroundPositionX) === matrix.e && parseFloat(viewport.style.backgroundPositionY) === matrix.f;})()`), true);
+    await screenshot('floating-bars-panned-grid');
+    await click('[aria-label="Reset view"]');
+    assert.equal(await cdp.evaluate(shell, `${element('.wb-viewport')}.style.backgroundPosition`), '0px 0px');
+  });
+  await check('compact title bar sizes to live text and grid dot radius scales with zoom', async () => {
+    const width = () => cdp.evaluate(shell, `${element('.wb-identity')}.getBoundingClientRect().width`);
+    await fill('[aria-label="Whiteboard title"]', 'A');
+    const short = await width();
+    await fill('[aria-label="Whiteboard title"]', 'A much longer whiteboard title');
+    assert.ok(await width() > short + 100, 'title grows while typing before saving');
+    await fill('[aria-label="Whiteboard title"]', 'Ideas');
+    assert.ok(await width() < short + 40, 'title shrinks while typing');
+    await click('.wb-toolbar'); await saved();
+    assert.equal((await board()).title, 'Ideas');
+    assert.ok(await cdp.evaluate(shell, `${element('.wb-identity')}.getBoundingClientRect().height <= 32`));
+    await screenshot('compact-auto-sized-title');
+    for (let step = 0; step < 4; step++) await click('[aria-label="Zoom out"]');
+    const grid = await cdp.evaluate(shell, `(() => {const s=getComputedStyle(${element('.wb-viewport')});return {radius:parseFloat(s.getPropertyValue('--wb-dot-radius')),spacing:parseFloat(s.backgroundSize),image:s.backgroundImage};})()`);
+    assert.ok(grid.radius < .5 && grid.radius > .45);
+    assert.ok(Math.abs(grid.spacing / 22 - grid.radius) < .001, 'dot radius and spacing scale together');
+    await screenshot('scaled-grid-dots');
+    await click('[aria-label="Reset view"]');
+  });
+  await check('native tab switching leaves the board intact', async () => {
+    const normal = await cdp.evaluate(shell, "hydra.workspaces.createTab('about:blank')");
+    assert.equal(await cdp.evaluate(shell, `!!${element('.wb')}`), false);
+    await click(`[data-tab-id="${boardTab}"] .tab-select`);
+    await until('board restored', () => cdp.evaluate(shell, `!!${element('.wb')}`));
+    assert.equal((await board()).cards.length, 3);
+    await cdp.evaluate(shell, `hydra.workspaces.closeTab(${JSON.stringify(normal.id)})`);
+    beforeRestart = await board();
+  });
+  await check('board content and images survive browser restart', async () => {
+    await stop(); await start();
+    await click(`[data-tab-id="${boardTab}"] .tab-select`);
+    await until('restored board', () => cdp.evaluate(shell, `!!${element('.wb-card')}`));
+    assert.deepEqual(await board(), beforeRestart);
+    await screenshot('restored-whiteboard');
+  });
+  await check('portable read-only viewer renders without editing or storage access', async () => {
+    viewer.setBoard(beforeRestart);
+    await cdp.evaluate(shell, `hydra.workspaces.createTab(${JSON.stringify(viewer.url)})`);
+    const target = await until('viewer page', async () => (await cdp.send('Target.getTargets')).targetInfos.find(target => target.type === 'page' && target.url === viewer.url));
+    const page = await cdp.attach(target.targetId);
+    await until('read-only cards', () => cdp.evaluate(page, "document.querySelectorAll('.wb-card').length === 3"));
+    assert.equal(await cdp.evaluate(page, "document.querySelectorAll('.wb-add,.wb-resize,.wb-card-editor,[aria-label^=\"Edit \"],[aria-label=\"Delete card\"],[aria-label=\"Whiteboard title\"]').length"), 0);
+    assert.equal(await cdp.evaluate(page, "[...document.querySelectorAll('.wb-drag')].every(button=>button.disabled)"), true);
+    assert.equal(await cdp.evaluate(page, "document.querySelector('.wb-status').textContent"), 'Read only');
+    assert.equal(await cdp.evaluate(page, "typeof window.hydra"), 'undefined');
+    assert.equal(await cdp.evaluate(page, "document.querySelector('img').complete && document.querySelector('img').naturalWidth > 0"), true);
+    assert.deepEqual(await board(), beforeRestart, 'viewing a snapshot cannot write to the board repository');
+    const frameTarget = await until('read-only code frame', async () =>
+      (await cdp.send('Target.getTargets')).targetInfos.find(target => target.type === 'iframe' && (target.url === '' || target.url.startsWith('data:text/html'))));
+    const frameSession = await cdp.attach(frameTarget.targetId);
+    const inFrame = expression => cdp.evaluate(frameSession, expression);
+    await until('read-only widget rendered', () => inFrame("!!document.querySelector('#count')"));
+    // The native shell test above covers real pointer routing. Here verify that
+    // the document-only renderer retains the widget's event handler.
+    await inFrame("document.querySelector('#count').click()");
+    await until('read-only widget remains interactive', () => inFrame("document.querySelector('#count').textContent === 'Clicked 1 times'"));
+    await cdp.evaluate(page, 'Promise.all([...document.images].map(image=>image.decode()))');
+    await cdp.evaluate(page, 'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    // Flush the embedded page compositor before capturing the encompassing shell.
+    const pageImage = await cdp.send('Page.captureScreenshot', {format:'png'}, page);
+    await writeFile(path.join(artifacts, 'readonly-page.png'), Buffer.from(pageImage.data, 'base64'));
+    const pixels = await cdp.evaluate(page, `(() => {const image=document.querySelector('img');const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);return {center:[...ctx.getImageData(240,100,1,1).data],edge:[...ctx.getImageData(10,10,1,1).data],srcLength:image.src.length};})()`);
+    assert.deepEqual(pixels.center, [119,89,205,255], 'exported image retains its foreground pixels');
+    assert.deepEqual(pixels.edge, [228,220,255,255]);
+    await screenshot('readonly-viewer');
+  });
+
+} catch (error) {
+  await screenshot('failure').catch(() => {}); throw error;
+} finally {
+  await stop(); await viewer.close(); browserLog.end(); events.end(); console.log('Artifacts:', artifacts);
+}

@@ -1,3 +1,7 @@
+import {boardIdFromUrl, boardUrl} from '../../whiteboard/src/model';
+import {WhiteboardEditor} from '../../whiteboard/src/editor';
+import {openRepository as openWhiteboards} from '../../whiteboard/src/repository';
+import {openBrowserPersistence as openWhiteboardPersistence} from '../../whiteboard/src/persistence';
 import {For, Show, createSignal, onCleanup, onMount} from 'solid-js';
 import {render} from 'solid-js/web';
 import {createGatewayQuery} from '@438d/hyapp/solid';
@@ -29,6 +33,13 @@ async function start() {
     const {startExternalLinkChooser} = await import('./external-link-chooser');
     return startExternalLinkChooser();
   }
+  // The shell is a fixed viewport; only its nested lists and embedded pages scroll.
+  for (const element of [document.documentElement, document.body]) {
+    element.style.overflow = 'clip';
+    element.style.overscrollBehavior = 'none';
+    element.style.height = '100%';
+    element.style.margin = '0';
+  }
   // @ts-ignore Chromium-generated module
   await import('../webui_browser.js');
   const app = document.querySelector('webui-browser-app') as any;
@@ -37,6 +48,10 @@ async function start() {
   const layout = createLayout(api, region);
   const channel = new BroadcastChannel('hydra-workspaces');
   const repository = await openRepository(await openBrowserPersistence(), () => channel.postMessage('changed'));
+  const boardChannel = new BroadcastChannel('hydra-whiteboards');
+  const whiteboards = await openWhiteboards(await openWhiteboardPersistence(), () => boardChannel.postMessage('changed'));
+  const [boardRevision, setBoardRevision] = createSignal(0);
+  whiteboards.subscribe(() => setBoardRevision(value => value + 1));
   const [error, setError] = createSignal('');
   const report = (cause: unknown) => { setError(String(cause)); diagnostic('workspace-error', {message: String(cause)}); };
   const controller = await createController(repository, api, {
@@ -44,6 +59,7 @@ async function start() {
     bind: (nativeId, id) => sendWithPromise('hydraBindTab', nativeId, id),
     activate: id => sendWithPromise('hydraActivateTab', id),
   }, report);
+  boardChannel.onmessage = () => { void whiteboards.refresh().catch(report); };
   channel.onmessage = () => { void controller.reconcile().catch(report); };
   Object.defineProperty(window, 'hydra', {value: Object.freeze({...api, layout,
     workspaces: controller, database: {snapshot: repository.snapshot, client: repository.client},
@@ -59,6 +75,15 @@ async function start() {
   const act = (action: () => unknown) => { setError(''); Promise.resolve().then(action).catch(report); };
   function Shell() {
     const [settingsOpen, setSettingsOpen] = createSignal(false);
+    const [newTabMenu, setNewTabMenu] = createSignal(false);
+    const boardTitle = (url: string) => { boardRevision(); const id = boardIdFromUrl(url); return id ? whiteboards.title(id) : undefined; };
+    const selectedBoard = () => boardIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
+    async function createWhiteboard() {
+      setNewTabMenu(false);
+      const id = crypto.randomUUID();
+      await whiteboards.change({type: 'create', id});
+      await controller.createTab(boardUrl(id), 'Whiteboard');
+    }
     let toolsRow!: HTMLDivElement;
     onMount(() => {
       const extensions = app.shadowRoot.querySelector('#extensionsBar') as HTMLElement | null;
@@ -138,13 +163,17 @@ async function start() {
       <NavigationBar api={api.tabs} report={report} run={act}
         tab={selection().native.find(tab => tab.local && tab.active && tab.id === selection().selectedId)}/>
       <aside id="hydra-sidebar" class="sidebar" aria-label="Workspace tabs">
-        <Button class="new-tab" variant="ghost" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={15}/>New tab</Button>
+        <div class="new-tab-controls" onFocusOut={event => {if (!event.currentTarget.contains(event.relatedTarget as Node)) setNewTabMenu(false);}} onKeyDown={event => {if (event.key === 'Escape') setNewTabMenu(false);}}>
+          <Button class="new-tab" variant="ghost" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={15}/>New tab</Button>
+          <IconButton class="new-tab-arrow" variant="ghost" icon="chevron" label="New tab options" aria-expanded={newTabMenu()} aria-haspopup="menu" onClick={() => setNewTabMenu(value => !value)}/>
+          <Show when={newTabMenu()}><div class="new-tab-menu" role="menu"><Button variant="ghost" role="menuitem" onClick={() => act(createWhiteboard)}><Icon name="grid" size={16}/>New whiteboard</Button></div></Show>
+        </div>
         <nav class="tab-list" aria-label="Tabs">
           <For each={visibleTabs()}>{tab => <div class="tab-row" classList={{selected: selection().selectedId === tab.id}}
             data-tab-id={tab.id} draggable="true" onDragStart={event => event.dataTransfer!.setData('text/hydra-tab', tab.id)}>
             <Button variant="ghost" class="tab-select" title={tab.url} aria-current={selection().selectedId === tab.id ? 'page' : undefined}
               onClick={() => act(() => controller.selectTab(tab.id))}>
-              <TabFavicon src={selection().native.find(native => native.id === tab.id)?.faviconUrl}/><span>{tab.title || 'New tab'}</span>
+              <Show when={boardIdFromUrl(tab.url)} fallback={<TabFavicon src={selection().native.find(native => native.id === tab.id)?.faviconUrl}/>}><Icon name="grid" size={16}/></Show><span>{boardTitle(tab.url) || tab.title || 'New tab'}</span>
             </Button>
             <IconButton class="tab-close" variant="ghost" size="sm" icon="close" label={`Close ${tab.title || 'New tab'}`} onClick={() => act(() => controller.closeTab(tab.id))}/>
           </div>}</For>
@@ -157,7 +186,8 @@ async function start() {
       </aside>
       <SidebarResizer host={app} initialWidth={repository.snapshot().preferences.find(row => row.id === 'profile')?.sidebarWidth}
         save={width => act(() => repository.client.dispatch('setSidebarWidth', width))}/>
-      <div class="empty-state"><EmptyState icon="layers" title={current()?.name || 'Hydra'} description="A fresh space for your next idea.">
+      <Show when={selectedBoard()} keyed>{id => <div class="whiteboard-host"><WhiteboardEditor id={id} repository={whiteboards} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>}</Show>
+      <div class="empty-state" classList={{"has-whiteboard": !!selectedBoard()}}><EmptyState icon="layers" title={current()?.name || 'Hydra'} description="A fresh space for your next idea.">
         <Button variant="primary" onClick={() => act(() => controller.createTab())}><Icon name="plus" size={16}/>Open a tab</Button>
       </EmptyState></div>
       <Show when={!editing() && !removing() && (error() || workspaces.error() || tabs.error())}><div class="error" role="alert">{error() || String(workspaces.error() || tabs.error())}</div></Show>

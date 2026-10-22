@@ -32,6 +32,7 @@
     "design": "node tools/design-system.mjs",
     "design:build": "node tools/design-system.mjs --build",
     "test:templates": "node --test tests/solid-trusted.test.mjs",
-    "test:external-links": "node tools/external-link-smoke.mjs"
+    "test:external-links": "node tools/external-link-smoke.mjs",
+    "test:whiteboard": "node tools/whiteboard-smoke.mjs"
   }
 }

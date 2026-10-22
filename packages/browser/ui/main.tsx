@@ -1,4 +1,4 @@
-import {For, Show, createSignal, onCleanup} from 'solid-js';
+import {For, Show, createSignal, onCleanup, onMount} from 'solid-js';
 import {render} from 'solid-js/web';
 import {createGatewayQuery} from '@438d/hyapp/solid';
 // These modules are served by Chromium; keep them external to the npm bundle.
@@ -15,11 +15,13 @@ import {openBrowserPersistence, openRepository} from './repository';
 import {tabsQuery, workspaceQuery, type Workspace} from './model';
 import {CaptureWidget} from '../../factory/widget/capture-widget';
 declare const __FACTORY_DEV__: boolean;
+import {EmojiPicker} from './emoji-picker';
+import {DEFAULT_HUE} from './workspace-appearance';
 import {WorkspaceTab} from './workspace-tab';
 import {SidebarResizer} from './sidebar-resizer';
 import {TabFavicon} from './tab-favicon';
 import {NavigationBar} from './navigation-bar';
-import {Avatar, Button, Dialog, EmptyState, Field, HuePicker, Icon, IconButton, Input, Segmented, Select, createTheme, type ThemeMode} from './design-system';
+import {Button, Dialog, EmptyState, Field, HuePicker, Icon, IconButton, Input, Segmented, Select, createTheme, type ThemeMode} from './design-system';
 
 window.addEventListener('error', event => diagnostic('error', {message: event.message}));
 window.addEventListener('unhandledrejection', event => diagnostic('rejection', {message: String(event.reason?.stack || event.reason)}));
@@ -52,13 +54,22 @@ async function start() {
   mount.id = 'hydra-shell'; app.shadowRoot.append(mount);
   const act = (action: () => unknown) => { setError(''); Promise.resolve().then(action).catch(report); };
   function Shell() {
-    const theme = createTheme(app);
     const [settingsOpen, setSettingsOpen] = createSignal(false);
+    let toolsRow!: HTMLDivElement;
+    onMount(() => {
+      const extensions = app.shadowRoot.querySelector('#extensionsBar') as HTMLElement | null;
+      if (!extensions) return;
+      const parent = extensions.parentNode!, next = extensions.nextSibling;
+      toolsRow.prepend(extensions);
+      onCleanup(() => parent.insertBefore(extensions, next?.parentNode === parent ? next : null));
+    });
     const workspaces = createGatewayQuery(repository.client, workspaceQuery);
     const tabs = createGatewayQuery(repository.client, tabsQuery);
     const [selection, setSelection] = createSignal(controller.state());
     const [editing, setEditing] = createSignal<'create' | 'rename' | null>(null);
     const [name, setName] = createSignal('');
+    const [emoji, setEmoji] = createSignal('');
+    const [hue, setHue] = createSignal(DEFAULT_HUE);
     const [saving, setSaving] = createSignal(false);
     const [editId, setEditId] = createSignal('');
     const [removing, setRemoving] = createSignal<Workspace | null>(null);
@@ -75,10 +86,13 @@ async function start() {
     onCleanup(() => controller.changes.removeEventListener('change', update));
     update();
     const current = () => workspaces.data()?.find(row => row.id === selection().workspaceId);
+    const theme = createTheme(app, () => current()?.hue ?? DEFAULT_HUE);
     const visibleTabs = () => (tabs.data() || []).filter(tab => tab.workspaceId === selection().workspaceId);
     function edit(mode: 'create' | 'rename', workspace = current()) {
       if (saving()) return;
       setError(''); setEditId(workspace?.id || '');
+      setEmoji(mode === 'rename' ? workspace?.emoji || '' : '');
+      setHue(mode === 'rename' ? workspace?.hue ?? DEFAULT_HUE : DEFAULT_HUE);
       setName(mode === 'rename' ? workspace?.name || '' : ''); setEditing(mode);
     }
     function remove(workspace: Workspace) {
@@ -107,16 +121,16 @@ async function start() {
       act(() => controller.selectWorkspace(workspace.id));
     }
     return <>
-      <header class="workspace-bar" aria-label="Workspaces">
+      <div class="shell-titlebar" aria-hidden="true"/>
+      <footer class="workspace-bar" aria-label="Workspaces">
         <div class="workspace-tabs" role="tablist" aria-label="Workspaces" onKeyDown={selectWorkspaceWithKey}>
-          <For each={workspaces.data()}>{workspace => <WorkspaceTab workspace={workspace}
+          <For each={workspaces.data()}>{workspace => <WorkspaceTab workspace={workspace} theme={theme.resolved()}
             selected={workspace.id === selection().workspaceId} canRemove={(workspaces.data()?.length || 0) > 1}
             onSelect={() => act(() => controller.selectWorkspace(workspace.id))}
             onRename={() => edit('rename', workspace)} onRemove={() => remove(workspace)}/>}</For>
         </div>
         <IconButton variant="ghost" size="sm" label="New workspace" icon="plus" onClick={() => edit('create')}/>
-        <span class="brand"><span class="brand-mark" aria-hidden="true"><i/><i/><i/></span>hydra</span>
-      </header>
+      </footer>
       <NavigationBar api={api.tabs} report={report} run={act}
         tab={selection().native.find(tab => tab.local && tab.active && tab.id === selection().selectedId)}/>
       <aside id="hydra-sidebar" class="sidebar" aria-label="Workspace tabs">
@@ -133,10 +147,8 @@ async function start() {
         </nav>
         <Show when={!visibleTabs().length}><p class="sidebar-hint">A little room to think.<br/>Open a tab to get started.</p></Show>
         <Show when={__FACTORY_DEV__}><CaptureWidget context={() => {const tab = selection().native.find(t => t.local && t.active); return tab ? `Hydra browser: ${tab.title} (${tab.url})` : 'Hydra browser shell';}}/></Show>
-        <div class="sidebar-footer">
-          <div class="sidebar-profile"><Avatar name="Hydra" size="sm"/><span>Your space</span>
-            <IconButton class="settings-trigger" variant="ghost" size="sm" label="Settings" icon="settings" aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}/>
-          </div>
+        <div ref={toolsRow} class="sidebar-tools" role="group" aria-label="Extensions and settings">
+          <IconButton class="settings-trigger" variant="ghost" size="sm" label="Settings" icon="settings" aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}/>
         </div>
       </aside>
       <SidebarResizer host={app} initialWidth={repository.snapshot().preferences.find(row => row.id === 'profile')?.sidebarWidth}
@@ -151,26 +163,34 @@ async function start() {
           <div class="appearance-controls">
             <Segmented label="Theme" iconsOnly value={theme.mode()} onChange={value => theme.setMode(value as ThemeMode)}
               options={[{value: 'light', label: 'Light theme', icon: 'sun'}, {value: 'dark', label: 'Dark theme', icon: 'moon'}, {value: 'system', label: 'System theme', icon: 'monitor'}]}/>
-            <HuePicker value={theme.hue()} onChange={theme.setHue}/>
           </div>
         </section>
       </Dialog>
       <Dialog id="hydra-menu" open={editing() !== null} onClose={() => { setEditing(null); restoreWorkspaceFocus(editId()); }}
-        title={editing() === 'create' ? 'New workspace' : 'Rename workspace'} description="Keep work, life, and curiosity in their own spaces.">
+        title={editing() === 'create' ? 'New workspace' : 'Edit workspace'} description="Keep work, life, and curiosity in their own spaces.">
         <form onSubmit={event => {
           event.preventDefault();
           if (saving() || !name().trim()) return;
           const mode = editing(), id = editId(), value = name().trim();
+          const appearance = {emoji: emoji(), hue: hue()};
           setSaving(true);
           act(async () => {
             try {
-              if (mode === 'create') await controller.createWorkspace(value);
-              else await controller.renameWorkspace(id, value);
-              setEditing(null);
+              if (mode === 'create') await controller.createWorkspace(value, appearance);
+              else await controller.updateWorkspace(id, {name: value, ...appearance});
+              setEditing(null); restoreWorkspaceFocus(id || controller.state().workspaceId);
             } finally { setSaving(false); }
           });
         }}>
           <Field label="Name">{attrs => <Input {...attrs} autofocus value={name()} onInput={event => setName(event.currentTarget.value)} required maxlength={100} placeholder="e.g. Weekend projects"/>}</Field>
+          <Show when={editing()}><div class="workspace-appearance" data-theme={theme.resolved()} style={{'--ds-hue': String(hue())}}>
+            <div class="workspace-preview" aria-label="Workspace preview">
+              <Show when={emoji()} fallback={<Icon name="grid" size={18}/>}><span class="workspace-emoji" aria-hidden="true">{emoji()}</span></Show>
+              <span>{name().trim() || 'Your workspace'}</span>
+              <HuePicker workspace value={hue()} onChange={setHue}/>
+            </div>
+            <EmojiPicker value={emoji()} onChange={setEmoji}/>
+          </div></Show>
           <Show when={error()}><p class="dialog-error" role="alert">{error()}</p></Show>
           <div class="dialog-actions"><Button variant="ghost" onClick={() => setEditing(null)}>Cancel</Button><Button type="submit" variant="primary" loading={saving()} disabled={!name().trim()}>Save</Button></div>
         </form>

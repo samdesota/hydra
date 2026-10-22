@@ -144,7 +144,7 @@ try {
       return !!root.querySelector('.sidebar-tools [aria-label="Settings"]') &&
         !!root.querySelector('.sidebar-tools #extensionsBar') && !root.querySelector('.sidebar-profile') &&
         !root.querySelector('.sidebar .appearance-controls') &&
-        !/[0-9]+ tabs?/.test(root.querySelector('.sidebar-profile').textContent);
+        !/[0-9]+ tabs?/.test(root.querySelector('.sidebar-tools').textContent);
     })()`), true);
     await screenshot('new-tab-settings-button');
     await clickShell('[aria-label="Settings"]');

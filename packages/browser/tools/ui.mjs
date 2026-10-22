@@ -52,6 +52,7 @@ if (process.argv.includes('--watch')) {
   let pending = Promise.resolve();
   const changed = () => { clearTimeout(timer); timer = setTimeout(() => { pending = pending.then(buildUi).catch(console.error); }, 100); };
   watch(path.join(root, 'ui'), {recursive: true}, changed);
+  watch(path.join(root, '../whiteboard/src'), {recursive: true}, changed);
   watch(path.join(root, '../factory/widget'), {recursive: true}, changed);
   watch(source, (_event, name) => { if (name !== 'shell.ts' && name !== 'shell.css') changed(); });
   console.log('Watching shell sources. Run node tools/reload-ui.mjs to reload.');

@@ -1,0 +1,116 @@
+import {pointerDrag} from './pointer-drag';
+import {Show, createSignal, onCleanup} from 'solid-js';
+import {RichMarkdown} from './rich-markdown';
+import {Markdown} from './markdown';
+import {previewUrl, type Board, type Card} from './model';
+
+export type CardPatch = Partial<Pick<Card, 'x' | 'y' | 'width' | 'height' | 'content'>>;
+export function BoardCard(props: {card: Card; board: Board; zoom: number; readonly?: boolean; previewSource?: (code: string) => string;
+  onPatch?: (patch: CardPatch) => Promise<void>; onDelete?: () => void; onExpand?: () => void; report?: (error: unknown) => void}) {
+  let article!: HTMLElement;
+  let activateMarkdown: ((x: number, y: number) => void) | undefined;
+  const [textActive, setTextActive] = createSignal(false);
+  const [widgetActive, setWidgetActive] = createSignal(false);
+  const [imageRatio, setImageRatio] = createSignal(props.card.width / props.card.height);
+  const [editing, setEditing] = createSignal(false);
+  const [draft, setDraft] = createSignal('');
+  const [saving, setSaving] = createSignal(false);
+  const [geometry, setGeometry] = createSignal<CardPatch>();
+  let cancelDrag: (() => void) | undefined;
+  onCleanup(() => cancelDrag?.());
+  const card = () => ({...props.card, ...geometry()});
+  const displaySize = () => {
+    const current = card();
+    if (props.card.kind !== 'image' || editing()) return {width: current.width, height: current.height};
+    const width = Math.min(current.width, current.height * imageRatio());
+    return {width, height: width / imageRatio()};
+  };
+  function gesture(event: PointerEvent, resize = false, origin = {x: event.clientX, y: event.clientY}) {
+    if (props.readonly || (event.type === 'pointerdown' ? event.button !== 0 : !(event.buttons & 1))) return;
+    event.preventDefault(); event.stopPropagation();
+    cancelDrag?.();
+    const start = {...props.card, ...displaySize()}, x = origin.x, y = origin.y;
+    const move = (e: PointerEvent) => {
+      const dx = (e.clientX - x) / props.zoom, dy = (e.clientY - y) / props.zoom;
+      setGeometry(resize ? {width: Math.max(220, Math.min(2400, start.width + dx)), height: Math.max(160, Math.min(2400, start.height + dy))}
+        : {x: start.x + dx, y: start.y + dy});
+    };
+    const end = async (commit: boolean) => {
+      try { if (commit && geometry()) await props.onPatch?.(geometry()!); }
+      catch (error) { props.report?.(error); }
+      finally { setGeometry(undefined); }
+    };
+    move(event);
+    cancelDrag = pointerDrag(event, {target: article, cursor: resize ? 'nwse-resize' : 'grabbing', move, finish: end});
+  }
+  function startDrag(event: PointerEvent) {
+    const target = event.target as HTMLElement;
+    if (props.readonly || event.button !== 0 || target.closest('button,textarea,input') ||
+      (textActive() && target.closest('.wb-rich-host')) || target.closest('.wb-card-editor')) return;
+    event.preventDefault(); event.stopPropagation(); cancelDrag?.();
+    const origin = {x: event.clientX, y: event.clientY};
+    const clear = () => {
+      article.removeEventListener('pointermove', move); article.removeEventListener('pointerup', up);
+      article.removeEventListener('pointercancel', clear);
+      if (article.hasPointerCapture(event.pointerId)) article.releasePointerCapture(event.pointerId);
+    };
+    const move = (next: PointerEvent) => {
+      if (Math.hypot(next.clientX - origin.x, next.clientY - origin.y) < 4) return;
+      clear(); gesture(next, false, origin);
+    };
+    const up = (next: PointerEvent) => {
+      clear();
+      if (target.closest('.wb-rich-host')) activateMarkdown?.(next.clientX, next.clientY);
+      else article.focus({preventScroll: true});
+      if (target.closest('.wb-widget-shield')) {setWidgetActive(true); article.querySelector('iframe')?.focus();}
+    };
+    article.setPointerCapture(event.pointerId);
+    article.addEventListener('pointermove', move); article.addEventListener('pointerup', up); article.addEventListener('pointercancel', clear);
+    cancelDrag = clear;
+  }
+  async function save() {
+    setSaving(true);
+    try { await props.onPatch?.({content: draft()}); setEditing(false); }
+    catch (error) { props.report?.(error); }
+    finally { setSaving(false); }
+  }
+  return <article ref={article} class="wb-card" classList={{'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
+    on:pointerdown={startDrag}
+    on:focusin={event => {if ((event.target as HTMLElement).closest('.wb-rich-host')) setTextActive(true);}}
+    on:focusout={event => {if (!article.contains(event.relatedTarget as Node | null) || !(event.relatedTarget as HTMLElement | null)?.closest('.wb-rich-host')) setTextActive(false); if (!(event.relatedTarget instanceof HTMLIFrameElement)) setWidgetActive(false);}}
+    onKeyDown={event => {
+      if (event.target !== article || props.readonly) return;
+      const directions: Record<string, [number, number]> = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+      const direction = directions[event.key]; if (!direction) return;
+      event.preventDefault(); const step = event.shiftKey ? 50 : 10;
+      props.onPatch?.({x: props.card.x + direction[0] * step, y: props.card.y + direction[1] * step}).catch(props.report);
+    }} data-card-id={props.card.id} style={{left: `${card().x}px`, top: `${card().y}px`, width: `${displaySize().width}px`, height: `${displaySize().height}px`}}>
+    <Show when={!props.readonly || props.card.kind === 'image'}><div class="wb-card-top" aria-label="Drag card">
+      <div class="wb-card-controls" role="group" aria-label="Card controls">
+        <Show when={props.card.kind === 'image'}><button aria-label="Expand image" onClick={props.onExpand}>⛶</button></Show>
+        <Show when={!props.readonly}><Show when={props.card.kind === 'code'}><button aria-label={`Edit ${props.card.kind} card`} onClick={() => {setDraft(props.card.content); setEditing(true);}}>Edit</button></Show>
+        <button aria-label="Delete card" onClick={props.onDelete}>×</button></Show>
+      </div>
+    </div></Show>
+    <div class="wb-card-content">
+      <Show when={editing()} fallback={<>
+        <Show when={props.card.kind === 'markdown'}><Show when={!props.readonly} fallback={<Markdown text={props.card.content}/>}><RichMarkdown onReady={activate => {activateMarkdown = activate;}} text={props.card.content} onChange={content => {void props.onPatch?.({content}).catch(props.report);}}/></Show></Show>
+        <Show when={props.card.kind === 'image'}><img class="wb-card-image" draggable={false} src={props.board.assets.find(asset => asset.id === props.card.assetId)?.data} alt={props.card.content} onLoad={event => {const img = event.currentTarget; if (img.naturalHeight) setImageRatio(img.naturalWidth / img.naturalHeight);}}/></Show>
+        <Show when={props.card.kind === 'code'}><Show when={!props.readonly && !widgetActive()}><div class="wb-widget-shield" title="Drag to move · Click to interact"/></Show><iframe title="Interactive code preview" sandbox="allow-scripts" referrerpolicy="no-referrer" src={(props.previewSource || previewUrl)(props.card.content)}/></Show>
+      </>}>
+        <form class="wb-card-editor" onSubmit={event => {event.preventDefault(); void save();}}>
+          <label>{props.card.kind === 'image' ? 'Alternative text' : props.card.kind === 'code' ? 'HTML, CSS and JavaScript' : 'Markdown'}
+            <textarea autofocus spellcheck={props.card.kind !== 'code'} value={draft()} onInput={event => setDraft(event.currentTarget.value)} maxLength={200000}/>
+          </label>
+          <div><button type="submit" disabled={saving()}>{saving() ? 'Saving…' : props.card.kind === 'code' ? 'Save & run' : 'Save'}</button><button type="button" disabled={saving()} onClick={() => setEditing(false)}>Cancel</button></div>
+        </form>
+      </Show>
+    </div>
+    <Show when={!props.readonly}><button class="wb-resize" aria-label="Resize card" on:pointerdown={event => gesture(event, true)}
+      onKeyDown={event => {
+        if (!['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        event.preventDefault(); props.onPatch?.({width: Math.max(220, Math.min(2400, props.card.width + (event.key === 'ArrowRight' ? 20 : event.key === 'ArrowLeft' ? -20 : 0))),
+          height: Math.max(160, Math.min(2400, props.card.height + (event.key === 'ArrowDown' ? 20 : event.key === 'ArrowUp' ? -20 : 0)))}).catch(props.report);
+      }}>◢</button></Show>
+  </article>;
+}

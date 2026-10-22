@@ -1,0 +1,38 @@
+import {z} from 'zod';
+
+export const cardSchema = z.object({
+  id: z.uuid(), kind: z.enum(['markdown', 'image', 'code']),
+  x: z.number().finite(), y: z.number().finite(),
+  width: z.number().min(220).max(2400), height: z.number().min(160).max(2400),
+  content: z.string().max(200_000), assetId: z.uuid().optional(),
+});
+// Portable assets, never profile-specific file paths or temporary blob URLs.
+export const assetSchema = z.object({id: z.uuid(), name: z.string().max(300),
+  data: z.string().max(7_000_000).regex(/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$/)});
+export const boardSchema = z.object({version: z.literal(1), id: z.uuid(), title: z.string().trim().min(1).max(100),
+  cards: z.array(cardSchema).max(1000), assets: z.array(assetSchema).max(1000),
+}).superRefine((board, context) => {
+  if (new Set(board.cards.map(card => card.id)).size !== board.cards.length ||
+      new Set(board.assets.map(asset => asset.id)).size !== board.assets.length)
+    context.addIssue({code: 'custom', message: 'Duplicate card or asset ID'});
+  for (const card of board.cards) if (card.kind === 'image' && !board.assets.some(asset => asset.id === card.assetId))
+    context.addIssue({code: 'custom', message: 'Image asset is missing'});
+});
+export type Card = z.infer<typeof cardSchema>;
+export type Asset = z.infer<typeof assetSchema>;
+export type Board = z.infer<typeof boardSchema>;
+export const emptyBoard = (id: string = crypto.randomUUID()): Board => ({version: 1, id, title: 'Untitled whiteboard', cards: [], assets: []});
+export const boardUrl = (id: string) => `hydra-whiteboard://${z.uuid().parse(id)}`;
+export function boardIdFromUrl(url: string): string | undefined {
+  const match = /^hydra-whiteboard:\/\/([\da-f-]+)$/i.exec(url);
+  return match && z.uuid().safeParse(match[1]).success ? match[1] : undefined;
+}
+export function serializeBoard(board: Board) { return JSON.stringify(boardSchema.parse(board), null, 2); }
+export function parseBoard(json: string) { return boardSchema.parse(JSON.parse(json)); }
+export const sampleCode = '<!doctype html>\n<style>body{font:16px system-ui;padding:24px;background:#f5f3ff}button{padding:12px 20px;border:0;border-radius:12px;background:#6d4aff;color:white;cursor:pointer}</style>\n<h2>A little interaction</h2>\n<button id="count">Clicked 0 times</button>\n<script>let n=0; document.querySelector("button").onclick=e=>e.target.textContent=`Clicked ${++n} times`;</script>';
+// Standalone web renderer: a sandboxed data document with a restrictive CSP.
+// Hosts with stricter CSP (including Hydra) must supply an isolated preview URL.
+export function previewUrl(code: string) {
+  const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
+  return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<meta http-equiv="Content-Security-Policy" content="${policy}"><meta charset="utf-8">${code}`);
+}

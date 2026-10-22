@@ -55,9 +55,10 @@ void ConfigureDevResources(content::WebUIDataSource* source) {
                 base::BindOnce(
                     [](base::FilePath file)
                         -> scoped_refptr<base::RefCountedMemory> {
+                      // Keep in sync with tools/dev-resource-limits.mjs.
                       std::string contents;
                       if (!base::ReadFileToStringWithMaxSize(file, &contents,
-                                                           1024 * 1024)) {
+                                                           16 * 1024 * 1024)) {
                         LOG(ERROR) << "[hydra] Failed to read UI resource: "
                                    << file;
                         return nullptr;

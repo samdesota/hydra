@@ -1,9 +1,9 @@
-import {createSignal, onCleanup} from 'solid-js';
+import {createEffect, createSignal, onCleanup} from 'solid-js';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export const THEME_KEY = 'hydra.design.theme';
-export const HUE_KEY = 'hydra.design.hue';
-export const DEFAULT_HUE = 250;
-export function createTheme(target: HTMLElement = document.documentElement) {
+import {DEFAULT_HUE, HUE_KEY} from '../workspace-appearance';
+export {DEFAULT_HUE, HUE_KEY} from '../workspace-appearance';
+export function createTheme(target: HTMLElement = document.documentElement, workspaceHue?: () => number) {
   const media = matchMedia('(prefers-color-scheme: dark)');
   let saved: string | null = null;
   try { saved = localStorage.getItem(THEME_KEY); } catch {}
@@ -21,9 +21,9 @@ export function createTheme(target: HTMLElement = document.documentElement) {
     setResolved(value);
     target.dataset.theme = value;
     target.style.colorScheme = value;
-    target.style.setProperty('--ds-hue', String(hue()));
+    target.style.setProperty('--ds-hue', String(workspaceHue ? workspaceHue() : hue()));
   };
-  apply();
+  createEffect(apply);
   media.addEventListener('change', apply);
   const changed = (event: StorageEvent) => {
     if (event.storageArea !== localStorage) return;

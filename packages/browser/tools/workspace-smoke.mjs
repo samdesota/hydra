@@ -68,6 +68,13 @@ async function clickShell(selector) {
     return {x:r.x+r.width/2,y:r.y+r.height/2};
   })()`);
   await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point}, shell);
+  await until('control accepts pointer input', ()=>cdp.evaluate(shell, `(() => {
+    const root = document.querySelector('webui-browser-app').shadowRoot;
+    const control = root.querySelector(${JSON.stringify(selector)});
+    const hit = root.elementFromPoint(${point.x}, ${point.y});
+    if (!control?.contains(hit)) throw new Error(JSON.stringify({selector:${JSON.stringify(selector)}, point:${JSON.stringify(point)}, rect:control?.getBoundingClientRect(), hit:hit && {tag:hit.tagName,id:hit.id,class:hit.className}, pointer:control && getComputedStyle(control).pointerEvents}));
+    return true;
+  })()`));
   for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'left', clickCount:1, ...point}, shell);
 }
 async function sidebarWidth(session = shell) {
@@ -131,10 +138,11 @@ try {
     assert.equal(await cdp.evaluate(shell,"!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-bar')"),true);
     assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#address').getBoundingClientRect().width"),0);
   });
-  await check('New Tab settings replaces the tab count and restores focus after dismissal', async()=>{
+  await check('Settings shares the extensions row and restores focus after dismissal', async()=>{
     assert.equal(await cdp.evaluate(shell, `(() => {
       const root = document.querySelector('webui-browser-app').shadowRoot;
-      return !!root.querySelector('.sidebar-profile [aria-label="Settings"]') &&
+      return !!root.querySelector('.sidebar-tools [aria-label="Settings"]') &&
+        !!root.querySelector('.sidebar-tools #extensionsBar') && !root.querySelector('.sidebar-profile') &&
         !root.querySelector('.sidebar .appearance-controls') &&
         !/[0-9]+ tabs?/.test(root.querySelector('.sidebar-profile').textContent);
     })()`), true);
@@ -255,30 +263,66 @@ try {
     await until('workspace saved from shared dialog', ()=>cdp.evaluate(shell, "hydra.database.snapshot().workspaces.some(w=>w.name==='Overlay test') && !document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu').open"));
     await cdp.evaluate(shell, `hydra.workspaces.selectWorkspace(${JSON.stringify(work.id)})`);
   });
-  await check('shared themes and hue popovers work over live website surfaces', async()=>{
+  await check('workspace emoji and hue edits preview, cancel and save independently', async()=>{
     await clickShell('[aria-label="Settings"]');
     await clickShell('[aria-label="Light theme"]');
-    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').dataset.theme"), 'light');
-    await clickShell('[aria-label="Customize theme hue"]');
-    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.ds-hue-popover').matches(':popover-open')"), true);
+    assert.equal(await cdp.evaluate(shell, "!!document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-settings .ds-hue-picker')"), false);
+    await clickShell('#hydra-settings [aria-label="Close dialog"]');
+    const before = await cdp.evaluate(shell, 'hydra.database.snapshot().workspaces');
+    const openEditor = async id => {
+      await clickShell(`.workspace-tab-group:has([data-workspace-id="${id}"]) .workspace-caret`);
+      await clickShell('.workspace-menu:popover-open [role="menuitem"]');
+    };
+    await openEditor(work.id);
+    await clickShell('[aria-label="Computer coding"]');
+    await clickShell('[aria-label="Customize workspace hue"]');
     await clickShell('[aria-label="Lilac hue"]');
-    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '300');
-    await screenshot('light-hue-over-tab');
-    // The Hue popover stays interactive above the settings modal.
-    await clickShell('.ds-hue-presets .ds-button');
-    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '250');
-    await clickShell('[aria-label="Lilac hue"]');
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '250', 'preview does not change saved shell');
+    await screenshot('workspace-appearance-preview');
     await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27}, shell);
     await cdp.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27}, shell);
-    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.ds-hue-popover').matches(':popover-open')"), false);
-    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-settings').open"), true);
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu').open"), true);
+    await clickShell('#hydra-menu .dialog-actions button[type="button"]');
+    assert.deepEqual(await cdp.evaluate(shell, 'hydra.database.snapshot().workspaces'), before);
+    await openEditor(work.id);
+    await clickShell('.emoji-picker input');
+    await cdp.send('Input.insertText', {text:'👩🏽‍💻'}, shell);
+    await clickShell('[aria-label="Use this emoji"]');
+    await clickShell('[aria-label="Customize workspace hue"]');
+    await clickShell('[aria-label="Lilac hue"]');
+    await clickShell('#hydra-menu button[type="submit"]');
+    await until('workspace appearance saved', ()=>cdp.evaluate(shell, `hydra.database.snapshot().workspaces.find(w=>w.id===${JSON.stringify(work.id)}).hue===300 && document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')==='300'`));
+    const love = before.find(w=>w.id!==work.id);
+    await openEditor(love.id);
+    await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu input').select()");
+    await cdp.send('Input.insertText', {text:'Love'}, shell);
+    await clickShell('[aria-label="Love heart"]');
+    // Arrow keys move within the picker without submitting.
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'ArrowRight', code:'ArrowRight', windowsVirtualKeyCode:39}, shell);
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.activeElement.getAttribute('aria-label')"), 'Star favorite');
+    await clickShell('[aria-label="Love heart"]');
+    await clickShell('[aria-label="Customize workspace hue"]');
+    await clickShell('[aria-label="Rose hue"]');
+    await clickShell('#hydra-menu button[type="submit"]');
+    await until('inactive workspace appearance saved', ()=>cdp.evaluate(shell, `hydra.database.snapshot().workspaces.find(w=>w.id===${JSON.stringify(love.id)}).hue===15`));
+    assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'), work.id);
+    const appearance = async id => cdp.evaluate(shell, `(() => {
+      const tab = document.querySelector('webui-browser-app').shadowRoot.querySelector('[data-workspace-id="${id}"]');
+      return {emoji:tab.querySelector('.workspace-emoji')?.textContent, color:getComputedStyle(tab).color};
+    })()`);
+    assert.deepEqual(await appearance(love.id), {emoji:'❤️', color:'oklch(0.44 0.085 15)'});
+    assert.deepEqual(await appearance(work.id), {emoji:'👩🏽‍💻', color:'oklch(0.44 0.085 300)'});
+    await screenshot('workspace-colors-light');
+    await clickShell(`[data-workspace-id="${love.id}"]`);
+    await until('selected workspace tints shell', ()=>cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')==='15'"));
+    assert.deepEqual(await appearance(work.id), {emoji:'👩🏽‍💻', color:'oklch(0.44 0.085 300)'});
+    await clickShell(`[data-workspace-id="${work.id}"]`);
+    await clickShell('[aria-label="Settings"]');
     await clickShell('[aria-label="Dark theme"]');
-    await screenshot('dark-themed-shell');
-    assert.equal(await cdp.evaluate(shell, `(() => {
-      const root=document.querySelector('webui-browser-app').shadowRoot;
-      return getComputedStyle(root.querySelector('#rootContainer')).backgroundColor;
-    })()`), 'oklch(0.225 0.018 300)');
     await clickShell('#hydra-settings [aria-label="Close dialog"]');
+    assert.deepEqual(await appearance(love.id), {emoji:'❤️', color:'oklch(0.85 0.075 15)'});
+    assert.deepEqual(await appearance(work.id), {emoji:'👩🏽‍💻', color:'oklch(0.85 0.075 300)'});
+    await screenshot('workspace-colors-dark');
   });
   await check('shell reload preserves saved IDs and live page state',async()=>{
     await resizeSidebar(304);
@@ -300,6 +344,8 @@ try {
     assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '300');
     const saved=await cdp.evaluate(shell,'hydra.database.snapshot()');
     assert.equal(saved.workspaces.find(w=>w.id===work.id).name,'Studio');
+    assert.equal(saved.workspaces.find(w=>w.id===work.id).emoji,'👩🏽‍💻');
+    assert.equal(saved.workspaces.find(w=>w.name==='Love').hue,15);
     for(const row of [first,second]) assert.equal(saved.tabs.find(t=>t.id===row.id).workspaceId,work.id);
     const one=await pageFor('first'),two=await pageFor('second');
     assert.ok(one.history.entries.some(e=>e.url===origin+'/first'));
@@ -331,18 +377,23 @@ try {
     const otherTarget = await until('second shell', async()=> (await cdp.send('Target.getTargets')).targetInfos.find(t=>!oldTargets.has(t.targetId) && t.type!=='tab' && t.url.startsWith('chrome://webui-browser')));
     const other = await cdp.attach(otherTarget.targetId);
     await until('second Solid shell',()=>cdp.evaluate(other, "document.documentElement.dataset.hydraReady==='true'"));
-    assert.equal(await cdp.evaluate(other, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '300');
+    await cdp.evaluate(other, `hydra.workspaces.selectWorkspace(${JSON.stringify(current)})`);
+    assert.equal(await cdp.evaluate(other, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '250');
     await cdp.evaluate(other, `(() => {
       const root = document.querySelector('webui-browser-app').shadowRoot;
       root.querySelector('[aria-label="Settings"]').click();
       root.querySelector('[aria-label="Light theme"]').click();
-      root.querySelector('[aria-label="Sage hue"]').click();
       root.querySelector('#hydra-settings [aria-label="Close dialog"]').click();
     })()`);
-    await until('theme preferences shared between windows', ()=>cdp.evaluate(shell, `(() => {
+    await cdp.evaluate(other, `hydra.workspaces.updateWorkspace(${JSON.stringify(current)}, {name:'Reading', emoji:'📚', hue:145})`);
+    await until('theme and workspace appearance shared between windows', ()=>cdp.evaluate(shell, `(() => {
       const app = document.querySelector('webui-browser-app');
       return app.dataset.theme === 'light' && app.style.getPropertyValue('--ds-hue') === '145';
     })()`));
+    assert.equal(await cdp.evaluate(shell, `hydra.database.snapshot().workspaces.find(w=>w.id===${JSON.stringify(work.id)}).hue`), 300, 'other workspaces keep their own hue');
+    await cdp.evaluate(other, `hydra.workspaces.selectWorkspace(${JSON.stringify(work.id)})`);
+    assert.equal(await cdp.evaluate(other, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '300');
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '145');
     const row = await cdp.evaluate(other, "hydra.workspaces.createWorkspace('Other window')");
     await until('shared workspace',()=>cdp.evaluate(shell, `hydra.database.snapshot().workspaces.some(w=>w.id===${JSON.stringify(row.id)})`));
     assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'), current);
@@ -398,7 +449,10 @@ try {
     for(const type of ['mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent',{type,button:'left',clickCount:2,...point},shell);
     assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu').open"),true);
     assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu input').value"),'Menu renamed');
-    await cdp.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27},shell);
+    // The preceding multi-window checks can leave another window active.
+    await cdp.send('Page.bringToFront', {}, shell);
+    for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27},shell);
+    await until('workspace editor dismissed', ()=>cdp.evaluate(shell, "!document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu').open"));
   });
   await check('workspace removal keeps live tab identity and propagates to another window', async()=>{
     const source = await cdp.evaluate(shell, "hydra.workspaces.createWorkspace('Remove me')");
@@ -407,6 +461,7 @@ try {
     const before = await cdp.evaluate(shell, `hydra.workspaces.state().native.find(t=>t.id===${JSON.stringify(first.id)}).nativeId`);
     const otherTarget = (await cdp.send('Target.getTargets')).targetInfos.filter(t=>t.type!=='tab'&&t.url.startsWith('chrome://webui-browser'));
     const sessions = await Promise.all(otherTarget.map(t=>cdp.attach(t.targetId)));
+    await cdp.evaluate(shell, 'hydra.workspaces.idle()');
     await clickShell(`.workspace-tab-group:has([data-workspace-id="${source.id}"]) .workspace-caret`);
     await clickShell('.workspace-menu:popover-open .workspace-remove');
     await screenshot('remove-workspace-dialog');

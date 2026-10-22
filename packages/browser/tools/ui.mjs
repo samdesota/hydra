@@ -14,6 +14,8 @@ export async function buildUi() {
   const result = await build({
     absWorkingDir: root,
     entryPoints: [path.join(root, 'ui/main.tsx')], bundle: true, write: false,
+    // Keep development resources below the native loader's 1 MiB limit while preserving names.
+    minifySyntax: true,
     platform: 'browser', format: 'esm', target: 'chrome140', minify: process.argv.includes('--package'),
     conditions: ['browser'], define: {'__FACTORY_DEV__': process.argv.includes('--package') ? 'false' : 'true', 'process.env.HYOS_BOOT_TRACE': '"0"', 'process.env.NODE_ENV': '"production"'},
     external: ['../webui_browser.js', 'chrome://*'],

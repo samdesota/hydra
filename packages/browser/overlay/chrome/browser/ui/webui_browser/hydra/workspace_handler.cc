@@ -7,6 +7,7 @@
 #include "chrome/browser/ui/webui_browser/hydra/external_link_chooser.h"
 #include "base/memory/raw_ptr.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
 #include "chrome/browser/profiles/profile.h"
@@ -21,6 +22,7 @@
 #include "components/browser_apis/tab_strip/types/node_id.h"
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_message_handler.h"
 #include "ui/base/webui/web_ui_util.h"
@@ -92,12 +94,21 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
       const bool favicon_valid = favicon && favicon->FaviconIsValid();
       const gfx::Image icon = favicon_valid ? favicon->GetFavicon() : gfx::Image();
       if (GetTabIdentity(contents).empty()) Save(contents);
+      // Read the rendered page background, not its optional branding/theme color.
+      // A transparent or unknown background should retain the shell fallback.
+      const auto background = contents->GetBackgroundColor();
+      const std::string background_color =
+          background && SkColorGetA(*background) == SK_AlphaOPAQUE
+              ? base::StringPrintf("#%02x%02x%02x", SkColorGetR(*background),
+                                   SkColorGetG(*background), SkColorGetB(*background))
+              : std::string();
       rows.Append(base::DictValue()
           .Set("id", EnsureTabIdentity(contents))
           .Set("nativeId", TabId(tab))
           .Set("local", window == browser_)
           .Set("active", model->active_index() == index)
           .Set("url", contents->GetLastCommittedURL().spec())
+          .Set("backgroundColor", background_color)
           .Set("faviconValid", favicon_valid && !icon.IsEmpty())
           .Set("faviconUrl", icon.IsEmpty() ? std::string() :
                webui::GetBitmapDataUrl(*icon.ToSkBitmap()))

@@ -16,10 +16,15 @@ def timings(out):
 
 
 def estimate(output, history, budget):
+    if re.search(r'Regenerating ninja files|--regeneration|\bgn(?:\s+--\S+)*\s+gen\b', output, re.I):
+        raise RuntimeError('Build preview still requires build-file regeneration; no clean build can be confirmed. Run app again.')
     match = re.search(r'Build Succeeded: (\d+) steps', output)
     if not match:
         raise RuntimeError('Build preview did not complete. See the preview log; no compilation started.')
     count = int(match[1])
+    if not count and any(line.startswith(('../../', 'TOOL_VERSION=', 'python3 ', 'python '))
+                         for line in output.splitlines()):
+        raise RuntimeError('Build preview reported zero steps but contains pending commands; no clean build can be confirmed.')
     if not count:
         return {'steps': 0, 'compiles': 0, 'seconds': 0, 'fast': True}
     commands = [line for line in output.splitlines()

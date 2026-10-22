@@ -80,9 +80,16 @@ def prepare(repository, worktree, budget=180, allow_large=False, preview=False, 
         if receipt_matches(receipt, identity, checkout, src):
             print('Shared native browser is up to date; reusing the successful build.', flush=True)
             return on_ready()
+        # Old receipts may have mistaken a dry-run manifest regeneration for a
+        # clean build. Never leave one reusable if preparation fails.
+        (local / 'shared-build/success.json').unlink(missing_ok=True)
         history = timings(out)  # Read before dry-run rotates build logs.
         stamp = time.strftime('%Y%m%d-%H%M%S') + '-' + str(os.getpid())
         log = repository / '.logs' / (stamp + '-shared-build-preview.log')
+        # Siso -n only simulates GN regeneration and can report zero build steps
+        # against the stale graph. Generate the real graph before previewing it.
+        execute([src / 'buildtools/mac/gn', 'gen', 'out/Hydra'], src,
+                repository / '.logs' / (stamp + '-shared-build-gn.log'), timeout=60)
         command = [local / 'depot_tools/autoninja', '-C', 'out/Hydra', '--fast_local']
         output = execute([*command, '-n', 'chrome'], src, log, timeout=60)
         plan = estimate(output, history, budget)

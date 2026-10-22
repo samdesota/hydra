@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 import time
 
+RECEIPT_VERSION = 2
+
 # These four resources are served directly from each task's development UI.
 DEV_RESOURCES = {"chrome/browser/resources/webui_browser/hydra/" + name
                  for name in ("shell.ts", "shell.css", "api.ts", "layout.ts")}
@@ -86,7 +88,8 @@ def read_receipt(local):
 
 
 def receipt_matches(receipt, identity, checkout, src):
-    if not receipt or receipt.get('source') != identity or receipt.get('checkout') != checkout:
+    if (not receipt or receipt.get('version') != RECEIPT_VERSION or
+            receipt.get('source') != identity or receipt.get('checkout') != checkout):
         return False
     try:
         return receipt.get('outputs') == output_identity(src)
@@ -96,7 +99,7 @@ def receipt_matches(receipt, identity, checkout, src):
 
 def record_success(local, identity, checkout, src):
     atomic_json(local / 'shared-build/success.json', {
-        'source': identity, 'checkout': checkout, 'outputs': output_identity(src),
+        'version': RECEIPT_VERSION, 'source': identity, 'checkout': checkout, 'outputs': output_identity(src),
         'completedAt': time.time(),
     })
 

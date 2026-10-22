@@ -103,7 +103,7 @@ class SharedBuildTest(unittest.TestCase):
     def test_success_receipt_skips_next_build_across_restart_and_worktree(self, compatible, running):
         with patch('shared_build.execute', return_value='Build Succeeded: 0 steps') as execute:
             shared_build.prepare(self.repository, self.repository)
-            self.assertEqual(execute.call_count, 1)
+            self.assertEqual(execute.call_count, 2)
         second = self.repository / 'other'
         shutil.copytree(self.root, second / 'packages/browser')
         with patch('shared_build.execute', side_effect=AssertionError('must reuse')):
@@ -111,13 +111,13 @@ class SharedBuildTest(unittest.TestCase):
         (self.src / 'out/Hydra/libchrome_dll.dylib').write_text('different binary')
         with patch('shared_build.execute', return_value='Build Succeeded: 0 steps') as execute:
             shared_build.prepare(self.repository, second)
-            self.assertEqual(execute.call_count, 1)
+            self.assertEqual(execute.call_count, 2)
 
     @patch('shared_build.running_browser', return_value=False)
     @patch('shared_build.require_compatible')
     def test_failed_and_large_builds_never_record_success_or_launch(self, compatible, running):
         small = '../../clang++ -c test.cc -o test.o\nBuild Succeeded: 1 steps'
-        with patch('shared_build.execute', side_effect=[small, RuntimeError('compile failed')]):
+        with patch('shared_build.execute', side_effect=['GN generated', small, RuntimeError('compile failed')]):
             with self.assertRaisesRegex(RuntimeError, 'compile failed'):
                 shared_build.prepare(self.repository, self.repository)
         self.assertIsNone(read_receipt(self.local))
@@ -125,12 +125,12 @@ class SharedBuildTest(unittest.TestCase):
         with patch('shared_build.execute', return_value='unknown\nBuild Succeeded: 100 steps') as execute:
             with self.assertRaisesRegex(RuntimeError, 'large or uncertain'):
                 shared_build.prepare(self.repository, self.repository, on_ready=lambda: launched.append(True))
-            self.assertEqual(execute.call_count, 1)
+            self.assertEqual(execute.call_count, 2)
         self.assertFalse(launched)
         self.assertIsNone(read_receipt(self.local))
-        with patch('shared_build.execute', side_effect=[small, 'success']) as execute:
+        with patch('shared_build.execute', side_effect=['GN generated', small, 'success']) as execute:
             shared_build.prepare(self.repository, self.repository, on_ready=lambda: launched.append(True))
-            self.assertEqual(execute.call_count, 2)
+            self.assertEqual(execute.call_count, 3)
         self.assertTrue(launched)
         self.assertIsNotNone(read_receipt(self.local))
 
@@ -142,9 +142,14 @@ class SharedBuildTest(unittest.TestCase):
         revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=self.src, text=True).strip()
         (self.root / 'upstream.json').write_text(json.dumps({'revision': revision}))
         (self.src / 'out/Hydra/args.gn').write_bytes((self.root / 'config/args.gn').read_bytes())
+        gn = self.src / 'buildtools/mac/gn'
+        gn.parent.mkdir(parents=True)
+        gn.write_text('#!/bin/sh\ntouch graph-generated\n')
+        gn.chmod(0o755)
         tool = self.local / 'depot_tools/autoninja'
         tool.parent.mkdir()
         tool.write_text("#!/usr/bin/env python3\nimport sys,pathlib\n"
+                        "assert pathlib.Path('graph-generated').exists(), 'GN must run before preview'\n"
                         "marker=pathlib.Path('built')\n"
                         "if '-n' in sys.argv:\n"
                         " print('Build Succeeded: 0 steps' if marker.exists() else '../../clang++ -c native/test.cc -o test.o\\nBuild Succeeded: 1 steps')\n"
@@ -156,13 +161,31 @@ class SharedBuildTest(unittest.TestCase):
         tool.unlink()  # A matching receipt must need neither a preview nor a build command.
         shared_build.prepare(self.repository, self.repository)
 
+    @patch('shared_build.require_compatible')
+    def test_legacy_receipt_and_regeneration_preview_cannot_launch(self, compatible):
+        with patch('shared_build.execute', return_value='Build Succeeded: 0 steps'):
+            shared_build.prepare(self.repository, self.repository)
+        receipt = read_receipt(self.local)
+        receipt.pop('version')
+        atomic_json(self.local / 'shared-build/success.json', receipt)
+        launched = []
+        preview = ('../../buildtools/mac/gn --root=../.. -q --regeneration gen .\n'
+                   'rebuild manifest finished\nBuild Succeeded: 0 steps')
+        with patch('shared_build.execute', side_effect=['GN generated', preview]) as execute:
+            with self.assertRaisesRegex(RuntimeError, 'regeneration'):
+                shared_build.prepare(self.repository, self.repository,
+                                     on_ready=lambda: launched.append(True))
+            self.assertEqual(execute.call_count, 2)
+        self.assertFalse(launched)
+        self.assertIsNone(read_receipt(self.local))
+
     @patch('shared_build.running_browser', return_value=True)
     @patch('shared_build.require_compatible')
     def test_does_not_rebuild_under_running_browser(self, compatible, running):
         with patch('shared_build.execute', return_value='../../clang++ -c a.cc -o a.o\nBuild Succeeded: 1 steps') as execute:
             with self.assertRaisesRegex(RuntimeError, 'Close running Hydra'):
                 shared_build.prepare(self.repository, self.repository)
-            self.assertEqual(execute.call_count, 1)
+            self.assertEqual(execute.call_count, 2)
 
 
 class ProcessSafetyTest(unittest.TestCase):
@@ -192,6 +215,13 @@ class ProcessSafetyTest(unittest.TestCase):
 
 
 class EstimateTest(unittest.TestCase):
+    def test_manifest_check_without_regeneration_can_be_clean(self):
+        self.assertEqual(estimate('rebuild manifest finished\nBuild Succeeded: 0 steps', {}, 180)['steps'], 0)
+
+    def test_zero_steps_with_pending_commands_is_not_clean(self):
+        with self.assertRaisesRegex(RuntimeError, 'pending commands'):
+            estimate('../../clang++ -c x.cc -o x.o\nBuild Succeeded: 0 steps', {}, 180)
+
     def test_small_compile_and_history(self):
         plan = estimate('../../clang++ -c x.cc -o x.o\nBuild Succeeded: 1 steps', {'x.o': 30}, 180)
         self.assertTrue(plan['fast'])

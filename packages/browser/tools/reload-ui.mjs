@@ -1,12 +1,11 @@
 import {createWriteStream} from 'node:fs';
-import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {repoRoot} from './paths.mjs';
 import {CDP, until} from './cdp.mjs';
+import {devtoolsEndpoint} from './devtools-endpoint.mjs';
 
 const log = createWriteStream(path.join(repoRoot, '.logs/ui-reload.jsonl'), {flags: 'a'});
-const [port, endpoint] = (await readFile(path.join(repoRoot, '.local/profile/DevToolsActivePort'), 'utf8')).trim().split('\n');
-const cdp = await CDP.open(`ws://127.0.0.1:${port}${endpoint}`, log);
+const cdp = await CDP.open(await devtoolsEndpoint(), log);
 try {
   const {targetInfos} = await cdp.send('Target.getTargets');
   const shells = targetInfos.filter(info => info.type !== 'tab' && info.url.startsWith('chrome://webui-browser'));

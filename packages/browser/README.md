@@ -27,6 +27,16 @@ Build output, profiles, and Chromium source live in ignored `.local/` at the mon
 
 The build wrapper enables Siso's fast local mode and prepares Blink bindings with one outer job. Each generator already uses a CPU-sized worker pool; the prepass avoids multiplying those pools on a single Mac. The main C++ build retains normal parallelism.
 
+Development launches use debugging port `9222`. If it is in use, set
+`HYDRA_DEBUG_PORT` to another nonzero port for **both** commands:
+
+```sh
+HYDRA_DEBUG_PORT=9333 python3 tools/hydra.py run --dev
+HYDRA_DEBUG_PORT=9333 node tools/reload-ui.mjs
+```
+
+Fully quit Hydra before changing its launch port.
+
 ## Development signing
 
 Use a persistent Apple Development signing identity to retain Keychain approvals across native rebuilds:
@@ -106,6 +116,7 @@ npm run typecheck
 npm test
 npm run test:templates
 python3 -m unittest discover -s tests -v
+node --test tests/devtools-endpoint.test.mjs
 node tools/workspace-smoke.mjs
 node tools/workspace-smoke.mjs --packaged
 node tools/smoke.mjs

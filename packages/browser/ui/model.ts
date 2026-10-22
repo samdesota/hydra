@@ -42,6 +42,7 @@ const clientFactory = createClientCommandFactory();
 const inputs = {
   setSidebarWidth: sidebarWidthInput,
   putWorkspace: workspaceRow,
+  ensureWorkspace: workspaceRow,
   putTabs: z.array(tabRow),
   removeTabs: z.array(z.uuid()),
   renameWorkspace: z.object({id: z.uuid(), name: workspaceRow.shape.name}),
@@ -53,6 +54,9 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
   setSidebarWidth: factory.define({input: inputs.setSidebarWidth, async server({transaction}, sidebarWidth) {
     if (await transaction.get(preferences, ['profile'])) await transaction.update(preferences, ['profile'], {sidebarWidth});
     else await transaction.insert(preferences, {id: 'profile', sidebarWidth});
+  }}),
+  ensureWorkspace: factory.define({input: inputs.ensureWorkspace, async server({transaction}, row) {
+    if (!snapshot.workspaces.length) await transaction.insert(workspaces, row);
   }}),
   putWorkspace: factory.define({input: inputs.putWorkspace, async server({transaction}, row) {
     const {id: key, ...values} = row;
@@ -88,6 +92,7 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
 });
 export const clientCommands = hyapp.commandRegistry({
   setSidebarWidth: clientFactory.define({contract: createCommandContract({input: inputs.setSidebarWidth})}),
+  ensureWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.ensureWorkspace})}),
   putWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.putWorkspace})}),
   putTabs: clientFactory.define({contract: createCommandContract({input: inputs.putTabs})}),
   renameWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.renameWorkspace})}),

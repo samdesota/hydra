@@ -1,5 +1,6 @@
 @import '../../factory/widget/capture-widget.css';
 @import './design-system/components.css';
+@import './external-link-chooser.css';
 
 :host {
   --hydra-sidebar: 224px; --hydra-topbar: 52px; --hydra-navigation: 44px;

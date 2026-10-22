@@ -1,0 +1,107 @@
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -7,7 +7,10 @@
+ assert(!is_android)
+ 
+ source_set("headers") {
+-  sources = [ "webui_browser.h" ]
++  sources = [
++    "webui_browser.h",
++    "hydra/external_link_chooser.h",
++  ]
+ }
+ 
+ source_set("webui_browser") {
+@@ -58,6 +61,7 @@
+ 
+ source_set("impl") {
+   sources = [
++    "hydra/external_link_chooser.cc",
+     "hydra/dev_resources.cc",
+     "hydra/dev_resources.h",
+     "hydra/shell_recovery.cc",
+@@ -86,7 +90,7 @@
+   ]
+ 
+   if (is_mac) {
+-    sources += [ "webui_browser_window_mac.mm" ]
++    sources += [ "webui_browser_window_mac.mm", "hydra/external_link_chooser_mac.mm" ]
+   }
+ 
+   deps = [
+@@ -100,6 +104,7 @@
+     "//chrome/browser/devtools",
+     "//chrome/browser/extensions",
+     "//chrome/browser/profiles",
++    "//chrome/browser/profiles/keep_alive",
+     "//chrome/browser/resources/webui_browser:resources",
+     "//chrome/browser/sessions",
+     "//chrome/browser/resources/webui_toolbar_shared:resources",
+@@ -150,6 +155,7 @@
+     "//components/favicon/content",
+     "//components/guest_contents/browser",
+     "//components/input",
++    "//components/keep_alive_registry",
+     "//components/omnibox/browser:vector_icons",
+     "//components/sharing_message",
+     "//components/surface_embed/browser",
+--- a/chrome/browser/ui/webui_browser/webui_browser_ui.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_ui.cc
+@@ -6,6 +6,7 @@
+ #include "chrome/browser/ui/webui_browser/hydra/workspace_handler.h"
+ 
+ #include "chrome/browser/ui/webui_browser/hydra/dev_resources.h"
++#include "chrome/browser/ui/webui_browser/hydra/external_link_chooser.h"
+ #include "chrome/browser/ui/webui_browser/hydra/shell_recovery.h"
+ 
+ #include <array>
+@@ -110,8 +111,9 @@
+   WebUIBrowserWindow* webui_browser_window =
+       WebUIBrowserWindow::FromWebShellWebContents(web_ui->GetWebContents());
+   Profile* profile = Profile::FromWebUI(web_ui);
+-  browser_ = webui_browser_window->browser();
+-  hydra::InstallWorkspaceHandler(web_ui, browser_);
++  browser_ = webui_browser_window ? webui_browser_window->browser() : nullptr;
++  hydra::InstallExternalLinkHandler(web_ui);
++  if (browser_) hydra::InstallWorkspaceHandler(web_ui, browser_);
+ 
+   webui::SetBrowserWindowInterface(web_ui->GetWebContents(), browser_);
+ 
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -3,6 +3,9 @@
+ // found in the LICENSE file.
+ 
+ #import "chrome/browser/app_controller_mac.h"
++
++#include "chrome/browser/ui/webui_browser/hydra/external_link_chooser.h"
++#include "chrome/browser/ui/webui_browser/webui_browser.h"
+ 
+ #include <AppKit/AppKit.h>
+ #include <dispatch/dispatch.h>
+@@ -2641,7 +2644,7 @@
+   [AppController.sharedController setLastProfile:profile];
+ }
+ 
+-void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
++void OpenStartupTabsInBrowserWithProfile(const StartupTabs& requested_tabs,
+                                          Profile* profile) {
+   if (!profile)
+     return;  // No suitable profile to open the URLs, do nothing.
+@@ -2650,6 +2653,16 @@
+     profile = ProfileManager::MaybeForceOffTheRecordMode(
+         profile->GetOriginalProfile());
+   }
++  StartupTabs tabs;
++  for (const auto& tab : requested_tabs) {
++    if (webui_browser::IsWebUIBrowserEnabled() && tab.url.SchemeIsHTTPOrHTTPS()) {
++      hydra::ShowExternalLinkChooser(profile, tab.url, tab.is_untrusted_launch);
++    } else {
++      tabs.push_back(tab);
++    }
++  }
++  if (tabs.empty()) return;
++
+   // Use FindTabbedBrowser() to ensure URLs open in a normal tabbed browser
+   // window, not in PWA/app windows which cannot accept new tabs.
+   BrowserWindowInterface* browser =

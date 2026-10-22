@@ -2,8 +2,6 @@ import {For, Show, createSignal, onCleanup} from 'solid-js';
 import {render} from 'solid-js/web';
 import {createGatewayQuery} from '@438d/hyapp/solid';
 // These modules are served by Chromium; keep them external to the npm bundle.
-// @ts-ignore Chromium-generated module
-import '../webui_browser.js';
 // @ts-ignore Chromium-provided bridge
 import {sendWithPromise} from 'chrome://resources/js/cr.js';
 // @ts-ignore Local Chromium adapter
@@ -25,6 +23,12 @@ window.addEventListener('error', event => diagnostic('error', {message: event.me
 window.addEventListener('unhandledrejection', event => diagnostic('rejection', {message: String(event.reason?.stack || event.reason)}));
 
 async function start() {
+  if (location.pathname === '/external-link-chooser') {
+    const {startExternalLinkChooser} = await import('./external-link-chooser');
+    return startExternalLinkChooser();
+  }
+  // @ts-ignore Chromium-generated module
+  await import('../webui_browser.js');
   const app = document.querySelector('webui-browser-app') as any;
   await app.updateComplete;
   const {api, region} = await connect(app);

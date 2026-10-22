@@ -2,6 +2,7 @@
 """Hydra local Chromium build entry point (Python 3.9+)."""
 import argparse
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -109,11 +110,16 @@ def launch(extra):
     development = "--dev" in extra
     extra = [arg for arg in extra if arg != "--dev"]
     if development:
+        port = os.environ.get("HYDRA_DEBUG_PORT", "9222")
+        if not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
+            raise RuntimeError("HYDRA_DEBUG_PORT must be an integer from 1 to 65535")
         ui()
         extra = [
             "--hydra-ui-dir=" + str(LOCAL / "ui-dev"),
             "--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2",
-            "--remote-debugging-port=0",
+            # Port zero marks ordinary browsing as automated (navigator.webdriver).
+            # Keep this in sync with devtools-endpoint.mjs for UI reloads.
+            "--remote-debugging-port=" + str(int(port)),
             *extra,
         ]
     run([binary, "--user-data-dir=" + str(LOCAL / "profile"),

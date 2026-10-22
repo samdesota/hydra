@@ -35,7 +35,7 @@ The browser build CLI is available through `npm run browser -- <command>`:
 ```sh
 npm run browser -- doctor
 npm run browser -- build
-npm run browser -- run --dev
+npm run browser:dev
 npm run test:browser
 npm run test:smoke
 ```

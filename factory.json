@@ -1,0 +1,14 @@
+{
+  "actions": [
+    {
+      "id": "run-app",
+      "label": "Run app",
+      "command": ["node", "{repo}/packages/browser/tools/run-task-app.mjs"]
+    },
+    {
+      "id": "typecheck",
+      "label": "Typecheck",
+      "command": ["npm", "run", "typecheck"]
+    }
+  ]
+}

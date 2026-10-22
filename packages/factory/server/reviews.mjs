@@ -3,12 +3,12 @@ import path from 'node:path';
 import {z} from 'zod';
 import {randomUUID} from 'node:crypto';
 import {implementationRuns as runs, reviews, runQuery, reviewQuery, sessionQuery, taskQuery, tasks} from '../src/model.ts';
-import {captureTree, pinTree, snapshotChanges, git} from './change-snapshot.mjs';
+import {captureTree, pinTree, snapshotChanges, git, diffChanges} from './change-snapshot.mjs';
 import {generateWalkthrough, validateWalkthrough} from './walkthrough.mjs';
 import {packageRoot} from './paths.mjs';
 import {receiveRevisions} from './revision-inbox.mjs';
 import {createMergeService} from './merge.mjs';
-const reportSchema = z.object({runId: z.uuid(), sourceTree: z.string().regex(/^[0-9a-f]{40,64}$/).optional(), outcome: z.enum(['complete', 'blocked']), summary: z.string().max(20000), screenshots: z.array(z.string()).max(20).default([])});
+const reportSchema = z.object({runId: z.uuid(), sourceTree: z.string().regex(/^[0-9a-f]{40,64}$/).optional(), sourceHead: z.string().regex(/^[0-9a-f]{40,64}$/).optional(), outcome: z.enum(['complete', 'blocked']), summary: z.string().max(20000), screenshots: z.array(z.string()).max(20).default([])});
 const checkSchema = z.object({id: z.uuid(), command: z.array(z.string()).min(1), cwd: z.string(), startedAt: z.string(), endedAt: z.string(), exitCode: z.number().int(), output: z.string().max(600000), truncated: z.boolean()});
 const now = () => new Date().toISOString();
 export async function createReviewService(store, directory, {executable, generate = generateWalkthrough, generateMessage, onMerged = async () => {}, startPaused = false, interval = 1000} = {}) {
@@ -28,8 +28,8 @@ export async function createReviewService(store, directory, {executable, generat
       const sessions = await store.database.fetch(sessionQuery), session = sessions.find(row => row.id === run.sessionId);
       const task = (await store.database.fetch(taskQuery)).find(row => row.id === run.taskId);
       return {cwd: run.context.worktree, tree: review.sourceTree, baseline: run.baseline, source: path.join(folder(id), 'source'), title: run.context.title,
-        commitMessage: review.content?.commitMessage, branch: session?.snapshot.branch, merge: run.evidence.merge,
-        ready: !closed && review.state === 'ready' && !review.stale && all.filter(row => row.taskId === run.taskId).at(-1)?.id === id && !!task && !task.archived,
+        stale: review.stale || review.state !== 'ready', commitMessage: review.content?.commitMessage, branch: session?.snapshot.branch, merge: run.evidence.merge,
+        ready: !closed && ['ready', 'failed'].includes(review.state) && all.filter(row => row.taskId === run.taskId).at(-1)?.id === id && !!task && !task.archived,
         active: refreshing || sessions.some(row => row.taskId === run.taskId && row.state === 'running' && row.activity !== 'idle')};
     },
     async save(id, merge) {
@@ -69,16 +69,17 @@ export async function createReviewService(store, directory, {executable, generat
     }
     return {summary: report.summary, checks, screenshots};
   }
-  async function fetchMain(cwd) {
+  async function fetchMain(cwd, head = 'HEAD') {
     try {
       await git(cwd, ['fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main']);
       const commit = (await git(cwd, ['rev-parse', 'refs/remotes/origin/main^{commit}'])).trim();
-      return {commit, tree: (await git(cwd, ['rev-parse', `${commit}^{tree}`])).trim()};
+      const baseCommit = (await git(cwd, ['merge-base', commit, head])).trim();
+      return {commit, baseCommit, tree: (await git(cwd, ['rev-parse', `${baseCommit}^{tree}`])).trim()};
     } catch (error) {throw new Error(`Could not fetch origin/main for the change summary: ${error.message}`);}
   }
   async function snapshotAgainstMain(cwd, destination, id, tree, main) {
     await pinTree(cwd, main.commit, `refs/factory/review-bases/${id}`);
-    const snapshot = {...await snapshotChanges(cwd, main.tree, destination, id, tree), baseCommit: main.commit};
+    const snapshot = {...await snapshotChanges(cwd, main.tree, destination, id, tree), baseCommit: main.baseCommit, mainCommit: main.commit, comparison: 'merge-base'};
     await writeFile(path.join(destination, 'diff.json'), JSON.stringify(snapshot));
     return snapshot;
   }
@@ -99,7 +100,7 @@ export async function createReviewService(store, directory, {executable, generat
     catch (error) {
       if (error.code !== 'ENOENT') throw error;
       const tree = report.sourceTree || await captureTree(run.context.worktree);
-      snapshot = await snapshotAgainstMain(run.context.worktree, destination, run.id, tree, await fetchMain(run.context.worktree));
+      snapshot = await snapshotAgainstMain(run.context.worktree, destination, run.id, tree, await fetchMain(run.context.worktree, report.sourceHead));
     }
     await writeFile(path.join(destination, 'context.json'), JSON.stringify({task: {title: run.context.title, description: run.context.description}, planning: run.context.planning, evidence}, null, 2));
     await store.transact(async tx => {
@@ -165,9 +166,11 @@ export async function createReviewService(store, directory, {executable, generat
         if (parent.evidence.merge) throw new Error('Finish the pending merge before updating the summary.');
         const task = (await store.database.fetch(taskQuery)).find(row => row.id === parent.taskId);
         if (!task || task.archived || task.status === 'done') throw new Error('Only an unmerged active task can update its summary.');
+        const head = (await git(parent.context.worktree, ['rev-parse', 'HEAD'])).trim();
         const sourceTree = await captureTree(parent.context.worktree);
-        const main = await fetchMain(parent.context.worktree);
-        if (main.tree === parent.baseline && sourceTree === review.sourceTree && review.state === 'ready' && !review.stale) return {id};
+        const main = await fetchMain(parent.context.worktree, head);
+        const saved = JSON.parse(await readFile(path.join(folder(id), 'diff.json'), 'utf8'));
+        if (saved.comparison === 'merge-base' && main.tree === parent.baseline && sourceTree === review.sourceTree && review.state === 'ready' && !review.stale) return {id};
         const next = randomUUID(), destination = folder(next);
         await mkdir(path.join(destination, 'inbox'), {recursive: true});
         await snapshotAgainstMain(parent.context.worktree, destination, next, sourceTree, main);
@@ -228,6 +231,16 @@ export async function createReviewService(store, directory, {executable, generat
         await tx.update(reviews, [id], {state: 'queued', error: '', updatedAt: now()});
         await tx.update(runs, [id], {state: 'reviewing', error: '', updatedAt: now()});
       });
+    },
+    async liveDiff(id) {
+      const all = await runRows(), run = all.find(row => row.id === id);
+      if (!run || all.filter(row => row.taskId === run.taskId).at(-1)?.id !== id) throw new Error('Open the latest revision to view current changes.');
+      const head = (await git(run.context.worktree, ['rev-parse', 'HEAD'])).trim();
+      const tree = await captureTree(run.context.worktree);
+      const main = await fetchMain(run.context.worktree, head);
+      const diff = await diffChanges(run.context.worktree, main.tree, tree);
+      const review = (await reviewRows()).find(row => row.id === id);
+      return {...diff, comparison: 'merge-base', baseCommit: main.baseCommit, mainCommit: main.commit, stale: !!review && (review.sourceTree !== tree || run.baseline !== main.tree)};
     },
     async diff(id) {return {...JSON.parse(await readFile(path.join(folder(id), 'diff.json'), 'utf8')), raw: await readFile(path.join(folder(id), 'changes.patch'), 'utf8')};},
     async image(id, name) {

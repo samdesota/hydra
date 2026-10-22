@@ -3,12 +3,13 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {createNodeGatewayHttpHandler} from '@438d/hyapp/node';
+import {actionRequest} from './actions.mjs';
 import {reviewRequest} from './review-http.mjs';
 import {sessionRequest, attachSessionSockets} from './session-http.mjs';
 import {reads} from '../src/model.ts';
 import {output, repoRoot} from './paths.mjs';
 
-export function createFactoryServer(store, {captureService, sessionService, reviewService} = {}) {
+export function createFactoryServer(store, {captureService, sessionService, reviewService, actionService} = {}) {
   const token = randomUUID();
   const gateway = createNodeGatewayHttpHandler({gateway: store.gateway, reads, maxBodyBytes: 128 * 1024,
     principal(req) {
@@ -62,6 +63,7 @@ export function createFactoryServer(store, {captureService, sessionService, revi
         } catch (error) {res.writeHead(400).end(JSON.stringify({error: error.message}));}
         return;
       }
+      if (actionService && await actionRequest(req, res, actionService, token, pathname)) return;
       if (reviewService && await reviewRequest(req, res, reviewService, token, pathname)) return;
       if (sessionService && await sessionRequest(req, res, sessionService, token, pathname)) return;
       if (await gateway(req, res)) return;

@@ -14,7 +14,7 @@ export async function receiveRevisions(store, root) {
       const source = path.join(folder, name);
       let raw; try {raw = await readFile(path.join(source, 'completion.json'), 'utf8');} catch (error) {if (error.code === 'ENOENT') continue; throw error;}
       if (raw.length > 65536) throw new Error('Revision completion report too large.');
-      const report = z.object({runId: z.uuid(), sourceTree: z.string().regex(/^[0-9a-f]{40,64}$/).optional(), parentRunId: z.uuid(), outcome: z.enum(['complete', 'blocked']), summary: z.string().max(20000), screenshots: z.array(z.string()).max(20).default([]), submittedAt: z.iso.datetime()}).parse(JSON.parse(raw));
+      const report = z.object({runId: z.uuid(), sourceTree: z.string().regex(/^[0-9a-f]{40,64}$/).optional(), sourceHead: z.string().regex(/^[0-9a-f]{40,64}$/).optional(), parentRunId: z.uuid(), outcome: z.enum(['complete', 'blocked']), summary: z.string().max(20000), screenshots: z.array(z.string()).max(20).default([]), submittedAt: z.iso.datetime()}).parse(JSON.parse(raw));
       if (report.runId !== name || report.parentRunId !== parent.id) throw new Error('Revision completion identity does not match its inbox.');
       candidates.push({parent, source, report});
     }

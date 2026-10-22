@@ -47,13 +47,13 @@ test('clean worktree merges existing commits without generating or creating anot
   assert.equal(draft.dirty, false); assert.equal(f.generations.length, 0);
   await f.service.merge(f.id, {token: draft.token}); assert.equal(await head(f.worktree), source);
 });
-test('stale, superseded and active reviews cannot merge; edits after preview are rejected', async t => {
+test('superseded and active reviews cannot merge; edits after preview are rejected', async t => {
   const f = await fixture(t), original = await head(f.origin, 'main');
   f.item.ready = false; await assert.rejects(f.service.prepare(f.id), /latest/); f.item.ready = true;
   f.item.active = true; await assert.rejects(f.service.prepare(f.id), /idle/); f.item.active = false;
   const draft = await f.service.prepare(f.id);
   await writeFile(path.join(f.worktree, 'source.txt'), 'changed again\n');
-  await assert.rejects(f.service.merge(f.id, {token: draft.token, message: 'Unapproved'}), /changed since/);
+  await assert.rejects(f.service.merge(f.id, {token: draft.token, message: 'Unapproved'}), /task branch changed/);
   assert.equal(await head(f.origin, 'main'), original); assert.equal(await head(f.worktree), original);
 });
 test('remote changes after preview require a new confirmation; divergent main changes are merged', async t => {
@@ -125,4 +125,18 @@ test('merge preview reuses the saved walkthrough commit message without another 
   assert.equal(f.generations.length, 0);
   await f.service.merge(f.id, {token: first.token, message: 'User-edited message'});
   assert.equal((await git(f.worktree, ['log', '-1', '--format=%s'])).trim(), 'User-edited message');
+});
+
+test('outdated walkthrough warns and merges current changes with a freshly generated commit message', async t => {
+  const f = await fixture(t);
+  f.item.commitMessage = 'Old walkthrough message'; f.item.stale = true;
+  await writeFile(path.join(f.worktree, 'source.txt'), 'new revision\n');
+  await writeFile(path.join(f.worktree, 'new.txt'), 'new file\n');
+  const draft = await f.service.prepare(f.id);
+  assert.equal(draft.summaryOutdated, true);
+  assert.match(draft.patch, /new revision/); assert.ok(draft.files.includes('new.txt'));
+  assert.equal(f.generations.length, 1); assert.notEqual(draft.message, f.item.commitMessage);
+  await f.service.merge(f.id, {token: draft.token, message: draft.message});
+  assert.equal(await git(f.origin, ['show', 'main:source.txt']), 'new revision\n');
+  assert.equal(await git(f.origin, ['show', 'main:new.txt']), 'new file\n');
 });

@@ -22,12 +22,13 @@ export function createMergeService({load, save, executable, generate = generateC
   async function state(id) {
     const item = await load(id);
     if (item.merge?.state === 'pushed') return item;
-    if (!item.ready) throw new Error('Only the latest, current change summary can be merged.');
+    if (!item.ready) throw new Error('Only the latest completed or failed change summary can be merged.');
     if (item.active) throw new Error('Wait for the task’s agent to become idle before merging.');
-    if (await captureTree(item.cwd) !== item.tree) throw new Error('The worktree changed since this summary. Run /implement to create a new review.');
+    const tree = await captureTree(item.cwd);
+    if (item.merge?.state === 'pending' && tree !== await sha(item.cwd, `${item.merge.sourceCommit || item.merge.commit + '^2'}^{tree}`)) throw new Error('The worktree changed after the pending merge. Resolve the pending merge before retrying.');
     const branch = (await command(item.cwd, ['symbolic-ref', '--short', 'HEAD'])).trim();
     if (branch !== item.branch || branch === 'main') throw new Error('The task worktree is no longer on its original task branch.');
-    return {...item, head: await sha(item.cwd, 'HEAD')};
+    return {...item, summaryOutdated: !!item.stale || tree !== item.tree, tree, head: await sha(item.cwd, 'HEAD')};
   }
   async function remote(cwd) {
     const fetchURL = (await command(cwd, ['remote', 'get-url', 'origin'])).trim();
@@ -50,11 +51,11 @@ export function createMergeService({load, save, executable, generate = generateC
     let message = '', warning = '';
     if (dirty && !pending) {
       try {
-        if (item.commitMessage) message = messageSchema.parse(item.commitMessage);
+        if (item.commitMessage && !item.summaryOutdated) message = messageSchema.parse(item.commitMessage);
         else {
           // Older summaries have no saved suggestion; keep their existing fallback.
           const uncommitted = await command(item.cwd, ['diff', '--no-ext-diff', '--no-textconv', item.head, item.tree]);
-          message = messageSchema.parse(await generate({executable, source: item.source, title: item.title, patch: uncommitted}));
+          message = messageSchema.parse(await generate({executable, source: item.cwd, title: item.title, patch: uncommitted}));
         }
       }
       catch {message = `Implement ${item.title.replace(/[\r\n]/g, ' ').slice(0, 150)}`; warning = 'Message generation was unavailable. Review or edit this suggested message.';}
@@ -62,7 +63,7 @@ export function createMergeService({load, save, executable, generate = generateC
     const token = randomUUID();
     drafts.set(token, {id, head: item.head, tree: item.tree, ...target, dirty, pending, expires: Date.now() + 15 * 60000});
     for (const [key, draft] of drafts) if (draft.expires < Date.now()) drafts.delete(key);
-    return {token, dirty: dirty && !pending, message, warning, files, patch: patch.slice(0, 200000), truncated: patch.length > 200000, retry: !!pending, branch: item.branch, includesEarlierChanges: !!item.baseline && item.baseline !== await sha(item.cwd, `${base}^{tree}`)};
+    return {summaryOutdated: item.summaryOutdated, token, dirty: dirty && !pending, message, warning, files, patch: patch.slice(0, 200000), truncated: patch.length > 200000, retry: !!pending, branch: item.branch, includesEarlierChanges: !!item.baseline && item.baseline !== await sha(item.cwd, `${base}^{tree}`)};
   });}
   async function merge(id, input) {return exclusive(async () => {
     const item = await state(id);
@@ -99,7 +100,7 @@ export function createMergeService({load, save, executable, generate = generateC
       // A regular push cannot overwrite concurrent changes on origin/main.
       if (!await ancestor(item.cwd, commit, target.main)) await command(item.cwd, ['push', 'origin', `${commit}:refs/heads/main`]);
     } catch (error) {
-      await save(id, {state: 'pending', commit, remote: target.remote, error: 'Merge saved locally; push failed. Retry the push.'});
+      await save(id, {state: 'pending', commit, sourceCommit: await sha(item.cwd, 'HEAD'), remote: target.remote, error: 'Merge saved locally; push failed. Retry the push.'});
       throw new Error(`Merge saved locally, but push to origin/main failed. You can retry without another commit. ${error.stderr || error.message}`);
     }
     const result = {state: 'pushed', commit, remote: target.remote, pushedAt: new Date().toISOString(), error: ''};

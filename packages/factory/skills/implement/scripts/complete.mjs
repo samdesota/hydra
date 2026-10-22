@@ -14,8 +14,9 @@ await mkdir(inbox, {recursive: true});
 const destination = path.join(inbox, 'completion.json');
 if (await access(destination).then(() => true, () => false)) {console.log('Completion already submitted.'); process.exit(0);}
 const worktree = (await git(process.cwd(), ['rev-parse', '--show-toplevel'])).trim();
+const sourceHead = (await git(worktree, ['rev-parse', 'HEAD'])).trim();
 const sourceTree = await captureTree(worktree);
 await pinTree(worktree, sourceTree, `refs/factory/completions/${revision || id}`);
 const temp = path.join(inbox, `completion-${process.pid}.tmp`);
-await writeFile(temp, JSON.stringify({...report, sourceTree, runId: revision || id, ...(revision ? {parentRunId: id} : {}), submittedAt: new Date().toISOString()})); try {await link(temp, destination);} catch (error) {if (error.code !== 'EEXIST') throw error;} finally {await unlink(temp);}
+await writeFile(temp, JSON.stringify({...report, sourceTree, sourceHead, runId: revision || id, ...(revision ? {parentRunId: id} : {}), submittedAt: new Date().toISOString()})); try {await link(temp, destination);} catch (error) {if (error.code !== 'EEXIST') throw error;} finally {await unlink(temp);}
 console.log('Completion submitted. Factory will refresh the walkthrough in the background. Send a brief final response and end your current turn now. Do not poll or sleep; Factory keeps the session open for feedback. For later edits, do not submit another summary unless the user explicitly asks; they can click Update summary in Factory.');

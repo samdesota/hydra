@@ -98,6 +98,8 @@ void ConfigureDevResources(content::WebUIDataSource* source) {
   source->OverrideContentSecurityPolicy(
       network::mojom::CSPDirectiveName::ImgSrc,
       "img-src 'self' chrome://resources chrome://theme data:;");
+  // Advertise native support before the UI sends any worker messages.
+  source->AddBoolean("hydraAgentWorker", true);
 #if !defined(OFFICIAL_BUILD)
   const base::FilePath directory =
       base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("hydra-ui-dir");

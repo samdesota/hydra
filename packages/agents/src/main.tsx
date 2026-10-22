@@ -1,0 +1,115 @@
+import {For, Show, createSignal, onCleanup, onMount} from 'solid-js';
+import {createStore, reconcile} from 'solid-js/store';
+import {api, watch} from './client';
+import {Setup} from './setup';
+import {TurnView} from './turn';
+import type {Session, Turn, Work} from './types';
+
+function Conversation(props: {id: string; newSession: () => void; title: (title: string) => void}) {
+  const [state, setState] = createStore<{session?: Session; turns: Turn[]; work: Record<string, Work[]>}>({turns: [], work: {}});
+  const [error, setError] = createSignal(''), [connection, setConnection] = createSignal('Connecting…');
+  const [prompt, setPrompt] = createSignal(''), [sending, setSending] = createSignal(false), [older, setOlder] = createSignal(false);
+  const [workErrors, setWorkErrors] = createStore<Record<string, string>>({});
+  const [moreWork, setMoreWork] = createStore<Record<string, boolean>>({});
+  const pages = new Map<string, number>(), loading = new Set<string>();
+  const abort = new AbortController();
+  let container!: HTMLDivElement;
+  const scrollRoot = () => container?.closest('.agent-host') as HTMLElement | null;
+  let pinned = true;
+  const trackScroll = () => {pinned = (scrollRoot()?.scrollHeight || 0) - (scrollRoot()?.clientHeight || 0) - (scrollRoot()?.scrollTop || 0) < 100;};
+  const follow = () => {if (pinned) requestAnimationFrame(() => scrollRoot()?.scrollTo(0, scrollRoot()!.scrollHeight));};
+  let cursor = 0, retry: ReturnType<typeof setTimeout> | undefined, requestId = crypto.randomUUID(), previousPrompt = '';
+  const active = () => state.turns.some(turn => turn.status === 'running');
+  function mergeTurns(incoming: Turn[]) {
+    const rows = new Map(state.turns.map(row => [row.id, {...row}]));
+    for (const row of incoming) rows.set(row.id, row);
+    setState('turns', reconcile([...rows.values()].sort((a, b) => a.number - b.number)));
+  }
+  function mergeWork(turnId: string, incoming: Work[]) {
+    const rows = new Map((state.work[turnId] || []).map(row => [row.id, {...row}]));
+    for (const row of incoming) rows.set(row.id, row);
+    setState('work', turnId, reconcile([...rows.values()].sort((a, b) => a.position - b.position)));
+  }
+  async function loadWork(turnId: string, next = false) {
+    if (loading.has(turnId) || (pages.has(turnId) && !next && !workErrors[turnId])) return;
+    loading.add(turnId); setWorkErrors(turnId, '');
+    try {
+      const rows = await api<Work[]>(`/sessions/${props.id}/work/${turnId}?after=${pages.get(turnId) || 0}`);
+      mergeWork(turnId, rows); pages.set(turnId, rows.at(-1)?.position || pages.get(turnId) || 0); setMoreWork(turnId, rows.length === 100);
+    } catch (error) {setWorkErrors(turnId, String(error));} finally {loading.delete(turnId);}
+  }
+  async function stream() {
+    if (abort.signal.aborted) return;
+    try {
+      setConnection('Live');
+      await watch(props.id, cursor, abort.signal, event => {
+        if (event.sequence <= cursor) return;
+        if (event.type === 'turn') {
+          mergeTurns([event.turn]);
+          if (event.turn.status !== 'running') {
+            setState('work', event.turn.id, []); pages.delete(event.turn.id); setMoreWork(event.turn.id, false);
+          }
+        }
+        else mergeWork(event.item.turnId, [event.item]);
+        cursor = event.sequence; follow();
+      });
+    } catch (error) {if (!abort.signal.aborted) setConnection('Reconnecting…');}
+    if (!abort.signal.aborted) retry = setTimeout(stream, 1500);
+  }
+  async function load() {
+    try {
+      const snapshot = await api<{session: Session; turns: Turn[]}>(`/sessions/${props.id}`);
+      if (abort.signal.aborted) return;
+      setState('session', snapshot.session); mergeTurns(snapshot.turns); setOlder(snapshot.turns.length === 30);
+      props.title(snapshot.session.title); cursor = snapshot.session.cursor;
+      for (const turn of snapshot.turns.filter(t => t.status === 'running')) {
+        do {await loadWork(turn.id, pages.has(turn.id));} while (moreWork[turn.id] && !workErrors[turn.id] && !abort.signal.aborted);
+      }
+      follow(); void stream();
+    } catch (error) {setError(String(error));}
+  }
+  async function loadOlder() {
+    try {const {turns: rows} = await api<{turns: Turn[]}>(`/sessions/${props.id}?before=${state.turns[0]?.number}`);
+      mergeTurns(rows); setOlder(rows.length === 30);
+    } catch (error) {setError(String(error));}
+  }
+  async function send(event: Event) {
+    event.preventDefault(); if (sending() || active() || !prompt().trim()) return;
+    setSending(true); setError('');
+    if (previousPrompt && previousPrompt !== prompt()) requestId = crypto.randomUUID();
+    previousPrompt = prompt();
+    try {
+      const turn = await api<Turn>(`/sessions/${props.id}/turns`, {id: requestId, prompt: prompt()});
+      mergeTurns([turn]); setPrompt(''); requestId = crypto.randomUUID(); previousPrompt = '';
+    } catch (error) {setError(String(error));} finally {setSending(false);}
+  }
+  async function stop() {try {await api(`/sessions/${props.id}/cancel`, {});} catch (error) {setError(String(error));}}
+  onMount(() => {scrollRoot()?.addEventListener('scroll', trackScroll, {passive: true}); void load();});
+  onCleanup(() => {abort.abort(); clearTimeout(retry); scrollRoot()?.removeEventListener('scroll', trackScroll);});
+  return <div class="conversation" ref={container}>
+    <header><div><strong>{state.session?.title || 'Agent session'}</strong><span>{state.session?.provider}{state.session?.model ? ' · ' + state.session.model : ''} · {state.session?.folders.length ? state.session.folders.join(', ') : 'No working folder'}</span></div><small class="connection" role="status">{connection()}</small><button type="button" onClick={props.newSession}>New session</button></header>
+    <main class="transcript"><Show when={older()}><button class="subtle" onClick={loadOlder}>Load earlier turns</button></Show>
+      <For each={state.turns}>{turn => <TurnView turn={turn} sessionId={props.id} work={state.work[turn.id] || []}
+        load={() => loadWork(turn.id, !!pages.has(turn.id) && !!moreWork[turn.id])} more={!!moreWork[turn.id]} error={workErrors[turn.id] || ''}/>}</For>
+      <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
+    </main>
+    <footer><form class="composer" onSubmit={send}><textarea aria-label="Message agent" placeholder="Follow up with your agent…" rows={2} value={prompt()} onInput={e => setPrompt(e.currentTarget.value)}
+      onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e);}}/>
+      <div><span class="muted">{active() ? 'Agent is working' : '⌘ Enter to send'}</span><Show when={active()} fallback={<button class="primary" disabled={sending() || !prompt().trim()}>Send ↑</button>}><button type="button" onClick={stop}>Stop ■</button></Show></div>
+    </form></footer>
+  </div>;
+}
+export function AgentView(props: {id: string; newSession: () => void; title: (title: string) => void; open: (id: string) => void}) {
+  const [exists, setExists] = createSignal(false), [ready, setReady] = createSignal(false), [error, setError] = createSignal('');
+  async function load() {
+    try {await api(`/sessions/${props.id}`); setExists(true); setReady(true); setError('');}
+    catch (error) {if (String(error).includes('Session not found.')) {setExists(false); setReady(true); setError('');} else setError(String(error));}
+  }
+  onMount(load);
+  return <div class="agent-app"><Show when={error()}><p role="alert" class="error">{error()}</p><button onClick={load}>Retry worker connection</button></Show>
+    <Show when={ready()} fallback={<p class="muted">Connecting to the browser worker…</p>}>
+      <Show when={exists()} fallback={<Setup id={props.id} open={props.open} created={session => {props.title(session.title); setExists(true);}}/>}>
+        <Conversation id={props.id} newSession={props.newSession} title={props.title}/>
+      </Show>
+    </Show></div>;
+}

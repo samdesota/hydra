@@ -1,5 +1,7 @@
 // Copyright 2026 The Hydra Authors
 #include "chrome/browser/ui/webui_browser/hydra/workspace_handler.h"
+#include "chrome/browser/ui/webui_browser/hydra/agent_worker.h"
+#include "base/memory/weak_ptr.h"
 #include "chrome/browser/ui/webui_browser/hydra/dev_resources.h"
 
 #include "base/functional/bind.h"
@@ -29,6 +31,13 @@
 #include "ui/gfx/image/image.h"
 
 namespace hydra {
+AgentWorker::AgentWorker(base::FilePath profile) : profile_(std::move(profile)) {}
+AgentWorker::~AgentWorker() { Stop(); }
+AgentWorkerOwner::AgentWorkerOwner(Profile* profile)
+    : worker(base::ThreadPool::CreateSequencedTaskRunner(
+                 {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN}),
+             profile->GetPath()) {}
+AgentWorkerOwner::~AgentWorkerOwner() = default;
 namespace {
 // Match the tab service's JS string representation (handle:type).
 std::string TabId(tabs::TabInterface* tab) {
@@ -40,6 +49,8 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
   explicit WorkspaceHandler(BrowserWindowInterface* browser) : browser_(browser) {}
   void RegisterMessages() override {
     ConfigureDevRequests(web_ui());
+    web_ui()->RegisterMessageCallback("hydraAgentRequest", base::BindRepeating(
+        &WorkspaceHandler::AgentRequest, base::Unretained(this)));
 #if !defined(OFFICIAL_BUILD)
     if (base::CommandLine::ForCurrentProcess()->HasSwitch("hydra-ui-dir")) {
       web_ui()->RegisterMessageCallback("hydraTestExternalLink", base::BindRepeating(
@@ -54,6 +65,18 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
         &WorkspaceHandler::Activate, base::Unretained(this)));
   }
  private:
+  void AgentRequest(const base::ListValue& args) {
+    if (args.size() != 2 || !args[0].is_string() || !args[1].is_string()) return;
+    AllowJavascript();
+    GetAgentWorker(browser_->GetProfile())->worker.AsyncCall(&AgentWorker::Request)
+        .WithArgs(args[1].GetString())
+        .Then(base::BindOnce(&WorkspaceHandler::AgentResponse,
+                            weak_factory_.GetWeakPtr(), args[0].GetString()));
+  }
+  void AgentResponse(std::string callback, std::string response) {
+    if (IsJavascriptAllowed()) ResolveJavascriptCallback(base::Value(callback), base::Value(response));
+  }
+  void OnJavascriptDisallowed() override { weak_factory_.InvalidateWeakPtrs(); }
 #if !defined(OFFICIAL_BUILD)
   void TestExternalLink(const base::ListValue& args) {
     if (args.size() != 2 || !args[0].is_string() || !args[1].is_string()) return;
@@ -154,6 +177,7 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
     ResolveJavascriptCallback(args[0], base::Value(found));
   }
   raw_ptr<BrowserWindowInterface> browser_;
+  base::WeakPtrFactory<WorkspaceHandler> weak_factory_{this};
 };
 }  // namespace
 void InstallWorkspaceHandler(content::WebUI* web_ui, BrowserWindowInterface* browser) {

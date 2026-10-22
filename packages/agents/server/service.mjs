@@ -1,0 +1,136 @@
+import {randomUUID} from 'node:crypto';
+import {mkdir, realpath, stat} from 'node:fs/promises';
+import path from 'node:path';
+import {EventEmitter} from 'node:events';
+import {z} from 'zod';
+import {hydb} from '@438d/hydb';
+import {sessions, turns, work, events} from './store.mjs';
+
+const promptInput = z.object({id: z.uuid(), prompt: z.string().trim().min(1).max(100000)});
+const sessionInput = promptInput.extend({sessionId: z.uuid(), provider: z.enum(['codex', 'anthropic', 'open']),
+  model: z.string().trim().max(200), folders: z.array(z.string().min(1).max(4096)).max(16)});
+export async function createService(store, adapters) {
+  const notifications = new EventEmitter(); notifications.setMaxListeners(0);
+  const running = new Map();
+  let tail = Promise.resolve(), closing = false;
+  const serial = operation => {const result = tail.then(operation); tail = result.catch(() => {}); return result;};
+  async function publish(tx, sessionId, data) {
+    const session = await tx.get(sessions, [sessionId]);
+    const sequence = session.cursor + 1;
+    await tx.update(sessions, [sessionId], {cursor: sequence});
+    await tx.insert(events, {id: `${sessionId}-${sequence}`, sessionId, sequence, data});
+  }
+  async function finish(sessionId, turnId, status, error = '', final = '', finalItemId = '') {
+    await store.transact(async tx => {
+      const turn = await tx.get(turns, [turnId]);
+      if (turn.status !== 'running') return;
+      const result = {...turn, status, error, final, finalItemId, endedAt: Date.now()};
+      const {id, ...values} = result;
+      await tx.update(turns, [turnId], values);
+      await tx.update(sessions, [sessionId], {activeTurn: ''});
+      await publish(tx, sessionId, {type: 'turn', turn: result});
+    });
+    notifications.emit(sessionId);
+  }
+  // Provider processes cannot be assumed to survive a host restart. Keep history,
+  // mark unfinished turns explicitly, and retain provider resume identities.
+  for (const turn of await store.database.fetch(hydb.query(turns).where(r => r.status.eq('running')).many())) {
+    await finish(turn.sessionId, turn.id, 'interrupted', 'Agent host restarted. Send a message to continue.');
+  }
+  async function execute(session, turn, abort) {
+    let completed = false;
+    try {
+      const cwd = session.folders[0] || path.join(store.directory, 'empty', session.id);
+      await mkdir(cwd, {recursive: true});
+      const adapter = adapters[session.provider];
+      for await (const event of adapter.run({session, prompt: turn.prompt, cwd, signal: abort.signal,
+        checkpoint: value => store.checkpoint(session.id, value)})) {
+        abort.signal.throwIfAborted();
+        await serial(async () => {
+          if (event.type === 'resume') {
+            await store.transact(tx => tx.update(sessions, [session.id], {resumeId: event.id}));
+          } else if (event.type === 'item') {
+            const key = `${turn.id}-${Buffer.from(event.id).toString('base64url')}`;
+            const previous = await store.get(work, key);
+            const payloadId = event.payload === undefined ? previous?.payload || '' : randomUUID();
+            if (event.payload !== undefined) await store.payload(payloadId, event.payload);
+            const current = await store.get(sessions, session.id);
+            const row = {id: key, sessionId: session.id, turnId: turn.id, itemId: event.id,
+              position: previous?.position || current.cursor + 1, kind: event.kind,
+              text: event.text.slice(0, 100000), status: event.status || 'completed', payload: payloadId};
+            await store.transact(async tx => {
+              if (previous) {const {id, ...values} = row; await tx.update(work, [key], values);} else await tx.insert(work, row);
+              if (!previous && event.kind === 'tool') {
+                const currentTurn = await tx.get(turns, [turn.id]);
+                await tx.update(turns, [turn.id], {toolCount: currentTurn.toolCount + 1});
+              }
+              await publish(tx, session.id, {type: 'work', item: row});
+            });
+            notifications.emit(session.id);
+          } else if (event.type === 'final') {
+            await finish(session.id, turn.id, 'completed', '', event.text, event.itemId || '');
+            completed = true;
+          }
+        });
+        if (completed) break;
+      }
+      if (!completed) throw new Error('Provider ended without a completed response.');
+    } catch (error) {
+      await serial(() => finish(session.id, turn.id, abort.signal.aborted ? 'cancelled' : 'failed',
+        abort.signal.aborted ? 'Stopped by you.' : error.message));
+    } finally {running.delete(session.id);}
+  }
+  async function startTurn(session, input) {
+    const existing = await store.get(turns, input.id);
+    if (existing) {
+      if (existing.sessionId !== session.id || existing.prompt !== input.prompt) throw new Error('Request ID already used.');
+      return existing;
+    }
+    if (session.activeTurn || running.has(session.id)) throw new Error('Wait for this turn or stop it first.');
+    const turn = {id: input.id, sessionId: session.id, number: session.turnCount + 1, prompt: input.prompt,
+      final: '', status: 'running', error: '', startedAt: Date.now(), endedAt: 0, toolCount: 0, finalItemId: ''};
+    await store.transact(async tx => {
+      await tx.insert(turns, turn);
+      await tx.update(sessions, [session.id], {turnCount: turn.number, activeTurn: turn.id});
+      await publish(tx, session.id, {type: 'turn', turn});
+    });
+    const abort = new AbortController();
+    const entry = {abort, done: null}; running.set(session.id, entry);
+    entry.done = execute(session, turn, abort).catch(error => {console.error('Agent persistence failure:', error.message);});
+    notifications.emit(session.id);
+    return turn;
+  }
+  return {
+    notifications, adapters,
+    create: value => serial(async () => {
+      if (closing) throw new Error('Agent host is stopping.');
+      const input = sessionInput.parse(value);
+      if (!adapters[input.provider]) throw new Error('Provider unavailable.');
+      let session = await store.get(sessions, input.sessionId);
+      if (!session) {
+        const folders = [];
+        for (const folder of input.folders) {
+          if (!path.isAbsolute(folder)) throw new Error('Choose an absolute folder path.');
+          const resolved = await realpath(folder);
+          if (!(await stat(resolved)).isDirectory()) throw new Error('Workspace must be a folder.');
+          if (!folders.includes(resolved)) folders.push(resolved);
+        }
+        if (input.provider === 'open' && !input.model) throw new Error('Enter the open model name.');
+        session = {id: input.sessionId, hostId: 'local', provider: input.provider, model: input.model, folders,
+          title: input.prompt.slice(0, 80), createdAt: Date.now(), cursor: 0, turnCount: 0, activeTurn: '', resumeId: ''};
+        await store.transact(tx => tx.insert(sessions, session));
+      }
+      await startTurn(session, input);
+      return store.get(sessions, session.id);
+    }),
+    send: (id, value) => serial(async () => {
+      if (closing) throw new Error('Agent host is stopping.');
+      const session = await store.get(sessions, id);
+      if (!session) throw new Error('Session not found.');
+      return startTurn(session, promptInput.parse(value));
+    }),
+    cancel(id) {running.get(id)?.abort.abort();},
+    async close() {closing = true; for (const entry of running.values()) entry.abort.abort();
+      await Promise.all([...running.values()].map(entry => entry.done)); await tail;},
+  };
+}

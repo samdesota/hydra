@@ -1,0 +1,51 @@
+import {build} from 'esbuild';
+import {mkdir, rm, symlink, cp, chmod, readFile, access} from 'node:fs/promises';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import path from 'node:path';
+import {createRequire} from 'node:module';
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+export async function prepareWorker(destination = path.join(root, '.local/agents-worker'), packageRuntime = false) {
+  await mkdir(destination, {recursive: true});
+  await build({entryPoints: [path.join(root, 'packages/agents/server/worker.mjs')], outfile: path.join(destination, 'worker.mjs'),
+    bundle: true, platform: 'node', format: 'esm', target: 'node24', packages: 'external'});
+  for (const name of ['node', 'node_modules']) await rm(path.join(destination, name), {recursive: true, force: true});
+  if (packageRuntime) {
+    await cp(process.execPath, path.join(destination, 'node')); await chmod(path.join(destination, 'node'), 0o755);
+    await copyDependencies(destination);
+  } else {
+    await symlink(process.execPath, path.join(destination, 'node'));
+    await symlink(path.join(root, 'node_modules'), path.join(destination, 'node_modules'));
+  }
+  console.log('Browser agent runtime ready:', destination);
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const index = process.argv.indexOf('--package');
+  await prepareWorker(index === -1 ? undefined : process.argv[index + 1], index !== -1);
+}
+
+// Copy only the worker's runtime dependency graph, preserving nested versions
+// and SDK platform executables without shipping workspace/dev-tool symlinks.
+async function copyDependencies(destination) {
+  const copied = new Set();
+  async function copy(name, from, optional = false) {
+    const require = createRequire(from);
+    let source;
+    for (const base of require.resolve.paths(name) || []) {
+      const candidate = path.join(base, name);
+      if (await access(path.join(candidate, 'package.json')).then(() => true, () => false)) {source = candidate; break;}
+    }
+    if (!source) {if (optional) return; throw new Error(`Missing worker dependency: ${name}`);}
+    if (copied.has(source)) return; copied.add(source);
+    const relative = path.relative(path.join(root, 'node_modules'), source);
+    if (relative.startsWith('..')) throw new Error('Install worker dependencies inside the worktree before packaging.');
+    const target = path.join(destination, 'node_modules', relative);
+    await cp(source, target, {recursive: true, verbatimSymlinks: true, filter: value => value !== path.join(source, 'node_modules')});
+    const manifest = path.join(source, 'package.json'), pkg = JSON.parse(await readFile(manifest, 'utf8'));
+    for (const dependency of Object.keys(pkg.dependencies || {})) await copy(dependency, manifest, false);
+    for (const dependency of Object.keys(pkg.optionalDependencies || {})) await copy(dependency, manifest, true);
+    for (const dependency of Object.keys(pkg.peerDependencies || {})) await copy(dependency, manifest, true);
+  }
+  for (const name of ['@438d/hydb', 'zod', '@openai/codex-sdk', '@anthropic-ai/claude-agent-sdk']) {
+    await copy(name, path.join(root, 'packages/agents/package.json'));
+  }
+}

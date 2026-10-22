@@ -94,6 +94,8 @@ def build(targets):
     run([DEPOT / "autoninja", "-C", "out/Hydra", "--fast_local", *targets], cwd=SRC,
         label="build")
     if "chrome" in targets:
+        run(["node", ROOT.parent / "agents/tools/build.mjs", "--package",
+             OUT / "Chromium.app/Contents/Resources/hydra-agents"], label="agents-package")
         signing.sign_if_configured()
 
 
@@ -122,6 +124,8 @@ def launch(extra):
             "--remote-debugging-port=" + str(int(port)),
             *extra,
         ]
+    run(["node", ROOT.parent / "agents/tools/build.mjs"], label="agents-runtime")
+    extra = ["--hydra-agent-runtime=" + str(LOCAL / "agents-worker"), *extra]
     run([binary, "--user-data-dir=" + str(LOCAL / "profile"),
          "--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl",
          "--enable-logging", "--log-file=" + str(LOGS / "chromium-runtime.log"),

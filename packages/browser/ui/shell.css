@@ -1,4 +1,5 @@
 @import '../../whiteboard/src/styles.css';
+@import '../../agents/src/styles.css';
 @import '../../factory/widget/capture-widget.css';
 @import './design-system/components.css';
 @import './external-link-chooser.css';
@@ -147,3 +148,6 @@
 
 #rootContainer, #contentRegion { min-height: 0; overflow: clip !important; overscroll-behavior: none; }
 .tab-list, .workspace-tabs, #extensionsBar { overscroll-behavior: contain; }
+
+.agent-host { position: absolute; inset: 0 0 var(--hydra-workspace-bar) var(--hydra-sidebar); pointer-events: auto; overflow: auto; background: var(--ds-canvas); }
+:host([hydra-empty]) .empty-state.has-agent { display: none; }

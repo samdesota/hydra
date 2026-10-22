@@ -1,0 +1,98 @@
+# Hydra agents
+
+Agent sessions are internal Hydra tabs (`hydra-agent://<id>` is a saved identity,
+not a navigable URL). Their Solid UI renders directly in the browser shell using
+the same pattern as whiteboards. There is no web page or address bar.
+
+## Browser-owned execution
+
+The native `hydraAgentRequest` bridge lazily starts one Node worker per profile.
+A private socket pair connects the browser and worker's stdin/stdout. There is
+no localhost listener, fixed port, daemon, or manually started service. Closing
+a tab leaves the worker and its turns alive. Browser/profile shutdown closes the
+pipe; the worker cancels SDK runs, closes storage, and exits. Browser death also
+closes the pipe. Restart marks unfinished turns interrupted and retains history
+and provider resume IDs. Requests run off the UI thread.
+
+`npm run ui` prepares `.local/agents-worker` alongside the shell bundle. The
+native bridge locates it from `--hydra-ui-dir`; the normal browser launcher also
+passes `--hydra-agent-runtime`. Building the `chrome` target packages the worker,
+Node executable and dependencies into `Contents/Resources/hydra-agents` before
+signing. A native rebuild/restart is required when introducing the bridge; a
+shell-only reload cannot add a new native message handler. The UI checks the
+native `hydraAgentWorker` capability before sending requests, so an older shared
+binary shows a rebuild message instead of aborting on an unknown WebUI message.
+Run the browser test with `--unsupported-native` against an older binary to
+verify this compatibility path.
+
+Provider setup:
+
+- **Codex:** installed Codex SDK and existing authentication; `HYDRA_CODEX_BIN`
+  optionally overrides its executable. Item snapshots stream in real time.
+  Selected folders use `workspace-write`; no folder uses an empty working
+  directory with read-only tools. This is not filesystem read isolation.
+  Network and permission escalation are disabled.
+- **Claude:** Claude Agent SDK with its existing authentication or
+  `ANTHROPIC_API_KEY`. Read/Glob/Grep/Edit/Write are available with folders, and
+  tools are disabled without folders. Edits are accepted and additional
+  permission requests denied. Exposed thinking and text deltas stream.
+- **Open models:** Ollama (`HYDRA_OLLAMA_URL`, default `http://127.0.0.1:11434`),
+  using a Hydra-owned tool loop. List/read/write tools are restricted to selected
+  folders, with no tools without folders. No shell tool is exposed.
+
+The new-session screen inherits the active workspace theme and hue. Its folder
+menu lists selected and recent folders, with Browse inside the menu and a +
+control for adding more. Folder and model menus use the shared themed
+MenuSelect component, with search, arrow navigation, Enter selection, and
+Escape dismissal. Browse opens a keyboard-first dialog at
+`~`: type to filter the current directory, Up/Down to highlight, Right to enter
+a folder, Left (or Backspace with an empty search) to go to its parent, Enter
+to select, and Escape to cancel. Search runs before the result cap so folders
+beyond the first page remain discoverable.
+`/providers` discovers connected providers and their model catalogs: Codex uses
+its app-server account/model control requests, Claude uses SDK account/model
+control requests with no prompt, and Ollama lists installed models. Discovery
+is bounded and never starts a model turn; disconnected/unavailable providers
+are omitted. The connection panel explains how to sign in and refreshes this
+list. No credentials or account details are returned to the renderer.
+
+Credentials, provider checkpoints, and filesystem access stay in the worker.
+
+## Transport and history contract
+
+`AgentTransport.request(path, body?)` is the frontend execution boundary. The
+local implementation sends serialized requests through the native bridge. The
+worker dispatches host-neutral requests; an authenticated remote implementation
+can replace the transport without changing the conversation renderer or SDK
+adapters. Remote execution is not enabled yet. A remote connector must supply
+host identity/ownership, authentication, TLS, and host-side folder selection.
+
+- `/sessions/:id?before=N`: 30 turn summaries, with prompt/final/status metadata.
+- `/sessions/:id/work/:turnId?after=N`: 100 ordered work items, categorized as
+  thinking, commentary, tool, or error. No tool bodies.
+- `/sessions/:id/payload/:itemId?offset=N`: 64 KiB byte pages, fetched only when
+  an individual tool is expanded.
+- `/sessions/:id/events?after=N`: ordered durable event pages. The local client
+  follows the cursor every 150 ms; reconnect never reruns the provider.
+- Session creation and turns carry caller UUIDs for retry deduplication.
+
+HyDB persists separate session, turn, work, and event tables. Large tool payloads
+and open-model checkpoints live in private files outside summary tables. Opening
+history fetches summaries only. Active turns load their work and follow new
+events. Finishing a turn collapses work and releases its frontend details.
+Historical work expands lazily; tool payloads remain independently collapsed.
+Thinking is only the reasoning exposed by the provider.
+
+## Verification
+
+Run `npm run test --workspace=@hydra/agents`, `npm run test --workspace=@hydra/browser`,
+`npm run typecheck`, and `npm run ui`. `node packages/agents/tests/browser.mjs`
+uses an isolated headless Hydra with this worktree's native bridge, production
+worker, and installed Codex SDK. A deterministic executable substitutes for the
+model, so no live/billable requests occur. It checks native tab creation, absent
+URL bar, automatic worker startup, tab close/reopen, lazy fetching and shutdown.
+Use `HYDRA_TEST_BINARY` with a rebuilt compatible binary, following the browser's
+headless automation documentation. Worker unit tests verify pipe EOF and restart.
+
+The browser test’s `--setup-states` mode supplies discovery fixtures to verify
+the empty/connected selector, connection panel, recent folders, and hue changes.

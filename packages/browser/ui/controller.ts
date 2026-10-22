@@ -1,8 +1,11 @@
 import {boardIdFromUrl} from '../../whiteboard/src/model';
+import {agentIdFromUrl} from '../../agents/src/tabs';
 import {DEFAULT_HUE} from './workspace-appearance';
 import {nextPosition, type SavedTab, type Workspace} from './model';
 import type {openRepository} from './repository';
 import {createTabFaviconCache} from './tab-favicon-state';
+
+const isInternalTab = (url: string) => !!(boardIdFromUrl(url) || agentIdFromUrl(url));
 
 export interface NativeTab {
   id: string; nativeId: string; local: boolean; active: boolean; url: string; title: string;
@@ -89,8 +92,8 @@ export async function createController(
     if (active && active.id !== lastActive) {
       const saved = repository.snapshot().tabs.find(tab => tab.id === active.id);
       const selected = state.tabs.find(row => row.id === selections[workspaceId]);
-      const restoringBoard = !lastActive && selected && boardIdFromUrl(selected.url);
-      if (saved && !restoringBoard) {
+      const restoringInternal = !lastActive && selected && isInternalTab(selected.url);
+      if (saved && !restoringInternal) {
         workspaceId = saved.workspaceId;
         selections[workspaceId] = active.id;
       }
@@ -101,7 +104,7 @@ export async function createController(
   async function select(id: string) {
     const saved = repository.snapshot().tabs.find(row => row.id === id);
     if (!saved) throw new Error('Tab no longer exists');
-    if (boardIdFromUrl(saved.url)) {
+    if (isInternalTab(saved.url)) {
       workspaceId = saved.workspaceId;
       selections[workspaceId] = id;
       remember();
@@ -174,6 +177,11 @@ export async function createController(
       await select(row.id);
       return row;
     }),
+    renameTab: (id: string, title: string) => queued(async () => {
+      const row = repository.snapshot().tabs.find(tab => tab.id === id);
+      if (row && row.title !== title) await repository.client.dispatch('putTabs', [{...row, title}]);
+      emit();
+    }),
     moveTab: (id: string, target: string) => queued(async () => {
       const state = repository.snapshot();
       const row = state.tabs.find(tab => tab.id === id);
@@ -195,8 +203,8 @@ export async function createController(
         await reconcile();
       } else await repository.client.dispatch('removeTabs', [id]);
       // Native fallback activation during a background close must not dismiss
-      // the whiteboard currently displayed by the shell.
-      if (selectedBefore && selectedBefore.id !== id && boardIdFromUrl(selectedBefore.url) &&
+      // the internal tab currently displayed by the shell.
+      if (selectedBefore && selectedBefore.id !== id && isInternalTab(selectedBefore.url) &&
           repository.snapshot().tabs.some(row => row.id === selectedBefore.id)) {
         await select(selectedBefore.id);
         return;

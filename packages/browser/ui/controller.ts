@@ -1,9 +1,11 @@
-import {nextPosition, type SavedTab} from './model';
+import {DEFAULT_HUE} from './workspace-appearance';
+import {nextPosition, type SavedTab, type Workspace} from './model';
 import type {openRepository} from './repository';
 import {createTabFaviconCache} from './tab-favicon-state';
 
 export interface NativeTab {
   id: string; nativeId: string; local: boolean; active: boolean; url: string; title: string;
+  backgroundColor?: string;
   faviconUrl?: string;
   faviconValid?: boolean;
 }
@@ -54,7 +56,7 @@ export async function createController(
     native = faviconCache.update(native, api.tabs.list());
     let state = repository.snapshot();
     if (!state.workspaces.length) {
-      await repository.client.dispatch('putWorkspace', {id: crypto.randomUUID(), name: 'Personal', position: nextPosition([])});
+      await repository.client.dispatch('ensureWorkspace', {id: crypto.randomUUID(), name: 'Personal', position: nextPosition([])});
       state = repository.snapshot();
     }
     if (!state.workspaces.some(row => row.id === workspaceId)) {
@@ -128,12 +130,16 @@ export async function createController(
       if (target) await select(target.id);
       else remember();
     }),
-    createWorkspace: (name: string) => queued(async () => {
-      const row = {id: crypto.randomUUID(), name, position: nextPosition(repository.snapshot().workspaces)};
+    createWorkspace: (name: string, appearance: Pick<Workspace, 'emoji' | 'hue'> = {emoji: '', hue: DEFAULT_HUE}) => queued(async () => {
+      const row = {id: crypto.randomUUID(), name, ...appearance, position: nextPosition(repository.snapshot().workspaces)};
       await repository.client.dispatch('putWorkspace', row);
       workspaceId = row.id;
       remember();
       return row;
+    }),
+    updateWorkspace: (id: string, values: Pick<Workspace, 'name' | 'emoji' | 'hue'>) => queued(async () => {
+      await repository.client.dispatch('updateWorkspace', {id, ...values});
+      emit();
     }),
     renameWorkspace: (id: string, name: string) => queued(async () => {
       await repository.client.dispatch('renameWorkspace', {id, name});

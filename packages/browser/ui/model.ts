@@ -1,9 +1,11 @@
 import {hydb, id, text, index, integer} from '@438d/hydb';
 import {createClientCommandFactory, createCommandContract, hyapp} from '@438d/hyapp';
 import {z} from 'zod';
+import {DEFAULT_HUE, isWorkspaceEmoji, normalizeHue} from './workspace-appearance';
 
 export const workspaces = hydb.table('workspaces', {
   id: id().primaryKey(), name: text().notNull(), position: text().notNull(),
+  emoji: text().notNull(), hue: integer().notNull(),
 });
 export const tabs = hydb.table('tabs', {
   id: id().primaryKey(), workspaceId: id().notNull().references(() => workspaces.id),
@@ -21,14 +23,31 @@ const preferenceRow = z.object({id: z.string(), sidebarWidth: sidebarWidthInput}
 export const schema = hydb.schema({workspaces, tabs, preferences});
 export const workspaceQuery = hydb.query(workspaces).orderBy(row => row.position.asc()).many();
 export const tabsQuery = hydb.query(tabs).orderBy(row => row.position.asc()).many();
-export const workspaceRow = z.object({id: z.uuid(), name: z.string().trim().min(1).max(100), position: z.string()});
+const legacyWorkspaceRow = z.object({id: z.uuid(), name: z.string().trim().min(1).max(100), position: z.string()});
 export const tabRow = z.object({id: z.uuid(), workspaceId: z.uuid(), url: z.string(), title: z.string(), position: z.string()});
+export const appearanceInput = z.object({
+  emoji: z.string().max(64).refine(isWorkspaceEmoji, 'Choose a single emoji or the default icon'),
+  hue: z.number().int().min(0).max(359),
+});
+export const workspaceRow = legacyWorkspaceRow.extend({
+  emoji: appearanceInput.shape.emoji.default(''), hue: appearanceInput.shape.hue.default(DEFAULT_HUE),
+});
 const legacySnapshotSchema = z.object({version: z.literal(1), revision: z.number().int().nonnegative(),
-  workspaces: z.array(workspaceRow), tabs: z.array(tabRow)});
-export const snapshotSchema = z.union([
+  workspaces: z.array(legacyWorkspaceRow), tabs: z.array(tabRow)});
+const legacySnapshots = z.union([
   legacySnapshotSchema.extend({version: z.literal(2), preferences: z.array(preferenceRow)}),
-  legacySnapshotSchema.transform(snapshot => ({...snapshot, version: 2 as const, preferences: []})),
+  legacySnapshotSchema.transform(snapshot => ({...snapshot, preferences: []})),
 ]);
+const currentSnapshotSchema = legacySnapshotSchema.extend({version: z.literal(3),
+  workspaces: z.array(workspaceRow), preferences: z.array(preferenceRow)});
+export function migrateSnapshot(value: unknown, legacyHue: unknown = DEFAULT_HUE) {
+  if ((value as {version?: number})?.version === 3) return currentSnapshotSchema.parse(value);
+  const snapshot = legacySnapshots.parse(value);
+  return {...snapshot, version: 3 as const, workspaces: snapshot.workspaces.map(row => ({
+    ...row, emoji: '', hue: normalizeHue(legacyHue),
+  }))};
+}
+export const snapshotSchema = z.union([currentSnapshotSchema, legacySnapshots.transform(value => migrateSnapshot(value))]);
 export type Workspace = z.infer<typeof workspaceRow>;
 export type SavedTab = z.infer<typeof tabRow>;
 export type Snapshot = z.infer<typeof snapshotSchema>;
@@ -42,8 +61,10 @@ const clientFactory = createClientCommandFactory();
 const inputs = {
   setSidebarWidth: sidebarWidthInput,
   putWorkspace: workspaceRow,
+  ensureWorkspace: workspaceRow,
   putTabs: z.array(tabRow),
   removeTabs: z.array(z.uuid()),
+  updateWorkspace: appearanceInput.extend({id: z.uuid(), name: workspaceRow.shape.name}),
   renameWorkspace: z.object({id: z.uuid(), name: workspaceRow.shape.name}),
   removeWorkspace: z.object({id: z.uuid(), targetId: z.uuid()}),
 };
@@ -53,6 +74,9 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
   setSidebarWidth: factory.define({input: inputs.setSidebarWidth, async server({transaction}, sidebarWidth) {
     if (await transaction.get(preferences, ['profile'])) await transaction.update(preferences, ['profile'], {sidebarWidth});
     else await transaction.insert(preferences, {id: 'profile', sidebarWidth});
+  }}),
+  ensureWorkspace: factory.define({input: inputs.ensureWorkspace, async server({transaction}, row) {
+    if (!snapshot.workspaces.length) await transaction.insert(workspaces, row);
   }}),
   putWorkspace: factory.define({input: inputs.putWorkspace, async server({transaction}, row) {
     const {id: key, ...values} = row;
@@ -66,6 +90,10 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
       if (await transaction.get(tabs, [key])) await transaction.update(tabs, [key], values);
       else await transaction.insert(tabs, row);
     }
+  }}),
+  updateWorkspace: factory.define({input: inputs.updateWorkspace, async server({transaction}, {id, ...values}) {
+    if (!await transaction.get(workspaces, [id])) throw new Error('Workspace no longer exists');
+    await transaction.update(workspaces, [id], values);
   }}),
   renameWorkspace: factory.define({input: inputs.renameWorkspace, async server({transaction}, {id, name}) {
     if (!await transaction.get(workspaces, [id])) throw new Error('Workspace no longer exists');
@@ -88,8 +116,10 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
 });
 export const clientCommands = hyapp.commandRegistry({
   setSidebarWidth: clientFactory.define({contract: createCommandContract({input: inputs.setSidebarWidth})}),
+  ensureWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.ensureWorkspace})}),
   putWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.putWorkspace})}),
   putTabs: clientFactory.define({contract: createCommandContract({input: inputs.putTabs})}),
+  updateWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.updateWorkspace})}),
   renameWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.renameWorkspace})}),
   removeWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.removeWorkspace})}),
   removeTabs: clientFactory.define({contract: createCommandContract({input: inputs.removeTabs})}),

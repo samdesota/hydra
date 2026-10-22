@@ -14,6 +14,7 @@ Keep each patch limited to one purpose. Implement Hydra behavior in `overlay/` w
 | 0008 | Start extension side-panel renderers when SurfaceEmbed hosts their detached views. |
 | 0009 | Avoid viewport notifications against a crashed parent renderer and tolerate its already-cleared performance-manager embedder relationship. |
 | 0010 | Persist Hydra UUIDs in Chromium session metadata, expose a profile-scoped native bridge, and allow Solid’s static-template Trusted Types policy. |
+| 0014 | Route external macOS web links through a frameless workspace chooser, sharing the profile repository and reusing Hydra windows. |
 
 Patch 0003 addresses a specific upstream gap: built-in panels wrap a named WebView, whereas extension panels are WebViews themselves. Patch 0005 preserves upstream's explicit visibility handling for tabs that have not attached a surface yet.
 

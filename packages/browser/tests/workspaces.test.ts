@@ -2,7 +2,7 @@ import {navigationUrl} from '../ui/navigation';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {openRepository, type Persistence} from '../ui/repository';
-import {snapshotSchema, type Snapshot} from '../ui/model';
+import {migrateSnapshot, snapshotSchema, type Snapshot} from '../ui/model';
 import {createController, type BrowserApi, type NativeTab} from '../ui/controller';
 import {createTabFaviconCache} from '../ui/tab-favicon-state';
 
@@ -82,7 +82,7 @@ function persistence() {
   };
   return {storage, fail: () => { fail = true; }};
 }
-const workspace = (name: string) => ({id: crypto.randomUUID(), name, position: '0000000000001024'});
+const workspace = (name: string) => ({id: crypto.randomUUID(), name, position: '0000000000001024', emoji: '', hue: 250});
 
 test('legacy profiles acquire preferences without losing workspace or tab data', async () => {
   const work = workspace('Existing');
@@ -95,7 +95,7 @@ test('legacy profiles acquire preferences without losing workspace or tab data',
   await repository.client.dispatch('setSidebarWidth', 300);
   assert.deepEqual(repository.snapshot().workspaces, [work]);
   assert.deepEqual(repository.snapshot().tabs, [tab]);
-  assert.equal(repository.snapshot().version, 2);
+  assert.equal(repository.snapshot().version, 3);
   assert.equal(repository.snapshot().revision, 8);
   await repository.close();
   const reopened = await openRepository(storage);
@@ -249,4 +249,116 @@ test('address input normalizes URLs and rejects unsupported protocols', () => {
   for (const input of ['', 'not a host', 'javascript:alert(1)', 'data:text/html,hello', 'file:///tmp/test']) {
     assert.throws(() => navigationUrl(input));
   }
+});
+
+test('legacy workspace appearance preserves the old hue once and defaults invalid hues', () => {
+  const row = {id: crypto.randomUUID(), name: 'Existing', position: '1'};
+  for (const version of [1, 2]) {
+    const legacy = {version, revision: 5, workspaces: [row], tabs: [], ...(version === 2 ? {preferences: [{id: 'profile', sidebarWidth: 300}]} : {})};
+    const migrated = migrateSnapshot(legacy, '145');
+    assert.deepEqual(migrated.workspaces, [{...row, emoji: '', hue: 145}]);
+    assert.equal(migrated.version, 3);
+    assert.equal(migrated.revision, 5);
+    assert.deepEqual(migrateSnapshot(migrated, 300), migrated, 'legacy global hue no longer controls migrated workspaces');
+    assert.equal(migrateSnapshot(legacy, 'bad').workspaces[0].hue, 250);
+  }
+});
+
+test('workspace appearance stays independent across concurrent windows, renames and reopen', async () => {
+  const {storage} = persistence();
+  const left = await openRepository(storage), right = await openRepository(storage);
+  const home = workspace('Home'), work = workspace('Work');
+  await left.client.dispatch('putWorkspace', home);
+  await left.client.dispatch('putWorkspace', work);
+  await Promise.all([
+    left.client.dispatch('updateWorkspace', {id: home.id, name: 'Love', emoji: '❤️', hue: 15}),
+    right.client.dispatch('updateWorkspace', {id: work.id, name: 'Studio', emoji: '👩🏽‍💻', hue: 300}),
+  ]);
+  await left.client.dispatch('renameWorkspace', {id: work.id, name: 'Renamed'});
+  await right.refresh();
+  assert.deepEqual(left.snapshot(), right.snapshot());
+  assert.deepEqual(left.snapshot().workspaces.find(row => row.id === home.id), {...home, name: 'Love', emoji: '❤️', hue: 15});
+  assert.deepEqual(left.snapshot().workspaces.find(row => row.id === work.id), {...work, name: 'Renamed', emoji: '👩🏽‍💻', hue: 300});
+  const reopened = await openRepository(storage);
+  assert.deepEqual(reopened.snapshot(), left.snapshot());
+  await left.close(); await right.close(); await reopened.close();
+});
+
+test('invalid, missing and failed appearance edits leave saved workspaces intact', async () => {
+  const disk = persistence();
+  const repository = await openRepository(disk.storage);
+  const row = workspace('Saved');
+  await repository.client.dispatch('putWorkspace', row);
+  const before = repository.snapshot();
+  for (const hue of [-1, 360, 1.5, NaN]) {
+    await assert.rejects(repository.client.dispatch('updateWorkspace', {...row, hue}));
+  }
+  for (const emoji of ['text', '❤️❤️', '<img>', 'a'.repeat(65)]) {
+    await assert.rejects(repository.client.dispatch('updateWorkspace', {...row, emoji}));
+  }
+  await assert.rejects(repository.client.dispatch('updateWorkspace', {...row, id: crypto.randomUUID()}), /no longer exists/);
+  assert.deepEqual(repository.snapshot(), before);
+  disk.fail();
+  await assert.rejects(repository.client.dispatch('updateWorkspace', {...row, emoji: '❤️', hue: 15}), /Disk full/);
+  assert.deepEqual(repository.snapshot(), before);
+  assert.deepEqual(await disk.storage.read(), before);
+  await repository.close();
+});
+
+test('chooser and shell initialize exactly one default workspace concurrently', async () => {
+  const {storage} = persistence();
+  const left = await openRepository(storage), right = await openRepository(storage);
+  await Promise.all([left.client.dispatch('ensureWorkspace', workspace('Personal')),
+    right.client.dispatch('ensureWorkspace', workspace('Personal'))]);
+  await left.refresh();
+  assert.equal(left.snapshot().workspaces.length, 1);
+  await left.close(); await right.close();
+});
+
+test('external link assignment is durable before native insertion, with distinct duplicate URLs', async () => {
+  const {openExternalLink} = await import('../ui/external-link');
+  const {storage} = persistence();
+  const repository = await openRepository(storage);
+  const target = workspace('Work');
+  await repository.client.dispatch('putWorkspace', target);
+  for (let i = 0; i < 2; i++) {
+    const request = {id: crypto.randomUUID(), url: 'https://example.com', remaining: 1};
+    await openExternalLink(repository, request, target.id, async id => {
+      const saved = (await storage.read())!.tabs.find(tab => tab.id === id);
+      assert.equal(saved?.workspaceId, target.id);
+      assert.equal(saved?.url, request.url);
+      return true;
+    });
+  }
+  assert.equal(repository.snapshot().tabs.length, 2);
+  await repository.close();
+});
+
+test('external links reject stale workspaces and failed persistence before opening', async () => {
+  const {openExternalLink} = await import('../ui/external-link');
+  const disk = persistence();
+  const repository = await openRepository(disk.storage);
+  const target = workspace('Work');
+  await repository.client.dispatch('putWorkspace', target);
+  const request = {id: crypto.randomUUID(), url: 'https://example.com', remaining: 1};
+  const open = async () => { assert.fail('Must not create a native tab'); return true; };
+  await assert.rejects(openExternalLink(repository, request, crypto.randomUUID(), open), /Workspace/);
+  disk.fail();
+  await assert.rejects(openExternalLink(repository, request, target.id, open), /Disk full/);
+  assert.equal(repository.snapshot().tabs.length, 0);
+  await repository.close();
+});
+
+test('external link rejection rolls back the saved tab; uncertain transport failure keeps its identity', async () => {
+  const {openExternalLink} = await import('../ui/external-link');
+  const {storage} = persistence();
+  const repository = await openRepository(storage);
+  const target = workspace('Work');
+  await repository.client.dispatch('putWorkspace', target);
+  const request = {id: crypto.randomUUID(), url: 'https://example.com', remaining: 1};
+  await assert.rejects(openExternalLink(repository, request, target.id, async () => false), /could not be opened/);
+  assert.equal(repository.snapshot().tabs.length, 0);
+  await assert.rejects(openExternalLink(repository, request, target.id, async () => { throw new Error('Disconnected'); }), /Disconnected/);
+  assert.equal(repository.snapshot().tabs[0].id, request.id);
+  await repository.close();
 });

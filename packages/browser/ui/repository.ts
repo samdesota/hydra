@@ -1,6 +1,7 @@
+import {readLegacyHue} from './workspace-appearance';
 import {hydb, memoryStorage, storageMutation, type Query} from '@438d/hydb';
 import {hyapp, type GatewayClientTransport} from '@438d/hyapp';
-import {clientCommands, principal, readPolicies, schema, createServerCommands, snapshotSchema,
+import {clientCommands, principal, readPolicies, schema, createServerCommands, migrateSnapshot,
   tabs, tabsQuery, workspaces, workspaceQuery, preferences, preferencesQuery, type Snapshot} from './model';
 
 export interface Persistence {
@@ -21,7 +22,7 @@ export async function openBrowserPersistence(): Promise<Persistence> {
     read: () => new Promise((resolve, reject) => {
       const request = db.transaction('state').objectStore('state').get('profile');
       request.onsuccess = () => {
-        try { resolve(request.result === undefined ? undefined : snapshotSchema.parse(request.result)); }
+        try { resolve(request.result === undefined ? undefined : migrateSnapshot(request.result, readLegacyHue())); }
         catch (error) { reject(error); }
       };
       request.onerror = () => reject(request.error);
@@ -55,7 +56,7 @@ async function materialize(snapshot: Snapshot) {
 // policy-checked commands. Web Locks serialize writers across browser windows.
 // Publish only after durable commit; a failed command/write leaves the old view.
 export async function openRepository(persistence: Persistence, notify = () => {}) {
-  let current: Snapshot = await persistence.read() || {version: 2, revision: 0, workspaces: [], tabs: [], preferences: []};
+  let current: Snapshot = await persistence.read() || {version: 3, revision: 0, workspaces: [], tabs: [], preferences: []};
   let view = await materialize(current);
   const listeners = new Set<() => void>();
   let tail: Promise<unknown> = Promise.resolve();
@@ -92,7 +93,7 @@ export async function openRepository(persistence: Persistence, notify = () => {}
       try {
         // HyApp checks command contracts and the local profile policy.
         const result = await next.session.dispatch(request.command as keyof ReturnType<typeof createServerCommands>, request.input as never);
-        const snapshot: Snapshot = {version: 2, revision: previous.revision + 1,
+        const snapshot: Snapshot = {version: 3, revision: previous.revision + 1,
           workspaces: await next.database.fetch(workspaceQuery), tabs: await next.database.fetch(tabsQuery),
           preferences: await next.database.fetch(preferencesQuery)};
         await persistence.write(snapshot);

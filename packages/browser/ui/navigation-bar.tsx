@@ -2,6 +2,7 @@ import {createEffect, createSignal, onCleanup, untrack} from 'solid-js';
 import {IconButton, Input} from './design-system';
 import type {NativeTab} from './controller';
 import {navigationUrl, type NavigationApi} from './navigation';
+import {pageToolbarStyle} from './page-toolbar-style';
 
 export function NavigationBar(props: {
   tab?: NativeTab; api: NavigationApi; report: (error: unknown) => void;
@@ -30,7 +31,7 @@ export function NavigationBar(props: {
     const tab = props.tab;
     if (tab) props.run(() => props.api[action](tab.nativeId));
   }
-  return <nav class="navigation-bar" aria-label="Browser navigation">
+  return <nav class="navigation-bar" aria-label="Browser navigation" style={pageToolbarStyle(props.tab?.backgroundColor)}>
     <IconButton class="navigation-back" variant="ghost" size="sm" icon="arrow" label="Back"
       disabled={!props.tab || !history().canGoBack} onClick={() => navigate('back')}/>
     <IconButton variant="ghost" size="sm" icon="arrow" label="Forward"

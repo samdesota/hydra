@@ -56,7 +56,7 @@ export async function createController(
     native = faviconCache.update(native, api.tabs.list());
     let state = repository.snapshot();
     if (!state.workspaces.length) {
-      await repository.client.dispatch('putWorkspace', {id: crypto.randomUUID(), name: 'Personal', position: nextPosition([])});
+      await repository.client.dispatch('ensureWorkspace', {id: crypto.randomUUID(), name: 'Personal', position: nextPosition([])});
       state = repository.snapshot();
     }
     if (!state.workspaces.some(row => row.id === workspaceId)) {

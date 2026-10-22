@@ -3,6 +3,8 @@
 #include "chrome/browser/ui/webui_browser/hydra/dev_resources.h"
 
 #include "base/functional/bind.h"
+#include "base/command_line.h"
+#include "chrome/browser/ui/webui_browser/hydra/external_link_chooser.h"
 #include "base/memory/raw_ptr.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/stringprintf.h"
@@ -38,6 +40,12 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
   explicit WorkspaceHandler(BrowserWindowInterface* browser) : browser_(browser) {}
   void RegisterMessages() override {
     ConfigureDevRequests(web_ui());
+#if !defined(OFFICIAL_BUILD)
+    if (base::CommandLine::ForCurrentProcess()->HasSwitch("hydra-ui-dir")) {
+      web_ui()->RegisterMessageCallback("hydraTestExternalLink", base::BindRepeating(
+          &WorkspaceHandler::TestExternalLink, base::Unretained(this)));
+    }
+#endif
     web_ui()->RegisterMessageCallback("hydraNativeTabs", base::BindRepeating(
         &WorkspaceHandler::Snapshot, base::Unretained(this)));
     web_ui()->RegisterMessageCallback("hydraBindTab", base::BindRepeating(
@@ -46,6 +54,19 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
         &WorkspaceHandler::Activate, base::Unretained(this)));
   }
  private:
+#if !defined(OFFICIAL_BUILD)
+  void TestExternalLink(const base::ListValue& args) {
+    if (args.size() != 2 || !args[0].is_string() || !args[1].is_string()) return;
+    AllowJavascript();
+    const GURL url(args[1].GetString());
+    if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
+      RejectJavascriptCallback(args[0], base::Value("Expected an HTTP(S) link"));
+      return;
+    }
+    ShowExternalLinkChooser(browser_->GetProfile(), url, false);
+    ResolveJavascriptCallback(args[0], base::Value(true));
+  }
+#endif
   void Save(content::WebContents* contents) {
     auto* helper = sessions::SessionTabHelper::FromWebContents(contents);
     auto* service = SessionServiceFactory::GetForProfile(browser_->GetProfile());

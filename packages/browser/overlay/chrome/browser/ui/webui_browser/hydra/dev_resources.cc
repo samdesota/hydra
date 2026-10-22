@@ -4,19 +4,81 @@
 
 #include "chrome/browser/ui/webui_browser/hydra/dev_resources.h"
 
+#include <memory>
+#include <utility>
+
 #include "base/command_line.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/memory/ref_counted_memory.h"
+#include "base/strings/escape.h"
 #include "base/task/thread_pool.h"
-#include "content/public/browser/web_ui_data_source.h"
+#include "content/public/browser/url_data_source.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
+#include "content/public/browser/web_ui_data_source.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
+#include "url/gurl.h"
 
 namespace hydra {
+namespace {
+// No Mojo bindings, profile data, filesystem access, or network proxy. Code is
+// supplied in the URL by the shell and served only on the untrusted scheme.
+class WhiteboardPreviewSource : public content::URLDataSource {
+ public:
+  std::string GetSource() override {
+    return "chrome-untrusted://hydra-whiteboard-preview/";
+  }
+  std::string GetMimeType(const GURL& url) override { return "text/html"; }
+  bool AllowCaching() override { return false; }
+  bool ShouldDenyXFrameOptions() override { return false; }
+  bool ShouldServeMimeTypeAsContentTypeHeader() override { return true; }
+  bool ShouldServiceRequest(const GURL& url,
+                            content::BrowserContext* browser_context,
+                            int render_process_id) override {
+    return url.SchemeIs("chrome-untrusted") &&
+           url.host() == "hydra-whiteboard-preview" && url.path() == "/";
+  }
+  void StartDataRequest(const GURL& url,
+                        const content::WebContents::Getter& wc_getter,
+                        GotDataCallback callback) override {
+    if (url.query().size() > 2400000) {
+      std::move(callback).Run(nullptr);
+      return;
+    }
+    std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(
+        "<!doctype html><meta charset=\"utf-8\">" +
+        base::UnescapeBinaryURLComponent(url.query())));
+  }
+  std::string GetContentSecurityPolicy(
+      network::mojom::CSPDirectiveName directive) override {
+    using Directive = network::mojom::CSPDirectiveName;
+    switch (directive) {
+      case Directive::DefaultSrc:
+        // URLDataSource does not enumerate Sandbox; include it in this header.
+        return "default-src 'none'; sandbox allow-scripts; "
+               "frame-ancestors chrome://webui-browser;";
+      case Directive::ScriptSrc:
+        return "script-src 'unsafe-inline';";
+      case Directive::StyleSrc:
+        return "style-src 'unsafe-inline';";
+      case Directive::ImgSrc:
+        return "img-src data:;";
+      case Directive::RequireTrustedTypesFor:
+      case Directive::TrustedTypes:
+        return std::string();
+      default:
+        return content::URLDataSource::GetContentSecurityPolicy(directive);
+    }
+  }
+};
+}  // namespace
 
 void ConfigureDevRequests(content::WebUI* web_ui) {
+  web_ui->AddRequestableScheme("chrome-untrusted");
+  content::URLDataSource::Add(web_ui->GetWebContents()->GetBrowserContext(),
+                            std::make_unique<WhiteboardPreviewSource>());
 #if !defined(OFFICIAL_BUILD)
   const base::FilePath directory =
       base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("hydra-ui-dir");
@@ -28,6 +90,16 @@ void ConfigureDevRequests(content::WebUI* web_ui) {
 }
 
 void ConfigureDevResources(content::WebUIDataSource* source) {
+  // Only the isolated whiteboard source can run user-authored code. Never
+  // enable inline scripts or eval in the privileged shell.
+  source->OverrideContentSecurityPolicy(
+      network::mojom::CSPDirectiveName::FrameSrc,
+      "frame-src 'self' chrome-untrusted://hydra-whiteboard-preview;");
+  source->OverrideContentSecurityPolicy(
+      network::mojom::CSPDirectiveName::ImgSrc,
+      "img-src 'self' chrome://resources chrome://theme data:;");
+  // Advertise native support before the UI sends any worker messages.
+  source->AddBoolean("hydraAgentWorker", true);
 #if !defined(OFFICIAL_BUILD)
   const base::FilePath directory =
       base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("hydra-ui-dir");
@@ -38,9 +110,7 @@ void ConfigureDevResources(content::WebUIDataSource* source) {
   source->OverrideContentSecurityPolicy(
       network::mojom::CSPDirectiveName::ConnectSrc,
       "connect-src 'self' http://127.0.0.1:4310;");
-  source->OverrideContentSecurityPolicy(
-      network::mojom::CSPDirectiveName::ImgSrc,
-      "img-src 'self' chrome://resources chrome://theme data:;");
+
   source->SetRequestFilter(
       base::BindRepeating([](const std::string& path) {
         // Exact allowlist: no arbitrary file access, query strings, or traversal.

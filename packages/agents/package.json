@@ -1,0 +1,25 @@
+{
+  "name": "@hydra/agents",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@438d/hydb": "0.3.0",
+    "@anthropic-ai/claude-agent-sdk": "^0.2.0",
+    "@openai/codex-sdk": "^0.160.1",
+    "solid-js": "1.9.16",
+    "zod": "4.6.5",
+    "marked": "18.0.9"
+  },
+  "devDependencies": {
+    "@babel/core": "7.29.7",
+    "babel-preset-solid": "1.9.15",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}

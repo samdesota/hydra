@@ -1,7 +1,11 @@
+import {boardIdFromUrl} from '../../whiteboard/src/model';
+import {agentIdFromUrl} from '../../agents/src/tabs';
 import {DEFAULT_HUE} from './workspace-appearance';
 import {nextPosition, type SavedTab, type Workspace} from './model';
 import type {openRepository} from './repository';
 import {createTabFaviconCache} from './tab-favicon-state';
+
+const isInternalTab = (url: string) => !!(boardIdFromUrl(url) || agentIdFromUrl(url));
 
 export interface NativeTab {
   id: string; nativeId: string; local: boolean; active: boolean; url: string; title: string;
@@ -87,7 +91,9 @@ export async function createController(
     const active = native.find(tab => tab.local && tab.active);
     if (active && active.id !== lastActive) {
       const saved = repository.snapshot().tabs.find(tab => tab.id === active.id);
-      if (saved) {
+      const selected = state.tabs.find(row => row.id === selections[workspaceId]);
+      const restoringInternal = !lastActive && selected && isInternalTab(selected.url);
+      if (saved && !restoringInternal) {
         workspaceId = saved.workspaceId;
         selections[workspaceId] = active.id;
       }
@@ -98,6 +104,12 @@ export async function createController(
   async function select(id: string) {
     const saved = repository.snapshot().tabs.find(row => row.id === id);
     if (!saved) throw new Error('Tab no longer exists');
+    if (isInternalTab(saved.url)) {
+      workspaceId = saved.workspaceId;
+      selections[workspaceId] = id;
+      remember();
+      return;
+    }
     native = await bridge.snapshot();
     const existing = native.find(row => row.id === id);
     if (existing) {
@@ -159,11 +171,16 @@ export async function createController(
       await reconcile();
       remember();
     }),
-    createTab: (url = 'chrome://newtab/') => queued(async () => {
-      const row: SavedTab = {id: crypto.randomUUID(), workspaceId, url, title: 'New tab', position: nextPosition(repository.snapshot().tabs)};
+    createTab: (url = 'chrome://newtab/', title = 'New tab') => queued(async () => {
+      const row: SavedTab = {id: crypto.randomUUID(), workspaceId, url, title, position: nextPosition(repository.snapshot().tabs)};
       await repository.client.dispatch('putTabs', [row]);
       await select(row.id);
       return row;
+    }),
+    renameTab: (id: string, title: string) => queued(async () => {
+      const row = repository.snapshot().tabs.find(tab => tab.id === id);
+      if (row && row.title !== title) await repository.client.dispatch('putTabs', [{...row, title}]);
+      emit();
     }),
     moveTab: (id: string, target: string) => queued(async () => {
       const state = repository.snapshot();
@@ -174,6 +191,7 @@ export async function createController(
       remember();
     }),
     closeTab: (id: string) => queued(async () => {
+      const selectedBefore = repository.snapshot().tabs.find(row => row.id === selections[workspaceId]);
       native = await bridge.snapshot();
       const tab = native.find(row => row.id === id);
       if (tab && !tab.local) throw new Error('Close this tab in its owning window');
@@ -184,9 +202,18 @@ export async function createController(
         // beforeunload can refuse a close; reconcile only confirmed closures.
         await reconcile();
       } else await repository.client.dispatch('removeTabs', [id]);
+      // Native fallback activation during a background close must not dismiss
+      // the internal tab currently displayed by the shell.
+      if (selectedBefore && selectedBefore.id !== id && isInternalTab(selectedBefore.url) &&
+          repository.snapshot().tabs.some(row => row.id === selectedBefore.id)) {
+        await select(selectedBefore.id);
+        return;
+      }
       const remaining = repository.snapshot().tabs.filter(row => row.workspaceId === workspaceId && row.id !== id);
-      if (remaining[0]) await select(remaining[0].id);
-      else { delete selections[workspaceId]; remember(); }
+      if (selections[workspaceId] === id) {
+        if (remaining[0]) await select(remaining[0].id);
+        else { delete selections[workspaceId]; remember(); }
+      }
     }),
     dispose() { disposed = true; clearInterval(timer); api.changes.removeEventListener('change', onNativeChange); },
   };

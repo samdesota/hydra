@@ -56,6 +56,13 @@ class LaunchTest(unittest.TestCase):
         self.run.assert_not_called()
         self.ui.assert_not_called()
 
+    def test_browser_prepares_runtime_but_does_not_launch_a_service(self):
+        hydra.launch([])
+        self.assertIn("--hydra-agent-runtime=" + str(self.root / "agents-worker"), self.command())
+        runtime_commands = [call.args[0] for call in self.run.call_args_list[:-1]]
+        self.assertEqual(len(runtime_commands), 1)
+        self.assertTrue(str(runtime_commands[0][-1]).endswith("agents/tools/build.mjs"))
+
     def test_packaged_launch_does_not_enable_remote_debugging(self):
         hydra.launch([])
         self.assertFalse(any(arg.startswith("--remote-debugging") for arg in self.command()))

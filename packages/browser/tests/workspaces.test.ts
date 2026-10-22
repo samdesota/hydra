@@ -362,3 +362,78 @@ test('external link rejection rolls back the saved tab; uncertain transport fail
   assert.equal(repository.snapshot().tabs[0].id, request.id);
   await repository.close();
 });
+
+test('whiteboard tabs select, restore, move and close without native navigation', async () => {
+  const {boardUrl} = await import('../../whiteboard/src/model');
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value),
+  }});
+  const repository = await openRepository(persistence().storage);
+  const home = workspace('Home'), other = workspace('Other');
+  await repository.client.dispatch('putWorkspace', home);
+  await repository.client.dispatch('putWorkspace', other);
+  const native: NativeTab = {id: crypto.randomUUID(), nativeId: '1:1', local: true, active: true, url: 'https://example.com', title: 'Example'};
+  await repository.client.dispatch('putTabs', [{id: native.id, workspaceId: home.id, url: native.url, title: native.title, position: '1'}]);
+  const api: BrowserApi = {changes: new EventTarget(), tabs: {list: () => [{id: native.nativeId, isActive: true}],
+    create: async () => {throw new Error('Whiteboards must not create native tabs');},
+    activate: async () => {}, close: async () => {throw new Error('Unexpected native close');}, navigate: async () => {throw new Error('Unexpected native navigation');}}};
+  const bridge = {snapshot: async () => [native], bind: async () => true, activate: async () => true};
+  let controller: Awaited<ReturnType<typeof createController>> | undefined;
+  try {
+    controller = await createController(repository, api, bridge, () => {});
+    const board = await controller.createTab(boardUrl(crypto.randomUUID()), 'Whiteboard');
+    assert.equal(controller.state().selectedId, board.id);
+    await controller.reconcile();
+    assert.equal(controller.state().selectedId, board.id, 'polling must not replace a selected board');
+    controller.dispose();
+    controller = await createController(repository, api, bridge, () => {});
+    assert.equal(controller.state().selectedId, board.id, 'session restore preserves board selection');
+    await controller.selectTab(native.id);
+    assert.equal(controller.state().selectedId, native.id);
+    await controller.selectTab(board.id);
+    await controller.moveTab(board.id, other.id);
+    await controller.selectWorkspace(other.id);
+    assert.equal(controller.state().selectedId, board.id);
+    await controller.closeTab(board.id);
+    assert.ok(!repository.snapshot().tabs.some(row => row.id === board.id));
+  } finally {
+    controller?.dispose(); await repository.close();
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original); else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});
+
+test('agent tabs persist and restore without creating or activating native pages', async () => {
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  }});
+  const repository = await openRepository(persistence().storage);
+  const web: NativeTab = {id: crypto.randomUUID(), nativeId: '1:0', local: true, active: true, url: 'https://example.com', title: 'Web'};
+  let created = 0;
+  const api: BrowserApi = {changes: new EventTarget(), tabs: {
+    list: () => [{id: web.nativeId, isActive: true}],
+    create: async () => {created++; throw new Error('Unexpected native page');},
+    activate: async () => {}, close: async () => {}, navigate: async () => {},
+  }};
+  const bridge = {snapshot: async () => [web], bind: async () => true, activate: async () => true};
+  let controller = await createController(repository, api, bridge, error => {throw error;});
+  try {
+    const agent = await controller.createTab(`hydra-agent://${crypto.randomUUID()}`, 'New agent');
+    assert.equal(created, 0); assert.equal(controller.state().selectedId, agent.id);
+    await controller.renameTab(agent.id, 'Review changes');
+    await controller.reconcile(); assert.equal(controller.state().selectedId, agent.id);
+    controller.dispose(); controller = await createController(repository, api, bridge, error => {throw error;});
+    assert.equal(controller.state().selectedId, agent.id);
+    assert.equal(repository.snapshot().tabs.find(tab => tab.id === agent.id)?.title, 'Review changes');
+    await controller.closeTab(agent.id); assert.equal(controller.state().selectedId, web.id);
+    assert.equal(created, 0);
+  } finally {
+    controller.dispose(); await repository.close();
+    if (previousStorage) Object.defineProperty(globalThis, 'sessionStorage', previousStorage);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});

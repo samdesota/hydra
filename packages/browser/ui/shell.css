@@ -113,7 +113,7 @@
 @media (hover: none) { .workspace-caret { opacity: 1; pointer-events: auto; } }
 
 
-.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
+dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 
 /* Re-declare theme tokens on each tab so its hue resolves locally. */
 .workspace-tab-group .workspace-tab { background: var(--workspace-tab-bg); color: var(--ds-accent-text); }

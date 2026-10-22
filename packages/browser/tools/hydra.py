@@ -10,6 +10,7 @@ import sys
 
 import patches
 import signing
+from shared_build_state import build_lock
 from upstream import check_update
 
 from common import (CHECKOUT, DEPOT, LOCAL, LOGS, MANIFEST, OUT, ROOT, SRC,
@@ -77,6 +78,11 @@ def package_ui():
 
 
 def build(targets):
+    with build_lock(LOCAL):
+        _build(targets)
+
+
+def _build(targets):
     require_revision()
     package_ui()
     patches.refresh_generated([
@@ -164,7 +170,8 @@ def main():
         require_revision()
         if options.command == "apply":
             package_ui()
-        getattr(patches, options.command)()
+        with build_lock(LOCAL):
+            getattr(patches, options.command)()
     elif options.command == "check-update":
         if len(options.args) != 1:
             parser.error("check-update requires a full Chromium commit SHA")

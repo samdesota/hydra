@@ -1,0 +1,20 @@
+--- a/chrome/browser/ui/views/webid/fedcm_account_selection_view_desktop.cc
++++ b/chrome/browser/ui/views/webid/fedcm_account_selection_view_desktop.cc
+@@ -1233,8 +1233,15 @@
+ }
+ 
+ views::View* FedCmAccountSelectionView::GetAnchorView() {
+-  return BrowserElementsViews::From(tab_->GetBrowserWindowInterface())
+-      ->RetrieveView(kActiveContentsWebViewRetrievalId);
++  auto* elements =
++      BrowserElementsViews::From(tab_->GetBrowserWindowInterface());
++  if (auto* anchor = elements->RetrieveView(kActiveContentsWebViewRetrievalId)) {
++    return anchor;
++  }
++  // WebUI browser windows embed tabs as surfaces, without a native tab WebView.
++  // Anchor to their shell view so FedCM bubbles still have a parent widget.
++  auto* widget = elements->GetPrimaryWindowWidget();
++  return widget ? widget->GetContentsView() : nullptr;
+ }
+ 
+ AccountSelectionViewBase* FedCmAccountSelectionView::CreateDialogView(

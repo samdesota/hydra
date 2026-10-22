@@ -15,9 +15,12 @@ Keep each patch limited to one purpose. Implement Hydra behavior in `overlay/` w
 | 0009 | Avoid viewport notifications against a crashed parent renderer and tolerate its already-cleared performance-manager embedder relationship. |
 | 0010 | Persist Hydra UUIDs in Chromium session metadata, expose a profile-scoped native bridge, and allow Solid’s static-template Trusted Types policy. |
 | 0014 | Route external macOS web links through a frameless workspace chooser, sharing the profile repository and reusing Hydra windows. |
+| 0015 | Anchor FedCM sign-in bubbles to the native shell when WebUI windows have no native tab WebView. |
 
 Patch 0003 addresses a specific upstream gap: built-in panels wrap a named WebView, whereas extension panels are WebViews themselves. Patch 0005 preserves upstream's explicit visibility handling for tabs that have not attached a surface yet.
 
 During updates, check whether upstream has implemented an equivalent fix and remove the corresponding patch when possible. Do not keep a duplicate embedding stack or replace Chromium's extension runtime.
 
 The original nine-patch baseline changed 10 existing files. Patch 0010 adds small session save/restore hooks; identity and bridge implementations remain in owned overlay files. Candidate compatibility is recorded in `docs/validation.md`.
+
+Run `npm run test:fedcm --workspace=@hydra/browser` after rebuilding to exercise the native sign-in bubble with an isolated profile and a local identity provider. The test selects an account and verifies token delivery without navigating to a real account.

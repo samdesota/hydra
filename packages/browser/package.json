@@ -22,6 +22,7 @@
     "hydra": "python3 tools/hydra.py",
     "ui:reload": "node tools/reload-ui.mjs",
     "test:smoke": "node tools/smoke.mjs",
+    "test:fedcm": "node tools/fedcm-smoke.mjs",
     "test:patches": "python3 -m unittest discover -s tests -v",
     "ui": "node tools/ui.mjs",
     "ui:watch": "node tools/ui.mjs --watch",

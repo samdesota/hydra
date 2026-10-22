@@ -1,0 +1,50 @@
+import {readdir, realpath} from 'node:fs/promises';
+import {homedir} from 'node:os';
+import path from 'node:path';
+import {sessions, turns, work} from './store.mjs';
+import {discoverProviders} from './providers.mjs';
+
+const publicSession = ({resumeId, ...session}) => session;
+// Host-neutral request contract. Local transport is a private browser-owned pipe;
+// a future authenticated remote transport can implement the same requests.
+export function createRequests(store, service) {
+  return async function request({path: route, body}) {
+    if (typeof route !== 'string' || route.length > 8192 || !route.startsWith('/')) throw new Error('Invalid agent request.');
+    const url = new URL(route, 'https://agent.invalid');
+    const parts = url.pathname.split('/').filter(Boolean);
+    const number = name => {
+      const value = Number(url.searchParams.get(name) || 0);
+      if (!Number.isSafeInteger(value) || value < 0) throw new Error('Invalid cursor.');
+      return value;
+    };
+    if (url.pathname === '/providers' && body === undefined) return discoverProviders();
+    if (url.pathname === '/config' && body === undefined) return {hostId: 'local', providers: Object.entries(service.adapters).map(([id, adapter]) => ({id, capabilities: adapter.capabilities}))};
+    if (url.pathname === '/folders' && body === undefined) {
+      const folder = await realpath(url.searchParams.get('path') || homedir());
+      const query = (url.searchParams.get('q') || '').toLocaleLowerCase();
+      const matches = (await readdir(folder, {withFileTypes: true}))
+        .filter(e => e.isDirectory() && (!e.name.startsWith('.') || query.startsWith('.')) && e.name.toLocaleLowerCase().includes(query))
+        .map(e => e.name).sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
+      return {path: folder, parent: path.dirname(folder), home: homedir(), children: matches.slice(0, 200), total: matches.length};
+    }
+    if (url.pathname === '/sessions') return body === undefined ? (await store.listSessions()).map(publicSession) : publicSession(await service.create(body));
+    if (parts[0] !== 'sessions' || !parts[1]) throw new Error('Unknown agent request.');
+    const session = await store.get(sessions, parts[1]);
+    if (!session) throw new Error('Session not found.');
+    if (parts.length === 2 && body === undefined) return {session: publicSession(session), turns: await store.listTurns(session.id, number('before') || undefined)};
+    if (parts[2] === 'turns' && body !== undefined) return service.send(session.id, body);
+    if (parts[2] === 'cancel' && body !== undefined) {service.cancel(session.id); return {ok: true};}
+    if (parts[2] === 'events' && body === undefined) return (await store.listEvents(session.id, number('after'))).map(event => ({sequence: event.sequence, ...event.data}));
+    if (parts[2] === 'work' && body === undefined) {
+      const turn = await store.get(turns, parts[3]);
+      if (!turn || turn.sessionId !== session.id) throw new Error('Turn not found.');
+      return store.listWork(turn.id, number('after'));
+    }
+    if (parts[2] === 'payload' && body === undefined) {
+      const item = await store.get(work, parts[3]);
+      if (!item || item.sessionId !== session.id || !item.payload) throw new Error('Tool payload not found.');
+      return store.readPayload(item.payload, number('offset'));
+    }
+    throw new Error('Unknown agent request.');
+  };
+}

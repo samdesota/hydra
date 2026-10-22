@@ -403,3 +403,37 @@ test('whiteboard tabs select, restore, move and close without native navigation'
     if (original) Object.defineProperty(globalThis, 'sessionStorage', original); else Reflect.deleteProperty(globalThis, 'sessionStorage');
   }
 });
+
+test('agent tabs persist and restore without creating or activating native pages', async () => {
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  }});
+  const repository = await openRepository(persistence().storage);
+  const web: NativeTab = {id: crypto.randomUUID(), nativeId: '1:0', local: true, active: true, url: 'https://example.com', title: 'Web'};
+  let created = 0;
+  const api: BrowserApi = {changes: new EventTarget(), tabs: {
+    list: () => [{id: web.nativeId, isActive: true}],
+    create: async () => {created++; throw new Error('Unexpected native page');},
+    activate: async () => {}, close: async () => {}, navigate: async () => {},
+  }};
+  const bridge = {snapshot: async () => [web], bind: async () => true, activate: async () => true};
+  let controller = await createController(repository, api, bridge, error => {throw error;});
+  try {
+    const agent = await controller.createTab(`hydra-agent://${crypto.randomUUID()}`, 'New agent');
+    assert.equal(created, 0); assert.equal(controller.state().selectedId, agent.id);
+    await controller.renameTab(agent.id, 'Review changes');
+    await controller.reconcile(); assert.equal(controller.state().selectedId, agent.id);
+    controller.dispose(); controller = await createController(repository, api, bridge, error => {throw error;});
+    assert.equal(controller.state().selectedId, agent.id);
+    assert.equal(repository.snapshot().tabs.find(tab => tab.id === agent.id)?.title, 'Review changes');
+    await controller.closeTab(agent.id); assert.equal(controller.state().selectedId, web.id);
+    assert.equal(created, 0);
+  } finally {
+    controller.dispose(); await repository.close();
+    if (previousStorage) Object.defineProperty(globalThis, 'sessionStorage', previousStorage);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});

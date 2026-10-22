@@ -250,3 +250,61 @@ test('address input normalizes URLs and rejects unsupported protocols', () => {
     assert.throws(() => navigationUrl(input));
   }
 });
+
+test('chooser and shell initialize exactly one default workspace concurrently', async () => {
+  const {storage} = persistence();
+  const left = await openRepository(storage), right = await openRepository(storage);
+  await Promise.all([left.client.dispatch('ensureWorkspace', workspace('Personal')),
+    right.client.dispatch('ensureWorkspace', workspace('Personal'))]);
+  await left.refresh();
+  assert.equal(left.snapshot().workspaces.length, 1);
+  await left.close(); await right.close();
+});
+
+test('external link assignment is durable before native insertion, with distinct duplicate URLs', async () => {
+  const {openExternalLink} = await import('../ui/external-link');
+  const {storage} = persistence();
+  const repository = await openRepository(storage);
+  const target = workspace('Work');
+  await repository.client.dispatch('putWorkspace', target);
+  for (let i = 0; i < 2; i++) {
+    const request = {id: crypto.randomUUID(), url: 'https://example.com', remaining: 1};
+    await openExternalLink(repository, request, target.id, async id => {
+      const saved = (await storage.read())!.tabs.find(tab => tab.id === id);
+      assert.equal(saved?.workspaceId, target.id);
+      assert.equal(saved?.url, request.url);
+      return true;
+    });
+  }
+  assert.equal(repository.snapshot().tabs.length, 2);
+  await repository.close();
+});
+
+test('external links reject stale workspaces and failed persistence before opening', async () => {
+  const {openExternalLink} = await import('../ui/external-link');
+  const disk = persistence();
+  const repository = await openRepository(disk.storage);
+  const target = workspace('Work');
+  await repository.client.dispatch('putWorkspace', target);
+  const request = {id: crypto.randomUUID(), url: 'https://example.com', remaining: 1};
+  const open = async () => { assert.fail('Must not create a native tab'); return true; };
+  await assert.rejects(openExternalLink(repository, request, crypto.randomUUID(), open), /Workspace/);
+  disk.fail();
+  await assert.rejects(openExternalLink(repository, request, target.id, open), /Disk full/);
+  assert.equal(repository.snapshot().tabs.length, 0);
+  await repository.close();
+});
+
+test('external link rejection rolls back the saved tab; uncertain transport failure keeps its identity', async () => {
+  const {openExternalLink} = await import('../ui/external-link');
+  const {storage} = persistence();
+  const repository = await openRepository(storage);
+  const target = workspace('Work');
+  await repository.client.dispatch('putWorkspace', target);
+  const request = {id: crypto.randomUUID(), url: 'https://example.com', remaining: 1};
+  await assert.rejects(openExternalLink(repository, request, target.id, async () => false), /could not be opened/);
+  assert.equal(repository.snapshot().tabs.length, 0);
+  await assert.rejects(openExternalLink(repository, request, target.id, async () => { throw new Error('Disconnected'); }), /Disconnected/);
+  assert.equal(repository.snapshot().tabs[0].id, request.id);
+  await repository.close();
+});

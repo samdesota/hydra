@@ -157,3 +157,11 @@ To promote a candidate: unapply Hydra, change `upstream.json`, sync, apply, conf
 `apply` and `unapply` preflight the complete series, refuse to overwrite existing overlay files, and preserve unrelated checkout edits. Unapply before changing patch definitions. If editing copied Hydra files directly in `.local/chromium/src`, preserve those edits in `overlay/` before reconciling the applied copy.
 
 See [the architecture plan](PLAN.md) and [build research](docs/macos-build-research.md). WebUI Browser remains experimental upstream; compatibility is established by tests, not by enabling its feature flag.
+
+## External links
+
+On macOS, HTTP(S) links delivered by other applications open a frameless workspace chooser before creating a tab. Choose with a click or arrow keys and Enter; Escape/Cancel dismisses the current link. Repeated clicks queue in the same chooser, including duplicate URLs. Workspace names and theme come from the existing profile, with live workspace updates. Internal page links and non-web OS launches retain Chromium's handling.
+
+The chooser commits a tab UUID and workspace to the profile repository before native insertion. Native routing reuses the most recently active Hydra window for that profile, including windows on another desktop; it creates a browser only if none exists. This avoids Chromium's `FindTabbedBrowser` filter, which misses Hydra because `WebUIBrowserWindow::IsOnCurrentWorkspace()` is currently unimplemented. Startup OS requests retain Chromium's existing profile-loading queue.
+
+After rebuilding native patches, run `npm run test:external-links --workspace=@hydra/browser` from the repository root. The isolated headless test exercises the native chooser through a development-only bridge, checks cancellation, keyboard selection, workspace updates, queued duplicates, and window reuse, and captures light/dark screenshots. On macOS, add `-- --os-links` to send real URL Apple Events directly to the isolated test process; add `--cold-start` as well to start without a browser window and verify that choosing a workspace creates one. These tests do not change the system's default-browser registration.

@@ -1,0 +1,141 @@
+import {For, Show, createEffect, createMemo, createSignal, onCleanup, onMount} from 'solid-js';
+import {api} from '../../agents/src/client';
+import {FolderControls} from '../../agents/src/folder-controls';
+import {FolderPicker} from '../../agents/src/folder-picker';
+import type {Session} from '../../agents/src/types';
+import {MenuSelect} from './design-system/menu-select';
+import {Icon, IconButton} from './design-system';
+import {address, agentIntent, folderMention, latestFolders, launcherResults, type LauncherResult, type Suggestion} from './new-tab-model';
+
+type Provider = {id: string; name: string; models: {id: string; name: string; default?: boolean}[]};
+const basename = (path: string) => path.split('/').filter(Boolean).at(-1) || path;
+export function NewTabPopup(props: {
+  search: (query: string) => Promise<Suggestion[]>;
+  navigate: (url: string) => Promise<unknown>;
+  whiteboard: () => Promise<unknown>;
+  agent: (id: string) => Promise<unknown>;
+  close: () => void;
+}) {
+  const [query, setQuery] = createSignal(''), [caret, setCaret] = createSignal(0);
+  const [suggestions, setSuggestions] = createSignal<Suggestion[]>([]), [active, setActive] = createSignal('');
+  const [providers, setProviders] = createSignal<Provider[]>([]), [model, setModel] = createSignal('');
+  const [folders, setFolders] = createSignal<string[]>([]), [recent, setRecent] = createSignal<Session[]>([]);
+  const [browse, setBrowse] = createSignal(false), [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal(''), [searchError, setSearchError] = createSignal('');
+  const [loading, setLoading] = createSignal(true), [searching, setSearching] = createSignal(false);
+  const [dismissedMention, setDismissedMention] = createSignal<string>();
+  let dialog!: HTMLDialogElement, input!: HTMLTextAreaElement;
+  let generation = 0, disposed = false, foldersTouched = false;
+  let requestId = crypto.randomUUID(), previousAttempt = '', createdSession: Session | undefined;
+  const sessionId = crypto.randomUUID();
+  const choices = () => providers().flatMap(p => p.models.map(m => ({...m, provider: p.id, key: JSON.stringify([p.id, m.id])})));
+  const selectedModel = () => choices().find(m => m.key === model());
+  const mention = () => dismissedMention() === `${query()}:${caret()}` ? undefined : folderMention(query(), caret());
+  const recentFolders = () => [...new Set(recent().flatMap(s => s.folders))].filter(f => !folders().includes(f));
+  const matchingFolders = () => recentFolders().filter(f => f.toLowerCase().includes(mention()?.query.toLowerCase() || ''));
+  const rows = createMemo(() => launcherResults(query(), suggestions()));
+  const ids = () => mention() ? [...matchingFolders().map(f => `folder:${f}`), 'browse'] : rows().map(r => r.id);
+  const selected = () => ids().includes(active()) ? active() : ids()[0];
+  createEffect(() => {
+    const text = query().trim(), request = ++generation;
+    setSuggestions([]); setSearchError(''); setSearching(true); setActive('');
+    const timer = setTimeout(() => {
+      void props.search(text).then(result => {if (!disposed && request === generation) setSuggestions(result);})
+        .catch(cause => {if (!disposed && request === generation) setSearchError(String(cause));})
+        .finally(() => {if (!disposed && request === generation) setSearching(false);});
+    }, 120);
+    onCleanup(() => clearTimeout(timer));
+  });
+  async function load() {
+    setLoading(true); setError('');
+    const [providerResult, sessionResult] = await Promise.allSettled([api<Provider[]>('/providers'), api<Session[]>('/sessions')]);
+    if (disposed) return;
+    if (providerResult.status === 'fulfilled') {
+      setProviders(providerResult.value);
+      if (!selectedModel()) setModel(choices().find(m => m.default)?.key || choices()[0]?.key || '');
+    } else setError(String(providerResult.reason));
+    if (sessionResult.status === 'fulfilled') {
+      setRecent(sessionResult.value);
+      if (!foldersTouched) setFolders(latestFolders(sessionResult.value));
+    } else setError(String(sessionResult.reason));
+    setLoading(false);
+  }
+  onMount(() => {dialog.showModal(); input.focus(); void load();});
+  onCleanup(() => {disposed = true; generation++; dialog.close();});
+  function addFolder(folder: string) {
+    foldersTouched = true;
+    if (!folders().includes(folder)) setFolders([...folders(), folder]);
+    const token = mention();
+    if (token) {setQuery(query().slice(0, token.start) + query().slice(token.end)); setCaret(token.start);}
+    setBrowse(false); setActive(''); input.focus(); input.setSelectionRange(caret(), caret());
+  }
+  async function launch(row?: LauncherResult) {
+    if (!row || busy()) return;
+    setError('');
+    if (row.kind === 'agent' && query().trim() && !selectedModel()) {setError('Connect an agent provider, then refresh models.'); return;}
+    setBusy(true);
+    try {
+      if (row.kind === 'whiteboard') await props.whiteboard();
+      else if (row.kind === 'agent' && !query().trim()) await props.agent(sessionId);
+      else if (row.kind === 'agent') {
+        const choice = selectedModel()!;
+        const values = {provider: choice.provider, model: choice.id, folders: folders(), prompt: query().trim()};
+        const signature = JSON.stringify(values);
+        if (previousAttempt && previousAttempt !== signature) {requestId = crypto.randomUUID(); createdSession = undefined;}
+        previousAttempt = signature;
+        createdSession ||= await api<Session>('/sessions', {id: requestId, sessionId, ...values});
+        await props.agent(createdSession.id);
+      } else if (row.url) await props.navigate(row.url);
+      props.close();
+    } catch (cause) {setError(String(cause));} finally {setBusy(false);}
+  }
+  function choose() {
+    if (busy()) return;
+    if (mention()) {
+      if (selected() === 'browse') setBrowse(true);
+      else if (selected()?.startsWith('folder:')) addFolder(selected()!.slice(7));
+    } else {
+      // A pending search must not turn a quick one-word Enter into an agent run.
+      if (searching() && !active() && !address(query()) && !agentIntent(query()) && selected() === 'agent') return;
+      void launch(rows().find(row => row.id === selected()));
+    }
+  }
+  function key(event: KeyboardEvent) {
+    if (event.isComposing) return;
+    if (event.key === 'Escape' && mention()) {event.preventDefault(); event.stopPropagation(); setDismissedMention(`${query()}:${caret()}`); return;}
+    if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); if (!busy()) props.close(); return;}
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault(); const list = ids(), index = list.indexOf(selected()!);
+      setActive(list[(index + (event.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length] || '');
+      dialog.querySelector('#launcher-results [role="option"][aria-selected="true"]')?.scrollIntoView({block: 'nearest'});
+    } else if (event.key === 'Enter' && !event.shiftKey) {event.preventDefault(); choose();}
+  }
+  return <dialog ref={dialog} class="new-tab-popup agent-app" aria-label="New tab" onCancel={event => {event.preventDefault(); if (!busy()) props.close();}}
+    onClick={event => {if (event.target === dialog && !busy()) {const r = dialog.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) props.close();}}}>
+    <IconButton class="launcher-close" icon="close" variant="ghost" label="Close new tab" disabled={busy()} onClick={props.close}/>
+    <div class="launcher-composer">
+      <textarea ref={input} role="combobox" aria-label="Search or ask an agent" aria-autocomplete="list" aria-expanded="true" aria-controls="launcher-results" aria-activedescendant={selected() ? `launcher-option-${ids().indexOf(selected()!)}` : undefined}
+        placeholder="Search, enter a URL, or ask an agent…" rows={2} value={query()} disabled={busy()} spellcheck={false}
+        onInput={event => {setQuery(event.currentTarget.value); setCaret(event.currentTarget.selectionStart); setDismissedMention(undefined);}}
+        onClick={() => setCaret(input.selectionStart)} onKeyUp={() => setCaret(input.selectionStart)} onKeyDown={key}/>
+      <div class="launcher-options">
+        <FolderControls folders={folders()} recent={recent().flatMap(session => session.folders)} disabled={busy()} onChange={value => {foldersTouched = true; setFolders(value);}}/>
+        <MenuSelect label="Model" align="end" value={model()} disabled={loading() || busy()} placeholder={loading() ? 'Loading models…' : 'No models connected'} options={providers().flatMap(p => p.models.map(m => ({value: JSON.stringify([p.id, m.id]), label: m.name, group: p.name})))} onChange={setModel} action={{label: 'Refresh models', icon: 'reload', onSelect: () => void load()}}/>
+        <button class="primary launcher-send" aria-label="Start agent" disabled={busy() || loading() || !query().trim() || !selectedModel()} onClick={() => void launch({id: 'agent', kind: 'agent', title: '', detail: ''})}><Icon name="arrow" class="point-up" size={16}/></button>
+      </div>
+
+    </div>
+    <div class="launcher-results" id="launcher-results" role="listbox" aria-label={mention() ? 'Recent folders' : 'Suggestions'} aria-busy={searching()}>
+      <Show when={mention()} fallback={<For each={rows()}>{(row, index) => <div role="option" id={`launcher-option-${index()}`} aria-selected={selected() === row.id} class="launcher-result" onMouseMove={() => setActive(row.id)} onMouseDown={e => e.preventDefault()} onClick={() => void launch(row)}>
+        <Icon name={row.kind === 'agent' ? 'layers' : row.kind === 'whiteboard' ? 'grid' : row.kind === 'search' ? 'search' : 'globe'} size={18}/><div><strong>{row.title}</strong><small>{row.detail}</small></div><span class="launcher-enter">↵</span>
+      </div>}</For>}>
+        <For each={matchingFolders()}>{(folder, index) => <div role="option" id={`launcher-option-${index()}`} aria-selected={selected() === `folder:${folder}`} class="launcher-result" onMouseMove={() => setActive(`folder:${folder}`)} onMouseDown={e => e.preventDefault()} onClick={() => addFolder(folder)}><Icon name="folder" size={18}/><div><strong>{basename(folder)}</strong><small>{folder}</small></div></div>}</For>
+        <div role="option" id={`launcher-option-${matchingFolders().length}`} aria-selected={selected() === 'browse'} class="launcher-result" onMouseMove={() => setActive('browse')} onMouseDown={e => e.preventDefault()} onClick={() => setBrowse(true)}><Icon name="folder-plus" size={18}/><div><strong>Browse folders…</strong><small>{matchingFolders().length ? 'Choose another working folder' : 'No matching recent folders'}</small></div></div>
+      </Show>
+    </div>
+    <Show when={error() || searchError()}><p class="launcher-error" role="alert">{error() || searchError()}</p></Show>
+    <Show when={!loading() && !providers().length}><p class="launcher-error">To use agents, sign in with <code>codex login</code> or <code>claude auth login</code>, or start Ollama, then refresh models.</p></Show>
+    <div class="launcher-footer"><span>↑ ↓ to select · Enter to open</span><span>{busy() ? 'Opening…' : searching() && !mention() ? 'Searching…' : 'Esc to close'}</span></div>
+    <Show when={browse()}><FolderPicker choose={addFolder} close={() => {setBrowse(false); input.focus();}}/></Show>
+  </dialog>;
+}

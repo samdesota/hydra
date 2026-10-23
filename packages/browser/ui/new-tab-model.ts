@@ -1,0 +1,38 @@
+import {navigationUrl} from './navigation';
+import type {Session} from '../../agents/src/types';
+
+export type Suggestion = {kind: 'bookmark' | 'history' | 'search'; title: string; url: string};
+export type LauncherResult = {id: string; kind: Suggestion['kind'] | 'url' | 'agent' | 'whiteboard'; title: string; detail: string; url?: string};
+
+// A single word is a search, unless it has the shape of an address. Do not
+// treat navigationUrl's permissive single-label hostname parsing as detection.
+export function address(input: string): string | undefined {
+  const value = input.trim();
+  if (!value || /\s/.test(value) || !(/^[a-z][a-z\d+.-]*:/i.test(value) || /^(localhost|\[[\da-f:]+\]|[^/]+\.[^/]+)(?:[:/?#]|$)/i.test(value))) return;
+  try {return navigationUrl(value);} catch {return;}
+}
+export function agentIntent(input: string) {return !address(input) && input.trim().split(/\s+/).length >= 3;}
+export function folderMention(input: string, caret: number) {
+  const before = input.slice(0, caret), match = /(?:^|\s)@([^\s@]*)$/.exec(before);
+  return match ? {start: caret - match[1]!.length - 1, end: caret, query: match[1]!} : undefined;
+}
+export function latestFolders(sessions: Session[]) {
+  // The sessions endpoint orders by creation time, newest first.
+  return [...(sessions[0]?.folders || [])];
+}
+export function launcherResults(input: string, suggestions: Suggestion[]): LauncherResult[] {
+  const query = input.trim(), url = address(query);
+  const result: LauncherResult[] = [];
+  if (url) result.push({id: 'url', kind: 'url', title: query, detail: 'Open website', url});
+  const agent: LauncherResult = {id: 'agent', kind: 'agent', title: query ? `Ask agent: ${query}` : 'New agent', detail: 'Start an agent session'};
+  if (query && agentIntent(query)) result.push(agent);
+  if (!query || 'new whiteboard'.includes(query.toLowerCase())) result.push({id: 'whiteboard', kind: 'whiteboard', title: 'New whiteboard', detail: 'Create a blank canvas'});
+  const seen = new Set(url ? [url] : []);
+  for (const row of suggestions) {
+    if (seen.has(row.url)) continue;
+    seen.add(row.url);
+    result.push({id: `${row.kind}:${row.url}`, ...row, detail: row.kind === 'search' ? 'Search the web' : `${row.kind === 'bookmark' ? 'Bookmark' : 'Recent history'} · ${row.url}`});
+  }
+  if (!agentIntent(query)) result.push(agent);
+  return result;
+}

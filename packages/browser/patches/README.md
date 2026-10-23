@@ -17,6 +17,7 @@ Keep each patch limited to one purpose. Implement Hydra behavior in `overlay/` w
 | 0014 | Route external macOS web links through a frameless workspace chooser, sharing the profile repository and reusing Hydra windows. |
 | 0015 | Anchor FedCM sign-in bubbles to the native shell when WebUI windows have no native tab WebView. |
 | 0016 | Restore Hydra sessions by default and keep empty workspace windows alive without automatic New Tab pages. |
+| 0017 | Route New tab commands to the Hydra launcher and add profile-local bookmark/history/search dependencies. |
 
 Patch 0003 addresses a specific upstream gap: built-in panels wrap a named WebView, whereas extension panels are WebViews themselves. Patch 0005 preserves upstream's explicit visibility handling for tabs that have not attached a surface yet.
 

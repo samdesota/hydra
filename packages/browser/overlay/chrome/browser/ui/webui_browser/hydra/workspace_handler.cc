@@ -1,5 +1,6 @@
 // Copyright 2026 The Hydra Authors
 #include "chrome/browser/ui/webui_browser/hydra/workspace_handler.h"
+#include "chrome/browser/ui/webui_browser/hydra/launcher_handler.h"
 #include "chrome/browser/ui/webui_browser/hydra/agent_worker.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/ui/webui_browser/hydra/dev_resources.h"
@@ -182,5 +183,6 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
 }  // namespace
 void InstallWorkspaceHandler(content::WebUI* web_ui, BrowserWindowInterface* browser) {
   web_ui->AddMessageHandler(std::make_unique<WorkspaceHandler>(browser));
+  InstallLauncherHandler(web_ui, browser->GetProfile());
 }
 }  // namespace hydra

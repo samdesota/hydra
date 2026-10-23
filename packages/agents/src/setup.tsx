@@ -1,20 +1,17 @@
-import {For, Show, createSignal, onMount} from 'solid-js';
+import {Show, createSignal, onMount} from 'solid-js';
 import {api} from './client';
-import {FolderPicker} from './folder-picker';
+import {FolderControls} from './folder-controls';
 import {Icon} from '../../browser/ui/design-system/icons';
 import {MenuSelect} from '../../browser/ui/design-system/menu-select';
 import type {Session} from './types';
 type Provider = {id: string; name: string; models: {id: string; name: string; default?: boolean}[]};
-const basename = (folder: string) => folder.split('/').filter(Boolean).at(-1) || folder;
 export function Setup(props: {id: string; open: (id: string) => void; created: (session: Session) => void}) {
   const [providers, setProviders] = createSignal<Provider[]>([]), [selection, setSelection] = createSignal('');
   const [loading, setLoading] = createSignal(true), [connections, setConnections] = createSignal(false);
   const [folders, setFolders] = createSignal<string[]>([]), [prompt, setPrompt] = createSignal('');
-  const [browser, setBrowser] = createSignal(false);
   const [error, setError] = createSignal(''), [busy, setBusy] = createSignal(false), [recent, setRecent] = createSignal<Session[]>([]);
   const choices = () => providers().flatMap(p => p.models.map(m => ({...m, provider: p.id, key: JSON.stringify([p.id, m.id])})));
   const selected = () => choices().find(m => m.key === selection());
-  const recentFolders = () => [...new Set(recent().flatMap(s => s.folders))].filter(f => !folders().includes(f));
   let requestId = crypto.randomUUID(), previousAttempt = '';
   async function refresh() {
     setLoading(true); setError('');
@@ -23,7 +20,6 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
     } catch (error) {setProviders([]); setSelection(''); setError(String(error));} finally {setLoading(false);}
   }
   onMount(() => {void refresh(); void api<Session[]>('/sessions').then(setRecent).catch(error => setError(String(error)));});
-  function add(folder: string) {if (folder && !folders().includes(folder)) setFolders([...folders(), folder]); setBrowser(false);}
   async function submit(event: Event) {
     event.preventDefault(); const choice = selected(); if (busy() || !prompt().trim() || !choice) return;
     setBusy(true); setError('');
@@ -47,15 +43,7 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
       <textarea aria-label="First prompt" placeholder="Ask anything…" value={prompt()} onInput={e => setPrompt(e.currentTarget.value)} required rows={2}
         onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit(e);}}/>
         <div class="setup-composer-actions">
-      <div class="folder-actions">
-        <Show when={folders().length}><MenuSelect label="Working folders" icon="folder" caption={folders().length > 1 ? `${folders().length} folders` : folders().length ? basename(folders()[0]!) : 'No folder'} values={folders()}
-          options={[...folders().map(folder => ({value: folder, label: basename(folder), description: folder, group: 'Working folders', icon: 'folder' as const})), ...recentFolders().map(folder => ({value: folder, label: basename(folder), description: folder, group: 'Recent folders', icon: 'folder' as const}))]}
-          onChange={folder => folders().includes(folder) ? setFolders(folders().filter(f => f !== folder)) : add(folder)}
-          action={{label: 'Browse folders…', icon: 'folder', onSelect: () => setBrowser(true)}}/>
-        </Show>
-        <MenuSelect label="Add folder" icon="folder-plus" iconOnly options={recentFolders().map(folder => ({value: folder, label: basename(folder), description: folder, group: 'Recent folders', icon: 'folder' as const}))} onChange={add}
-          action={{label: 'Browse folders…', icon: 'folder', onSelect: () => setBrowser(true)}}/>
-      </div>
+      <FolderControls folders={folders()} recent={recent().flatMap(session => session.folders)} disabled={busy()} onChange={setFolders}/>
 <div class="model-actions">
           <MenuSelect label="Model" align="end" value={selection()} disabled={loading()} placeholder={loading() ? 'Checking connections…' : 'No models connected'}
             options={providers().flatMap(provider => provider.models.map(model => ({value: JSON.stringify([provider.id, model.id]), label: model.name, group: provider.name})))} onChange={setSelection}
@@ -65,6 +53,5 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
       </div>
       <Show when={error()}><p role="alert" class="setup-error">{error()}</p></Show>
     </form>
-    <Show when={browser()}><FolderPicker choose={add} close={() => setBrowser(false)}/></Show>
   </main>;
 }

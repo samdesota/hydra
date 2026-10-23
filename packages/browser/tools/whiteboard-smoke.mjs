@@ -81,10 +81,10 @@ async function board() {
 try {
   await start();
   let boardTab, markdownId, codeId, beforeRestart;
-  await check('new-tab arrow creates a persistent whiteboard without a native tab', async () => {
+  await check('new-tab popup creates a persistent whiteboard without a native tab', async () => {
     const nativeCount = await cdp.evaluate(shell, 'hydra.tabs.list().length');
-    await click('[aria-label="New tab options"]'); await screenshot('new-tab-menu');
-    await click('.new-tab-menu [role="menuitem"]');
+    await click('.new-tab'); await screenshot('new-tab-popup');
+    await click('#launcher-results [role="option"]');
     await until('whiteboard', () => cdp.evaluate(shell, `!!${element('.wb')}`));
     assert.equal(await cdp.evaluate(shell, 'hydra.tabs.list().length'), nativeCount);
     boardTab = await cdp.evaluate(shell, 'hydra.workspaces.state().selectedId');

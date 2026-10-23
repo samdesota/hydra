@@ -1,0 +1,81 @@
+--- a/chrome/browser/ui/webui_browser/webui_browser_window.h
++++ b/chrome/browser/ui/webui_browser/webui_browser_window.h
+@@ -60,6 +60,9 @@
+   // Returns the WebUIBrowserWindow for a BrowserWindowInterface. If browser
+   // does not use WebUIBrowserWindow, returns nullptr.
+   static WebUIBrowserWindow* FromBrowser(BrowserWindowInterface* browser);
++
++  // Opens the Hydra launcher without creating a native tab.
++  void ShowNewTabPopup();
+   static const WebUIBrowserWindow* FromBrowser(
+       const BrowserWindowInterface* browser);
+ 
+--- a/chrome/browser/ui/webui_browser/webui_browser_window.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_window.cc
+@@ -740,8 +740,20 @@
+     return false;
+   }
+ 
++  if (command_id == IDC_NEW_TAB) {
++    ShowNewTabPopup();
++    return true;
++  }
++
+   return chrome::ExecuteCommand(browser_.get(), command_id,
+                                 accelerator.time_stamp());
++}
++
++void WebUIBrowserWindow::ShowNewTabPopup() {
++  web_view_->RequestFocus();
++  web_view_->GetWebContents()->GetPrimaryMainFrame()->ExecuteJavaScript(
++      u"window.dispatchEvent(new Event('hydra-new-tab'));",
++      base::NullCallback());
+ }
+ 
+ bool WebUIBrowserWindow::CanHandleAccelerators() const {
+--- a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
++++ b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
+@@ -147,6 +147,11 @@
+       return false;
+     }
+ 
++    if (command == IDC_NEW_TAB) {
++      WebUIBrowserWindow::FromBrowser(browser_)->ShowNewTabPopup();
++      return true;
++    }
++
+     // Actually Execute the specific command with |browser_|.
+     // This facilitates commands initiated from keyboard shortcuts.
+     chrome::ExecuteCommandWithDisposition(browser_, command,
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -64,6 +64,8 @@
+     "hydra/external_link_chooser.cc",
+     "hydra/dev_resources.cc",
+     "hydra/dev_resources.h",
++    "hydra/launcher_handler.h",
++    "hydra/launcher_handler.cc",
+     "hydra/shell_recovery.cc",
+     "hydra/shell_recovery.h",
+     "bookmark_bar_page_handler.cc",
+@@ -103,6 +105,8 @@
+     "//chrome/browser/contextual_search",
+     "//chrome/browser/devtools",
+     "//chrome/browser/extensions",
++    "//chrome/browser/history",
++    "//chrome/browser/search_engines",
+     "//chrome/browser/profiles",
+     "//chrome/browser/profiles/keep_alive",
+     "//chrome/browser/resources/webui_browser:resources",
+@@ -155,6 +159,11 @@
+     "//components/favicon/content",
+     "//components/guest_contents/browser",
+     "//components/input",
++    "//components/bookmarks/browser",
++    "//components/history/core/browser",
++    "//components/keyed_service/core",
++    "//components/query_parser",
++    "//components/search_engines",
+     "//components/keep_alive_registry",
+     "//components/omnibox/browser:vector_icons",
+     "//components/sharing_message",

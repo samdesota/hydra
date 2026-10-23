@@ -87,6 +87,10 @@ export async function createController(
     // running, or the saved tab may simply have no local instance yet.
     const removed = [...previous].filter(id => !native.some(row => row.id === id));
     if (removed.length) await repository.client.dispatch('removeTabs', removed);
+    const savedTabs = repository.snapshot().tabs;
+    for (const [workspace, id] of Object.entries(selections)) {
+      if (!savedTabs.some(tab => tab.id === id && tab.workspaceId === workspace)) delete selections[workspace];
+    }
     previous = new Set(native.filter(tab => tab.local).map(tab => tab.id));
     const active = native.find(tab => tab.local && tab.active);
     if (active && active.id !== lastActive) {
@@ -97,8 +101,8 @@ export async function createController(
         workspaceId = saved.workspaceId;
         selections[workspaceId] = active.id;
       }
-      lastActive = active.id;
     }
+    lastActive = active?.id || '';
     remember();
   }
   async function select(id: string) {
@@ -196,11 +200,11 @@ export async function createController(
       const tab = native.find(row => row.id === id);
       if (tab && !tab.local) throw new Error('Close this tab in its owning window');
       if (tab) {
-        // Keep the shell alive when the final tab is closed.
-        if (api.tabs.list().length === 1) await api.tabs.create('chrome://newtab/');
         await api.tabs.close(tab.nativeId);
         // beforeunload can refuse a close; reconcile only confirmed closures.
         await reconcile();
+        // A cancelled or pending beforeunload keeps its tab and selection.
+        if (native.some(row => row.id === id)) return;
       } else await repository.client.dispatch('removeTabs', [id]);
       // Native fallback activation during a background close must not dismiss
       // the internal tab currently displayed by the shell.
@@ -210,7 +214,7 @@ export async function createController(
         return;
       }
       const remaining = repository.snapshot().tabs.filter(row => row.workspaceId === workspaceId && row.id !== id);
-      if (selections[workspaceId] === id) {
+      if (selections[workspaceId] === id || (!selections[workspaceId] && selectedBefore?.id === id)) {
         if (remaining[0]) await select(remaining[0].id);
         else { delete selections[workspaceId]; remember(); }
       }

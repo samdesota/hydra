@@ -470,3 +470,93 @@ test('launcher deduplicates history and bookmarks and ignores email addresses as
   assert.deepEqual(latest.folders, ['/one', '/two']);
   assert.deepEqual(latestFolders([]), []);
 });
+
+test('last tab closes without replacement, stays empty on reload, and can reopen', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  }});
+  const repository = await openRepository(persistence().storage);
+  let native: NativeTab[] = [{id: crypto.randomUUID(), nativeId: '1:1', local: true,
+    active: true, url: 'https://example.com', title: 'Example'}];
+  let allowClose = false, created = 0;
+  const api: BrowserApi = {changes: new EventTarget(), tabs: {
+    list: () => native.map(tab => ({id: tab.nativeId, isActive: tab.active})),
+    create: async (url = 'chrome://newtab/') => {
+      created++;
+      native = [{id: crypto.randomUUID(), nativeId: `1:${created + 1}`, local: true, active: true, url, title: 'New tab'}];
+      return {id: native[0]!.nativeId};
+    },
+    activate: async () => {}, navigate: async () => {},
+    close: async () => { if (allowClose) native = []; },
+  }};
+  const bridge = {snapshot: async () => native.map(tab => ({...tab})),
+    bind: async (nativeId: string, id: string) => { native.find(tab => tab.nativeId === nativeId)!.id = id; return true; },
+    activate: async () => true};
+  let controller = await createController(repository, api, bridge, error => {throw error;});
+  try {
+    const {workspaceId, selectedId} = controller.state();
+    await controller.closeTab(selectedId);
+    assert.equal(controller.state().selectedId, selectedId, 'cancelled close keeps selection');
+    assert.equal(repository.snapshot().tabs.length, 1);
+    assert.equal(created, 0, 'cancelled close never creates a replacement');
+    allowClose = true;
+    await controller.closeTab(selectedId);
+    assert.equal(created, 0);
+    assert.equal(controller.state().selectedId, '');
+    assert.equal(controller.state().workspaceId, workspaceId);
+    assert.deepEqual(repository.snapshot().tabs, []);
+    controller.dispose();
+    controller = await createController(repository, api, bridge, error => {throw error;});
+    assert.equal(controller.state().workspaceId, workspaceId);
+    assert.equal(controller.state().selectedId, '');
+    assert.equal(created, 0, 'empty startup does not synthesize a page');
+    const reopened = await controller.createTab();
+    assert.equal(created, 1);
+    assert.equal(controller.state().selectedId, reopened.id);
+    assert.equal(repository.snapshot().tabs.length, 1);
+    // Native shortcuts and delayed beforeunload closures reconcile identically.
+    native = [];
+    await controller.reconcile();
+    assert.equal(controller.state().selectedId, '');
+    assert.deepEqual(repository.snapshot().tabs, []);
+  } finally {
+    controller.dispose(); await repository.close();
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});
+
+test('closing the final native tab preserves a selected internal tab', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  }});
+  const repository = await openRepository(persistence().storage);
+  const web: NativeTab = {id: crypto.randomUUID(), nativeId: '1:1', local: true, active: true, url: 'https://example.com', title: 'Example'};
+  let native = [web];
+  const api: BrowserApi = {changes: new EventTarget(), tabs: {
+    list: () => native.map(tab => ({id: tab.nativeId, isActive: tab.active})),
+    create: async () => {throw new Error('Must not create a replacement page');},
+    activate: async () => {}, navigate: async () => {}, close: async () => {native = [];},
+  }};
+  const bridge = {snapshot: async () => [...native], bind: async () => true, activate: async () => true};
+  const controller = await createController(repository, api, bridge, error => {throw error;});
+  try {
+    const agent = await controller.createTab(`hydra-agent://${crypto.randomUUID()}`, 'Agent');
+    await controller.closeTab(web.id);
+    assert.equal(controller.state().selectedId, agent.id);
+    assert.deepEqual(repository.snapshot().tabs.map(tab => tab.id), [agent.id]);
+    await controller.closeTab(agent.id);
+    assert.equal(controller.state().selectedId, '');
+    assert.deepEqual(repository.snapshot().tabs, []);
+  } finally {
+    controller.dispose(); await repository.close();
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});

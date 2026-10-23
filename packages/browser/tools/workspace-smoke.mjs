@@ -34,7 +34,7 @@ async function start() {
   child=spawn(browserBinary,[
     ...displayArgs,
     `--user-data-dir=${profile}`,'--remote-debugging-port=0','--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
-    '--restore-last-session','--no-first-run','--no-default-browser-check','--use-mock-keychain','--enable-logging=stderr',
+    '--no-first-run','--no-default-browser-check','--use-mock-keychain','--enable-logging=stderr',
     ...(!process.argv.includes('--packaged') ? ['--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',`--hydra-ui-dir=${path.join(repoRoot,'.local/ui-dev')}`]:[]),
     '--window-size=1280,850',
   ],{stdio:['ignore','pipe','pipe']});
@@ -338,7 +338,13 @@ try {
     assert.equal(await cdp.evaluate(shell,`hydra.database.snapshot().tabs.filter(t=>[${JSON.stringify(first.id)},${JSON.stringify(second.id)}].includes(t.id)).length`),2);
   });
   await check('browser restart restores exact UUIDs, workspaces, and distinct navigation histories',async()=>{
-    await stop(); await start();
+    const ids = await cdp.evaluate(shell, 'hydra.database.snapshot().tabs.map(t=>t.id).sort()');
+    for (let restart = 0; restart < 2; restart++) {
+      await stop(); await start();
+      await until('all native tabs restored', ()=>cdp.evaluate(shell, `hydra.workspaces.state().native.filter(t=>t.local).length===${ids.length}`), 30000);
+      await cdp.evaluate(shell, 'hydra.workspaces.reconcile()');
+      assert.deepEqual(await cdp.evaluate(shell, 'hydra.database.snapshot().tabs.map(t=>t.id).sort()'), ids, 'restart must not add a tab');
+    }
     assert.equal(await sidebarWidth(), 304);
     await until('restored native identities',()=>cdp.evaluate(shell,`[${JSON.stringify(first.id)},${JSON.stringify(second.id)}].every(id=>hydra.workspaces.state().native.some(t=>t.id===id))`),30000);
     assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '300');

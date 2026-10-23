@@ -63,7 +63,8 @@ def running_browser(repository):
     return any(line.strip() == p or line.strip().startswith(p + ' ') for line in processes for p in paths)
 
 
-def prepare(repository, worktree, budget=180, allow_large=False, preview=False, on_ready=lambda: None):
+def prepare(repository, worktree, budget=180, allow_large=False, preview=False, on_ready=lambda: None,
+            retry_command=None):
     root = worktree / 'packages/browser'
     local = repository / '.local'
     src = local / 'chromium/src'
@@ -78,7 +79,7 @@ def prepare(repository, worktree, budget=180, allow_large=False, preview=False, 
         checkout = checkout_identity(src, applied, texts)
         receipt = read_receipt(local)
         if receipt_matches(receipt, identity, checkout, src):
-            print('Shared native browser is up to date; reusing the successful build.', flush=True)
+            print('Native browser is up to date; reusing the successful build.', flush=True)
             return on_ready()
         # Old receipts may have mistaken a dry-run manifest regeneration for a
         # clean build. Never leave one reusable if preparation fails.
@@ -108,7 +109,7 @@ def prepare(repository, worktree, budget=180, allow_large=False, preview=False, 
             print('Preview only; no compilation started.', flush=True)
             return
         if not plan['fast'] and not allow_large:
-            retry = shlex.join([sys.executable, str(Path(__file__).resolve()), '--repository', str(repository),
+            retry = retry_command or shlex.join([sys.executable, str(Path(__file__).resolve()), '--repository', str(repository),
                                 '--worktree', str(worktree), '--allow-large-build'])
             raise RuntimeError(f'This build is large or uncertain; automatic limit is {budget}s. No app was launched. To build explicitly:\n{retry}')
         if running_browser(repository):
@@ -120,7 +121,7 @@ def prepare(repository, worktree, budget=180, allow_large=False, preview=False, 
         if source_identity(root) != identity or checkout_identity(src, applied, texts) != checkout:
             raise RuntimeError('Native sources changed during compilation. Run app again to build the current version.')
         record_success(local, identity, checkout, src)
-        print('Shared native build succeeded and was saved for reuse.', flush=True)
+        print('Native build succeeded and was saved for reuse.', flush=True)
         return on_ready()
 
 
@@ -155,7 +156,7 @@ def main():
         if runtime.is_dir():
             args.append(f'--hydra-agent-runtime={runtime}')
         print('Launching task UI:', worktree, flush=True)
-        browser = subprocess.Popen([*args, 'about:blank'], cwd=worktree)
+        browser = subprocess.Popen([*args, '--restore-last-session'], cwd=worktree)
         lease = options.repository.resolve() / '.local/shared-build/running' / str(browser.pid)
         lease.parent.mkdir(parents=True, exist_ok=True)
         lease.write_text(str(worktree))

@@ -1,5 +1,6 @@
 """Synchronize owned native inputs without resetting unrelated Chromium edits."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -75,6 +76,13 @@ def synchronize(repository, root, local, src, identity):
             p = directory / f'old-{index}.patch'; p.write_text(text); old_paths.append(p)
         for index, text in enumerate(new_texts.values()):
             p = directory / f'new-{index}.patch'; p.write_text(text); new_paths.append(p)
+        # Reapplying a series may leave most files byte-identical. Keep their
+        # timestamps so Ninja/Siso do not rebuild unaffected translation units.
+        untouched = {}
+        for name in patches.touched_paths([*old_paths, *new_paths]):
+            path = src / name
+            if path.is_file():
+                untouched[name] = (path.read_bytes(), path.stat())
         switched = False
         try:
             if list(recorded['patches'].items()) != list(desired_patches.items()):
@@ -107,4 +115,9 @@ def synchronize(repository, root, local, src, identity):
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     destination.write_bytes(data)
             raise
+        finally:
+            for name, (data, stat) in untouched.items():
+                path = src / name
+                if path.is_file() and path.read_bytes() == data:
+                    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     return updated, list(new_texts.values())

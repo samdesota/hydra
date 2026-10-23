@@ -29,6 +29,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node tools/test-workspaces.mjs",
     "test:navigation": "node tools/navigation-smoke.mjs",
+    "test:tab-lifecycle": "node tools/tab-lifecycle-smoke.mjs",
     "test:browser": "node tools/workspace-smoke.mjs",
     "design": "node tools/design-system.mjs",
     "design:build": "node tools/design-system.mjs --build",

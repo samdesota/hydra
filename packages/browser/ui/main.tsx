@@ -194,12 +194,11 @@ async function start() {
             data-tab-id={tab.id} draggable="true" onDragStart={event => event.dataTransfer!.setData('text/hydra-tab', tab.id)}>
             <Button variant="ghost" class="tab-select" title={agentIdFromUrl(tab.url) ? tab.title : tab.url} aria-current={selection().selectedId === tab.id ? 'page' : undefined}
               onClick={() => act(() => controller.selectTab(tab.id))}>
-              <Show when={boardIdFromUrl(tab.url) || agentIdFromUrl(tab.url)} fallback={<TabFavicon src={selection().native.find(native => native.id === tab.id)?.faviconUrl}/>}><Icon name={boardIdFromUrl(tab.url) ? 'grid' : 'layers'} size={16}/></Show><span>{boardTitle(tab.url) || tab.title || 'New tab'}</span>
+              <Show when={boardIdFromUrl(tab.url) || agentIdFromUrl(tab.url)} fallback={<TabFavicon url={tab.url} src={selection().native.find(native => native.id === tab.id)?.faviconUrl}/>}><Icon name={boardIdFromUrl(tab.url) ? 'grid' : 'layers'} size={16}/></Show><span>{boardTitle(tab.url) || tab.title || 'New tab'}</span>
             </Button>
             <IconButton class="tab-close" variant="ghost" size="sm" icon="close" label={`Close ${tab.title || 'New tab'}`} onClick={() => act(() => controller.closeTab(tab.id))}/>
           </div>}</For>
         </nav>
-        <Show when={!visibleTabs().length}><p class="sidebar-hint">A little room to think.<br/>Open a tab to get started.</p></Show>
         <Show when={__FACTORY_DEV__}><CaptureWidget context={() => {const tab = selection().native.find(t => t.local && t.active); return tab ? `Hydra browser: ${tab.title} (${tab.url})` : 'Hydra browser shell';}}/></Show>
         <div ref={toolsRow} class="sidebar-tools" role="group" aria-label="Extensions and settings">
           <IconButton class="settings-trigger" variant="ghost" size="sm" label="Settings" icon="settings" aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}/>

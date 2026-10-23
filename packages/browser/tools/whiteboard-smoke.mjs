@@ -316,9 +316,6 @@ try {
   });
   await check('board content and images survive browser restart', async () => {
     await stop(); await start();
-    // With no startup URL Chromium opens its default tab after the shell is
-    // ready. Wait for that native activation before selecting the saved board.
-    await until('startup tab ready', () => cdp.evaluate(shell, "hydra.workspaces.state().native.some(tab => tab.local && tab.active && tab.url === 'chrome://newtab/')"));
     await click(`[data-tab-id="${boardTab}"] .tab-select`);
     await until('restored board', () => cdp.evaluate(shell, `!!${element('.wb-card')}`));
     assert.deepEqual(await board(), beforeRestart);

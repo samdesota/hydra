@@ -100,6 +100,7 @@ void ConfigureDevResources(content::WebUIDataSource* source) {
       "img-src 'self' chrome://resources chrome://theme data:;");
   // Advertise native support before the UI sends any worker messages.
   source->AddBoolean("hydraAgentWorker", true);
+  source->AddBoolean("hydraLauncherSearch", true);
 #if !defined(OFFICIAL_BUILD)
   const base::FilePath directory =
       base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("hydra-ui-dir");

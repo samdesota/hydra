@@ -437,3 +437,36 @@ test('agent tabs persist and restore without creating or activating native pages
     else Reflect.deleteProperty(globalThis, 'sessionStorage');
   }
 });
+
+test('launcher distinguishes URLs, short searches, and multiword agent prompts', async () => {
+  const {address, agentIntent, launcherResults} = await import('../ui/new-tab-model');
+  for (const value of ['example.com', 'localhost:3000', 'https://example.com/a?q=x', 'chrome://settings']) assert.ok(address(value), value);
+  for (const value of ['whiteboa', 'two words', 'please help me', 'javascript:alert(1)']) assert.equal(address(value), undefined, value);
+  assert.equal(agentIntent('  two   words  '), false);
+  assert.equal(agentIntent('please help me'), true);
+  const suggestions = [{kind: 'search' as const, title: 'Search engine', url: 'https://search.test/?q=hello'}];
+  assert.equal(launcherResults('hello', suggestions)[0]?.kind, 'search');
+  assert.equal(launcherResults('please help me', suggestions)[0]?.kind, 'agent');
+  assert.ok(launcherResults('please help me', suggestions).some(r => r.kind === 'search'));
+  assert.equal(launcherResults('whiteboa', suggestions)[0]?.kind, 'whiteboard');
+  assert.equal(launcherResults('example.com', suggestions)[0]?.kind, 'url');
+});
+
+test('launcher deduplicates history and bookmarks and ignores email addresses as folder mentions', async () => {
+  const {folderMention, launcherResults, latestFolders} = await import('../ui/new-tab-model');
+  assert.deepEqual(folderMention('help @hyd', 9), {start: 5, end: 9, query: 'hyd'});
+  assert.equal(folderMention('mail me@host', 12), undefined);
+  assert.equal(folderMention('help @hyd later', 15), undefined);
+  const rows = launcherResults('project', [
+    {kind: 'bookmark', title: 'Project', url: 'https://project.test/'},
+    {kind: 'history', title: 'Project duplicate', url: 'https://project.test/'},
+  ]);
+  assert.equal(rows.filter(r => r.url).length, 1);
+  assert.equal(rows[0]?.kind, 'bookmark');
+  const session = (folders: string[]) => ({id: '', hostId: '', provider: '', model: '', title: '', folders, cursor: 0, activeTurn: ''});
+  assert.deepEqual(latestFolders([session([]), session(['/older'])]), []);
+  const latest = session(['/one', '/two']), defaults = latestFolders([latest]);
+  defaults.pop();
+  assert.deepEqual(latest.folders, ['/one', '/two']);
+  assert.deepEqual(latestFolders([]), []);
+});

@@ -85,11 +85,11 @@ try {
       if(result) {queueMicrotask(()=>cr.webUIResponse(args[0],true,JSON.stringify({result})));return;}
     } return previous.apply(this,arguments);
   };`);
-  await click('[aria-label="New tab options"]');
-  assert.deepEqual(await evaluate("return [...root.querySelectorAll('.new-tab-menu [role=menuitem]')].map(node=>node.textContent);"), ['New whiteboard', 'New agent']);
+  await click('.new-tab');
+  assert.deepEqual(await evaluate("return [...root.querySelectorAll('#launcher-results strong')].map(node=>node.textContent);"), ['New whiteboard', 'New agent']);
   await screenshot('new-tab-options');
-  await click('.new-agent');
-  await until('creation menu closed',()=>evaluate("return !root.querySelector('.new-tab-menu');"));
+  await click('#launcher-results [role=option]:last-child');
+  await until('launcher closed',()=>evaluate("return !root.querySelector('.new-tab-popup');"));
   if (process.argv.includes('--unsupported-native')) {
     await until('rebuild message',()=>evaluate("return root.querySelector('.agent-app')?.textContent.includes('Rebuild Hydra');"));
     assert.equal(await requestCount(''),0, 'Unsupported native messages must never be sent');
@@ -124,17 +124,21 @@ try {
     await cdp.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13},shell);
     await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13},shell);
     assert.equal(await evaluate("return root.querySelector('[data-select-trigger][aria-label=\"Model\"]').textContent.includes('Model Two');"),true);
-    assert.equal(await evaluate("return !!root.querySelector('[data-select-trigger][aria-label=\"Working folders\"]');"),false);
+    assert.equal(await evaluate("return !!root.querySelector('.folder-control-chip');"),false);
     await click('[data-select-trigger][aria-label="Add folder"]');
     await screenshot('select-recent-folders');
     await evaluate("[...root.querySelectorAll('.ds-menu-select-panel:popover-open [role=option]')].find(e=>e.textContent.includes('/tmp/hydra-project')).click();");
-    assert.equal(await evaluate("return root.querySelector('[data-select-trigger][aria-label=\"Working folders\"]').textContent.includes('hydra-project');"),true);
+    assert.equal(await evaluate("return root.querySelector('.folder-control-chip').textContent.includes('hydra-project');"),true);
     await screenshot('setup-connected-recent-folder');
     await click('[data-select-trigger][aria-label="Add folder"]');
     await evaluate("root.querySelector('.ds-menu-select-panel:popover-open [role=option]').click();");
-    assert.equal(await evaluate("return root.querySelector('[data-select-trigger][aria-label=\"Working folders\"]').textContent.includes('2 folders');"),true);
-    await click('[data-select-trigger][aria-label="Working folders"]'); await screenshot('select-multiple-folders');
-    await evaluate("[...root.querySelectorAll('.ds-menu-select-panel:popover-open [role=option]')].find(e=>e.textContent.includes('/tmp/another-project')).click();");
+    assert.equal(await evaluate("return root.querySelectorAll('.folder-control-chip').length === 2;"),true);
+    await click('.folder-control-chip [data-select-trigger]'); await screenshot('select-multiple-folders');
+    assert.equal(await evaluate("return !!root.querySelector('.folder-control-chip .ds-select-chevron');"), false);
+    await evaluate("root.querySelector('.ds-menu-select-panel:popover-open').hidePopover();");
+    await click('[aria-label="Remove folder another-project"]');
+    assert.equal(await evaluate("return root.querySelectorAll('.folder-control-chip').length;"), 1);
+    await screenshot('folder-removed');
     await click('[data-select-trigger][aria-label="Add folder"]');
     for (const name of ['Tab','Enter']) {for(const type of ['keyDown','keyUp']) await cdp.send('Input.dispatchKeyEvent',{type,key:name,code:name,windowsVirtualKeyCode:name==='Tab'?9:13,...(name==='Enter' && type==='keyDown' ? {text:'\r',unmodifiedText:'\r'} : {})},shell);}
     await until('folder browser',()=>evaluate("return !!root.querySelector('.folder-picker[open]') && !!root.querySelector('.picker-row');"));
@@ -161,7 +165,7 @@ try {
     await until('cleared',()=>evaluate("return root.querySelector('.picker-row')?.textContent.includes('Use this folder');"));
     await cdp.send('Input.insertText',{text:'hyd'},shell);await until('selectable folder',()=>evaluate("return root.querySelector('.picker-row')?.textContent==='hydra';"));
     await key('Enter',13);
-    await until('folder selected',()=>evaluate("return !root.querySelector('.folder-picker') && root.querySelector('[data-select-trigger][aria-label=\"Working folders\"]').textContent.includes('2 folders');"));
+    await until('folder selected',()=>evaluate("return !root.querySelector('.folder-picker') && root.querySelectorAll('.folder-control-chip').length === 2;"));
     assert.equal(await evaluate("return root.activeElement?.getAttribute('aria-label');"),'Add folder');
     await click('[data-select-trigger][aria-label="Add folder"]');await click('.ds-menu-select-panel:popover-open .ds-menu-select-action');await until('reopen at home',()=>evaluate("return root.querySelector('.picker-path')?.textContent==='~' && !!root.querySelector('.picker-row');"));
     await key('Escape',27);await until('escape closes',()=>evaluate("return !root.querySelector('.folder-picker');"));

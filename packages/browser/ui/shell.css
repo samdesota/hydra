@@ -1,3 +1,4 @@
+@import "./new-tab-popup.css";
 @import '../../whiteboard/src/styles.css';
 @import '../../agents/src/styles.css';
 @import '../../factory/widget/capture-widget.css';
@@ -138,11 +139,6 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .emoji-choices button:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: -2px; }
 .emoji-empty { color: var(--ds-text-secondary); margin-bottom: 0; }
 
-.new-tab-controls { display: flex; position: relative; align-items: center; }
-.new-tab-controls .new-tab { flex: 1; }
-.new-tab-arrow .ds-icon { transform: rotate(90deg); }
-.new-tab-menu { position: absolute; top: 100%; left: 0; right: 0; padding: 5px; z-index: 15; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface); box-shadow: var(--ds-shadow-md); }
-.new-tab-menu > button { width: 100%; justify-content: flex-start; }
 .whiteboard-host { -webkit-app-region: no-drag; position: absolute; inset: 0 0 var(--hydra-workspace-bar) var(--hydra-sidebar); pointer-events: auto; overflow: hidden; }
 :host([hydra-empty]) .empty-state.has-whiteboard { display: none; }
 

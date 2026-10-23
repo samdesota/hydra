@@ -422,11 +422,14 @@ label {
 .setup-dock { width: 100%; margin-top: auto; }
 .setup .composer { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; box-shadow: var(--ds-shadow-sm); }
 .composer:focus-within { border-color: color-mix(in oklch, var(--ds-border) 75%, var(--ds-border-strong)); }
-.folder-actions { display: flex; align-items: center; gap: 3px; min-width: 0; }
-.folder-actions .ds-menu-select-trigger:not(.ds-menu-select-icon) { max-width: min(230px, 30vw); }
-.folder-chip { display: inline-flex; gap: 5px; margin: 0 0 0 5px; padding: 0 2px 0 8px; font-size: 11px; max-width: 190px; border-radius: 5px; }
-.folder-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.folder-chip button { display: grid; place-items: center; padding: 5px; }
+/* Shared by the setup composer and the new-tab launcher. */
+.folder-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; min-width: 0; flex: 1; }
+.folder-control-chip { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+.folder-controls .folder-control-chip .ds-menu-select { min-width: 0; }
+.folder-controls .folder-control-chip .ds-menu-select-trigger { max-width: min(160px, 24vw); padding-right: 2px; }
+.folder-controls .ds-menu-select-trigger, .folder-controls .folder-control-remove { border: 0; background: transparent; box-shadow: none; }
+.folder-controls .folder-control-remove { display: grid; place-items: center; padding: 4px; width: 22px; height: 28px; flex-shrink: 0; color: var(--ds-text-muted); border-radius: 5px; }
+.folder-controls .ds-menu-select-trigger:hover, .folder-controls .ds-menu-select-trigger[aria-expanded=true], .folder-controls .folder-control-remove:hover { background: transparent; color: var(--ds-text); }
 .setup .composer textarea { resize: none; min-height: 86px; padding: 14px 16px 8px; font-size: 13px; }
 .setup .composer textarea::placeholder { color: var(--ds-text-muted); }
 .setup .composer > .setup-composer-actions { padding: 4px 10px 10px; }

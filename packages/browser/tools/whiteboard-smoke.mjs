@@ -81,10 +81,10 @@ async function board() {
 try {
   await start();
   let boardTab, markdownId, codeId, beforeRestart;
-  await check('new-tab arrow creates a persistent whiteboard without a native tab', async () => {
+  await check('new-tab popup creates a persistent whiteboard without a native tab', async () => {
     const nativeCount = await cdp.evaluate(shell, 'hydra.tabs.list().length');
-    await click('[aria-label="New tab options"]'); await screenshot('new-tab-menu');
-    await click('.new-tab-menu [role="menuitem"]');
+    await click('.new-tab'); await screenshot('new-tab-popup');
+    await click('#launcher-results [role="option"]');
     await until('whiteboard', () => cdp.evaluate(shell, `!!${element('.wb')}`));
     assert.equal(await cdp.evaluate(shell, 'hydra.tabs.list().length'), nativeCount);
     boardTab = await cdp.evaluate(shell, 'hydra.workspaces.state().selectedId');
@@ -316,6 +316,9 @@ try {
   });
   await check('board content and images survive browser restart', async () => {
     await stop(); await start();
+    // With no startup URL Chromium opens its default tab after the shell is
+    // ready. Wait for that native activation before selecting the saved board.
+    await until('startup tab ready', () => cdp.evaluate(shell, "hydra.workspaces.state().native.some(tab => tab.local && tab.active && tab.url === 'chrome://newtab/')"));
     await click(`[data-tab-id="${boardTab}"] .tab-select`);
     await until('restored board', () => cdp.evaluate(shell, `!!${element('.wb-card')}`));
     assert.deepEqual(await board(), beforeRestart);

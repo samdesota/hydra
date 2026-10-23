@@ -82,3 +82,7 @@ Diagnostics identified a Keychain prompt blocking network setup, overlapping Bli
 This is an engineering prototype based on experimental upstream WebUI Browser. The probe covers representative current extension APIs, not the entire extension ecosystem. Chrome Web Store installation/distribution, third-party extension compatibility, screen-reader operation, real OS IME sessions, arbitrary transformed/clipped layouts, broad permission/download UI behavior, release signing, and long-running stability remain unvalidated. Some upstream browser UI methods are still incomplete. A browser-wide crash is not recovered by the shell-renderer recovery helper.
 
 See [measured build and development timings](macos-build-research.md#local-findings--october-4-2026).
+
+## Empty workspace and restart regression
+
+After rebuilding Chromium with patch 0016, run `npm run test:tab-lifecycle --workspace=@hydra/browser`. This isolated headless test checks exact tab identities across ordinary restarts (without `--restore-last-session`), explicit launch URLs, closing the last tab, repeated empty/repopulate cycles using the actual × buttons (including non-final active and background tabs), empty-session restart, cancelled beforeunload, native tab closure, explicit window Close, and Quit. PNGs and results are saved under `.logs/tab-lifecycle-*`. An older native binary cannot validate this behavior.

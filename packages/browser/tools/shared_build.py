@@ -156,7 +156,7 @@ def main():
         if runtime.is_dir():
             args.append(f'--hydra-agent-runtime={runtime}')
         print('Launching task UI:', worktree, flush=True)
-        browser = subprocess.Popen([*args, 'about:blank'], cwd=worktree)
+        browser = subprocess.Popen([*args, '--restore-last-session'], cwd=worktree)
         lease = options.repository.resolve() / '.local/shared-build/running' / str(browser.pid)
         lease.parent.mkdir(parents=True, exist_ok=True)
         lease.write_text(str(worktree))

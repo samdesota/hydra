@@ -78,7 +78,6 @@
 .tab-favicon { width: 16px; height: 16px; flex: 0 0 16px; object-fit: contain; }
 .tab-close { margin-right: 3px; opacity: 0; }
 .tab-row:hover .tab-close, .tab-row:focus-within .tab-close { opacity: 1; }
-.sidebar-hint { color: var(--ds-text-muted); font-size: 12px; line-height: 1.8; padding: 6px 10px; }
 .sidebar-tools { position: absolute; bottom: var(--hydra-tools-bottom); left: 12px; right: 12px; height: var(--hydra-tools-height); display: flex; align-items: center; gap: 4px; pointer-events: auto; }
 .sidebar-tools .settings-trigger { width: 32px; height: 32px; flex-shrink: 0; }
 .appearance-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }

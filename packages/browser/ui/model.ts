@@ -63,6 +63,7 @@ const inputs = {
   putWorkspace: workspaceRow,
   ensureWorkspace: workspaceRow,
   putTabs: z.array(tabRow),
+  reorderTab: z.object({workspaceId: z.uuid(), id: z.uuid(), beforeId: z.uuid().nullable()}),
   removeTabs: z.array(z.uuid()),
   updateWorkspace: appearanceInput.extend({id: z.uuid(), name: workspaceRow.shape.name}),
   renameWorkspace: z.object({id: z.uuid(), name: workspaceRow.shape.name}),
@@ -89,6 +90,22 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
       const {id: key, ...values} = row;
       if (await transaction.get(tabs, [key])) await transaction.update(tabs, [key], values);
       else await transaction.insert(tabs, row);
+    }
+  }}),
+  reorderTab: factory.define({input: inputs.reorderTab, async server({transaction}, {workspaceId, id, beforeId}) {
+    // Resolve the destination against the locked, current snapshot, not a drag-time copy.
+    const rows = snapshot.tabs.filter(tab => tab.workspaceId === workspaceId);
+    const moving = rows.find(tab => tab.id === id);
+    if (!moving) throw new Error('Tab no longer exists in this workspace');
+    if (beforeId === id) return;
+    const ordered = rows.filter(tab => tab.id !== id);
+    const index = beforeId === null ? ordered.length : ordered.findIndex(tab => tab.id === beforeId);
+    if (index < 0) throw new Error('Destination tab no longer exists in this workspace');
+    ordered.splice(index, 0, moving);
+    if (ordered.every((tab, i) => tab.id === rows[i]?.id)) return;
+    for (const [index, tab] of ordered.entries()) {
+      const position = String((index + 1) * 1024).padStart(16, '0');
+      if (tab.position !== position) await transaction.update(tabs, [tab.id], {position});
     }
   }}),
   updateWorkspace: factory.define({input: inputs.updateWorkspace, async server({transaction}, {id, ...values}) {
@@ -118,6 +135,7 @@ export const clientCommands = hyapp.commandRegistry({
   setSidebarWidth: clientFactory.define({contract: createCommandContract({input: inputs.setSidebarWidth})}),
   ensureWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.ensureWorkspace})}),
   putWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.putWorkspace})}),
+  reorderTab: clientFactory.define({contract: createCommandContract({input: inputs.reorderTab})}),
   putTabs: clientFactory.define({contract: createCommandContract({input: inputs.putTabs})}),
   updateWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.updateWorkspace})}),
   renameWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.renameWorkspace})}),

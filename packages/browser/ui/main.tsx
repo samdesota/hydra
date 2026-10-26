@@ -26,6 +26,7 @@ import {EmojiPicker} from './emoji-picker';
 import {DEFAULT_HUE} from './workspace-appearance';
 import {WorkspaceTab} from './workspace-tab';
 import {SidebarResizer} from './sidebar-resizer';
+import {SidebarTabs} from './sidebar-tabs';
 import {TabFavicon} from './tab-favicon';
 import {NewTabPopup} from './new-tab-popup';
 import type {Suggestion} from './new-tab-model';
@@ -189,16 +190,14 @@ async function start() {
         tab={selection().native.find(tab => tab.local && tab.active && tab.id === selection().selectedId)}/></Show>
       <aside id="hydra-sidebar" class="sidebar" aria-label="Workspace tabs">
         <Button class="new-tab" variant="ghost" onClick={() => setNewTabOpen(true)}><Icon name="plus" size={15}/>New tab</Button>
-        <nav class="tab-list" aria-label="Tabs">
-          <For each={visibleTabs()}>{tab => <div class="tab-row" classList={{selected: selection().selectedId === tab.id}}
-            data-tab-id={tab.id} draggable="true" onDragStart={event => event.dataTransfer!.setData('text/hydra-tab', tab.id)}>
-            <Button variant="ghost" class="tab-select" title={agentIdFromUrl(tab.url) ? tab.title : tab.url} aria-current={selection().selectedId === tab.id ? 'page' : undefined}
-              onClick={() => act(() => controller.selectTab(tab.id))}>
-              <Show when={boardIdFromUrl(tab.url) || agentIdFromUrl(tab.url)} fallback={<TabFavicon url={tab.url} src={selection().native.find(native => native.id === tab.id)?.faviconUrl}/>}><Icon name={boardIdFromUrl(tab.url) ? 'grid' : 'layers'} size={16}/></Show><span>{boardTitle(tab.url) || tab.title || 'New tab'}</span>
+        <SidebarTabs tabs={visibleTabs()} workspaceId={selection().workspaceId} selectedId={selection().selectedId}
+          reorder={controller.reorderTab} move={controller.moveTab} report={report} renderTab={tab => <>
+            <Button variant="ghost" class="tab-select" title={agentIdFromUrl(tab().url) ? tab().title : tab().url} aria-current={selection().selectedId === tab().id ? 'page' : undefined}
+              onClick={() => act(() => controller.selectTab(tab().id))}>
+              <Show when={boardIdFromUrl(tab().url) || agentIdFromUrl(tab().url)} fallback={<TabFavicon url={tab().url} src={selection().native.find(native => native.id === tab().id)?.faviconUrl}/>}><Icon name={boardIdFromUrl(tab().url) ? 'grid' : 'layers'} size={16}/></Show><span>{boardTitle(tab().url) || tab().title || 'New tab'}</span>
             </Button>
-            <IconButton class="tab-close" variant="ghost" size="sm" icon="close" label={`Close ${tab.title || 'New tab'}`} onClick={() => act(() => controller.closeTab(tab.id))}/>
-          </div>}</For>
-        </nav>
+            <IconButton class="tab-close" variant="ghost" size="sm" icon="close" label={`Close ${tab().title || 'New tab'}`} onClick={() => act(() => controller.closeTab(tab().id))}/>
+          </>}/>
         <Show when={__FACTORY_DEV__}><CaptureWidget context={() => {const tab = selection().native.find(t => t.local && t.active); return tab ? `Hydra browser: ${tab.title} (${tab.url})` : 'Hydra browser shell';}}/></Show>
         <div ref={toolsRow} class="sidebar-tools" role="group" aria-label="Extensions and settings">
           <IconButton class="settings-trigger" variant="ghost" size="sm" label="Settings" icon="settings" aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}/>
@@ -283,13 +282,6 @@ async function start() {
     </>;
   }
   render(Shell, mount);
-  // Workspace drop targets are stable DOM controls; web surfaces never move.
-  mount.addEventListener('dragover', event => { if ((event.target as Element).closest('[data-workspace-id]')) event.preventDefault(); });
-  mount.addEventListener('drop', event => {
-    const target = (event.target as Element).closest<HTMLElement>('[data-workspace-id]');
-    const id = event.dataTransfer?.getData('text/hydra-tab');
-    if (target && id) { event.preventDefault(); act(() => controller.moveTab(id, target.dataset.workspaceId!)); }
-  });
   document.documentElement.dataset.hydraReady = 'true';
   diagnostic('shell-ready', {framework: 'solid', schemaVersion: repository.snapshot().version});
 }

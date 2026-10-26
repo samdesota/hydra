@@ -38,6 +38,8 @@ export async function createController(
   let workspaceId = sessionStorage.getItem('hydra.workspace') || '';
   let selections: Record<string, string> = {};
   try { selections = JSON.parse(sessionStorage.getItem('hydra.selections') || '{}'); } catch {}
+  let history: Record<string, string[]> = {};
+  try { history = JSON.parse(sessionStorage.getItem('hydra.tabHistory') || '{}'); } catch {}
   const changes = new EventTarget();
   let tail = Promise.resolve();
   let disposed = false;
@@ -48,11 +50,21 @@ export async function createController(
     return result;
   };
   const remember = () => {
+    const state = repository.snapshot();
+    for (const id of Object.keys(history)) if (!state.workspaces.some(row => row.id === id)) delete history[id];
+    for (const workspace of state.workspaces) {
+      const ids = new Set(state.tabs.filter(tab => tab.workspaceId === workspace.id).map(tab => tab.id));
+      const recent = (history[workspace.id] || []).filter(id => ids.has(id));
+      const selected = selections[workspace.id];
+      history[workspace.id] = selected && ids.has(selected)
+        ? [selected, ...recent.filter(id => id !== selected)] : recent;
+    }
+    sessionStorage.setItem('hydra.tabHistory', JSON.stringify(history));
     sessionStorage.setItem('hydra.workspace', workspaceId);
     sessionStorage.setItem('hydra.selections', JSON.stringify(selections));
     emit();
   };
-  async function reconcile() {
+  async function reconcile(closed: string[] = []) {
     await repository.refresh();
     native = await bridge.snapshot();
     // Chromium supplies rasterized page and extension icons. Keep them live,
@@ -85,7 +97,8 @@ export async function createController(
     if (updates.length) await repository.client.dispatch('putTabs', updates);
     // Absence at startup is not closure: native session restore can still be
     // running, or the saved tab may simply have no local instance yet.
-    const removed = [...previous].filter(id => !native.some(row => row.id === id));
+    const selectedBefore = selections[workspaceId];
+    const removed = [...new Set([...closed, ...[...previous].filter(id => !native.some(row => row.id === id))])];
     if (removed.length) await repository.client.dispatch('removeTabs', removed);
     const savedTabs = repository.snapshot().tabs;
     for (const [workspace, id] of Object.entries(selections)) {
@@ -93,6 +106,19 @@ export async function createController(
     }
     previous = new Set(native.filter(tab => tab.local).map(tab => tab.id));
     const active = native.find(tab => tab.local && tab.active);
+    if (removed.length) {
+      // Chromium's fallback ignores workspace membership. Consume that native
+      // activation before selecting our own fallback, including shortcut and
+      // delayed beforeunload closes observed by the change listener or polling.
+      lastActive = active?.id || '';
+      const remaining = savedTabs.filter(tab => tab.workspaceId === workspaceId);
+      const target = remaining.find(tab => tab.id === selectedBefore) || (removed.includes(selectedBefore)
+        ? (history[workspaceId] || []).map(id => remaining.find(tab => tab.id === id)).find(Boolean) || remaining[0]
+        : undefined);
+      if (target) await select(target.id);
+      else remember();
+      return;
+    }
     if (active && active.id !== lastActive) {
       const saved = repository.snapshot().tabs.find(tab => tab.id === active.id);
       const selected = state.tabs.find(row => row.id === selections[workspaceId]);
@@ -195,29 +221,15 @@ export async function createController(
       remember();
     }),
     closeTab: (id: string) => queued(async () => {
-      const selectedBefore = repository.snapshot().tabs.find(row => row.id === selections[workspaceId]);
       native = await bridge.snapshot();
       const tab = native.find(row => row.id === id);
       if (tab && !tab.local) throw new Error('Close this tab in its owning window');
       if (tab) {
         await api.tabs.close(tab.nativeId);
-        // beforeunload can refuse a close; reconcile only confirmed closures.
+        // beforeunload can refuse or delay closure. Only disappearance from
+        // the native snapshot counts as a close, now or in a later reconcile.
         await reconcile();
-        // A cancelled or pending beforeunload keeps its tab and selection.
-        if (native.some(row => row.id === id)) return;
-      } else await repository.client.dispatch('removeTabs', [id]);
-      // Native fallback activation during a background close must not dismiss
-      // the internal tab currently displayed by the shell.
-      if (selectedBefore && selectedBefore.id !== id && isInternalTab(selectedBefore.url) &&
-          repository.snapshot().tabs.some(row => row.id === selectedBefore.id)) {
-        await select(selectedBefore.id);
-        return;
-      }
-      const remaining = repository.snapshot().tabs.filter(row => row.workspaceId === workspaceId && row.id !== id);
-      if (selections[workspaceId] === id || (!selections[workspaceId] && selectedBefore?.id === id)) {
-        if (remaining[0]) await select(remaining[0].id);
-        else { delete selections[workspaceId]; remember(); }
-      }
+      } else await reconcile([id]);
     }),
     dispose() { disposed = true; clearInterval(timer); api.changes.removeEventListener('change', onNativeChange); },
   };

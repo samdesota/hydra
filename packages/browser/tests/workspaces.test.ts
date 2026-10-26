@@ -560,3 +560,145 @@ test('closing the final native tab preserves a selected internal tab', async () 
     else Reflect.deleteProperty(globalThis, 'sessionStorage');
   }
 });
+
+async function withCloseFixture(run: (fixture: {
+  controller: Awaited<ReturnType<typeof createController>>;
+  repository: Awaited<ReturnType<typeof openRepository>>;
+  home: string; other: string; ids: string[]; foreign: string;
+  closeNative: (id: string) => void;
+  allowClose: (allow: boolean) => void;
+  restart: () => Promise<void>;
+  observed: string[];
+}) => Promise<void>) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  }});
+  const repository = await openRepository(persistence().storage);
+  const home = workspace('Home'), other = workspace('Other');
+  await repository.client.dispatch('putWorkspace', home);
+  await repository.client.dispatch('putWorkspace', other);
+  let native: NativeTab[] = Array.from({length: 5}, (_, index) => ({
+    id: crypto.randomUUID(), nativeId: `1:${index}`, local: true, active: index === 0,
+    url: `https://example.com/${index}`, title: `Tab ${index}`,
+  }));
+  const ids = native.slice(0, 4).map(tab => tab.id), foreign = native[4].id;
+  await repository.client.dispatch('putTabs', native.map((tab, index) => ({
+    id: tab.id, url: tab.url, title: tab.title, workspaceId: index === 4 ? other.id : home.id, position: String(index),
+  })));
+  const changes = new EventTarget();
+  let allowed = true;
+  const activate = (id: string) => { for (const tab of native) tab.active = tab.id === id; };
+  const closeNative = (id: string) => {
+    native = native.filter(tab => tab.id !== id);
+    // Deliberately model Chromium choosing a tab in the other workspace.
+    activate(foreign);
+    changes.dispatchEvent(new Event('change'));
+  };
+  const api: BrowserApi = {changes, tabs: {
+    list: () => native.map(tab => ({id: tab.nativeId, isActive: tab.active})),
+    create: async () => {throw new Error('Unexpected native tab creation');},
+    activate: async id => {activate(native.find(tab => tab.nativeId === id)!.id);},
+    close: async id => {if (allowed) closeNative(native.find(tab => tab.nativeId === id)!.id);},
+    navigate: async () => {},
+  }};
+  const bridge = {snapshot: async () => native.map(tab => ({...tab})), bind: async () => true, activate: async () => true};
+  const errors: unknown[] = [], observed: string[] = [];
+  let controller = await createController(repository, api, bridge, error => errors.push(error));
+  const observe = () => observed.push(controller.state().workspaceId);
+  controller.changes.addEventListener('change', observe);
+  const fixture = {controller, repository, home: home.id, other: other.id, ids, foreign, closeNative,
+    allowClose: (allow: boolean) => {allowed = allow;}, observed,
+    restart: async () => {
+      controller.dispose();
+      controller = await createController(repository, api, bridge, error => errors.push(error));
+      controller.changes.addEventListener('change', observe);
+      fixture.controller = controller;
+    },
+  };
+  try { await run(fixture); await controller.idle(); assert.deepEqual(errors, []); }
+  finally {
+    controller.dispose(); await repository.close();
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+}
+
+for (const mode of ['sidebar', 'native', 'delayed'] as const) {
+  test(`${mode} closes follow workspace history without emitting another workspace`, async () => {
+    await withCloseFixture(async f => {
+      const [first, second, third, unvisited] = f.ids;
+      await f.controller.selectTab(second);
+      await f.controller.selectTab(third);
+      await f.controller.selectTab(first);
+      await f.restart();
+      for (const [closing, expected] of [[first, third], [third, second], [second, unvisited], [unvisited, '']]) {
+        if (mode === 'sidebar') await f.controller.closeTab(closing);
+        else {
+          if (mode === 'delayed') {
+            f.allowClose(false);
+            await f.controller.closeTab(closing);
+            assert.equal(f.controller.state().selectedId, closing, 'pending close preserves selection');
+          }
+          f.closeNative(closing);
+        }
+        await f.controller.idle();
+        await f.controller.reconcile();
+        await f.controller.reconcile();
+        assert.equal(f.controller.state().workspaceId, f.home);
+        assert.equal(f.controller.state().selectedId, expected);
+        if (expected) assert.equal(f.controller.state().native.find(tab => tab.active)?.id, expected);
+      }
+      assert.ok(f.observed.every(id => id === f.home), 'never briefly publishes the foreign workspace');
+      assert.deepEqual(f.repository.snapshot().tabs.map(tab => tab.id), [f.foreign]);
+      // Explicit user navigation across workspaces still works after a close.
+      await f.controller.selectWorkspace(f.other);
+      assert.equal(f.controller.state().selectedId, f.foreign);
+    });
+  });
+}
+
+test('background closes and cancelled closes preserve selection and history', async () => {
+  await withCloseFixture(async f => {
+    const [first, second, third, background] = f.ids;
+    await f.controller.selectTab(second);
+    await f.controller.selectTab(third);
+    await f.controller.selectTab(first);
+    f.allowClose(false);
+    await f.controller.closeTab(first);
+    assert.equal(f.controller.state().selectedId, first);
+    f.allowClose(true);
+    await f.controller.closeTab(background);
+    assert.equal(f.controller.state().selectedId, first);
+    await f.controller.closeTab(first);
+    assert.equal(f.controller.state().selectedId, third);
+    assert.ok(f.observed.every(id => id === f.home));
+  });
+});
+
+test('mixed internal and native tab history survives closes and excludes moved tabs', async () => {
+  await withCloseFixture(async f => {
+    const [first, second, third] = f.ids;
+    const board = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Board');
+    const agent = await f.controller.createTab(`hydra-agent://${crypto.randomUUID()}`, 'Agent');
+    await f.controller.selectTab(second);
+    await f.controller.selectTab(board.id);
+    await f.controller.selectTab(agent.id);
+    await f.controller.selectTab(first);
+    await f.controller.closeTab(first);
+    assert.equal(f.controller.state().selectedId, agent.id);
+    f.closeNative(second);
+    await f.controller.idle();
+    assert.equal(f.controller.state().selectedId, agent.id, 'native close preserves the displayed internal tab');
+    await f.controller.closeTab(agent.id);
+    assert.equal(f.controller.state().selectedId, board.id);
+    await f.controller.selectTab(third);
+    await f.controller.selectTab(board.id);
+    await f.controller.moveTab(third, f.other);
+    await f.controller.closeTab(board.id);
+    assert.equal(f.controller.state().selectedId, f.ids[3], 'moved history entries cannot switch workspace');
+    assert.ok(f.observed.every(id => id === f.home));
+  });
+});

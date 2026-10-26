@@ -212,6 +212,10 @@ export async function createController(
       if (row && row.title !== title) await repository.client.dispatch('putTabs', [{...row, title}]);
       emit();
     }),
+    reorderTab: (id: string, beforeId: string | null, sourceWorkspace = workspaceId) => queued(async () => {
+      await repository.client.dispatch('reorderTab', {workspaceId: sourceWorkspace, id, beforeId});
+      emit();
+    }),
     moveTab: (id: string, target: string) => queued(async () => {
       const state = repository.snapshot();
       const row = state.tabs.find(tab => tab.id === id);

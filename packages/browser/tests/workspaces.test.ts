@@ -702,3 +702,61 @@ test('mixed internal and native tab history survives closes and excludes moved t
     assert.ok(f.observed.every(id => id === f.home));
   });
 });
+
+test('reordering persists first, middle and last positions without changing tab content or other workspaces', async () => {
+  const disk = persistence();
+  let repository = await openRepository(disk.storage);
+  const home = workspace('Home'), other = workspace('Other');
+  await repository.client.dispatch('putWorkspace', home);
+  await repository.client.dispatch('putWorkspace', other);
+  const rows = ['https://example.com', 'chrome-extension://voice/index.html', `hydra-whiteboard://${crypto.randomUUID()}`,
+    `hydra-agent://${crypto.randomUUID()}`].map((url, index) => ({id: crypto.randomUUID(), workspaceId: home.id,
+      title: `Tab ${index}`, url, position: String((index + 1) * 1024).padStart(16, '0')}));
+  const unrelated = {...rows[0], id: crypto.randomUUID(), workspaceId: other.id};
+  await repository.client.dispatch('putTabs', [...rows, unrelated]);
+  const order = () => repository.snapshot().tabs.filter(tab => tab.workspaceId === home.id).map(tab => tab.id);
+  const move = (index: number, before: number | null) => repository.client.dispatch('reorderTab', {
+    workspaceId: home.id, id: rows[index].id, beforeId: before === null ? null : rows[before].id,
+  });
+  await move(3, 0);
+  assert.deepEqual(order(), [rows[3].id, rows[0].id, rows[1].id, rows[2].id]);
+  await move(3, 2);
+  assert.deepEqual(order(), [rows[0].id, rows[1].id, rows[3].id, rows[2].id]);
+  await move(0, null);
+  const expected = [rows[1].id, rows[3].id, rows[2].id, rows[0].id];
+  assert.deepEqual(order(), expected);
+  await move(0, null);
+  await move(1, 1);
+  assert.deepEqual(order(), expected, 'no-op drops retain order');
+  assert.deepEqual(repository.snapshot().tabs.find(tab => tab.id === unrelated.id), unrelated);
+  for (const row of rows) {
+    const saved = repository.snapshot().tabs.find(tab => tab.id === row.id)!;
+    assert.deepEqual({...saved, position: row.position}, row);
+  }
+  await repository.close();
+  repository = await openRepository(disk.storage);
+  assert.deepEqual(order(), expected, 'order survives reopening storage');
+  const before = repository.snapshot();
+  await assert.rejects(repository.client.dispatch('reorderTab', {workspaceId: home.id, id: unrelated.id, beforeId: null}), /no longer exists/);
+  await assert.rejects(repository.client.dispatch('reorderTab', {workspaceId: home.id, id: rows[0].id, beforeId: unrelated.id}), /Destination/);
+  disk.fail();
+  await assert.rejects(move(0, 1), /Disk full/);
+  assert.deepEqual(repository.snapshot(), before, 'failed writes leave the full saved order intact');
+  await repository.close();
+});
+
+test('reorder reads the locked latest rows and preserves concurrently updated titles and added tabs', async () => {
+  const disk = persistence();
+  const first = await openRepository(disk.storage);
+  const home = workspace('Home');
+  await first.client.dispatch('putWorkspace', home);
+  const rows = [0, 1, 2].map(index => ({id: crypto.randomUUID(), workspaceId: home.id,
+    title: `Tab ${index}`, url: 'about:blank', position: String(index + 1).padStart(16, '0')}));
+  await first.client.dispatch('putTabs', rows.slice(0, 2));
+  const stale = await openRepository(disk.storage);
+  await first.client.dispatch('putTabs', [{...rows[0], title: 'Updated title'}, rows[2]]);
+  await stale.client.dispatch('reorderTab', {workspaceId: home.id, id: rows[1].id, beforeId: rows[0].id});
+  assert.deepEqual(stale.snapshot().tabs.map(tab => tab.id), [rows[1].id, rows[0].id, rows[2].id]);
+  assert.equal(stale.snapshot().tabs.find(tab => tab.id === rows[0].id)?.title, 'Updated title');
+  await first.close(); await stale.close();
+});

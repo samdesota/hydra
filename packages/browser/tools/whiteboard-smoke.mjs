@@ -75,8 +75,13 @@ async function drag(selector, dx, dy, cancel = false) {
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', button: 'left', clickCount: 1, x: p.x + dx, y: p.y + dy}, shell);
 }
 async function saved() {await until('saved', () => cdp.evaluate(shell, `${element('.wb')}?.dataset.saveState === 'Saved locally'`));}
+let fixtureBoardId;
 async function board() {
-  return cdp.evaluate(shell, 'hydra.whiteboards.snapshot()[0]');
+  // Repository row order can change when the viewport test creates a second board.
+  const value = await cdp.evaluate(shell, fixtureBoardId
+    ? `hydra.whiteboards.snapshot().find(board => board.id === ${JSON.stringify(fixtureBoardId)})` : 'hydra.whiteboards.snapshot()[0]');
+  fixtureBoardId ||= value?.id;
+  return value;
 }
 async function viewportState() {
   return cdp.evaluate(shell, `(() => {
@@ -91,7 +96,7 @@ try {
   await check('new-tab popup creates a persistent whiteboard without a native tab', async () => {
     const nativeCount = await cdp.evaluate(shell, 'hydra.tabs.list().length');
     await click('.new-tab'); await screenshot('new-tab-popup');
-    await click('#launcher-results [role="option"]');
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13}, shell);
     await until('whiteboard', () => cdp.evaluate(shell, `!!${element('.wb')}`));
     assert.equal(await cdp.evaluate(shell, 'hydra.tabs.list().length'), nativeCount);
     boardTab = await cdp.evaluate(shell, 'hydra.workspaces.state().selectedId');
@@ -312,6 +317,22 @@ try {
     await screenshot('scaled-grid-dots');
     await click('[aria-label="Reset view"]');
   });
+  await check('notes resize below former limits with pointer and keyboard', async () => {
+    const selector = `[data-card-id="${markdownId}"]`;
+    const current = (await board()).cards.find(card => card.id === markdownId);
+    await drag(selector + ' .wb-resize', 140 - current.width, 70 - current.height);
+    await saved();
+    assert.equal((await board()).cards.find(card => card.id === markdownId).width, 140);
+    assert.equal((await board()).cards.find(card => card.id === markdownId).height, 70);
+    await cdp.evaluate(shell, `${element(selector + ' .wb-resize')}.focus()`);
+    for (const [key, code] of [['ArrowLeft', 37], ['ArrowUp', 38]]) {
+      await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key, windowsVirtualKeyCode:code}, shell);
+      await saved();
+    }
+    const small = (await board()).cards.find(card => card.id === markdownId);
+    assert.equal(small.width, 120); assert.equal(small.height, 50);
+    await screenshot('small-note');
+  });
   await check('each board restores its own viewport, including Reset view', async () => {
     const content = await board();
     const p = await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect();return {x:r.x+40,y:r.bottom-80};})()`);
@@ -322,7 +343,7 @@ try {
     const first = await viewportState();
     assert.equal(first.zoom, '120%');
     await screenshot('viewport-before-leaving');
-    await click('.new-tab'); await click('#launcher-results [role="option"]');
+    await click('.new-tab'); await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13}, shell);
     await until('second board selected', () => cdp.evaluate(shell, `hydra.workspaces.state().selectedId !== ${JSON.stringify(boardTab)}`));
     const secondTab = await cdp.evaluate(shell, 'hydra.workspaces.state().selectedId');
     assert.notEqual(secondTab, boardTab);
@@ -400,6 +421,39 @@ try {
     assert.deepEqual(pixels.center, [119,89,205,255], 'exported image retains its foreground pixels');
     assert.deepEqual(pixels.edge, [228,220,255,255]);
     await screenshot('readonly-viewer');
+  });
+
+  await check('Backspace edits text and deletes selected cards of every kind', async () => {
+    await click(`[data-tab-id="${boardTab}"] .tab-select`);
+    await until('editable board', () => cdp.evaluate(shell, `!!${element('.wb-resize')}`));
+    // Persistence deliberately restores a panned view; bring card handles into view for deletion.
+    await click('[aria-label="Reset view"]');
+    const key = async () => {
+      for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key:'Backspace', code:'Backspace', windowsVirtualKeyCode:8}, shell);
+    };
+    const note = `[data-card-id="${markdownId}"]`;
+    await cdp.evaluate(shell, `(() => {const editor=${element(note + ' [contenteditable]')};editor.focus();const selection=${root}.getSelection();selection.selectAllChildren(editor);selection.collapseToEnd();})()`);
+    await cdp.send('Input.insertText', {text:'XYZ'}, shell); await saved();
+    const before = (await board()).cards.find(card => card.id === markdownId).content;
+    await key(); await saved();
+    const after = (await board()).cards.find(card => card.id === markdownId).content;
+    assert.notEqual(after, before); assert.ok(after.includes('XY')); assert.ok(!after.includes('XYZ'));
+    assert.equal((await board()).cards.length, 3);
+    const code = `[data-card-id="${codeId}"]`;
+    await click(code + ' [aria-label="Edit code card"]');
+    await fill(code + ' textarea', 'ABC'); await key();
+    assert.equal(await cdp.evaluate(shell, `${element(code + ' textarea')}.value`), 'AB');
+    assert.equal((await board()).cards.length, 3);
+    await screenshot('backspace-text-editing');
+    await click(code + ' button[type="button"]');
+    for (const card of (await board()).cards) {
+      const selector = `[data-card-id="${card.id}"]`;
+      await click(selector + ' .wb-card-top');
+      assert.equal(await cdp.evaluate(shell, `${root}.activeElement === ${element(selector)}`), true);
+      await key(); await saved();
+      assert.ok(!(await board()).cards.some(value => value.id === card.id));
+    }
+    await screenshot('backspace-deleted-cards');
   });
 
 } catch (error) {

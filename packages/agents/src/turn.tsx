@@ -2,6 +2,7 @@ import {For, Show, createEffect, createSignal, untrack} from 'solid-js';
 import {api} from './client';
 import type {Turn, Work} from './types';
 import {Markdown} from './markdown';
+import {AgentResponse} from './response';
 function Tool(props: {item: Work; sessionId: string}) {
   const [open, setOpen] = createSignal(false), [output, setOutput] = createSignal('');
   const [offset, setOffset] = createSignal(0), [size, setSize] = createSignal(0);
@@ -44,7 +45,7 @@ export function TurnView(props: {turn: Turn; sessionId: string; work: Work[]; lo
     </button>
     <Show when={expanded()}><div class="work-timeline">
       <For each={props.work.filter(item => item.itemId !== props.turn.finalItemId)}>{item =>
-        <Show when={item.kind === 'tool'} fallback={<div classList={{thinking: item.kind === 'thinking'}}><Show when={item.kind === 'thinking'}><small>Thinking</small></Show><Markdown text={item.text}/></div>}>
+        <Show when={item.kind === 'tool'} fallback={<div classList={{thinking: item.kind === 'thinking'}}><Show when={item.kind === 'thinking'}><small>Thinking</small></Show><Show when={item.kind === 'commentary'} fallback={<Markdown text={item.text}/>}><AgentResponse text={item.text}/></Show></div>}>
           <Tool item={item} sessionId={props.sessionId}/>
         </Show>
       }</For>
@@ -52,7 +53,7 @@ export function TurnView(props: {turn: Turn; sessionId: string; work: Work[]; lo
       <Show when={props.error}><p role="alert">{props.error}</p><button onClick={props.load}>Retry loading work</button></Show>
       <Show when={props.more}><button class="subtle" onClick={props.load}>Load more work</button></Show>
     </div></Show>
-    <Show when={props.turn.final}><div class="final-response"><Markdown text={props.turn.final}/></div></Show>
+    <Show when={props.turn.final}><div class="final-response"><AgentResponse text={props.turn.final}/></div></Show>
     <Show when={props.turn.error}><p class="turn-error" role="status">{props.turn.status}: {props.turn.error}</p></Show>
   </article>;
 }

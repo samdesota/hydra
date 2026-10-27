@@ -1,13 +1,15 @@
 import {ImageViewer} from './image-viewer';
 import {pointerDrag} from './pointer-drag';
-import {For, Show, createMemo, createSignal, onCleanup, type JSX} from 'solid-js';
+import {For, Show, batch, createEffect, createMemo, createSignal, onCleanup, type JSX} from 'solid-js';
 import {BoardCard, type CardPatch} from './card';
 import {sampleCode, serializeBoard, type Board, type Card} from './model';
 import type {Repository} from './repository';
+import {defaultViewport, viewportStore, type Viewport} from './viewport';
 
 export type ConversationRenderer = (card: Card, boardId: string) => JSX.Element;
 type Placement = {x: number; y: number; width?: number; height?: number};
 export function Whiteboard(props: {board: Board; readonly?: boolean; conversation?: ConversationRenderer; previewSource?: (code: string) => string;
+  initialViewport?: Viewport; onViewportChange?: (viewport: Viewport) => void;
   onPatch?: (id: string, patch: CardPatch) => Promise<void>; onDelete?: (id: string) => void;
   report?: (error: unknown) => void; onAdd?: (kind: Card['kind'], position: Placement) => void;
   onImage?: (file: File, position: Placement) => void; onRename?: (title: string) => void; status?: string}) {
@@ -16,10 +18,13 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
   const [expanded, setExpanded] = createSignal<string>();
   const expandedCard = () => props.board.cards.find(card => card.id === expanded());
   const expandedAsset = () => props.board.assets.find(asset => asset.id === expandedCard()?.assetId);
-  const [zoom, setZoom] = createSignal(1);
-  const [pan, setPan] = createSignal({x: 0, y: 0});
+  const initialViewport = props.initialViewport || defaultViewport();
+  const [zoom, setZoom] = createSignal(initialViewport.zoom);
+  const [pan, setPan] = createSignal(initialViewport.pan);
+  const saveViewport = () => props.onViewportChange?.({pan: pan(), zoom: zoom()});
+  createEffect(saveViewport);
   let cancelPan: (() => void) | undefined;
-  onCleanup(() => cancelPan?.());
+  onCleanup(() => {cancelPan?.(); saveViewport();});
   let viewport!: HTMLDivElement;
   let imageTrigger: HTMLButtonElement | null = null;
   let upload!: HTMLInputElement;
@@ -30,7 +35,8 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
   const center = () => ({x: (viewport.clientWidth / 2 - pan().x) / zoom() - 170, y: (viewport.clientHeight / 2 - pan().y) / zoom() - 140});
   function zoomTo(next: number, x = viewport.clientWidth / 2, y = viewport.clientHeight / 2) {
     next = Math.max(.25, Math.min(2, next));
-    const factor = next / zoom(); setPan({x: x - (x - pan().x) * factor, y: y - (y - pan().y) * factor}); setZoom(next);
+    const factor = next / zoom();
+    batch(() => {setPan({x: x - (x - pan().x) * factor, y: y - (y - pan().y) * factor}); setZoom(next);});
   }
   function panStart(event: PointerEvent) {
     if (event.button !== 0) return;
@@ -76,7 +82,7 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
       <Show when={!props.readonly}><input class="wb-file" ref={upload} type="file" accept="image/png,image/jpeg,image/gif,image/webp" aria-label="Upload image" onChange={event => {
         const file = event.currentTarget.files?.[0]; if (file) props.onImage?.(file, imagePosition || center()); event.currentTarget.value = '';
       }}/></Show>
-      <div class="wb-toolbar-end"><div class="wb-zoom" role="group" aria-label="Canvas zoom"><button aria-label="Zoom out" onClick={() => zoomTo(zoom() / 1.2)}>−</button><button aria-label="Reset view" onClick={() => {setZoom(1); setPan({x: 0, y: 0});}}>{Math.round(zoom() * 100)}%</button><button aria-label="Zoom in" onClick={() => zoomTo(zoom() * 1.2)}>＋</button></div><Show when={props.readonly || (props.status && props.status !== 'Saved locally')}><span class="wb-status" role="status">{props.readonly ? 'Read only' : props.status}</span></Show><button onClick={exportBoard}>Export</button></div>
+      <div class="wb-toolbar-end"><div class="wb-zoom" role="group" aria-label="Canvas zoom"><button aria-label="Zoom out" onClick={() => zoomTo(zoom() / 1.2)}>−</button><button aria-label="Reset view" onClick={() => batch(() => {setZoom(1); setPan({x: 0, y: 0});})}>{Math.round(zoom() * 100)}%</button><button aria-label="Zoom in" onClick={() => zoomTo(zoom() * 1.2)}>＋</button></div><Show when={props.readonly || (props.status && props.status !== 'Saved locally')}><span class="wb-status" role="status">{props.readonly ? 'Read only' : props.status}</span></Show><button onClick={exportBoard}>Export</button></div>
     </header>
     <div ref={viewport} class="wb-viewport" tabindex="-1" classList={{'wb-placing': placing()}} onKeyDown={event => {
         if (!placing()) return;
@@ -155,7 +161,7 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; con
     } catch (cause) { report(cause); }
   }
   return <><Show when={board()} fallback={<div class="wb-missing">{storageError() || 'This whiteboard could not be found.'}<Show when={storageError()}><button onClick={() => {void props.repository.refresh().catch(report);}}>Retry storage connection</button></Show></div>}>{value =>
-    <Whiteboard board={value()} conversation={props.conversation} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
+    <Whiteboard board={value()} conversation={props.conversation} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
       onRename={title => {void change({type: 'rename', id: props.id, title}).catch(() => {});}}
       onPatch={(cardId, patch) => change({type: 'patchCard', id: props.id, cardId, patch})}
       onDelete={cardId => {void change({type: 'removeCard', id: props.id, cardId}).catch(() => {});}}/>

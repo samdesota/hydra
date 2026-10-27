@@ -40,6 +40,12 @@ npm run test:browser
 npm run test:smoke
 ```
 
+`npm run browser:dev` opens your stable everyday app with the existing `.local/profile` (tabs, history, and settings). Its native runtime, UI, Node executable, and agent dependencies are frozen under `.local/everyday/`, so shared builds and checkout edits cannot change the running app. The first launch installs a snapshot if none exists; subsequent launches do not build or update it.
+
+Run `npm run browser:update` to prepare a new version from this checkout. It waits for existing native builds, uses the normal automatic build budget, and leaves the previous version installed if anything fails. For a large rebuild, use `npm run browser:update -- --allow-large-build`. An already running everyday app stays on its old version; quit and run `npm run browser:dev` when ready to switch. Old versions are retained; remove them only after their apps are closed. First-time signing and macOS validation can take a few minutes.
+
+For live UI development, Factory's Run app continues to use the task's UI, or use `npm run browser -- run --dev` for the legacy shared-output launcher. The legacy launcher must be closed before rebuilding shared native code. `ui:reload` does not replace the everyday app's frozen UI; install an update to change it.
+
 For a first Chromium checkout and build, see the [browser setup guide](packages/browser/README.md#local-build). You can also run package scripts directly with `npm run <script> --workspace=@hydra/browser`, or use `python3 packages/browser/tools/hydra.py <command>`.
 
 ## Local data

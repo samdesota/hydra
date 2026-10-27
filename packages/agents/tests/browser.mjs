@@ -6,6 +6,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {CDP, until} from '../../browser/tools/cdp.mjs';
 import {browserBinary, displayArgs} from '../../browser/tools/test-browser.mjs';
+import {checkSelection, checkResponses, finalResponse} from './conversation-browser.mjs';
 import '../../browser/tools/ui.mjs';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 await mkdir(path.join(root, '.logs'), {recursive: true});
@@ -37,7 +38,7 @@ emit({type:'item.completed',item:{id:'comment',type:'agent_message',text:'Checki
 emit({type:'item.started',item:{id:'tool',type:'command_execution',command:'Read conversation routes',aggregated_output:'',status:'in_progress'}});
 while(number !== 1 || !await access(root+'/release').then(()=>true,()=>false)) await new Promise(r=>setTimeout(r,40));
 emit({type:'item.completed',item:{id:'tool',type:'command_execution',command:'Read conversation routes',aggregated_output:'Tool output loads only when opened.\\n'.repeat(3000),status:'completed',exit_code:0}});
-emit({type:'item.completed',item:{id:'answer',type:'agent_message',text:'The conversation loads **turn summaries first**. Thinking and tool activity stay in the work group, and each tool’s output opens separately.\\n\\nThis session runs in a browser-managed worker.'}});
+emit({type:'item.completed',item:{id:'answer',type:'agent_message',text:${JSON.stringify(finalResponse)}}});
 emit({type:'turn.completed',usage:{input_tokens:1,output_tokens:1}});
 `); await chmod(executable, 0o755);
 const browserLog = createWriteStream(path.join(artifacts, 'browser.log'));
@@ -55,6 +56,7 @@ const screenshots = [], dom = "document.querySelector('webui-browser-app').shado
 async function evaluate(code) {return cdp.evaluate(shell, `(() => {const root = ${dom}; ${code}})()`);}
 async function click(selector) {
   const point = await evaluate(`const e = root.querySelector(${JSON.stringify(selector)}); if (!e) throw Error('Missing ${selector}'); e.scrollIntoView({block:'center'}); const r=e.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2};`);
+  await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point}, shell);
   for (const type of ['mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type,button:'left',clickCount:1,...point},shell);
 }
 async function screenshot(name) {
@@ -197,6 +199,7 @@ try {
   await writeFile(path.join(artifacts,'release'),'ready');
   await until('final',()=>evaluate("return !!root.querySelector('.final-response') && root.querySelector('.work-heading').getAttribute('aria-expanded')==='false';"));
   await screenshot('03-collapsed-turn');
+  await checkSelection({cdp, shell, evaluate, screenshot}, '.final-response .markdown p', 'response-selection');
   // Switching away and back mounts a fresh view, loading only summaries.
   const agentId=await cdp.evaluate(shell,'hydra.workspaces.state().selectedId');
   const webId=await cdp.evaluate(shell,"hydra.database.snapshot().tabs.find(t=>t.url==='about:blank').id");
@@ -208,6 +211,7 @@ try {
   assert.equal(await requestCount('/work/'),1);assert.equal(await requestCount('/payload/'),0);await screenshot('04-expanded-work');
   await click('.tool-heading');await until('tool output',()=>evaluate("return root.querySelector('.tool-output pre')?.textContent.includes('Tool output loads');"));
   assert.equal(await requestCount('/payload/'),1);await screenshot('05-tool-output');
+  await checkResponses({cdp, shell, evaluate, screenshot, click});
   await click('[aria-label="Message agent"]');await cdp.send('Input.insertText',{text:'Check another thing'},shell);await click('.agent-app .primary');
   await until('follow-up started',async()=>await readFile(path.join(artifacts,'count'),'utf8')==='2');
   await screenshot('06-follow-up');

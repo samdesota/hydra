@@ -118,6 +118,48 @@ try {
       await assertEmpty();
     }
   });
+  await check('sidebar and native closes stay in their workspace and restore its previous tab', async () => {
+    const home = (await state()).current.workspaceId;
+    const first = await cdp.evaluate(shell, `hydra.workspaces.createTab(${JSON.stringify(origin + '/local-first')})`);
+    const previous = await cdp.evaluate(shell, `hydra.workspaces.createTab(${JSON.stringify(origin + '/local-previous')})`);
+    const other = await cdp.evaluate(shell, "hydra.workspaces.createWorkspace('Other workspace')");
+    const foreign = await cdp.evaluate(shell, `hydra.workspaces.createTab(${JSON.stringify(origin + '/foreign')})`);
+    await cdp.evaluate(shell, `hydra.workspaces.selectWorkspace(${JSON.stringify(home)})`);
+    const closing = await cdp.evaluate(shell, `hydra.workspaces.createTab(${JSON.stringify(origin + '/local-closing')})`);
+    await cdp.evaluate(shell, `window.closeWorkspaces = [];
+      window.observeCloseWorkspace = () => window.closeWorkspaces.push(hydra.workspaces.state().workspaceId);
+      hydra.workspaces.changes.addEventListener('change', window.observeCloseWorkspace);`);
+    const assertSelection = async id => {
+      await until('workspace-local close selection', async () => {
+        const value = await state();
+        return value.current.workspaceId === home && value.current.selectedId === id;
+      });
+      // Subsequent events and polling must not adopt Chromium's foreign fallback.
+      for (let i = 0; i < 2; i++) {
+        const value = await state();
+        assert.equal(value.current.workspaceId, home);
+        assert.equal(value.current.selectedId, id);
+        if (id) assert.equal(value.current.native.find(tab => tab.local && tab.active)?.id, id);
+      }
+      assert.ok((await cdp.evaluate(shell, 'window.closeWorkspaces')).every(id => id === home));
+    };
+    await clickTabClose(closing.id);
+    await assertSelection(previous.id);
+    await screenshot('workspace-close-previous-tab');
+    const target = await until('previous page target', async () =>
+      (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === origin + '/local-previous'));
+    await cdp.send('Target.closeTarget', {targetId: target.targetId});
+    await assertSelection(first.id);
+    await clickTabClose(first.id);
+    await assertSelection('');
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').hasAttribute('hydra-empty')"), true);
+    assert.deepEqual((await state()).saved.tabs.map(tab => tab.id), [foreign.id]);
+    await screenshot('workspace-close-empty');
+    await cdp.evaluate(shell, 'hydra.workspaces.changes.removeEventListener("change", window.observeCloseWorkspace)');
+    await cdp.evaluate(shell, `hydra.workspaces.closeTab(${JSON.stringify(foreign.id)})`);
+    await cdp.evaluate(shell, `hydra.workspaces.removeWorkspace(${JSON.stringify(other.id)}, ${JSON.stringify(home)})`);
+    await assertEmpty();
+  });
   let workspaceId, expectedIds;
   await check('ordinary restart restores exactly the saved pages, including an intentional New Tab', async () => {
     workspaceId = (await state()).current.workspaceId;

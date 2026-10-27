@@ -9,6 +9,8 @@ Boards contain Markdown, raster-image and HTML/CSS/JavaScript cards. Hover a car
 Drag anywhere to move; click Markdown text to edit and select it until blur.
 The top margin always drags. Click a code preview to interact with its widget.
 Use the corner to resize, or focus the card/resize control and use arrow keys.
+Notes have no minimum size. Click a card’s top margin to select it, then press
+Backspace to delete it. Backspace in a text editor only edits text.
 Double-click empty canvas to create a Markdown card; right-click for the card menu.
 Markdown cards use ProseMirror for inline rich-text editing and save automatically.
 Heading/list prefixes and bold, italic and code delimiters format as you type;

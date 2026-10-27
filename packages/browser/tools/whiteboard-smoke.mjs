@@ -305,6 +305,22 @@ try {
     await screenshot('scaled-grid-dots');
     await click('[aria-label="Reset view"]');
   });
+  await check('notes resize below former limits with pointer and keyboard', async () => {
+    const selector = `[data-card-id="${markdownId}"]`;
+    const current = (await board()).cards.find(card => card.id === markdownId);
+    await drag(selector + ' .wb-resize', 140 - current.width, 70 - current.height);
+    await saved();
+    assert.equal((await board()).cards.find(card => card.id === markdownId).width, 140);
+    assert.equal((await board()).cards.find(card => card.id === markdownId).height, 70);
+    await cdp.evaluate(shell, `${element(selector + ' .wb-resize')}.focus()`);
+    for (const [key, code] of [['ArrowLeft', 37], ['ArrowUp', 38]]) {
+      await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key, windowsVirtualKeyCode:code}, shell);
+      await saved();
+    }
+    const small = (await board()).cards.find(card => card.id === markdownId);
+    assert.equal(small.width, 120); assert.equal(small.height, 50);
+    await screenshot('small-note');
+  });
   await check('native tab switching leaves the board intact', async () => {
     const normal = await cdp.evaluate(shell, "hydra.workspaces.createTab('about:blank')");
     assert.equal(await cdp.evaluate(shell, `!!${element('.wb')}`), false);
@@ -351,6 +367,37 @@ try {
     assert.deepEqual(pixels.center, [119,89,205,255], 'exported image retains its foreground pixels');
     assert.deepEqual(pixels.edge, [228,220,255,255]);
     await screenshot('readonly-viewer');
+  });
+
+  await check('Backspace edits text and deletes selected cards of every kind', async () => {
+    await click(`[data-tab-id="${boardTab}"] .tab-select`);
+    await until('editable board', () => cdp.evaluate(shell, `!!${element('.wb-resize')}`));
+    const key = async () => {
+      for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key:'Backspace', code:'Backspace', windowsVirtualKeyCode:8}, shell);
+    };
+    const note = `[data-card-id="${markdownId}"]`;
+    await cdp.evaluate(shell, `(() => {const editor=${element(note + ' [contenteditable]')};editor.focus();const selection=${root}.getSelection();selection.selectAllChildren(editor);selection.collapseToEnd();})()`);
+    await cdp.send('Input.insertText', {text:'XYZ'}, shell); await saved();
+    const before = (await board()).cards.find(card => card.id === markdownId).content;
+    await key(); await saved();
+    const after = (await board()).cards.find(card => card.id === markdownId).content;
+    assert.notEqual(after, before); assert.ok(after.includes('XY')); assert.ok(!after.includes('XYZ'));
+    assert.equal((await board()).cards.length, 3);
+    const code = `[data-card-id="${codeId}"]`;
+    await click(code + ' [aria-label="Edit code card"]');
+    await fill(code + ' textarea', 'ABC'); await key();
+    assert.equal(await cdp.evaluate(shell, `${element(code + ' textarea')}.value`), 'AB');
+    assert.equal((await board()).cards.length, 3);
+    await screenshot('backspace-text-editing');
+    await click(code + ' button[type="button"]');
+    for (const card of (await board()).cards) {
+      const selector = `[data-card-id="${card.id}"]`;
+      await click(selector + ' .wb-card-top');
+      assert.equal(await cdp.evaluate(shell, `${root}.activeElement === ${element(selector)}`), true);
+      await key(); await saved();
+      assert.ok(!(await board()).cards.some(value => value.id === card.id));
+    }
+    await screenshot('backspace-deleted-cards');
   });
 
 } catch (error) {

@@ -155,3 +155,13 @@ test('simultaneous first windows converge on one durable import', async t => {
   assert.deepEqual(first.snapshot(), f.source.boards); assert.deepEqual(second.snapshot(), f.source.boards);
   await f.restart(); assert.deepEqual((await f.open()).snapshot(), f.source.boards);
 });
+
+test('small and zero-size notes persist through patches and backend restart', async t => {
+  const f = await fixture(t), repo = await f.open(), board = f.source.boards[0];
+  for (const size of [{width: 100, height: 50}, {width: 0, height: 0}]) {
+    await repo.change({type: 'patchCard', id: board.id, cardId: board.cards[0].id, patch: size});
+    await f.restart();
+    const restored = (await f.open()).get(board.id)!.cards[0];
+    assert.equal(restored.width, size.width); assert.equal(restored.height, size.height);
+  }
+});

@@ -1,90 +1,132 @@
-import {hydb, id, text, memoryStorage, storageMutation} from '@438d/hydb';
-import {hyapp} from '@438d/hyapp';
-import {z} from 'zod';
-import {assetSchema, boardSchema, cardSchema, emptyBoard, parseBoard, type Board} from './model';
-
-const boards = hydb.table('whiteboards', {id: id().primaryKey(), document: text().notNull()});
-const schema = hydb.schema({boards});
-const query = hydb.query(boards).many();
-const principal = z.object({scope: z.literal('profile')});
-const factory = hyapp.commandFactory({principal, defaultPolicy: [hydb.writePolicy(principal).allowAll(boards)]});
-const changeSchema = z.discriminatedUnion('type', [
-  z.object({type: z.literal('create'), id: z.uuid()}),
-  z.object({type: z.literal('rename'), id: z.uuid(), title: z.string().trim().min(1).max(100)}),
-  z.object({type: z.literal('putCard'), id: z.uuid(), card: cardSchema, asset: assetSchema.optional()}),
-  z.object({type: z.literal('patchCard'), id: z.uuid(), cardId: z.uuid(), patch: cardSchema.omit({id: true, kind: true, assetId: true}).partial()}),
-  z.object({type: z.literal('removeCard'), id: z.uuid(), cardId: z.uuid()}),
-]);
-export type Change = z.infer<typeof changeSchema>;
-const registry = hyapp.commandRegistry({change: factory.define({input: changeSchema, async server({transaction}, input) {
-  const row = await transaction.get(boards, [input.id]);
-  if (input.type === 'create') {
-    if (!row) await transaction.insert(boards, {id: input.id, document: JSON.stringify(emptyBoard(input.id))});
-    return;
-  }
-  if (!row) throw new Error('Whiteboard not found');
-  const board = parseBoard(row.document);
-  if (input.type === 'rename') board.title = input.title;
-  if (input.type === 'putCard') {
-    if (input.asset) board.assets = [...board.assets.filter(asset => asset.id !== input.asset!.id), input.asset];
-    board.cards = [...board.cards.filter(card => card.id !== input.card.id), input.card];
-  }
-  if (input.type === 'patchCard') {
-    const card = board.cards.find(card => card.id === input.cardId);
-    if (!card) throw new Error('Card no longer exists');
-    Object.assign(card, input.patch);
-  }
-  if (input.type === 'removeCard') board.cards = board.cards.filter(card => card.id !== input.cardId);
-  board.assets = board.assets.filter(asset => board.cards.some(card => card.assetId === asset.id));
-  await transaction.update(boards, [board.id], {document: JSON.stringify(boardSchema.parse(board))});
-}})});
-export const snapshotSchema = z.object({version: z.literal(1), revision: z.number().int().nonnegative(), boards: z.array(boardSchema)});
-export type Snapshot = z.infer<typeof snapshotSchema>;
-export interface Persistence {
+import {hydb, memoryStorage} from '@438d/hydb';
+import {hyapp, type GatewayClientTransport, type GatewayCommandRequest} from '@438d/hyapp';
+import {applyChange, boards, boardQuery, schema, principal, writePolicies, clientCommands, snapshotSchema, type Change, type Snapshot} from './schema';
+import {parseBoard, type Board} from './model';
+import {boardRpc, type BoardTransport} from './bridge';
+export {snapshotSchema, type Snapshot, type Change} from './schema';
+export interface LegacyPersistence {
   read(): Promise<Snapshot | undefined>;
-  write(snapshot: Snapshot): Promise<void>;
   lock<T>(operation: () => Promise<T>): Promise<T>;
   close?(): void;
 }
-async function materialize(snapshot: Snapshot) {
-  const storage = await memoryStorage({schema});
-  if (snapshot.boards.length) await storage.commit({expectedVersion: 0,
-    mutations: snapshot.boards.map(board => storageMutation.insert(boards, {id: board.id, document: JSON.stringify(board)}))});
-  const database = await hydb.database({schema, storage});
-  const session = hyapp.gateway({database, principal, registry,
-    readPolicies: [hydb.readPolicy(principal).allowAll(boards)]}).forPrincipal({scope: 'profile'});
-  return {database, session};
-}
-// Match Hydra's HyDB/HyApp model: commands operate on the latest locked snapshot,
-// and changes become visible only after the persistence adapter commits durably.
-export async function openRepository(persistence: Persistence, notify = () => {}) {
-  let current = snapshotSchema.parse(await persistence.read() || {version: 1, revision: 0, boards: []});
+type Row = {id: string; document: string; hash: string};
+type Sync = {changed: Row[]; removed: string[]};
+const emptySnapshot = (): Snapshot => ({version: 1, revision: 0, boards: []});
+
+// One long-lived frontend HyDB replica. Confirmed rows are overlaid with pending
+// commands, then reconciled after acknowledgement or rolled back on failure.
+export async function openRepository(transport: BoardTransport, legacy: LegacyPersistence, pollMs = 500) {
+  const rpc = boardRpc(transport);
+  const database = await hydb.database({schema, storage: await memoryStorage({schema})});
+  const confirmed = new Map<string, Row>(), pending = new Map<string, Change>();
   const listeners = new Set<() => void>();
-  let tail: Promise<unknown> = Promise.resolve();
-  const serial = <T>(operation: () => Promise<T>) => {
-    const result = tail.then(operation); tail = result.catch(() => {}); return result;
+  let current = new Map<string, Board>(), rendered = new Map<string, string>();
+  let failure = '', initialized = false, closed = false;
+  let localTail = Promise.resolve(), commandTail = Promise.resolve();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const serial = <T>(operation: () => Promise<T>): Promise<T> => {
+    const result = localTail.then(operation); localTail = result.then(() => {}, () => {}); return result;
   };
-  const emit = () => { for (const listener of listeners) listener(); };
+  const notify = () => {for (const listener of listeners) listener();};
+  const setError = (error: unknown) => {failure = error instanceof Error ? error.message : String(error); notify();};
+  async function publish() {
+    const projected = new Map([...confirmed].map(([id, row]) => [id, parseBoard(row.document)]));
+    for (const input of pending.values()) {
+      // A concurrent deletion can invalidate a pending edit. The server will
+      // reject it; it must not prevent other boards from synchronizing.
+      try {projected.set(input.id, applyChange(projected.get(input.id), input));} catch {}
+    }
+    const next = new Map([...projected].map(([id, board]) => [id, JSON.stringify(board)]));
+    const changed = [...next].filter(([id, document]) => rendered.get(id) !== document);
+    const removed = [...rendered.keys()].filter(id => !next.has(id));
+    if (changed.length || removed.length) {
+      await database.transact({principalSchema: principal, principal: {scope: 'profile'}, defaultPolicy: writePolicies}, async transaction => {
+        for (const id of removed) await transaction.delete(boards, [id]);
+        for (const [id, document] of changed) {
+          if (rendered.has(id)) await transaction.update(boards, [id], {document});
+          else await transaction.insert(boards, {id, document});
+        }
+      });
+      rendered = next;
+      current = new Map((await database.fetch(boardQuery)).map(row => [row.id, parseBoard(row.document)]));
+      notify();
+    }
+  }
+  async function sync() {
+    const result = await rpc<Sync>({type: 'sync', input: Object.fromEntries([...confirmed].map(([id, row]) => [id, row.hash]))});
+    for (const row of result.changed) {
+      const board = parseBoard(row.document);
+      if (board.id !== row.id) throw new Error('Invalid whiteboard synchronization response.');
+      confirmed.set(row.id, row);
+    }
+    for (const id of result.removed) confirmed.delete(id);
+    if (failure) {failure = ''; notify();}
+    return result.changed.length > 0 || result.removed.length > 0;
+  }
+  async function initialize() {
+    await legacy.lock(async () => {
+      const snapshot = snapshotSchema.parse(await legacy.read() || emptySnapshot());
+      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(snapshot)));
+      const expected = [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+      const receipt = await rpc<{digest: string} | null>({type: 'migration', input: null});
+      if (receipt && receipt.digest !== expected) throw new Error('Legacy whiteboards changed after migration. The original data is preserved; export it from the older app before continuing.');
+      const result = receipt ? {...receipt, count: snapshot.boards.length} : await rpc<{digest: string; count: number}>({type: 'import', input: snapshot});
+      if (result.digest !== expected || result.count !== snapshot.boards.length) throw new Error('Whiteboard migration verification failed. Original data has been preserved.');
+    });
+    await sync(); await publish(); initialized = true;
+  }
+  async function refresh() {
+    return serial(async () => {
+      if (closed) return;
+      try {if (!initialized) await initialize(); else if (await sync()) await publish();}
+      catch (error) {setError(error); throw error;}
+    });
+  }
+  const gatewayTransport: GatewayClientTransport = {
+    fetch: query => database.fetch(query),
+    subscribe: (query, listener) => database.subscribe(query, listener),
+    async dispatch(request: GatewayCommandRequest) {
+      if (closed) throw new Error('Whiteboard repository is closed.');
+      if (!initialized) await refresh();
+      const input = request.input as Change;
+      await serial(async () => {
+        applyChange(current.get(input.id), input); // Validate before publishing an optimistic layer.
+        pending.set(request.invocationId, input); await publish();
+      });
+      const execute = async () => {
+        try {
+          const response = await rpc<{result: unknown}>({type: 'dispatch', input: request});
+          await serial(async () => {
+            await sync(); pending.delete(request.invocationId); await publish();
+          });
+          return response;
+        } catch (error) {
+          await serial(async () => {pending.delete(request.invocationId); await publish(); setError(error);});
+          throw error;
+        }
+      };
+      const result = commandTail.then(execute);
+      commandTail = result.then(() => {}, () => {});
+      return result;
+    },
+  };
+  const client = hyapp.gatewayClient({registry: clientCommands, transport: gatewayTransport});
+  async function poll() {
+    try {await refresh();} catch {}
+    if (!closed) timer = setTimeout(poll, pollMs);
+  }
+  await refresh().catch(() => {});
+  if (pollMs > 0) timer = setTimeout(poll, pollMs);
   return {
-    title: (id: string) => current.boards.find(board => board.id === id)?.title,
-    get: (id: string): Board | undefined => structuredClone(current.boards.find(board => board.id === id)),
-    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    change: (input: Change) => serial(() => persistence.lock(async () => {
-      const previous = snapshotSchema.parse(await persistence.read() || current);
-      const view = await materialize(previous);
-      try {
-        await view.session.dispatch('change', input);
-        const next: Snapshot = {version: 1, revision: previous.revision + 1,
-          boards: (await view.database.fetch(query)).map(row => parseBoard(row.document))};
-        await persistence.write(next);
-        current = next; emit(); notify();
-      } finally { await view.database.close(); }
-    })),
-    refresh: () => serial(async () => {
-      const next = await persistence.read();
-      if (next && next.revision > current.revision) { current = snapshotSchema.parse(next); emit(); }
-    }),
-    close: async () => { await tail; listeners.clear(); persistence.close?.(); },
+    client,
+    error: () => failure,
+    title: (id: string) => current.get(id)?.title,
+    get: (id: string): Board | undefined => structuredClone(current.get(id)),
+    snapshot: () => structuredClone([...current.values()]),
+    subscribe(listener: () => void) {listeners.add(listener); return () => {listeners.delete(listener);};},
+    change: (input: Change) => client.dispatch('change', input),
+    refresh,
+    async close() {closed = true; clearTimeout(timer); await commandTail; await localTail; listeners.clear(); legacy.close?.(); await database.close();},
   };
 }
 export type Repository = Awaited<ReturnType<typeof openRepository>>;

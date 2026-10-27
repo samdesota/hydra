@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {openBoardStore} from '../server/store';
+import {createBoardBridge} from '../server/bridge';
+import {openRepository, type LegacyPersistence, type Snapshot} from '../src/repository';
+import {boardRpc, type BoardTransport} from '../src/bridge';
+import {emptyBoard, type Card} from '../src/model';
+import {boards, principal, writePolicies} from '../src/schema';
+
+const card = (): Card => ({id: crypto.randomUUID(), kind: 'markdown', content: '# Hello', x: 10, y: 20, width: 340, height: 300});
+const snapshot = (): Snapshot => ({version: 1, revision: 7, boards: [{...emptyBoard(), cards: [card()]}]});
+function legacy(value: Snapshot): LegacyPersistence {
+  let tail = Promise.resolve();
+  return {read: async () => structuredClone(value), lock(operation) {
+    const result = tail.then(operation); tail = result.then(() => {}, () => {}); return result;
+  }};
+}
+async function fixture(t: any, source = snapshot()) {
+  const directory = await mkdtemp('/tmp/hydra-whiteboard-store-');
+  let store = await openBoardStore(directory);
+  let bridge = createBoardBridge(value => store.request(value));
+  let fail = false, bytes = 0;
+  const transport: BoardTransport = {async request<T>(path: string, body?: unknown) {
+    if (fail && path !== '/whiteboards/release') throw new Error('Disconnected');
+    const size = Buffer.byteLength(JSON.stringify({path, body})); bytes = Math.max(bytes, size);
+    assert.ok(size < 512 * 1024, 'Every native request fits the bridge');
+    return await bridge({path, body}) as T;
+  }};
+  const repositories: Awaited<ReturnType<typeof openRepository>>[] = [];
+  const open = async (value = source) => {
+    const result = await openRepository(transport, legacy(value), 0); repositories.push(result); return result;
+  };
+  t.after(async () => {await Promise.all(repositories.map(repo => repo.close())); await store.close(); await rm(directory, {recursive: true, force: true});});
+  return {source, transport, backend: () => store, rpc: boardRpc(transport), open, maxBytes: () => bytes, fail: (value: boolean) => {fail = value;},
+    async restart() {await store.close(); store = await openBoardStore(directory); bridge = createBoardBridge(value => store.request(value));}};
+}
+
+test('legacy boards, large images and IDs survive durable migration and worker restart; legacy is untouched', async t => {
+  const value = snapshot(), board = value.boards[0];
+  const asset = {id: crypto.randomUUID(), name: 'large.png', data: 'data:image/png;base64,' + 'AAAA'.repeat(300_000)};
+  board.assets.push(asset); board.cards.push({...card(), kind: 'image', assetId: asset.id});
+  board.cards.push({...card(), kind: 'code', content: '<h1>Hello</h1>'});
+  const original = structuredClone(value), f = await fixture(t, value), repo = await f.open();
+  assert.equal(repo.error(), ''); assert.deepEqual(repo.snapshot(), original.boards);
+  assert.ok(f.maxBytes() > 48_000);
+  await repo.change({type: 'rename', id: board.id, title: 'Backend edit'});
+  await f.restart();
+  const reopened = await f.open();
+  assert.equal(reopened.error(), ''); assert.equal(reopened.get(board.id)?.title, 'Backend edit');
+  assert.deepEqual(reopened.get(board.id)?.assets, original.boards[0].assets);
+  assert.deepEqual(value, original, 'Migrating never writes the legacy source');
+});
+
+test('repeat import after a lost acknowledgement cannot overwrite newer backend edits', async t => {
+  const f = await fixture(t), repo = await f.open(), board = f.source.boards[0];
+  await repo.change({type: 'rename', id: board.id, title: 'New title'});
+  await f.rpc({type: 'import', input: f.source});
+  await repo.refresh(); assert.equal(repo.get(board.id)?.title, 'New title');
+  const changed = structuredClone(f.source); changed.boards[0].title = 'Old app edit'; changed.revision++;
+  await assert.rejects(f.rpc({type: 'import', input: changed}), /Legacy whiteboards changed/);
+  await repo.refresh(); assert.equal(repo.get(board.id)?.title, 'New title');
+});
+
+test('two frontend replicas preserve unrelated edits and consume backend changes', async t => {
+  const f = await fixture(t), first = await f.open(), second = await f.open();
+  const board = f.source.boards[0], id = board.cards[0].id;
+  await Promise.all([
+    first.change({type: 'patchCard', id: board.id, cardId: id, patch: {x: 90}}),
+    second.change({type: 'patchCard', id: board.id, cardId: id, patch: {content: 'New text'}}),
+  ]);
+  await Promise.all([first.refresh(), second.refresh()]);
+  assert.deepEqual(first.get(board.id), second.get(board.id));
+  assert.equal(first.get(board.id)?.cards[0].x, 90); assert.equal(first.get(board.id)?.cards[0].content, 'New text');
+  const delta = await f.rpc<any>({type: 'sync', input: {}});
+  assert.equal((await f.rpc<any>({type: 'sync', input: Object.fromEntries(delta.changed.map((row: any) => [row.id, row.hash]))})).changed.length, 0);
+});
+
+test('failed commands roll back optimistic edits and reconnect restores synchronization', async t => {
+  const f = await fixture(t), repo = await f.open(), board = f.source.boards[0];
+  const titles: string[] = []; repo.subscribe(() => {titles.push(repo.title(board.id)!);});
+  f.fail(true);
+  await assert.rejects(repo.change({type: 'rename', id: board.id, title: 'Pending'}), /Disconnected/);
+  assert.ok(titles.includes('Pending'), 'The local view updates before acknowledgement');
+  assert.equal(repo.title(board.id), board.title); assert.equal(repo.error(), 'Disconnected');
+  f.fail(false); await repo.refresh(); assert.equal(repo.error(), '');
+  await repo.change({type: 'rename', id: board.id, title: 'Recovered'});
+  await f.restart(); assert.equal((await f.open()).title(board.id), 'Recovered');
+});
+
+test('unavailable backend preserves the legacy source and supports retry without empty-board writes', async t => {
+  const f = await fixture(t); f.fail(true);
+  const repo = await f.open(); assert.equal(repo.error(), 'Disconnected'); assert.equal(repo.snapshot().length, 0);
+  await assert.rejects(repo.change({type: 'create', id: crypto.randomUUID()}), /Disconnected/);
+  f.fail(false); await repo.refresh(); assert.deepEqual(repo.snapshot(), f.source.boards);
+});
+
+test('invalid migration is atomic and interrupted uploads have no effect', async t => {
+  const f = await fixture(t), invalid = structuredClone(f.source);
+  invalid.boards.push({...emptyBoard(), cards: [{...card(), kind: 'image', assetId: crypto.randomUUID()}]});
+  await assert.rejects(f.rpc({type: 'import', input: invalid}), /Image asset/);
+  assert.deepEqual((await f.rpc<any>({type: 'sync', input: {}})).changed, []);
+  const id = crypto.randomUUID();
+  await f.transport.request('/whiteboards/upload', {id, offset: 0, data: '{"type":"import"'});
+  await assert.rejects(f.transport.request('/whiteboards/upload', {id, offset: 99, data: '}'}), /offset/);
+  await f.transport.request('/whiteboards/release', {id});
+  assert.deepEqual((await f.rpc<any>({type: 'sync', input: {}})).changed, []);
+  assert.deepEqual((await f.open()).snapshot(), f.source.boards);
+});
+
+test('migration validates duplicate board IDs and persists an empty-profile receipt', async t => {
+  const f = await fixture(t, {version: 1, revision: 0, boards: []});
+  const duplicate = snapshot(); duplicate.boards.push(duplicate.boards[0]);
+  await assert.rejects(f.rpc({type: 'import', input: duplicate}), /Duplicate board/);
+  const repo = await f.open(), id = crypto.randomUUID(); await repo.change({type: 'create', id});
+  await f.restart(); assert.equal((await f.open()).get(id)?.id, id);
+});
+
+test('conflicting backend data rolls back the entire import, including earlier boards and receipt', async t => {
+  const f = await fixture(t), existing = f.source.boards[0];
+  const source = {version: 1 as const, revision: 9, boards: [emptyBoard(), existing]};
+  const conflicting = {...existing, title: 'Already in backend'};
+  await f.backend().database.transact({principalSchema: principal, principal: {scope: 'profile'}, defaultPolicy: writePolicies}, async tx => {
+    await tx.insert(boards, {id: existing.id, document: JSON.stringify(conflicting)});
+  });
+  await assert.rejects(f.rpc({type: 'import', input: source}), /conflicts/);
+  assert.equal(await f.rpc({type: 'migration', input: null}), null);
+  const result = await f.rpc<any>({type: 'sync', input: {}});
+  assert.deepEqual(result.changed.map((row: any) => JSON.parse(row.document)), [conflicting]);
+});
+
+test('queued optimistic edits survive earlier acknowledgement and reach the backend in order', async t => {
+  const f = await fixture(t), repo = await f.open(), id = f.source.boards[0].id;
+  const first = repo.change({type: 'rename', id, title: 'First'});
+  const second = repo.change({type: 'rename', id, title: 'Second'});
+  await Promise.all([first, second]);
+  assert.equal(repo.title(id), 'Second');
+  await f.restart(); assert.equal((await f.open()).title(id), 'Second');
+});
+
+test('removing a card cleans up its asset and repeated create preserves existing content', async t => {
+  const f = await fixture(t), repo = await f.open(), id = f.source.boards[0].id;
+  const asset = {id: crypto.randomUUID(), name: 'test.png', data: 'data:image/png;base64,AAAA'};
+  const image = {...card(), kind: 'image' as const, assetId: asset.id};
+  await repo.change({type: 'putCard', id, card: image, asset});
+  await repo.change({type: 'create', id}); assert.equal(repo.get(id)?.assets.length, 1);
+  await repo.change({type: 'removeCard', id, cardId: image.id}); assert.deepEqual(repo.get(id)?.assets, []);
+  await assert.rejects(repo.change({type: 'patchCard', id, cardId: image.id, patch: {x: 2}}), /no longer exists/);
+});
+
+test('simultaneous first windows converge on one durable import', async t => {
+  const f = await fixture(t);
+  const [first, second] = await Promise.all([f.open(), f.open()]);
+  assert.equal(first.error(), ''); assert.equal(second.error(), '');
+  assert.deepEqual(first.snapshot(), f.source.boards); assert.deepEqual(second.snapshot(), f.source.boards);
+  await f.restart(); assert.deepEqual((await f.open()).snapshot(), f.source.boards);
+});

@@ -30,13 +30,40 @@ can serve a validated snapshot to the same `Whiteboard` with `readonly` enabled,
 without exposing a repository or write credentials. Publication/authentication
 and agent integration are deliberately not implemented.
 
-`repository.ts` uses HyDB tables and HyApp-validated commands. It loads the latest
-snapshot under a writer lock, applies each command, and publishes only after a
-durable commit. Separate patch commands preserve unrelated concurrent changes.
-`persistence.ts` supplies Hydra's IndexedDB/Web Locks adapter; other hosts can
-supply `Persistence`. BroadcastChannel refresh is wired by the Hydra host.
-Snapshots currently materialize all boards; large-board storage optimization is
-future work. Closing a tab keeps its board data, like closing a document.
+`server/store.ts` owns a durable HyDB database under the Chromium profile's
+`Agents/whiteboards` directory. It runs in the browser-owned Node worker and
+exposes policy-checked HyApp commands. The existing native private pipe carries
+requests; no local HTTP server or new native message handler is required.
+
+`repository.ts` maintains a long-lived in-memory HyDB replica in each frontend.
+It uses a HyApp gateway client for commands and local queries. Pending edits are
+layered over confirmed rows and reconciled after acknowledgement; failures roll
+back the local layer and remain visible. The backend uses a live HyApp query
+subscription. The private pipe is request/response, so each frontend polls its
+changed-board feed every 500 ms. Unchanged documents are not retransmitted.
+There is no full-database rebuild or profile-snapshot write for each edit.
+This is a local profile feature, not cross-device or offline synchronization.
+
+### Upgrading existing personal boards
+
+On first launch, the shell takes the legacy writer lock and reads the existing
+`hydra-whiteboards` IndexedDB `state/profile` snapshot. The backend validates and
+imports all boards plus a SHA-256 receipt in one durable transaction. Existing
+IDs, assets, card geometry, titles and tab URLs are preserved. The original
+IndexedDB snapshot is retained and never written by the new editor.
+
+Interrupted transfers do not apply partial imports. After a lost acknowledgement
+or restart, the receipt prevents reimporting an old snapshot over newer backend
+edits. A different legacy snapshot or conflicting backend board fails explicitly;
+neither copy is silently overwritten. The UI surfaces migration/storage errors
+and supports retry. Large images use 48,000-character chunks to fit the native
+512 KiB request limit; transfers have a 128 Mi-character limit and abandoned
+transfers expire. The backend must be reachable before edits can be saved.
+
+The importer runs against the profile of the app being launched, including the
+normal personal profile at the repository's `.local/profile`. A task/test profile
+has its own independent database. Installing this version triggers migration;
+opening a task preview alone does not migrate the running personal app.
 
 ## Code isolation
 
@@ -60,8 +87,16 @@ the existing workspace commands.
 - `npm run test --workspace=@hydra/browser`
 - `npm run ui`
 - `npm run test:whiteboard --workspace=@hydra/browser`
+- `npm run test:whiteboard-migration --workspace=@hydra/browser`
 
 The interaction test uses isolated headless Hydra and retains PNGs, browser logs,
 and results under `.logs/whiteboard-*`. The binary **must include this worktree's
-native preview-source change**; a prior binary can render the editor but cannot
+native preview-source and worker shutdown changes**; a prior binary can render the editor but cannot
 verify code execution. Set `HYDRA_TEST_BINARY` to that binary's absolute path.
+
+The migration browser test starts with a legacy IndexedDB fixture, verifies exact
+content preservation, checks synchronization between windows, and restarts the
+browser to prove that backend edits survive without reimport. For an existing
+profile, `HYDRA_LEGACY_INDEXEDDB` can point to a consistent, whiteboard-only copy
+of its origin directory. The test copies that fixture into a fresh profile; it
+never launches against the personal profile.

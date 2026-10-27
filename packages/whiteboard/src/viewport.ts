@@ -1,0 +1,32 @@
+export type Viewport = {pan: {x: number; y: number}; zoom: number};
+type Storage = {getItem(key: string): string | null; setItem(key: string, value: string): void};
+export const defaultViewport = (): Viewport => ({pan: {x: 0, y: 0}, zoom: 1});
+
+function valid(value: unknown): value is Viewport {
+  const view = value as Viewport | null;
+  return !!view && Number.isFinite(view.pan?.x) && Number.isFinite(view.pan?.y)
+    && Number.isFinite(view.zoom) && view.zoom >= .25 && view.zoom <= 2;
+}
+
+// View preferences belong to this profile, not the portable board document.
+export function createViewportStore(storage: () => Storage) {
+  const memory = new Map<string, Viewport>();
+  const key = (id: string) => `hydra.whiteboard.viewport.v1.${id}`;
+  return {
+    read(id: string): Viewport {
+      if (memory.has(id)) return structuredClone(memory.get(id)!);
+      try {
+        const value: unknown = JSON.parse(storage().getItem(key(id)) || 'null');
+        if (valid(value)) return structuredClone(value);
+      } catch {}
+      return structuredClone(memory.get(id) || defaultViewport());
+    },
+    write(id: string, value: Viewport) {
+      if (!valid(value)) return;
+      memory.set(id, structuredClone(value));
+      try {storage().setItem(key(id), JSON.stringify(value));} catch {}
+    },
+  };
+}
+
+export const viewportStore = createViewportStore(() => localStorage);

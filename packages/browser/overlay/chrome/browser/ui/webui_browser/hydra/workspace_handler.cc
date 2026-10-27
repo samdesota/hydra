@@ -36,7 +36,9 @@ AgentWorker::AgentWorker(base::FilePath profile) : profile_(std::move(profile)) 
 AgentWorker::~AgentWorker() { Stop(); }
 AgentWorkerOwner::AgentWorkerOwner(Profile* profile)
     : worker(base::ThreadPool::CreateSequencedTaskRunner(
-                 {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN}),
+                 // Shutdown waits for the browser-owned Node process to flush storage.
+                 {base::MayBlock(), base::WithBaseSyncPrimitives(),
+                  base::TaskShutdownBehavior::BLOCK_SHUTDOWN}),
              profile->GetPath()) {}
 AgentWorkerOwner::~AgentWorkerOwner() = default;
 namespace {

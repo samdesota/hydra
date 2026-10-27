@@ -7,6 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {openStore} from '../server/store.mjs';
 import {createService} from '../server/service.mjs';
+import {boardRpc} from '../../whiteboard/src/bridge.ts';
 const entry = fileURLToPath(new URL('../server/worker.mjs', import.meta.url));
 function start(directory) {
   const child = spawn(process.execPath, [entry, directory], {stdio: ['pipe', 'pipe', 'pipe']});
@@ -14,7 +15,7 @@ function start(directory) {
   lines.on('line', line => {const response = JSON.parse(line); const next = pending.shift(); response.error ? next.reject(new Error(response.error)) : next.resolve(response.result);});
   let errors = ''; child.stderr.on('data', value => {errors += value;});
   const exited = new Promise(resolve => child.once('exit', code => {for (const p of pending) p.reject(new Error(errors)); resolve(code);}));
-  return {child, exited, request(path) {return new Promise((resolve, reject) => {pending.push({resolve, reject}); child.stdin.write(JSON.stringify({path}) + '\n');});},
+  return {child, exited, request(path, body) {return new Promise((resolve, reject) => {pending.push({resolve, reject}); child.stdin.write(JSON.stringify({path, body}) + '\n');});},
     async stop() {child.stdin.end(); await exited;}};
 }
 test('private worker starts without a listener, exits on browser pipe closure, and retains summaries', async t => {
@@ -31,4 +32,22 @@ test('private worker starts without a listener, exits on browser pipe closure, a
   await first.stop(); assert.equal(await first.exited, 0);
   const restarted = start(directory); t.after(() => restarted.stop());
   assert.equal((await restarted.request(`/sessions/${id}`)).turns[0].status, 'completed');
+});
+
+test('pipe closure drains an accepted whiteboard import before closing durable storage', async t => {
+  const directory = await mkdtemp('/tmp/hydra-board-host-');
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  const first = start(directory); t.after(() => first.stop());
+  const board = {version: 1, id: randomUUID(), title: 'Existing board', cards: [], assets: []};
+  const snapshot = {version: 1, revision: 1, boards: [board]}, id = randomUUID();
+  await first.request('/whiteboards/upload', {id, offset: 0, data: JSON.stringify({type: 'import', input: snapshot})});
+  const response = first.request('/whiteboards/call', {id});
+  first.child.stdin.end();
+  assert.equal(JSON.parse((await response).data).count, 1);
+  assert.equal(await first.exited, 0);
+  const restarted = start(directory); t.after(() => restarted.stop());
+  const rpc = boardRpc(restarted);
+  const result = await rpc({type: 'sync', input: {}});
+  assert.deepEqual(result.changed.map(row => JSON.parse(row.document)), [board]);
+  assert.ok((await rpc({type: 'migration', input: null})).digest);
 });

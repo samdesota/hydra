@@ -76,7 +76,7 @@ async function drag(selector, dx, dy, cancel = false) {
 }
 async function saved() {await until('saved', () => cdp.evaluate(shell, `${element('.wb')}?.dataset.saveState === 'Saved locally'`));}
 async function board() {
-  return cdp.evaluate(shell, `new Promise((resolve,reject)=>{const r=indexedDB.open('hydra-whiteboards',1);r.onsuccess=()=>{const db=r.result;const q=db.transaction('state').objectStore('state').get('profile');q.onsuccess=()=>{resolve(q.result.boards[0]);db.close();};q.onerror=()=>reject(q.error);};r.onerror=()=>reject(r.error);})`);
+  return cdp.evaluate(shell, 'hydra.whiteboards.snapshot()[0]');
 }
 try {
   await start();

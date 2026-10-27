@@ -57,6 +57,9 @@ are omitted. The connection panel explains how to sign in and refreshes this
 list. No credentials or account details are returned to the renderer.
 
 Credentials, provider checkpoints, and filesystem access stay in the worker.
+The same worker now hosts the whiteboard HyDB store under `Agents/whiteboards`;
+whiteboard commands and synchronization use `/whiteboards/*` requests on the
+existing private bridge. See `packages/whiteboard/README.md` for migration.
 
 ## Transport and history contract
 

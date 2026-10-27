@@ -54,12 +54,12 @@ async function start() {
   await app.updateComplete;
   const {api, region} = await connect(app);
   const layout = createLayout(api, region);
-  configureAgentTransport(browserAgentTransport(message => sendWithPromise('hydraAgentRequest', message),
-    loadTimeData.valueExists('hydraAgentWorker') && loadTimeData.getBoolean('hydraAgentWorker')));
+  const agentTransport = browserAgentTransport(message => sendWithPromise('hydraAgentRequest', message),
+    loadTimeData.valueExists('hydraAgentWorker') && loadTimeData.getBoolean('hydraAgentWorker'));
+  configureAgentTransport(agentTransport);
   const channel = new BroadcastChannel('hydra-workspaces');
   const repository = await openRepository(await openBrowserPersistence(), () => channel.postMessage('changed'));
-  const boardChannel = new BroadcastChannel('hydra-whiteboards');
-  const whiteboards = await openWhiteboards(await openWhiteboardPersistence(), () => boardChannel.postMessage('changed'));
+  const whiteboards = await openWhiteboards(agentTransport, await openWhiteboardPersistence());
   const [boardRevision, setBoardRevision] = createSignal(0);
   whiteboards.subscribe(() => setBoardRevision(value => value + 1));
   const [error, setError] = createSignal('');
@@ -69,10 +69,9 @@ async function start() {
     bind: (nativeId, id) => sendWithPromise('hydraBindTab', nativeId, id),
     activate: id => sendWithPromise('hydraActivateTab', id),
   }, report);
-  boardChannel.onmessage = () => { void whiteboards.refresh().catch(report); };
   channel.onmessage = () => { void controller.reconcile().catch(report); };
   Object.defineProperty(window, 'hydra', {value: Object.freeze({...api, layout,
-    workspaces: controller, database: {snapshot: repository.snapshot, client: repository.client},
+    workspaces: controller, whiteboards: {snapshot: whiteboards.snapshot, client: whiteboards.client, refresh: whiteboards.refresh}, database: {snapshot: repository.snapshot, client: repository.client},
   })});
   const style = document.createElement('link');
   style.rel = 'stylesheet'; style.href = 'hydra/shell.css';

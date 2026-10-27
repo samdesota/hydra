@@ -28,6 +28,10 @@ function tokens(items: Token[]): JSX.Element {
         const rows = () => <For each={token.items}>{(item: {task?: boolean; checked?: boolean; tokens: Token[]}) => <li>{item.task ? (item.checked ? '☑ ' : '☐ ') : ''}{tokens(item.tokens)}</li>}</For>;
         return token.ordered ? <ol start={token.start || 1}>{rows()}</ol> : <ul>{rows()}</ul>;
       }
+      case 'table': return <div class="markdown-table" role="region" aria-label="Markdown table" tabindex="0"><table>
+        <thead><tr><For each={token.header}>{(cell, index) => <th scope="col" style={{'text-align': token.align[index()] || 'left'}}>{tokens(cell.tokens)}</th>}</For></tr></thead>
+        <tbody><For each={token.rows}>{row => <tr><For each={row}>{(cell, index) => <td style={{'text-align': token.align[index()] || 'left'}}>{tokens(cell.tokens)}</td>}</For></tr>}</For></tbody>
+      </table></div>;
       case 'text': return token.tokens ? children() : token.text;
       default: return <span>{token.raw}</span>;
     }

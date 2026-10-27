@@ -113,7 +113,7 @@ def prepare(repository, worktree, budget=180, allow_large=False, preview=False, 
                                 '--worktree', str(worktree), '--allow-large-build'])
             raise RuntimeError(f'This build is large or uncertain; automatic limit is {budget}s. No app was launched. To build explicitly:\n{retry}')
         if running_browser(repository):
-            raise RuntimeError('Close running Hydra windows before rebuilding shared native code, then Run app again.')
+            raise RuntimeError('A legacy Hydra app is using the shared Chromium output or Library/Caches/Hydra/Development. Quit that app before rebuilding. Apps launched from task or everyday snapshots can stay open.')
         (local / 'shared-build/success.json').unlink(missing_ok=True)
         print('Building shared native browser…', flush=True)
         execute([*command, 'chrome'], src, repository / '.logs' / (stamp + '-shared-build.log'),

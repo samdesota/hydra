@@ -1,0 +1,42 @@
+--- a/chrome/browser/ui/views/bubble_anchor_util_views.cc
++++ b/chrome/browser/ui/views/bubble_anchor_util_views.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+ 
+ #include "base/feature_list.h"
++#include "base/i18n/rtl.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_window.h"
+@@ -36,6 +37,11 @@
+     BrowserWindowInterface* browser,
+     Anchor anchor) {
+   BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
++  // WebUI browser windows have no native toolbar or BrowserView. Use the
++  // window rectangle fallback rather than inspecting Views-only controls.
++  if (!browser_view) {
++    return {};
++  }
+   auto* location_bar_view =
+       browser_view ? browser_view->GetLocationBarView() : nullptr;
+ 
+@@ -183,6 +189,19 @@
+   DCHECK(GetPageInfoAnchorConfiguration(browser).anchor.IsNull());
+ 
+   BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
++  if (!browser_view) {
++    auto* window = browser->GetWindow();
++    if (!window) {
++      return {};
++    }
++    const gfx::Rect bounds = window->GetBounds();
++    gfx::Point origin = bounds.origin();
++    origin.Offset(base::i18n::IsRTL()
++                      ? bounds.width() - kNoToolbarLeftOffset
++                      : kNoToolbarLeftOffset,
++                  0);
++    return gfx::Rect(origin, gfx::Size());
++  }
+   // Get position in view (taking RTL UI into account).
+   int x_within_browser_view = browser_view->GetMirroredXInView(
+       bubble_anchor_util::kNoToolbarLeftOffset);

@@ -46,6 +46,11 @@ async function mouse(type, p, button = 'left') {await cdp.send('Input.dispatchMo
 async function click(selector) {const p = await point(selector); await mouse('mouseMoved', p); await mouse('mousePressed', p); await mouse('mouseReleased', p);}
 async function key(key, code) {for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode: code}, shell);}
 async function screenshot(name) {const {data} = await cdp.send('Page.captureScreenshot', {format: 'png'}, shell); const file = path.join(artifacts, name + '.png'); await writeFile(file, Buffer.from(data, 'base64')); screenshots.push(file);}
+async function checkPromptFocus(selector, name) {
+  assert.equal(await evaluate(`${el(selector)}.matches(':focus-visible')`), true);
+  assert.equal(await evaluate(`getComputedStyle(${el(selector)}).outlineStyle`), 'none', 'Composer suppresses the whiteboard textarea focus outline');
+  await screenshot(name);
+}
 async function drag(p, dx, dy) {await mouse('mouseMoved', p); await mouse('mousePressed', p); await mouse('mouseMoved', {x: p.x + dx, y: p.y + dy, buttons: 1}); await mouse('mouseReleased', {x: p.x + dx, y: p.y + dy});}
 async function menu() {
   const p = await point('.wb-viewport'); await mouse('mousePressed', p, 'right'); await mouse('mouseReleased', p, 'right');
@@ -75,7 +80,9 @@ try {
   await click('.wb-conversation-shield');
   assert.equal(await evaluate(`${el(selector)}.dataset.active`), 'true');
   await until('model', () => evaluate(`${el('[aria-label="Model"]')}?.textContent.includes('Test model')`));
-  await click('[aria-label="First prompt"]'); await cdp.send('Input.insertText', {text: 'Review the note and mockup to my left'}, shell); await click('[aria-label="Start agent"]');
+  await click('[aria-label="First prompt"]'); await cdp.send('Input.insertText', {text: 'Review the note and mockup to my left'}, shell);
+  await checkPromptFocus('[aria-label="First prompt"]', 'setup-prompt-focused');
+  await click('[aria-label="Start agent"]');
   await until('live work', () => evaluate(`${el('.work-timeline')}?.textContent.includes('read_whiteboard_card')`)); await screenshot('03-reading-whiteboard');
   await writeFile(path.join(artifacts, 'release'), 'ready');
   await until('answer', () => evaluate(`${el('.final-response')}?.textContent.includes('Launch on Friday')`));
@@ -102,9 +109,13 @@ try {
   const resizePoint = await point(selector + ' .wb-resize'); await mouse('mousePressed', resizePoint); await mouse('mouseMoved', {...resizePoint, x: resizePoint.x + 80, buttons: 1}); await key('Escape', 27); await mouse('mouseReleased', {...resizePoint, x: resizePoint.x + 80});
   assert.equal((await board()).cards[0].width, 620); await click('[aria-label="Reset view"]');
   await click('.wb-conversation-shield'); await click('[aria-label="Message agent"]'); await cdp.send('Input.insertText', {text: 'What changed in the note?'}, shell);
+  await checkPromptFocus('[aria-label="Message agent"]', 'follow-up-prompt-focused');
+  await key('Tab', 9);
+  for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8}, shell);
+  await checkPromptFocus('[aria-label="Message agent"]', 'follow-up-keyboard-focused');
   await evaluate(`hydra.whiteboards.client.dispatch('change',{type:'patchCard',id:${JSON.stringify(id)},cardId:${JSON.stringify(noteId)},patch:{content:'# Updated plan\\n\\nLaunch on Monday.'}})`);
   assert.equal(await evaluate(`${el('[aria-label="Message agent"]')}.value`), 'What changed in the note?', 'Board updates preserve the composer draft');
-  await click('.agent-embedded .primary');
+  for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 4}, shell);
   await until('updated answer', () => evaluate(`${el('.transcript')}.textContent.includes('Launch on Monday')`));
   const context = JSON.parse(await readFile(path.join(artifacts, 'context-2.json'), 'utf8')); assert.match(context.prompt, /Launch on Monday/);
   const persisted = (await board()).cards[0]; await stop(); await start();

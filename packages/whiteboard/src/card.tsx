@@ -1,14 +1,16 @@
+import type {ConversationRenderer} from './editor';
 import {pointerDrag} from './pointer-drag';
-import {Show, createSignal, onCleanup} from 'solid-js';
+import {Show, createSignal, onCleanup, onMount, untrack} from 'solid-js';
 import {RichMarkdown} from './rich-markdown';
 import {Markdown} from './markdown';
 import {previewUrl, type Board, type Card} from './model';
 
 export type CardPatch = Partial<Pick<Card, 'x' | 'y' | 'width' | 'height' | 'content'>>;
-export function BoardCard(props: {card: Card; board: Board; zoom: number; readonly?: boolean; previewSource?: (code: string) => string;
+export function BoardCard(props: {card: Card; board: Board; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; previewSource?: (code: string) => string;
   onPatch?: (patch: CardPatch) => Promise<void>; onDelete?: () => void; onExpand?: () => void; report?: (error: unknown) => void}) {
   let article!: HTMLElement;
   let activateMarkdown: ((x: number, y: number) => void) | undefined;
+  const [conversationActive, setConversationActive] = createSignal(false);
   const [textActive, setTextActive] = createSignal(false);
   const [widgetActive, setWidgetActive] = createSignal(false);
   const [imageRatio, setImageRatio] = createSignal(props.card.width / props.card.height);
@@ -18,6 +20,9 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
   const [geometry, setGeometry] = createSignal<CardPatch>();
   let cancelDrag: (() => void) | undefined;
   onCleanup(() => cancelDrag?.());
+  const deactivateOutside = (event: PointerEvent) => {if (!event.composedPath().includes(article)) setConversationActive(false);};
+  onMount(() => document.addEventListener('pointerdown', deactivateOutside, true));
+  onCleanup(() => document.removeEventListener('pointerdown', deactivateOutside, true));
   const card = () => ({...props.card, ...geometry()});
   const displaySize = () => {
     const current = card();
@@ -46,7 +51,7 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
   function startDrag(event: PointerEvent) {
     const target = event.target as HTMLElement;
     if (props.readonly || event.button !== 0 || target.closest('button,textarea,input') ||
-      (textActive() && target.closest('.wb-rich-host')) || target.closest('.wb-card-editor')) return;
+      (conversationActive() && target.closest('.wb-conversation-content')) || (textActive() && target.closest('.wb-rich-host')) || target.closest('.wb-card-editor')) return;
     event.preventDefault(); event.stopPropagation(); cancelDrag?.();
     const origin = {x: event.clientX, y: event.clientY};
     const clear = () => {
@@ -62,6 +67,7 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
       clear();
       if (target.closest('.wb-rich-host')) activateMarkdown?.(next.clientX, next.clientY);
       else article.focus({preventScroll: true});
+      if (target.closest('.wb-conversation-shield')) {setConversationActive(true); article.querySelector<HTMLElement>('.wb-conversation-content')?.focus({preventScroll: true});}
       if (target.closest('.wb-widget-shield')) {setWidgetActive(true); article.querySelector('iframe')?.focus();}
     };
     article.setPointerCapture(event.pointerId);
@@ -74,12 +80,14 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
     catch (error) { props.report?.(error); }
     finally { setSaving(false); }
   }
-  return <article ref={article} class="wb-card" classList={{'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
-    on:pointerdown={startDrag}
-    on:focusin={event => {if ((event.target as HTMLElement).closest('.wb-rich-host')) setTextActive(true);}}
-    on:focusout={event => {if (!article.contains(event.relatedTarget as Node | null) || !(event.relatedTarget as HTMLElement | null)?.closest('.wb-rich-host')) setTextActive(false); if (!(event.relatedTarget instanceof HTMLIFrameElement)) setWidgetActive(false);}}
+  return <article ref={article} class="wb-card" classList={{'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
+    data-active={conversationActive()} on:pointerdown={startDrag}
+    on:focusin={event => {if ((event.target as HTMLElement).closest('.wb-conversation-content')) setConversationActive(true); if ((event.target as HTMLElement).closest('.wb-rich-host')) setTextActive(true);}}
+    on:focusout={event => {if (!article.contains(event.relatedTarget as Node | null)) setConversationActive(false); if (!article.contains(event.relatedTarget as Node | null) || !(event.relatedTarget as HTMLElement | null)?.closest('.wb-rich-host')) setTextActive(false); if (!(event.relatedTarget instanceof HTMLIFrameElement)) setWidgetActive(false);}}
     onKeyDown={event => {
+      if (event.key === 'Escape' && conversationActive()) {event.preventDefault(); event.stopPropagation(); setConversationActive(false); article.focus({preventScroll: true}); return;}
       if (event.target !== article || props.readonly) return;
+      if (event.key === 'Enter' && props.card.kind === 'conversation' && props.card.sessionId && props.conversation) {setConversationActive(true); article.querySelector<HTMLElement>('.wb-conversation-content')?.focus(); return;}
       const directions: Record<string, [number, number]> = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
       const direction = directions[event.key]; if (!direction) return;
       event.preventDefault(); const step = event.shiftKey ? 50 : 10;
@@ -92,7 +100,14 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
         <button aria-label="Delete card" onClick={props.onDelete}>×</button></Show>
       </div>
     </div></Show>
+    <Show when={props.card.kind === 'conversation'}><span class="wb-conversation-label">Conversation<Show when={!props.readonly && props.conversation && props.card.sessionId}> · {conversationActive() ? 'Escape to leave' : 'Click to interact'}</Show></span></Show>
     <div class="wb-card-content">
+      <Show when={props.card.kind === 'conversation'}>
+        <Show when={!props.readonly && props.conversation && props.card.sessionId} fallback={<div class="wb-conversation-placeholder"><strong>{props.card.content || 'Agent conversation'}</strong><p>This conversation is available in its original local whiteboard.</p></div>}>
+          <Show when={!conversationActive()}><div class="wb-conversation-shield" title="Drag to move · Click to interact"/></Show>
+          <div class="wb-conversation-content" tabindex="0" inert={!conversationActive()}>{untrack(() => props.conversation?.(props.card, props.board.id))}</div>
+        </Show>
+      </Show>
       <Show when={editing()} fallback={<>
         <Show when={props.card.kind === 'markdown'}><Show when={!props.readonly} fallback={<Markdown text={props.card.content}/>}><RichMarkdown onReady={activate => {activateMarkdown = activate;}} text={props.card.content} onChange={content => {void props.onPatch?.({content}).catch(props.report);}}/></Show></Show>
         <Show when={props.card.kind === 'image'}><img class="wb-card-image" draggable={false} src={props.board.assets.find(asset => asset.id === props.card.assetId)?.data} alt={props.card.content} onLoad={event => {const img = event.currentTarget; if (img.naturalHeight) setImageRatio(img.naturalWidth / img.naturalHeight);}}/></Show>

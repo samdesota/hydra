@@ -53,6 +53,10 @@ export async function openBoardStore(directory: string) {
   const unsubscribe = session.subscribe(boardQuery, rows => {updating = update(rows);});
   return {
     database, session,
+    async readBoard(id: string) {
+      const row = await database.fetch(hydb.query(boards).where(row => row.id.eq(z.uuid().parse(id))).one());
+      return row ? parseBoard(row.document) : undefined;
+    },
     async request(value: unknown) {
       const input = z.object({type: z.enum(['sync', 'dispatch', 'import', 'migration']), input: z.unknown()}).parse(value);
       if (input.type === 'migration') {

@@ -37,6 +37,7 @@
     "test:templates": "node --test tests/solid-trusted.test.mjs",
     "test:external-links": "node tools/external-link-smoke.mjs",
     "test:whiteboard": "node tools/whiteboard-smoke.mjs",
+    "test:whiteboard-conversations": "node tools/whiteboard-conversations.mjs",
     "test:whiteboard-migration": "node tools/whiteboard-migration.mjs",
     "test:new-tab": "node tools/new-tab-smoke.mjs"
   }

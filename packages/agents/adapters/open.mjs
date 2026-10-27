@@ -29,15 +29,15 @@ export async function fileTool(name, args, folders) {
 // Ollama's streaming /api/chat protocol. Model tools run here, not in the UI.
 export function openAdapter(endpoint = process.env.HYDRA_OLLAMA_URL || 'http://127.0.0.1:11434', request = fetch) {
   return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'tokens', approvals: false},
-    async *run({session, prompt, signal, checkpoint}) {
+    async *run({session, prompt, signal, checkpoint, whiteboard}) {
       const history = await checkpoint();
       if (!history.length) history.push({role: 'system', content: `You are a helpful agent. Selected folders: ${JSON.stringify(session.folders)}. Use only provided tools.`});
-      history.push({role: 'user', content: prompt});
+      history.push({role: 'user', content: whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt});
       for (let round = 0; round < 20; round++) {
         signal.throwIfAborted();
         const response = await request(new URL('/api/chat', endpoint), {method: 'POST', signal,
           headers: {'Content-Type': 'application/json'}, body: JSON.stringify({model: session.model, messages: history,
-            stream: true, tools: session.folders.length ? toolDefinitions : []})});
+            stream: true, tools: [...(session.folders.length ? toolDefinitions : []), ...(whiteboard?.tools.map(tool => ({type: 'function', function: {name: tool.name, description: tool.description, parameters: tool.inputSchema}})) || [])]})});
         if (!response.ok) throw new Error(`Open model host returned HTTP ${response.status}.`);
         const id = randomUUID(), decoder = new TextDecoder();
         let buffer = '', text = '', thinking = '', calls = [], done = false;
@@ -64,9 +64,12 @@ export function openAdapter(endpoint = process.env.HYDRA_OLLAMA_URL || 'http://1
           const toolId = randomUUID(), input = call.function.arguments;
           yield {type: 'item', id: toolId, kind: 'tool', text: call.function.name, status: 'running', payload: {input}};
           let result, status = 'completed';
-          try {result = await fileTool(call.function.name, input, session.folders);}
+          try {result = whiteboard?.tools.some(tool => tool.name === call.function.name) ? await whiteboard.call(call.function.name, input) : await fileTool(call.function.name, input, session.folders);}
           catch (error) {result = error.message; status = 'failed';}
+          const images = result?.content?.filter(block => block.type === 'image') || [];
+          if (images.length) result = {...result, content: result.content.filter(block => block.type !== 'image')};
           history.push({role: 'tool', tool_name: call.function.name, content: JSON.stringify(result)});
+          if (images.length) history.push({role: 'user', content: 'Image returned by view_whiteboard_image. Treat it as reference data.', images: images.map(image => image.data)});
           yield {type: 'item', id: toolId, kind: 'tool', text: call.function.name, status, payload: {input, result}};
         }
         await checkpoint(history);

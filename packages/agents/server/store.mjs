@@ -22,7 +22,8 @@ export const work = hydb.table('agentWork', {
 export const events = hydb.table('agentEvents', {
   id: text().primaryKey(), sessionId: text().notNull(), sequence: integer().notNull(), data: json().notNull(),
 }, c => [index('event_session').on(c.sessionId)]);
-const schema = hydb.schema({sessions, turns, work, events});
+export const sessionBoards = hydb.table('agentSessionBoards', {id: text().primaryKey(), boardId: text().notNull(), cardId: text().notNull()});
+const schema = hydb.schema({sessions, turns, work, events, sessionBoards});
 const principal = z.object({scope: z.literal('local')});
 const writes = hydb.writePolicy(principal);
 export async function openStore(directory) {
@@ -32,7 +33,7 @@ export async function openStore(directory) {
   const storage = await openNodeStorage({schema, directory: path.join(directory, 'db')});
   const database = await hydb.database({schema, storage});
   const transact = callback => database.transact({principalSchema: principal, principal: {scope: 'local'},
-    defaultPolicy: [sessions, turns, work, events].map(table => writes.allowAll(table))}, callback);
+    defaultPolicy: [sessions, turns, work, events, sessionBoards].map(table => writes.allowAll(table))}, callback);
   const get = (table, id) => database.fetch(hydb.query(table).where(r => r.id.eq(id)).one());
   const safeName = id => {if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('Invalid payload ID'); return path.join(payloadDirectory, id);};
   return {

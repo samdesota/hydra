@@ -1,9 +1,10 @@
 import {z} from 'zod';
 
 export const cardSchema = z.object({
-  id: z.uuid(), kind: z.enum(['markdown', 'image', 'code']),
+  id: z.uuid(), kind: z.enum(['markdown', 'image', 'code', 'conversation']),
   x: z.number().finite(), y: z.number().finite(),
   width: z.number().min(220).max(2400), height: z.number().min(160).max(2400),
+  sessionId: z.uuid().optional(),
   content: z.string().max(200_000), assetId: z.uuid().optional(),
 });
 // Portable assets, never profile-specific file paths or temporary blob URLs.
@@ -27,7 +28,7 @@ export function boardIdFromUrl(url: string): string | undefined {
   const match = /^hydra-whiteboard:\/\/([\da-f-]+)$/i.exec(url);
   return match && z.uuid().safeParse(match[1]).success ? match[1] : undefined;
 }
-export function serializeBoard(board: Board) { return JSON.stringify(boardSchema.parse(board), null, 2); }
+export function serializeBoard(board: Board) { return JSON.stringify(boardSchema.parse({...board, cards: board.cards.map(({sessionId, ...card}) => card)}), null, 2); }
 export function parseBoard(json: string) { return boardSchema.parse(JSON.parse(json)); }
 export const sampleCode = '<!doctype html>\n<style>body{font:16px system-ui;padding:24px;background:#f5f3ff}button{padding:12px 20px;border:0;border-radius:12px;background:#6d4aff;color:white;cursor:pointer}</style>\n<h2>A little interaction</h2>\n<button id="count">Clicked 0 times</button>\n<script>let n=0; document.querySelector("button").onclick=e=>e.target.textContent=`Clicked ${++n} times`;</script>';
 // Standalone web renderer: a sandboxed data document with a restrictive CSP.

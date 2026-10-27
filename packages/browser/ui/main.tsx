@@ -211,7 +211,7 @@ async function start() {
             return Promise.reject(new Error('Rebuild Hydra to enable bookmark, history, and web search.'));
           return sendWithPromise('hydraLauncherSearch', query) as Promise<Suggestion[]>;
         }}/></Show>
-      <Show when={selectedBoard()} keyed>{id => <div class="whiteboard-host"><WhiteboardEditor id={id} repository={whiteboards} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>}</Show>
+      <Show when={selectedBoard()} keyed>{id => <div class="whiteboard-host"><WhiteboardEditor id={id} repository={whiteboards} conversation={(card, boardId) => <AgentView id={card.sessionId!} whiteboard={{boardId, cardId: card.id}} beforeSend={() => whiteboards.flush()} open={id => act(() => openAgent(id))} title={title => {if (whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>}</Show>
       <div class="empty-state" classList={{"has-whiteboard": !!selectedBoard(), "has-agent": !!selectedAgent()}}><EmptyState icon="layers" title={current()?.name || 'Hydra'} description="A fresh space for your next idea.">
         <Button variant="primary" onClick={() => setNewTabOpen(true)}><Icon name="plus" size={16}/>Open a tab</Button>
       </EmptyState></div>

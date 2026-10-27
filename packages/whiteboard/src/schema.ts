@@ -14,7 +14,7 @@ export const changeSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('create'), id: z.uuid()}),
   z.object({type: z.literal('rename'), id: z.uuid(), title: z.string().trim().min(1).max(100)}),
   z.object({type: z.literal('putCard'), id: z.uuid(), card: cardSchema, asset: assetSchema.optional()}),
-  z.object({type: z.literal('patchCard'), id: z.uuid(), cardId: z.uuid(), patch: cardSchema.omit({id: true, kind: true, assetId: true}).partial()}),
+  z.object({type: z.literal('patchCard'), id: z.uuid(), cardId: z.uuid(), patch: cardSchema.omit({id: true, kind: true, assetId: true, sessionId: true}).partial()}),
   z.object({type: z.literal('removeCard'), id: z.uuid(), cardId: z.uuid()}),
 ]);
 export type Change = z.infer<typeof changeSchema>;

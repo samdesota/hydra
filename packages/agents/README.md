@@ -99,3 +99,29 @@ headless automation documentation. Worker unit tests verify pipe EOF and restart
 
 The browser test’s `--setup-states` mode supplies discovery fixtures to verify
 the empty/connected selector, connection panel, recent folders, and hue changes.
+
+## Whiteboard conversations
+
+The same `AgentView` mounts in a bounded whiteboard card. The session remains in
+agent storage, while geometry/session ID live in the board. `agentSessionBoards`
+persists the board/card association without changing existing session rows.
+The service resolves that association from storage on every turn and validates
+that the card still references the session. The transcript retains the user's
+original prompt; the spatial overview is added only at the provider boundary.
+
+`whiteboard-context.mjs` provides a nearest-first overview (24 cards), a searchable
+index (40 cards/page), card text (12,000 characters/page), and image content.
+Tools take no board argument and reread the saved document on each call. Other
+conversation cards expose titles only. Image understanding depends on the model.
+
+Codex and Claude receive `hydra_whiteboard` via a stdio MCP bridge. Each active
+turn owns a temporary authenticated Unix socket to the worker, closed when the
+turn finishes, fails or is cancelled. There is no TCP listener. The bridge is
+packaged alongside `worker.mjs`. Open models call the same read implementation
+in their tool loop; image results become image-bearing user messages. Board
+access is independent of filesystem folder permissions.
+
+`node packages/browser/tools/whiteboard-conversations.mjs` runs the installed
+Codex SDK with a deterministic model executable against the production worker,
+MCP bridge and durable board store. It verifies card creation/resize, activation,
+wheel routing, current context after edits, and browser restart without billing.

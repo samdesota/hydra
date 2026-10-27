@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {spawn} from 'node:child_process';
+import readline from 'node:readline';
+import {whiteboardContext} from '../server/whiteboard-context.mjs';
+import {openWhiteboardMcp} from '../server/whiteboard-mcp.mjs';
+import {openStore, turns} from '../server/store.mjs';
+import {createService} from '../server/service.mjs';
+import {codexAdapter} from '../adapters/codex.mjs';
+import {anthropicAdapter} from '../adapters/anthropic.mjs';
+import {openAdapter} from '../adapters/open.mjs';
+function fixture() {
+  const sessionId = randomUUID(), self = {id: randomUUID(), kind: 'conversation', sessionId, x: 0, y: 500, width: 500, height: 400, content: ''};
+  const note = {id: randomUUID(), kind: 'markdown', x: 0, y: 0, width: 300, height: 200, content: 'Launch on Friday'};
+  const asset = {id: randomUUID(), name: 'mockup.png', data: 'data:image/png;base64,aGVsbG8='};
+  const image = {...note, id: randomUUID(), kind: 'image', x: 1000, y: 500, content: 'Mockup', assetId: asset.id};
+  const board = {id: randomUUID(), title: 'Launch ideas', cards: [self, note, image], assets: [asset]};
+  const binding = {boardId: board.id, cardId: self.id};
+  const read = async id => id === board.id ? structuredClone(board) : undefined;
+  return {sessionId, self, note, image, board, binding, read};
+}
+const parse = result => JSON.parse(result.content[0].text);
+test('whiteboard tools read fresh scoped content, spatial references, pagination and actual images', async () => {
+  const f = fixture(), context = await whiteboardContext(f.read, f.binding, f.sessionId);
+  assert.match(context.overview, /Launch ideas/);
+  const index = parse(await context.call('read_whiteboard'));
+  assert.equal(index.cards.find(c => c.id === f.note.id).relative, 'above');
+  assert.equal(index.cards.find(c => c.id === f.image.id).relative, 'right');
+  f.note.content = 'Updated ' + 'x'.repeat(13000);
+  const first = parse(await context.call('read_whiteboard_card', {id: f.note.id}));
+  assert.match(first.content, /^Updated/); assert.equal(first.nextOffset, 12000);
+  assert.equal(parse(await context.call('read_whiteboard_card', {id: f.note.id, offset: first.nextOffset})).nextOffset, null);
+  assert.equal((await context.call('view_whiteboard_image', {id: f.image.id})).content[1].data, 'aGVsbG8=');
+  for (let i = 0; i < 90; i++) f.board.cards.push({...f.note, id: randomUUID(), x: 5000 + i, content: `Far away ${i}`});
+  const page = parse(await context.call('read_whiteboard', {query: 'Far away'}));
+  assert.equal(page.total, 90); assert.equal(page.cards.length, 40); assert.equal(page.nextOffset, 40);
+  assert.equal(parse(await context.call('read_whiteboard', {query: 'Far away', offset: 80})).cards.length, 10);
+  await assert.rejects(context.call('read_whiteboard_card', {id: randomUUID()}), /not found/);
+  await assert.rejects(context.call('read_whiteboard', {boardId: randomUUID()}), /Unrecognized/);
+  await assert.rejects(context.call('write_whiteboard', {}), /Unknown/);
+  f.board.cards = f.board.cards.filter(c => c.id !== f.self.id);
+  await assert.rejects(context.call('read_whiteboard'), /no longer attached/);
+});
+test('stdio MCP exposes scoped text and image tools and loses access after turn cleanup', async t => {
+  const f = fixture(), context = await whiteboardContext(f.read, f.binding, f.sessionId), bridge = await openWhiteboardMcp(context);
+  const child = spawn(bridge.config.command, bridge.config.args, {stdio: ['pipe', 'pipe', 'inherit']});
+  const lines = readline.createInterface({input: child.stdout}); let sequence = 0; const pending = new Map();
+  lines.on('line', line => {const response = JSON.parse(line); pending.get(response.id)?.(response); pending.delete(response.id);});
+  const request = (method, params) => new Promise(resolve => {const id = ++sequence; pending.set(id, resolve); child.stdin.write(JSON.stringify({jsonrpc: '2.0', id, method, params}) + '\n');});
+  t.after(() => {child.kill(); lines.close();});
+  try {
+    assert.ok((await request('initialize', {protocolVersion: '2024-11-05'})).result.capabilities.tools);
+    assert.equal((await request('tools/list')).result.tools.length, 3);
+    const result = await request('tools/call', {name: 'read_whiteboard_card', arguments: {id: f.note.id}});
+    assert.equal(parse(result.result).content, 'Launch on Friday');
+    assert.equal((await request('tools/call', {name: 'view_whiteboard_image', arguments: {id: f.image.id}})).result.content[1].type, 'image');
+  } finally {await bridge.close();}
+  assert.equal((await request('tools/call', {name: 'read_whiteboard', arguments: {}})).result.isError, true);
+});
+test('session binding survives restart, refreshes each turn, deduplicates and rejects reattachment', async t => {
+  const f = fixture(), directory = await mkdtemp('/tmp/hydra-board-session-');
+  let store = await openStore(directory), seen = [];
+  const adapters = {open: {async *run({prompt, whiteboard}) {seen.push({prompt, overview: whiteboard.overview}); yield {type: 'final', text: parse(await whiteboard.call('read_whiteboard_card', {id: f.note.id})).content};}}};
+  let service = await createService(store, adapters, f.read);
+  t.after(async () => {await service.close(); await store.close(); await rm(directory, {recursive: true, force: true});});
+  async function settled(id) {for (let i = 0; i < 200; i++) {const turn = await store.get(turns, id); if (turn?.status !== 'running') return turn; await new Promise(r => setTimeout(r, 10));} throw new Error('Timed out');}
+  const input = {sessionId: f.sessionId, id: randomUUID(), provider: 'open', model: 'fixture', folders: [], prompt: 'Read the note above', whiteboard: f.binding};
+  await service.create(input); assert.equal((await settled(input.id)).final, 'Launch on Friday');
+  assert.equal((await store.get(turns, input.id)).prompt, input.prompt);
+  await service.create(input); assert.equal(seen.length, 1);
+  await service.close(); await store.close(); store = await openStore(directory); service = await createService(store, adapters, f.read);
+  f.note.content = 'Launch on Monday'; const next = randomUUID();
+  await service.send(f.sessionId, {id: next, prompt: 'What changed?'});
+  assert.equal((await settled(next)).final, 'Launch on Monday'); assert.match(seen[1].overview, /Monday/);
+  await assert.rejects(service.create({...input, id: randomUUID(), whiteboard: undefined}), /different context/);
+  f.self.sessionId = randomUUID(); const invalid = randomUUID();
+  await service.send(f.sessionId, {id: invalid, prompt: 'Read'});
+  assert.equal((await settled(invalid)).status, 'failed'); assert.equal(seen.length, 2);
+});
+test('all adapters supply board context and read tools with no filesystem folder', async () => {
+  const f = fixture(), whiteboard = await whiteboardContext(f.read, f.binding, f.sessionId);
+  whiteboard.mcp = {command: '/node', args: ['/bridge', '/socket', 'token']};
+  const input = {session: {model: 'test', folders: [], resumeId: ''}, prompt: 'The note above?', cwd: '/tmp', signal: new AbortController().signal, whiteboard};
+  let config, codexPrompt, claude;
+  await Array.fromAsync(codexAdapter(options => {config = options; return {startThread: () => ({runStreamed: prompt => {codexPrompt = prompt; return {events: (async function* () {yield {type: 'turn.completed'};})()};}})};}).run(input));
+  assert.equal(config.config.mcp_servers.hydra_whiteboard.command, '/node'); assert.match(codexPrompt, /Launch ideas/);
+  await Array.fromAsync(anthropicAdapter(options => {claude = options; return (async function* () {yield {type: 'result', subtype: 'success', result: 'Done'};})();}).run(input));
+  assert.equal(claude.options.mcpServers.hydra_whiteboard.command, '/node'); assert.deepEqual(claude.options.tools, []);
+  assert.equal((await claude.options.canUseTool('mcp__hydra_whiteboard__read_whiteboard', {})).behavior, 'allow');
+  assert.equal((await claude.options.canUseTool('Bash', {})).behavior, 'deny');
+  let count = 0;
+  await Array.fromAsync(openAdapter('http://fixture', async (_url, options) => {
+    const body = JSON.parse(options.body); assert.equal(body.tools.length, 3);
+    if (++count === 1) {assert.match(body.messages.at(-1).content, /Launch ideas/); return new Response(JSON.stringify({message: {tool_calls: [{function: {name: 'view_whiteboard_image', arguments: {id: f.image.id}}}]}, done: true}) + '\n');}
+    assert.deepEqual(body.messages.at(-1).images, ['aGVsbG8=']);
+    return new Response(JSON.stringify({message: {content: 'Seen'}, done: true}) + '\n');
+  }).run({...input, checkpoint: async value => value || []}));
+  assert.equal(count, 2);
+});

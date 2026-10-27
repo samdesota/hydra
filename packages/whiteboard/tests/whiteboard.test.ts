@@ -23,3 +23,13 @@ test('code preview policy precedes user content and disables networking and chil
   assert.ok(document.indexOf('Content-Security-Policy') < document.indexOf(code));
   for (const policy of ["connect-src 'none'", "frame-src 'none'", "form-action 'none'", "base-uri 'none'"]) assert.ok(document.includes(policy));
 });
+
+test('exported conversations retain geometry and title without local session access', () => {
+  const board = emptyBoard(), sessionId = crypto.randomUUID();
+  board.cards.push({...markdown(), kind: 'conversation', sessionId, content: 'Launch discussion'});
+  const exported = parseBoard(serializeBoard(board));
+  assert.equal(exported.cards[0].sessionId, undefined);
+  assert.equal(exported.cards[0].content, 'Launch discussion');
+  assert.equal(exported.cards[0].width, board.cards[0].width);
+  assert.equal(board.cards[0].sessionId, sessionId);
+});

@@ -155,3 +155,15 @@ test('simultaneous first windows converge on one durable import', async t => {
   assert.deepEqual(first.snapshot(), f.source.boards); assert.deepEqual(second.snapshot(), f.source.boards);
   await f.restart(); assert.deepEqual((await f.open()).snapshot(), f.source.boards);
 });
+
+test('conversation identity and viewport persist, flush waits for edits, and deletion removes only the card', async t => {
+  const f = await fixture(t), repo = await f.open(), boardId = f.source.boards[0].id;
+  const conversation: Card = {...card(), kind: 'conversation', sessionId: crypto.randomUUID(), width: 520, height: 480};
+  await repo.change({type: 'putCard', id: boardId, card: conversation});
+  const edit = repo.change({type: 'patchCard', id: boardId, cardId: conversation.id, patch: {x: 450, width: 640, content: 'Planning'}});
+  await repo.flush(); await edit;
+  const another = await f.open();
+  assert.deepEqual(another.get(boardId)!.cards.find(c => c.id === conversation.id), {...conversation, x: 450, width: 640, content: 'Planning'});
+  await repo.change({type: 'removeCard', id: boardId, cardId: conversation.id});
+  assert.equal(repo.get(boardId)!.cards.some(c => c.id === conversation.id), false);
+});

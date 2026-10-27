@@ -3,9 +3,9 @@ import {api} from './client';
 import {FolderControls} from './folder-controls';
 import {Icon} from '../../browser/ui/design-system/icons';
 import {MenuSelect} from '../../browser/ui/design-system/menu-select';
-import type {Session} from './types';
+import type {Session, WhiteboardContext} from './types';
 type Provider = {id: string; name: string; models: {id: string; name: string; default?: boolean}[]};
-export function Setup(props: {id: string; open: (id: string) => void; created: (session: Session) => void}) {
+export function Setup(props: {id: string; open: (id: string) => void; created: (session: Session) => void; whiteboard?: WhiteboardContext; beforeSend?: () => Promise<void>}) {
   const [providers, setProviders] = createSignal<Provider[]>([]), [selection, setSelection] = createSignal('');
   const [loading, setLoading] = createSignal(true), [connections, setConnections] = createSignal(false);
   const [folders, setFolders] = createSignal<string[]>([]), [prompt, setPrompt] = createSignal('');
@@ -27,11 +27,11 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
     const signature = JSON.stringify(values);
     if (previousAttempt && previousAttempt !== signature) requestId = crypto.randomUUID();
     previousAttempt = signature;
-    try {props.created(await api<Session>('/sessions', {id: requestId, sessionId: props.id, ...values}));}
+    try {await props.beforeSend?.(); props.created(await api<Session>('/sessions', {id: requestId, sessionId: props.id, ...values, ...(props.whiteboard ? {whiteboard: props.whiteboard} : {})}));}
     catch (error) {setError(String(error));} finally {setBusy(false);}
   }
   return <main class="setup">
-    <div class="setup-welcome"><div class="agent-mark"><Icon name="layers" size={25}/></div><h1>What do you want to do?</h1></div>
+    <div class="setup-welcome"><div class="agent-mark"><Icon name="layers" size={25}/></div><h1>{props.whiteboard ? 'Talk about this whiteboard' : 'What do you want to do?'}</h1><Show when={props.whiteboard}><p class="muted">Your agent can read the notes, images, and cards around it.</p></Show></div>
     <form class="setup-dock" onSubmit={submit}>
       <Show when={connections()}><section class="provider-panel" aria-label="Connect providers"><div class="panel-heading"><h2>Connect providers</h2><button type="button" aria-label="Close provider connections" onClick={() => setConnections(false)}><Icon name="close" size={12}/></button></div>
         <p>Hydra uses your existing provider sign-ins. Sign in from a terminal, then check connections.</p>

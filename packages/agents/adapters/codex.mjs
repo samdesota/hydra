@@ -2,14 +2,14 @@
 // Only turn.completed promotes the last response to the durable final answer.
 export function codexAdapter(createClient) {
   return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'items', approvals: false},
-    async *run({session, prompt, cwd, signal}) {
-      const client = await createClient();
+    async *run({session, prompt, cwd, signal, whiteboard}) {
+      const client = await createClient(whiteboard ? {config: {mcp_servers: {hydra_whiteboard: {...whiteboard.mcp, enabled: true, required: true, enabled_tools: whiteboard.tools.map(tool => tool.name)}}}} : {});
       const options = {workingDirectory: cwd, additionalDirectories: session.folders.slice(1),
         model: session.model || undefined, skipGitRepoCheck: true,
         sandboxMode: session.folders.length ? 'workspace-write' : 'read-only',
         approvalPolicy: 'never', networkAccessEnabled: false, webSearchMode: 'disabled'};
       const thread = session.resumeId ? client.resumeThread(session.resumeId, options) : client.startThread(options);
-      const {events} = await thread.runStreamed(prompt, {signal});
+      const {events} = await thread.runStreamed(whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt, {signal});
       let candidate;
       for await (const event of events) {
         if (event.type === 'thread.started') yield {type: 'resume', id: event.thread_id};

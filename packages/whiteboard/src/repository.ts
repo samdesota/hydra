@@ -126,6 +126,7 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
     subscribe(listener: () => void) {listeners.add(listener); return () => {listeners.delete(listener);};},
     change: (input: Change) => client.dispatch('change', input),
     refresh,
+    async flush() {await localTail; await commandTail; if (failure) throw new Error(failure);},
     async close() {closed = true; clearTimeout(timer); await commandTail; await localTail; listeners.clear(); legacy.close?.(); await database.close();},
   };
 }

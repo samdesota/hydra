@@ -1,18 +1,21 @@
 export function anthropicAdapter(query) {
   return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'tokens', approvals: false},
-    async *run({session, prompt, cwd, signal}) {
+    async *run({session, prompt, cwd, signal, whiteboard}) {
       const abortController = new AbortController();
       const abort = () => abortController.abort();
       signal.addEventListener('abort', abort, {once: true});
       if (signal.aborted) abort();
       let lastTextId = '', messageId = '', resumeId = session.resumeId, blocks = new Map();
       const tools = new Map(), lastEmission = new Map();
-      const stream = query({prompt, options: {cwd, additionalDirectories: session.folders.slice(1),
+      const stream = query({prompt: whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt, options: {cwd, additionalDirectories: session.folders.slice(1),
         model: session.model || undefined, resume: session.resumeId || undefined,
         abortController, includePartialMessages: true, settingSources: [],
         tools: session.folders.length ? ['Read', 'Glob', 'Grep', 'Edit', 'Write'] : [],
+        ...(whiteboard ? {mcpServers: {hydra_whiteboard: whiteboard.mcp}, allowedTools: whiteboard.tools.map(tool => `mcp__hydra_whiteboard__${tool.name}`)} : {}),
         permissionMode: 'acceptEdits',
-        canUseTool: async () => ({behavior: 'deny', message: 'This tool requires permissions unavailable in Hydra.'}),
+        canUseTool: async (name, input) => whiteboard?.tools.some(tool => name === `mcp__hydra_whiteboard__${tool.name}`)
+          ? {behavior: 'allow', updatedInput: input}
+          : {behavior: 'deny', message: 'This tool requires permissions unavailable in Hydra.'},
       }});
       try {
         for await (const message of stream) {

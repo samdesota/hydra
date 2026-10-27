@@ -370,12 +370,23 @@ label {
 .markdown code {
   font-family: ui-monospace, monospace;
 }
+.markdown-table {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 12px 0 20px;
+}
+.markdown th {
+  background: var(--ds-surface-muted);
+  font-weight: 600;
+}
 .markdown table {
+  overflow-wrap: normal;
   border-collapse: collapse;
 }
 .markdown td, .markdown th {
   border: 1px solid var(--ds-border);
-  padding: 7px;
+  padding: 8px 12px;
+  vertical-align: top;
 }
 .error, .turn-error {
   color: var(--ds-danger);

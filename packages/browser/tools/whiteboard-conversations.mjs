@@ -1,3 +1,4 @@
+import {checkMarkdownTable} from '../../agents/tests/conversation-browser.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
@@ -79,6 +80,9 @@ try {
   await until('live work', () => evaluate(`${el('.work-timeline')}?.textContent.includes('read_whiteboard_card')`)); await screenshot('03-reading-whiteboard');
   await writeFile(path.join(artifacts, 'release'), 'ready');
   await until('answer', () => evaluate(`${el('.final-response')}?.textContent.includes('Launch on Friday')`));
+  await checkMarkdownTable(code => evaluate(`(() => {const root = ${root}; ${code}})()`));
+  await evaluate(`${el('.final-response table')}.scrollIntoView({block: 'center'})`);
+  await screenshot('markdown-table-embedded');
   const created = JSON.parse(await readFile(path.join(artifacts, 'created-card.json'), 'utf8'));
   await until('agent-created HTML synchronized', async () => (await board()).cards.some(c => c.id === created.id && c.content === created.content));
   await screenshot('07-agent-created-card');

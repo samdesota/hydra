@@ -89,6 +89,7 @@ try {
   };`);
   await click('.new-tab');
   assert.deepEqual(await evaluate("return [...root.querySelectorAll('#launcher-results strong')].map(node=>node.textContent);"), ['New whiteboard', 'New agent']);
+  await until('launcher ready', () => evaluate("return root.querySelector('#launcher-results').getAttribute('aria-busy') === 'false' && !root.querySelector('.launcher-options [data-select-trigger]').disabled;"));
   await screenshot('new-tab-options');
   await click('#launcher-results [role=option]:last-child');
   await until('launcher closed',()=>evaluate("return !root.querySelector('.new-tab-popup');"));

@@ -3,6 +3,7 @@ import {readFile, writeFile, access} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
 import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
+import {markdownTable} from './conversation-browser.mjs';
 if (process.argv.includes('app-server')) {
   for await (const line of createInterface({input: process.stdin})) {
     const request = JSON.parse(line); if (!request.id) continue;
@@ -51,6 +52,6 @@ try {
   emit({type: 'item.completed', item: {id: 'comment', type: 'agent_message', text: 'Reading the note next to this conversation and inspecting the mockup.'}});
   emit({type: 'item.completed', item: {id: 'tool', type: 'mcp_tool_call', server: 'hydra_whiteboard', tool: 'read_whiteboard_card', arguments: {id: note.id}, result, status: 'completed'}});
   while (number === 1 && !await access(root + '/release').then(() => true, () => false)) await new Promise(resolve => setTimeout(resolve, 30));
-  emit({type: 'item.completed', item: {id: 'answer', type: 'agent_message', text: `The nearby note says:\n\n${content}\n\n` + 'The launch page should make the next step clear. Keep the headline short, show the product early, and give the primary action room to stand out.\n\n'.repeat(12)}});
+  emit({type: 'item.completed', item: {id: 'answer', type: 'agent_message', text: `**The nearby note says:**\n\n${markdownTable}\n\n${content}\n\n` + 'The launch page should make the next step clear. Keep the headline short, show the product early, and give the primary action room to stand out.\n\n'.repeat(12)}});
   emit({type: 'turn.completed', usage: {input_tokens: 1, output_tokens: 1}});
 } finally {child.stdin.end(); lines.close(); child.kill();}

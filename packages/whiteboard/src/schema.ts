@@ -1,7 +1,7 @@
 import {hydb, id, text} from '@438d/hydb';
 import {hyapp, createClientCommandFactory, createCommandContract} from '@438d/hyapp';
 import {z} from 'zod';
-import {assetSchema, boardSchema, cardSchema, emptyBoard, type Board} from './model.ts';
+import {assetSchema, boardSchema, cardSchema, cardPatchSchema, emptyBoard, type Board} from './model.ts';
 
 export const boards = hydb.table('whiteboards', {id: id().primaryKey(), document: text().notNull()});
 export const receipts = hydb.table('whiteboardImports', {id: text().primaryKey(), digest: text().notNull()});
@@ -14,7 +14,7 @@ export const changeSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('create'), id: z.uuid()}),
   z.object({type: z.literal('rename'), id: z.uuid(), title: z.string().trim().min(1).max(100)}),
   z.object({type: z.literal('putCard'), id: z.uuid(), card: cardSchema, asset: assetSchema.optional()}),
-  z.object({type: z.literal('patchCard'), id: z.uuid(), cardId: z.uuid(), patch: cardSchema.omit({id: true, kind: true, assetId: true, sessionId: true}).partial()}),
+  z.object({type: z.literal('patchCard'), id: z.uuid(), cardId: z.uuid(), patch: cardPatchSchema}),
   z.object({type: z.literal('removeCard'), id: z.uuid(), cardId: z.uuid()}),
 ]);
 export type Change = z.infer<typeof changeSchema>;

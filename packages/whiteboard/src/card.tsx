@@ -3,7 +3,7 @@ import {pointerDrag} from './pointer-drag';
 import {Show, createSignal, onCleanup, onMount, untrack} from 'solid-js';
 import {RichMarkdown} from './rich-markdown';
 import {Markdown} from './markdown';
-import {previewUrl, type Board, type Card} from './model';
+import {resizeCard, previewUrl, type Board, type Card} from './model';
 
 export type CardPatch = Partial<Pick<Card, 'x' | 'y' | 'width' | 'height' | 'content'>>;
 export function BoardCard(props: {card: Card; board: Board; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; previewSource?: (code: string) => string;
@@ -37,7 +37,7 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
     const start = {...props.card, ...displaySize()}, x = origin.x, y = origin.y;
     const move = (e: PointerEvent) => {
       const dx = (e.clientX - x) / props.zoom, dy = (e.clientY - y) / props.zoom;
-      setGeometry(resize ? {width: Math.max(220, Math.min(2400, start.width + dx)), height: Math.max(160, Math.min(2400, start.height + dy))}
+      setGeometry(resize ? resizeCard(props.card.kind, start.width + dx, start.height + dy)
         : {x: start.x + dx, y: start.y + dy});
     };
     const end = async (commit: boolean) => {
@@ -85,8 +85,13 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
     on:focusin={event => {if ((event.target as HTMLElement).closest('.wb-conversation-content')) setConversationActive(true); if ((event.target as HTMLElement).closest('.wb-rich-host')) setTextActive(true);}}
     on:focusout={event => {if (!article.contains(event.relatedTarget as Node | null)) setConversationActive(false); if (!article.contains(event.relatedTarget as Node | null) || !(event.relatedTarget as HTMLElement | null)?.closest('.wb-rich-host')) setTextActive(false); if (!(event.relatedTarget instanceof HTMLIFrameElement)) setWidgetActive(false);}}
     onKeyDown={event => {
+      if (props.readonly) return;
       if (event.key === 'Escape' && conversationActive()) {event.preventDefault(); event.stopPropagation(); setConversationActive(false); article.focus({preventScroll: true}); return;}
-      if (event.target !== article || props.readonly) return;
+      if (event.key === 'Backspace' && !editing() && !textActive() && !conversationActive() &&
+        !(event.target as HTMLElement).closest('input,textarea,select,[contenteditable],iframe,.wb-conversation-content')) {
+        event.preventDefault(); event.stopPropagation(); props.onDelete?.(); return;
+      }
+      if (event.target !== article) return;
       if (event.key === 'Enter' && props.card.kind === 'conversation' && props.card.sessionId && props.conversation) {setConversationActive(true); article.querySelector<HTMLElement>('.wb-conversation-content')?.focus(); return;}
       const directions: Record<string, [number, number]> = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
       const direction = directions[event.key]; if (!direction) return;
@@ -124,8 +129,8 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
     <Show when={!props.readonly}><button class="wb-resize" aria-label="Resize card" on:pointerdown={event => gesture(event, true)}
       onKeyDown={event => {
         if (!['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-        event.preventDefault(); props.onPatch?.({width: Math.max(220, Math.min(2400, props.card.width + (event.key === 'ArrowRight' ? 20 : event.key === 'ArrowLeft' ? -20 : 0))),
-          height: Math.max(160, Math.min(2400, props.card.height + (event.key === 'ArrowDown' ? 20 : event.key === 'ArrowUp' ? -20 : 0)))}).catch(props.report);
+        event.preventDefault(); props.onPatch?.(resizeCard(props.card.kind, props.card.width + (event.key === 'ArrowRight' ? 20 : event.key === 'ArrowLeft' ? -20 : 0),
+          props.card.height + (event.key === 'ArrowDown' ? 20 : event.key === 'ArrowUp' ? -20 : 0))).catch(props.report);
       }}>◢</button></Show>
   </article>;
 }

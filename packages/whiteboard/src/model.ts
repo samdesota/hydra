@@ -1,12 +1,19 @@
 import {z} from 'zod';
 
-export const cardSchema = z.object({
+const cardFields = z.object({
   id: z.uuid(), kind: z.enum(['markdown', 'image', 'code', 'conversation']),
   x: z.number().finite(), y: z.number().finite(),
-  width: z.number().min(220).max(2400), height: z.number().min(160).max(2400),
+  width: z.number().nonnegative().max(2400), height: z.number().nonnegative().max(2400),
   sessionId: z.uuid().optional(),
   content: z.string().max(200_000), assetId: z.uuid().optional(),
 });
+export const cardPatchSchema = cardFields.omit({id: true, kind: true, assetId: true, sessionId: true}).partial();
+export const cardSchema = cardFields.refine(card => card.kind === 'markdown' || (card.width >= 220 && card.height >= 160),
+  'Image, code and conversation cards must be at least 220 × 160');
+export function resizeCard(kind: Card['kind'], width: number, height: number) {
+  return {width: Math.max(kind === 'markdown' ? 0 : 220, Math.min(2400, width)),
+    height: Math.max(kind === 'markdown' ? 0 : 160, Math.min(2400, height))};
+}
 // Portable assets, never profile-specific file paths or temporary blob URLs.
 export const assetSchema = z.object({id: z.uuid(), name: z.string().max(300),
   data: z.string().max(7_000_000).regex(/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$/)});

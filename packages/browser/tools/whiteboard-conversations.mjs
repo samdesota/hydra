@@ -80,6 +80,8 @@ try {
   await writeFile(path.join(artifacts, 'release'), 'ready');
   await until('answer', () => evaluate(`${el('.final-response')}?.textContent.includes('Launch on Friday')`));
   await click('.wb-conversation-content');
+  await key('Backspace', 8);
+  assert.ok((await board()).cards.some(item => item.id === card.id), 'Backspace inside an active conversation does not delete its card');
   // Start above the bottom, then verify active scrolling does not move the board.
   await evaluate(`${el('.transcript')}.scrollTop=0`);
   const beforeWheel = await evaluate(`${el('.wb-world')}.style.transform`);
@@ -119,6 +121,10 @@ try {
   assert.equal(await cdp.evaluate(page, "!!document.querySelector('.agent-app, textarea')"), false);
   await cdp.send('Page.captureScreenshot', {format: 'png'}, page);
   await screenshot('06-published-placeholder');
+  await evaluate(`hydra.workspaces.selectTab(hydra.database.snapshot().tabs.find(t=>t.url==='hydra-whiteboard://${id}').id)`);
+  await until('card remounted', () => evaluate(`!!${el(selector)}`));
+  await click(selector + ' .wb-card-top'); await key('Backspace', 8);
+  await until('inactive conversation deleted', async () => !(await board()).cards.some(item => item.id === card.id));
   await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots}, null, 2));
   console.log('PASS: creation, activation, wheel routing, resize, zoom, cancellation, MCP reads, refreshed context and restart');
   console.log(screenshots.join('\n'));

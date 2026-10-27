@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {emptyBoard, boardIdFromUrl, boardUrl, parseBoard, serializeBoard, previewUrl, type Card} from '../src/model';
+import {cardSchema, resizeCard, emptyBoard, boardIdFromUrl, boardUrl, parseBoard, serializeBoard, previewUrl, type Card} from '../src/model';
 const markdown = (): Card => ({id: crypto.randomUUID(), kind: 'markdown', content: '# Hello', x: 10, y: 20, width: 340, height: 300});
 test('portable board roundtrip includes images and code, and rejects broken assets', () => {
   const board = emptyBoard();
@@ -22,4 +22,19 @@ test('code preview policy precedes user content and disables networking and chil
   const document = decodeURIComponent(url.split(',').slice(1).join(','));
   assert.ok(document.indexOf('Content-Security-Policy') < document.indexOf(code));
   for (const policy of ["connect-src 'none'", "frame-src 'none'", "form-action 'none'", "base-uri 'none'"]) assert.ok(document.includes(policy));
+});
+
+test('notes resize to zero and roundtrip below the old limits; other cards retain their bounds', () => {
+  for (const [width, height] of [[100, 50], [0, 0], [0.5, 0.25]]) {
+    const board = {...emptyBoard(), cards: [{...markdown(), width, height}]};
+    assert.deepEqual(parseBoard(serializeBoard(board)), board);
+    assert.deepEqual(resizeCard('markdown', width, height), {width, height});
+  }
+  assert.deepEqual(resizeCard('markdown', -20, -10), {width: 0, height: 0});
+  assert.deepEqual(resizeCard('markdown', 3000, 3000), {width: 2400, height: 2400});
+  for (const kind of ['image', 'code'] as const) {
+    assert.deepEqual(resizeCard(kind, 0, 0), {width: 220, height: 160});
+    assert.equal(cardSchema.safeParse({...markdown(), kind, width: 10}).success, false);
+  }
+  assert.equal(cardSchema.safeParse({...markdown(), width: -1}).success, false);
 });

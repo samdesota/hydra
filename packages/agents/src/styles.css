@@ -228,6 +228,41 @@ label {
 .transcript {
   padding: 0 48px 20px;
   flex: 1;
+  /* The native browser shell disables selection on its shadow host. */
+  user-select: text;
+}
+.transcript button, .response-actions {
+  user-select: none;
+}
+.response-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  opacity: 0;
+  pointer-events: none;
+  color: var(--ds-text-muted);
+  font-size: 12px;
+}
+.agent-response:hover > .response-actions,
+.agent-response:focus-within > .response-actions,
+.response-actions.has-status {
+  opacity: 1;
+  pointer-events: auto;
+}
+.response-copy {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ds-text-muted);
+}
+@media (hover: none) {
+  .response-actions { opacity: 1; pointer-events: auto; }
 }
 .turn {
   padding-top: 34px;

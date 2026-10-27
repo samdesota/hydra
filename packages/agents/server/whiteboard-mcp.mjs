@@ -6,7 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
 // Each active turn owns a private, authenticated Unix socket. The stdio MCP
-// child can read only this turn's board, without a TCP listener or file access.
+// child can access only this turn's board, without a TCP listener or file access.
 export async function openWhiteboardMcp(context) {
   const directory = await mkdtemp(path.join(tmpdir(), 'hydra-wb-'));
   const socketPath = path.join(directory, 'rpc'), token = randomUUID(), connections = new Set();
@@ -18,7 +18,7 @@ export async function openWhiteboardMcp(context) {
     socket.on('data', async chunk => {
       if (handled) return;
       buffer += chunk;
-      if (buffer.length > 16384) {socket.destroy(); return;}
+      if (buffer.length > 9_000_000) {socket.destroy(); return;}
       if (!buffer.includes('\n')) return;
       handled = true;
       try {

@@ -44,7 +44,8 @@ test('whiteboard tools read fresh scoped content, spatial references, pagination
   await assert.rejects(context.call('read_whiteboard'), /no longer attached/);
 });
 test('stdio MCP exposes scoped text and image tools and loses access after turn cleanup', async t => {
-  const f = fixture(), context = await whiteboardContext(f.read, f.binding, f.sessionId), bridge = await openWhiteboardMcp(context);
+  const f = fixture(), mutations = [];
+  const context = await whiteboardContext(f.read, f.binding, f.sessionId, async (...args) => {mutations.push(args); return {id: f.note.id};}), bridge = await openWhiteboardMcp(context);
   const child = spawn(bridge.config.command, bridge.config.args, {stdio: ['pipe', 'pipe', 'inherit']});
   const lines = readline.createInterface({input: child.stdout}); let sequence = 0; const pending = new Map();
   lines.on('line', line => {const response = JSON.parse(line); pending.get(response.id)?.(response); pending.delete(response.id);});
@@ -52,10 +53,14 @@ test('stdio MCP exposes scoped text and image tools and loses access after turn 
   t.after(() => {child.kill(); lines.close();});
   try {
     assert.ok((await request('initialize', {protocolVersion: '2024-11-05'})).result.capabilities.tools);
-    assert.equal((await request('tools/list')).result.tools.length, 3);
+    assert.equal((await request('tools/list')).result.tools.length, 6);
     const result = await request('tools/call', {name: 'read_whiteboard_card', arguments: {id: f.note.id}});
     assert.equal(parse(result.result).content, 'Launch on Friday');
     assert.equal((await request('tools/call', {name: 'view_whiteboard_image', arguments: {id: f.image.id}})).result.content[1].type, 'image');
+    const content = '<p>' + 'x'.repeat(100000) + '</p>';
+    const created = await request('tools/call', {name: 'create_whiteboard_card', arguments: {kind: 'code', content, x: 0, y: 0, width: 400, height: 300}});
+    assert.equal(parse(created.result).id, f.note.id);
+    assert.equal(mutations[0][2].input.content, content);
   } finally {await bridge.close();}
   assert.equal((await request('tools/call', {name: 'read_whiteboard', arguments: {}})).result.isError, true);
 });
@@ -79,8 +84,8 @@ test('session binding survives restart, refreshes each turn, deduplicates and re
   await service.send(f.sessionId, {id: invalid, prompt: 'Read'});
   assert.equal((await settled(invalid)).status, 'failed'); assert.equal(seen.length, 2);
 });
-test('all adapters supply board context and read tools with no filesystem folder', async () => {
-  const f = fixture(), whiteboard = await whiteboardContext(f.read, f.binding, f.sessionId);
+test('all adapters supply board context and mutation tools with no filesystem folder', async () => {
+  const f = fixture(), mutations = [], whiteboard = await whiteboardContext(f.read, f.binding, f.sessionId, async (...args) => {mutations.push(args); return {id: f.note.id};});
   whiteboard.mcp = {command: '/node', args: ['/bridge', '/socket', 'token']};
   const input = {session: {model: 'test', folders: [], resumeId: ''}, prompt: 'The note above?', cwd: '/tmp', signal: new AbortController().signal, whiteboard};
   let config, codexPrompt, claude;
@@ -89,13 +94,37 @@ test('all adapters supply board context and read tools with no filesystem folder
   await Array.fromAsync(anthropicAdapter(options => {claude = options; return (async function* () {yield {type: 'result', subtype: 'success', result: 'Done'};})();}).run(input));
   assert.equal(claude.options.mcpServers.hydra_whiteboard.command, '/node'); assert.deepEqual(claude.options.tools, []);
   assert.equal((await claude.options.canUseTool('mcp__hydra_whiteboard__read_whiteboard', {})).behavior, 'allow');
+  assert.equal((await claude.options.canUseTool('mcp__hydra_whiteboard__create_whiteboard_card', {})).behavior, 'allow');
   assert.equal((await claude.options.canUseTool('Bash', {})).behavior, 'deny');
   let count = 0;
   await Array.fromAsync(openAdapter('http://fixture', async (_url, options) => {
-    const body = JSON.parse(options.body); assert.equal(body.tools.length, 3);
+    const body = JSON.parse(options.body); assert.equal(body.tools.length, 6);
     if (++count === 1) {assert.match(body.messages.at(-1).content, /Launch ideas/); return new Response(JSON.stringify({message: {tool_calls: [{function: {name: 'view_whiteboard_image', arguments: {id: f.image.id}}}]}, done: true}) + '\n');}
-    assert.deepEqual(body.messages.at(-1).images, ['aGVsbG8=']);
+    if (count === 2) {
+      assert.deepEqual(body.messages.at(-1).images, ['aGVsbG8=']);
+      return new Response(JSON.stringify({message: {tool_calls: [{function: {name: 'update_whiteboard_card', arguments: {id: f.note.id, patch: {content: 'Updated'}}}}]}, done: true}) + '\n');
+    }
     return new Response(JSON.stringify({message: {content: 'Seen'}, done: true}) + '\n');
   }).run({...input, checkpoint: async value => value || []}));
-  assert.equal(count, 2);
+  assert.equal(count, 3); assert.equal(mutations[0][2].type, 'update');
+});
+
+test('mutation tools validate arguments, pass trusted binding, and expose own bounds', async () => {
+  const f = fixture(), calls = [];
+  const context = await whiteboardContext(f.read, f.binding, f.sessionId, async (...args) => {calls.push(args); return {id: f.note.id};});
+  assert.deepEqual(parse(await context.call('read_whiteboard')).self,
+    {id: f.self.id, x: f.self.x, y: f.self.y, width: f.self.width, height: f.self.height});
+  const input = {kind: 'markdown', content: 'New note', x: 600, y: 0, width: 300, height: 200};
+  await context.call('create_whiteboard_card', input);
+  await context.call('update_whiteboard_card', {id: f.note.id, patch: {x: 800}});
+  await context.call('delete_whiteboard_card', {id: f.note.id});
+  assert.deepEqual(calls[0], [f.binding, f.sessionId, {type: 'create', input}]);
+  assert.equal(calls.length, 3);
+  await assert.rejects(context.call('create_whiteboard_card', {...input, boardId: randomUUID()}), /Unrecognized/);
+  await assert.rejects(context.call('create_whiteboard_card', {...input, kind: 'conversation'}));
+  await assert.rejects(context.call('update_whiteboard_card', {id: f.note.id, patch: {sessionId: randomUUID()}}));
+  await assert.rejects(context.call('update_whiteboard_card', {id: f.note.id, patch: {}}));
+  f.self.sessionId = randomUUID();
+  await assert.rejects(context.call('delete_whiteboard_card', {id: f.note.id}), /no longer attached/);
+  assert.equal(calls.length, 3);
 });

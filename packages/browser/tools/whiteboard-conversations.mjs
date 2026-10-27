@@ -79,6 +79,9 @@ try {
   await until('live work', () => evaluate(`${el('.work-timeline')}?.textContent.includes('read_whiteboard_card')`)); await screenshot('03-reading-whiteboard');
   await writeFile(path.join(artifacts, 'release'), 'ready');
   await until('answer', () => evaluate(`${el('.final-response')}?.textContent.includes('Launch on Friday')`));
+  const created = JSON.parse(await readFile(path.join(artifacts, 'created-card.json'), 'utf8'));
+  await until('agent-created HTML synchronized', async () => (await board()).cards.some(c => c.id === created.id && c.content === created.content));
+  await screenshot('07-agent-created-card');
   await click('.wb-conversation-content');
   await key('Backspace', 8);
   assert.ok((await board()).cards.some(item => item.id === card.id), 'Backspace inside an active conversation does not delete its card');
@@ -126,7 +129,7 @@ try {
   await click(selector + ' .wb-card-top'); await key('Backspace', 8);
   await until('inactive conversation deleted', async () => !(await board()).cards.some(item => item.id === card.id));
   await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots}, null, 2));
-  console.log('PASS: creation, activation, wheel routing, resize, zoom, cancellation, MCP reads, refreshed context and restart');
+  console.log('PASS: creation, activation, wheel routing, resize, zoom, cancellation, MCP reads and CRUD, refreshed context and restart');
   console.log(screenshots.join('\n'));
 } catch (error) {await screenshot('failure').catch(() => {}); console.error('Artifacts:', artifacts); throw error;}
 finally {await stop(); await viewer.close(); events.end(); browserLog.end();}

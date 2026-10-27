@@ -38,8 +38,12 @@ missing placement. Imported/exported placeholders cannot start conversations.
 The browser supplies a conversation renderer to keep the standalone whiteboard
 package independent of agent execution. Local edits are flushed before sending.
 The worker validates and persists the session/board/card binding, adds a fresh,
-bounded spatial overview to every provider turn, and exposes read-only index,
-card-text and image tools scoped to that board. Reads include offscreen cards
+bounded spatial overview (including the agent card’s full bounds) to every provider
+turn, and exposes index, card-text and image reads plus card create/update/delete
+tools scoped to that board. Agents can edit Markdown notes, HTML/code and image
+cards, including their positions and sizes; conversation cards cannot be mutated.
+Writes revalidate the conversation binding transactionally, persist through the
+shared store, and appear through normal frontend synchronization. Reads include offscreen cards
 and retrieve current saved content. Large indexes/text are paginated; other
 conversation cards expose titles only, not private transcripts. Images require
 a vision-capable model. No filesystem folder is required for board access.

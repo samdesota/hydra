@@ -3,7 +3,7 @@ import {openNodeStorage} from '@438d/hydb/node';
 import {hyapp} from '@438d/hyapp';
 import {z} from 'zod';
 import {boards, receipts, schema, boardQuery, principal, writePolicies, readPolicies, changeSchema, applyChange, snapshotSchema} from '../src/schema.ts';
-import {parseBoard} from '../src/model.ts';
+import {agentMutationSchema, cardSchema, parseBoard} from '../src/model.ts';
 
 async function digest(value: string) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
@@ -19,6 +19,41 @@ const registry = hyapp.commandRegistry({
     if (row) await transaction.update(boards, [input.id], {document});
     else await transaction.insert(boards, {id: input.id, document});
   }}),
+  agentChange: factory.define({
+    output: z.object({id: z.uuid(), deleted: z.boolean().optional(), card: cardSchema.optional()}),
+    input: z.object({boardId: z.uuid(), cardId: z.uuid(), sessionId: z.uuid(), mutation: agentMutationSchema}).strict(),
+    async server({transaction}, {boardId, cardId, sessionId, mutation}) {
+      if (!await transaction.get(receipts, [source])) throw new Error('Whiteboard migration has not completed.');
+      const row = await transaction.get(boards, [boardId]);
+      const board = row ? parseBoard(row.document) : undefined;
+      const self = board?.cards.find(card => card.id === cardId);
+      if (!board || self?.kind !== 'conversation' || self.sessionId !== sessionId)
+        throw new Error('This conversation is no longer attached to its whiteboard.');
+      let change;
+      let resultId: string;
+      if (mutation.type === 'create') {
+        const {asset, ...fields} = mutation.input;
+        resultId = crypto.randomUUID();
+        const savedAsset = asset ? {...asset, id: crypto.randomUUID()} : undefined;
+        change = {type: 'putCard' as const, id: boardId,
+          card: {...fields, id: resultId, ...(savedAsset ? {assetId: savedAsset.id} : {})}, asset: savedAsset};
+      } else {
+        resultId = mutation.input.id;
+        const card = board.cards.find(card => card.id === resultId);
+        if (!card) throw new Error('Card not found on this whiteboard.');
+        if (card.kind === 'conversation') throw new Error('Conversation cards cannot be edited by whiteboard tools.');
+        if (mutation.type === 'delete') change = {type: 'removeCard' as const, id: boardId, cardId: resultId};
+        else if (mutation.input.asset) {
+          if (card.kind !== 'image') throw new Error('Only image cards accept assets.');
+          const asset = {...mutation.input.asset, id: crypto.randomUUID()};
+          change = {type: 'putCard' as const, id: boardId, card: {...card, ...mutation.input.patch, assetId: asset.id}, asset};
+        } else change = {type: 'patchCard' as const, id: boardId, cardId: resultId, patch: mutation.input.patch};
+      }
+      const next = applyChange(board, change);
+      await transaction.update(boards, [boardId], {document: JSON.stringify(next)});
+      return {id: resultId, ...(mutation.type === 'delete' ? {deleted: true} : {card: next.cards.find(card => card.id === resultId)})};
+    },
+  }),
   importLegacy: factory.define({input: snapshotSchema, output: z.object({digest: z.string(), count: z.number()}), async server({transaction}, snapshot) {
     const fingerprint = await digest(JSON.stringify(snapshot));
     const previous = await transaction.get(receipts, [source]);
@@ -56,6 +91,11 @@ export async function openBoardStore(directory: string) {
     async readBoard(id: string) {
       const row = await database.fetch(hydb.query(boards).where(row => row.id.eq(z.uuid().parse(id))).one());
       return row ? parseBoard(row.document) : undefined;
+    },
+    async mutateCard(binding: {boardId: string; cardId: string}, sessionId: string, mutation: unknown) {
+      const result = await session.dispatch('agentChange', {boardId: binding.boardId, cardId: binding.cardId, sessionId, mutation: agentMutationSchema.parse(mutation)});
+      await update(await session.fetch(boardQuery));
+      return result;
     },
     async request(value: unknown) {
       const input = z.object({type: z.enum(['sync', 'dispatch', 'import', 'migration']), input: z.unknown()}).parse(value);

@@ -17,6 +17,20 @@ export function resizeCard(kind: Card['kind'], width: number, height: number) {
 // Portable assets, never profile-specific file paths or temporary blob URLs.
 export const assetSchema = z.object({id: z.uuid(), name: z.string().max(300),
   data: z.string().max(7_000_000).regex(/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$/)});
+// Shared agent inputs: conversation/session lifecycle is intentionally separate.
+export const agentCreateCardSchema = cardFields.omit({id: true, sessionId: true, assetId: true}).extend({
+  kind: z.enum(['markdown', 'code', 'image']), asset: assetSchema.optional(),
+}).strict().refine(value => (value.kind === 'image') === Boolean(value.asset), 'Only image cards require an asset');
+export const agentUpdateCardSchema = z.object({
+  id: z.uuid(), patch: cardPatchSchema.strict().refine(value => Object.keys(value).length > 0, 'Patch must not be empty'),
+  asset: assetSchema.optional(),
+}).strict();
+export const agentDeleteCardSchema = z.object({id: z.uuid()}).strict();
+export const agentMutationSchema = z.discriminatedUnion('type', [
+  z.object({type: z.literal('create'), input: agentCreateCardSchema}),
+  z.object({type: z.literal('update'), input: agentUpdateCardSchema}),
+  z.object({type: z.literal('delete'), input: agentDeleteCardSchema}),
+]);
 export const boardSchema = z.object({version: z.literal(1), id: z.uuid(), title: z.string().trim().min(1).max(100),
   cards: z.array(cardSchema).max(1000), assets: z.array(assetSchema).max(1000),
 }).superRefine((board, context) => {

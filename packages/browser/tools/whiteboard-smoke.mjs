@@ -78,9 +78,16 @@ async function saved() {await until('saved', () => cdp.evaluate(shell, `${elemen
 async function board() {
   return cdp.evaluate(shell, 'hydra.whiteboards.snapshot()[0]');
 }
+async function viewportState() {
+  return cdp.evaluate(shell, `(() => {
+    const card=${element('.wb-card')}, r=card?.getBoundingClientRect();
+    return {transform:${element('.wb-world')}.style.transform, zoom:${element('[aria-label="Reset view"]')}.textContent,
+      card:r ? {x:r.x,y:r.y,width:r.width,height:r.height} : null};
+  })()`);
+}
 try {
   await start();
-  let boardTab, markdownId, codeId, beforeRestart;
+  let boardTab, markdownId, codeId, beforeRestart, viewportBeforeRestart;
   await check('new-tab popup creates a persistent whiteboard without a native tab', async () => {
     const nativeCount = await cdp.evaluate(shell, 'hydra.tabs.list().length');
     await click('.new-tab'); await screenshot('new-tab-popup');
@@ -305,20 +312,62 @@ try {
     await screenshot('scaled-grid-dots');
     await click('[aria-label="Reset view"]');
   });
-  await check('native tab switching leaves the board intact', async () => {
+  await check('each board restores its own viewport, including Reset view', async () => {
+    const content = await board();
+    const p = await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect();return {x:r.x+40,y:r.bottom-80};})()`);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',clickCount:1,...p}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',button:'left',buttons:1,x:p.x+60,y:p.y-30}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',clickCount:1,x:p.x+60,y:p.y-30}, shell);
+    await click('[aria-label="Zoom in"]');
+    const first = await viewportState();
+    assert.equal(first.zoom, '120%');
+    await screenshot('viewport-before-leaving');
+    await click('.new-tab'); await click('#launcher-results [role="option"]');
+    await until('second board selected', () => cdp.evaluate(shell, `hydra.workspaces.state().selectedId !== ${JSON.stringify(boardTab)}`));
+    const secondTab = await cdp.evaluate(shell, 'hydra.workspaces.state().selectedId');
+    assert.notEqual(secondTab, boardTab);
+    await until('second board', () => cdp.evaluate(shell, `!!${element('.wb')} && !${element('.wb-card')}`));
+    assert.equal((await viewportState()).transform, 'translate(0px, 0px) scale(1)');
+    await click('[aria-label="Zoom out"]');
+    const second = await viewportState();
+    await click(`[data-tab-id="${boardTab}"] .tab-select`);
+    assert.deepEqual(await viewportState(), first);
+    await screenshot('viewport-after-returning');
+    await click(`[data-tab-id="${secondTab}"] .tab-select`);
+    assert.deepEqual(await viewportState(), second);
+    await click('[aria-label="Reset view"]');
+    await click(`[data-tab-id="${boardTab}"] .tab-select`);
+    await click(`[data-tab-id="${secondTab}"] .tab-select`);
+    assert.equal((await viewportState()).transform, 'translate(0px, 0px) scale(1)');
+    assert.equal((await viewportState()).zoom, '100%');
+    await click(`[data-tab-id="${boardTab}"] .tab-select`);
+    await cdp.evaluate(shell, `hydra.workspaces.closeTab(${JSON.stringify(secondTab)})`);
+    assert.deepEqual(await board(), content, 'viewport preferences do not modify board content');
+  });
+  await check('native tab switching restores wheel pan and pinch zoom', async () => {
+    const p = await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect();return {x:r.x+40,y:r.bottom-80};})()`);
+    const previous = await viewportState();
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',deltaX:45,deltaY:30,...p}, shell);
+    await until('wheel pan', async () => (await viewportState()).transform !== previous.transform);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',modifiers:2,deltaX:0,deltaY:-12,...p}, shell);
+    await until('pinch zoom', async () => (await viewportState()).zoom !== previous.zoom);
+    viewportBeforeRestart = await viewportState();
     const normal = await cdp.evaluate(shell, "hydra.workspaces.createTab('about:blank')");
     assert.equal(await cdp.evaluate(shell, `!!${element('.wb')}`), false);
     await click(`[data-tab-id="${boardTab}"] .tab-select`);
     await until('board restored', () => cdp.evaluate(shell, `!!${element('.wb')}`));
+    assert.deepEqual(await viewportState(), viewportBeforeRestart);
     assert.equal((await board()).cards.length, 3);
     await cdp.evaluate(shell, `hydra.workspaces.closeTab(${JSON.stringify(normal.id)})`);
     beforeRestart = await board();
   });
-  await check('board content and images survive browser restart', async () => {
+  await check('board content, images and viewport survive browser restart', async () => {
     await stop(); await start();
-    await click(`[data-tab-id="${boardTab}"] .tab-select`);
+    // Await selection directly while the newly launched native surfaces settle.
+    await cdp.evaluate(shell, `hydra.workspaces.selectTab(${JSON.stringify(boardTab)})`);
     await until('restored board', () => cdp.evaluate(shell, `!!${element('.wb-card')}`));
     assert.deepEqual(await board(), beforeRestart);
+    assert.deepEqual(await viewportState(), viewportBeforeRestart);
     await screenshot('restored-whiteboard');
   });
   await check('portable read-only viewer renders without editing or storage access', async () => {

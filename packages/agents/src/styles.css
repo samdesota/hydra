@@ -393,6 +393,8 @@ label {
   border-radius: 18px;
   overflow: hidden;
 }
+/* Match the whiteboard focus rule while keeping the composer in charge of its outline. */
+.composer textarea:focus-visible { outline: none; }
 .composer textarea {
   outline: none;
   box-shadow: none;

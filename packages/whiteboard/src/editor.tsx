@@ -106,6 +106,7 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; pre
   const unsubscribe = props.repository.subscribe(() => setRevision(value => value + 1));
   onCleanup(unsubscribe);
   const board = createMemo(() => { revision(); return props.repository.get(props.id); });
+  const storageError = () => {revision(); return props.repository.error();};
   const report = (cause: unknown) => setError(String(cause instanceof Error ? cause.message : cause));
   async function change(input: Parameters<Repository['change']>[0]) {
     setError(''); setPending(value => value + 1);
@@ -125,10 +126,10 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; pre
       await change({type: 'putCard', id: props.id, asset, card: {id: crypto.randomUUID(), kind: 'image', ...position, width: 340, height: 300, content: file.name, assetId: asset.id}});
     } catch (cause) { report(cause); }
   }
-  return <><Show when={board()} fallback={<div class="wb-missing">This whiteboard could not be found.</div>}>{value =>
-    <Whiteboard board={value()} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
+  return <><Show when={board()} fallback={<div class="wb-missing">{storageError() || 'This whiteboard could not be found.'}<Show when={storageError()}><button onClick={() => {void props.repository.refresh().catch(report);}}>Retry storage connection</button></Show></div>}>{value =>
+    <Whiteboard board={value()} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
       onRename={title => {void change({type: 'rename', id: props.id, title}).catch(() => {});}}
       onPatch={(cardId, patch) => change({type: 'patchCard', id: props.id, cardId, patch})}
       onDelete={cardId => {void change({type: 'removeCard', id: props.id, cardId}).catch(() => {});}}/>
-  }</Show><Show when={error()}><div class="wb-error" role="alert">{error()} <button onClick={() => setError('')}>Dismiss</button></div></Show></>;
+  }</Show><Show when={error() || (board() && storageError())}><div class="wb-error" role="alert">{error() || storageError()} <button onClick={() => {setError(''); if (storageError()) void props.repository.refresh().catch(report);}}>{storageError() ? 'Retry' : 'Dismiss'}</button></div></Show></>;
 }

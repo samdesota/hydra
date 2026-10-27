@@ -1,5 +1,5 @@
 import {hydb, text, integer, json, index} from '@438d/hydb';
-import {openNodeStorage} from '@438d/hydb/node';
+import {openNodeStorage, ddl, defineMigration} from '@438d/hydb/node';
 import {z} from 'zod';
 import {mkdir, readFile, writeFile, rename, open} from 'node:fs/promises';
 import path from 'node:path';
@@ -24,13 +24,14 @@ export const events = hydb.table('agentEvents', {
 }, c => [index('event_session').on(c.sessionId)]);
 export const sessionBoards = hydb.table('agentSessionBoards', {id: text().primaryKey(), boardId: text().notNull(), cardId: text().notNull()});
 const schema = hydb.schema({sessions, turns, work, events, sessionBoards});
+const migrations = [defineMigration({id: '0001-session-boards', steps: [ddl.addTable(sessionBoards)]})];
 const principal = z.object({scope: z.literal('local')});
 const writes = hydb.writePolicy(principal);
 export async function openStore(directory) {
   await mkdir(directory, {recursive: true, mode: 0o700});
   const payloadDirectory = path.join(directory, 'payloads');
   await mkdir(payloadDirectory, {recursive: true, mode: 0o700});
-  const storage = await openNodeStorage({schema, directory: path.join(directory, 'db')});
+  const storage = await openNodeStorage({schema, directory: path.join(directory, 'db'), migrations});
   const database = await hydb.database({schema, storage});
   const transact = callback => database.transact({principalSchema: principal, principal: {scope: 'local'},
     defaultPolicy: [sessions, turns, work, events, sessionBoards].map(table => writes.allowAll(table))}, callback);

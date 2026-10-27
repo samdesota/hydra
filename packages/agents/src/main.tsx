@@ -3,9 +3,9 @@ import {createStore, reconcile} from 'solid-js/store';
 import {api, watch} from './client';
 import {Setup} from './setup';
 import {TurnView} from './turn';
-import type {Session, Turn, Work} from './types';
+import type {Session, Turn, Work, WhiteboardContext} from './types';
 
-function Conversation(props: {id: string; newSession: () => void; title: (title: string) => void}) {
+function Conversation(props: {id: string; newSession?: () => void; title: (title: string) => void; embedded?: boolean; beforeSend?: () => Promise<void>}) {
   const [state, setState] = createStore<{session?: Session; turns: Turn[]; work: Record<string, Work[]>}>({turns: [], work: {}});
   const [error, setError] = createSignal(''), [connection, setConnection] = createSignal('Connecting…');
   const [prompt, setPrompt] = createSignal(''), [sending, setSending] = createSignal(false), [older, setOlder] = createSignal(false);
@@ -14,7 +14,7 @@ function Conversation(props: {id: string; newSession: () => void; title: (title:
   const pages = new Map<string, number>(), loading = new Set<string>();
   const abort = new AbortController();
   let container!: HTMLDivElement;
-  const scrollRoot = () => container?.closest('.agent-host') as HTMLElement | null;
+  const scrollRoot = () => (props.embedded ? container?.querySelector('.transcript') : container?.closest('.agent-host')) as HTMLElement | null;
   let pinned = true;
   const trackScroll = () => {pinned = (scrollRoot()?.scrollHeight || 0) - (scrollRoot()?.clientHeight || 0) - (scrollRoot()?.scrollTop || 0) < 100;};
   const follow = () => {if (pinned) requestAnimationFrame(() => scrollRoot()?.scrollTo(0, scrollRoot()!.scrollHeight));};
@@ -79,6 +79,7 @@ function Conversation(props: {id: string; newSession: () => void; title: (title:
     if (previousPrompt && previousPrompt !== prompt()) requestId = crypto.randomUUID();
     previousPrompt = prompt();
     try {
+      await props.beforeSend?.();
       const turn = await api<Turn>(`/sessions/${props.id}/turns`, {id: requestId, prompt: prompt()});
       mergeTurns([turn]); setPrompt(''); requestId = crypto.randomUUID(); previousPrompt = '';
     } catch (error) {setError(String(error));} finally {setSending(false);}
@@ -87,7 +88,7 @@ function Conversation(props: {id: string; newSession: () => void; title: (title:
   onMount(() => {scrollRoot()?.addEventListener('scroll', trackScroll, {passive: true}); void load();});
   onCleanup(() => {abort.abort(); clearTimeout(retry); scrollRoot()?.removeEventListener('scroll', trackScroll);});
   return <div class="conversation" ref={container}>
-    <header><div><strong>{state.session?.title || 'Agent session'}</strong><span>{state.session?.provider}{state.session?.model ? ' · ' + state.session.model : ''} · {state.session?.folders.length ? state.session.folders.join(', ') : 'No working folder'}</span></div><small class="connection" role="status">{connection()}</small><button type="button" onClick={props.newSession}>New session</button></header>
+    <header><div><strong>{state.session?.title || 'Agent session'}</strong><span>{state.session?.provider}{state.session?.model ? ' · ' + state.session.model : ''} · {state.session?.folders.length ? state.session.folders.join(', ') : 'No working folder'}</span></div><small class="connection" role="status">{connection()}</small><Show when={props.newSession}><button type="button" onClick={props.newSession}>New session</button></Show></header>
     <main class="transcript"><Show when={older()}><button class="subtle" onClick={loadOlder}>Load earlier turns</button></Show>
       <For each={state.turns}>{turn => <TurnView turn={turn} sessionId={props.id} work={state.work[turn.id] || []}
         load={() => loadWork(turn.id, !!pages.has(turn.id) && !!moreWork[turn.id])} more={!!moreWork[turn.id]} error={workErrors[turn.id] || ''}/>}</For>
@@ -99,17 +100,17 @@ function Conversation(props: {id: string; newSession: () => void; title: (title:
     </form></footer>
   </div>;
 }
-export function AgentView(props: {id: string; newSession: () => void; title: (title: string) => void; open: (id: string) => void}) {
+export function AgentView(props: {id: string; newSession?: () => void; title: (title: string) => void; open: (id: string) => void; whiteboard?: WhiteboardContext; beforeSend?: () => Promise<void>}) {
   const [exists, setExists] = createSignal(false), [ready, setReady] = createSignal(false), [error, setError] = createSignal('');
   async function load() {
     try {await api(`/sessions/${props.id}`); setExists(true); setReady(true); setError('');}
     catch (error) {if (String(error).includes('Session not found.')) {setExists(false); setReady(true); setError('');} else setError(String(error));}
   }
   onMount(load);
-  return <div class="agent-app"><Show when={error()}><p role="alert" class="error">{error()}</p><button onClick={load}>Retry worker connection</button></Show>
+  return <div class="agent-app" classList={{'agent-embedded': !!props.whiteboard}}><Show when={error()}><p role="alert" class="error">{error()}</p><button onClick={load}>Retry worker connection</button></Show>
     <Show when={ready()} fallback={<p class="muted">Connecting to the browser worker…</p>}>
-      <Show when={exists()} fallback={<Setup id={props.id} open={props.open} created={session => {props.title(session.title); setExists(true);}}/>}>
-        <Conversation id={props.id} newSession={props.newSession} title={props.title}/>
+      <Show when={exists()} fallback={<Setup id={props.id} whiteboard={props.whiteboard} beforeSend={props.beforeSend} open={props.open} created={session => {props.title(session.title); setExists(true);}}/>}>
+        <Conversation id={props.id} embedded={!!props.whiteboard} beforeSend={props.beforeSend} newSession={props.newSession} title={props.title}/>
       </Show>
     </Show></div>;
 }

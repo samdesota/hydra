@@ -24,6 +24,16 @@ test('code preview policy precedes user content and disables networking and chil
   for (const policy of ["connect-src 'none'", "frame-src 'none'", "form-action 'none'", "base-uri 'none'"]) assert.ok(document.includes(policy));
 });
 
+test('exported conversations retain geometry and title without local session access', () => {
+  const board = emptyBoard(), sessionId = crypto.randomUUID();
+  board.cards.push({...markdown(), kind: 'conversation', sessionId, content: 'Launch discussion'});
+  const exported = parseBoard(serializeBoard(board));
+  assert.equal(exported.cards[0].sessionId, undefined);
+  assert.equal(exported.cards[0].content, 'Launch discussion');
+  assert.equal(exported.cards[0].width, board.cards[0].width);
+  assert.equal(board.cards[0].sessionId, sessionId);
+});
+
 test('notes resize to zero and roundtrip below the old limits; other cards retain their bounds', () => {
   for (const [width, height] of [[100, 50], [0, 0], [0.5, 0.25]]) {
     const board = {...emptyBoard(), cards: [{...markdown(), width, height}]};
@@ -32,7 +42,7 @@ test('notes resize to zero and roundtrip below the old limits; other cards retai
   }
   assert.deepEqual(resizeCard('markdown', -20, -10), {width: 0, height: 0});
   assert.deepEqual(resizeCard('markdown', 3000, 3000), {width: 2400, height: 2400});
-  for (const kind of ['image', 'code'] as const) {
+  for (const kind of ['image', 'code', 'conversation'] as const) {
     assert.deepEqual(resizeCard(kind, 0, 0), {width: 220, height: 160});
     assert.equal(cardSchema.safeParse({...markdown(), kind, width: 10}).success, false);
   }

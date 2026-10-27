@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createWriteStream} from 'node:fs';
+import {mkdir, mkdtemp, readFile, writeFile, chmod, rm} from 'node:fs/promises';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {CDP, until} from './cdp.mjs';
+import {repoRoot} from './paths.mjs';
+import {browserBinary, displayArgs} from './test-browser.mjs';
+import './ui.mjs';
+import {viewerFixture} from './whiteboard-viewer-fixture.mjs';
+await mkdir(path.join(repoRoot, '.logs'), {recursive: true});
+const artifacts = await mkdtemp(path.join(repoRoot, '.logs/whiteboard-conversations-'));
+const profile = path.join(artifacts, 'profile'); await mkdir(profile);
+const executable = path.join(artifacts, 'codex-fixture.mjs');
+await writeFile(executable, `#!${process.execPath}\nimport ${JSON.stringify(pathToFileURL(path.join(repoRoot, 'packages/agents/tests/whiteboard-codex-fixture.mjs')).href)};\n`);
+await chmod(executable, 0o755);
+const browserLog = createWriteStream(path.join(artifacts, 'browser.log')), events = createWriteStream(path.join(artifacts, 'cdp.jsonl'));
+const root = "document.querySelector('webui-browser-app').shadowRoot", screenshots = [];
+let child, exited, cdp, shell;
+const viewer = await viewerFixture();
+async function start() {
+  await rm(path.join(profile, 'DevToolsActivePort'), {force: true});
+  child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
+    '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl', '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
+    `--hydra-ui-dir=${path.join(repoRoot, '.local/ui-dev')}`, '--restore-last-session', '--no-first-run', '--no-default-browser-check',
+    '--use-mock-keychain', '--enable-logging=stderr', '--window-size=1440,1000', 'about:blank'],
+    {env: {...process.env, HYDRA_CODEX_BIN: executable, HYDRA_AGENT_FIXTURE: artifacts}, stdio: ['ignore', 'pipe', 'pipe']});
+  let launchError; child.on('error', error => {launchError = error;}); exited = new Promise(resolve => child.once('close', resolve));
+  child.stdout.pipe(browserLog, {end: false}); child.stderr.pipe(browserLog, {end: false});
+  const info = await until('debugging port', async () => {if (launchError) throw launchError; return readFile(path.join(profile, 'DevToolsActivePort'), 'utf8');}, 30000);
+  const [port, endpoint] = info.trim().split('\n'); cdp = await CDP.open(`ws://127.0.0.1:${port}${endpoint}`, events);
+  const target = await until('shell', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type !== 'tab' && t.url.startsWith('chrome://webui-browser')));
+  shell = await cdp.attach(target.targetId); await until('ready', () => cdp.evaluate(shell, "document.documentElement.dataset.hydraReady === 'true'"));
+}
+async function stop() {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const kill = setTimeout(() => child.kill('SIGKILL'), 5000);
+  try {await cdp?.send('Browser.close').catch(() => {}); await exited;} finally {clearTimeout(kill); cdp?.socket.close();}
+}
+const el = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
+const evaluate = code => cdp.evaluate(shell, code);
+const board = () => evaluate('hydra.whiteboards.snapshot()[0]');
+const point = selector => evaluate(`(() => {const r=${el(selector)}.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+async function mouse(type, p, button = 'left') {await cdp.send('Input.dispatchMouseEvent', {type, button, clickCount: 1, ...p}, shell);}
+async function click(selector) {const p = await point(selector); await mouse('mouseMoved', p); await mouse('mousePressed', p); await mouse('mouseReleased', p);}
+async function key(key, code) {for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode: code}, shell);}
+async function screenshot(name) {const {data} = await cdp.send('Page.captureScreenshot', {format: 'png'}, shell); const file = path.join(artifacts, name + '.png'); await writeFile(file, Buffer.from(data, 'base64')); screenshots.push(file);}
+async function drag(p, dx, dy) {await mouse('mouseMoved', p); await mouse('mousePressed', p); await mouse('mouseMoved', {x: p.x + dx, y: p.y + dy, buttons: 1}); await mouse('mouseReleased', {x: p.x + dx, y: p.y + dy});}
+async function menu() {
+  const p = await point('.wb-viewport'); await mouse('mousePressed', p, 'right'); await mouse('mouseReleased', p, 'right');
+  await until('menu', () => evaluate(`${el('.wb-context-menu')}.matches(':popover-open')`));
+}
+async function saved() {await until('saved', () => evaluate(`${el('.wb')}.dataset.saveState === 'Saved locally'`));}
+try {
+  await start(); await click('.new-tab'); await click('#launcher-results [role=option]');
+  await until('board', () => evaluate(`!!${el('.wb')}`));
+  const id = (await board()).id;
+  await evaluate(`hydra.whiteboards.client.dispatch('change',{type:'rename',id:${JSON.stringify(id)},title:'Launch ideas'})`);
+  await menu(); await screenshot('01-context-menu'); await click('.wb-context-menu button:last-child');
+  await key('Escape', 27); assert.equal((await board()).cards.length, 0);
+  await menu(); await click('.wb-context-menu button:last-child');
+  const bounds = await evaluate(`(() => {const r=${el('.wb-viewport')}.getBoundingClientRect();return {x:r.x,y:r.y};})()`);
+  await drag({x: bounds.x + 520, y: bounds.y + 100}, 570, 640); await saved();
+  await until('conversation', async () => (await board()).cards.length === 1);
+  const card = (await board()).cards[0], selector = `[data-card-id="${card.id}"]`;
+  assert.equal(card.kind, 'conversation'); assert.equal(card.width, 570); assert.equal(card.height, 640);
+  const noteId = await evaluate(`(async () => {const id=crypto.randomUUID();await hydra.whiteboards.client.dispatch('change',{type:'putCard',id:${JSON.stringify(id)},card:{id,kind:'markdown',x:100,y:100,width:340,height:220,content:'# Homepage goals\\n\\nLaunch on Friday.\\n\\n- Clear product headline\\n- One primary action\\n- Show the product early'}});return id;})()`);
+  await evaluate(`(async () => {const canvas=document.createElement('canvas');canvas.width=360;canvas.height=240;const ctx=canvas.getContext('2d');ctx.fillStyle='#e9e3fb';ctx.fillRect(0,0,360,240);ctx.fillStyle='#6350a5';ctx.font='24px sans-serif';ctx.fillText('Make room for ideas.',24,65);ctx.fillRect(24,100,150,40);ctx.fillStyle='white';ctx.font='15px sans-serif';ctx.fillText('Get started',55,125);const asset={id:crypto.randomUUID(),name:'mockup.png',data:canvas.toDataURL()};await hydra.whiteboards.client.dispatch('change',{type:'putCard',id:${JSON.stringify(id)},asset,card:{id:crypto.randomUUID(),kind:'image',assetId:asset.id,x:100,y:370,width:340,height:230,content:'Homepage mockup'}});})()`);
+  await until('setup', () => evaluate(`!!${el('.agent-embedded .setup')}`)); await screenshot('02-conversation-setup');
+  const transform = await evaluate(`${el('.wb-world')}.style.transform`);
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseWheel', ...await point(selector), deltaX: 0, deltaY: 70}, shell);
+  await until('inactive wheel pans', () => evaluate(`${el('.wb-world')}.style.transform !== ${JSON.stringify(transform)}`));
+  await click('[aria-label="Reset view"]');
+  await click('.wb-conversation-shield');
+  assert.equal(await evaluate(`${el(selector)}.dataset.active`), 'true');
+  await until('model', () => evaluate(`${el('[aria-label="Model"]')}?.textContent.includes('Test model')`));
+  await click('[aria-label="First prompt"]'); await cdp.send('Input.insertText', {text: 'Review the note and mockup to my left'}, shell); await click('[aria-label="Start agent"]');
+  await until('live work', () => evaluate(`${el('.work-timeline')}?.textContent.includes('read_whiteboard_card')`)); await screenshot('03-reading-whiteboard');
+  await writeFile(path.join(artifacts, 'release'), 'ready');
+  await until('answer', () => evaluate(`${el('.final-response')}?.textContent.includes('Launch on Friday')`));
+  await click('.wb-conversation-content');
+  await key('Backspace', 8);
+  assert.ok((await board()).cards.some(item => item.id === card.id), 'Backspace inside an active conversation does not delete its card');
+  // Start above the bottom, then verify active scrolling does not move the board.
+  await evaluate(`${el('.transcript')}.scrollTop=0`);
+  const beforeWheel = await evaluate(`${el('.wb-world')}.style.transform`);
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseWheel', ...await point('.transcript'), deltaX: 0, deltaY: 160}, shell);
+  await until('transcript scroll', () => evaluate(`${el('.transcript')}.scrollTop > 0`));
+  assert.equal(await evaluate(`${el('.wb-world')}.style.transform`), beforeWheel);
+  await screenshot('04-active-conversation'); await key('Escape', 27);
+  assert.equal(await evaluate(`${el(selector)}.dataset.active`), 'false');
+  await drag(await point(selector + ' .wb-resize'), 50, 30); await saved();
+  assert.equal((await board()).cards[0].width, 620);
+  // Move at non-unit zoom and cancel a resize without committing geometry.
+  await click('[aria-label="Zoom out"]');
+  const beforeMove = (await board()).cards[0]; await drag(await point(selector + ' .wb-card-top'), 25, 10); await saved();
+  assert.ok(Math.abs((await board()).cards[0].x - beforeMove.x - 30) < 1);
+  const resizePoint = await point(selector + ' .wb-resize'); await mouse('mousePressed', resizePoint); await mouse('mouseMoved', {...resizePoint, x: resizePoint.x + 80, buttons: 1}); await key('Escape', 27); await mouse('mouseReleased', {...resizePoint, x: resizePoint.x + 80});
+  assert.equal((await board()).cards[0].width, 620); await click('[aria-label="Reset view"]');
+  await click('.wb-conversation-shield'); await click('[aria-label="Message agent"]'); await cdp.send('Input.insertText', {text: 'What changed in the note?'}, shell);
+  await evaluate(`hydra.whiteboards.client.dispatch('change',{type:'patchCard',id:${JSON.stringify(id)},cardId:${JSON.stringify(noteId)},patch:{content:'# Updated plan\\n\\nLaunch on Monday.'}})`);
+  assert.equal(await evaluate(`${el('[aria-label="Message agent"]')}.value`), 'What changed in the note?', 'Board updates preserve the composer draft');
+  await click('.agent-embedded .primary');
+  await until('updated answer', () => evaluate(`${el('.transcript')}.textContent.includes('Launch on Monday')`));
+  const context = JSON.parse(await readFile(path.join(artifacts, 'context-2.json'), 'utf8')); assert.match(context.prompt, /Launch on Monday/);
+  const persisted = (await board()).cards[0]; await stop(); await start();
+  await until('restored board', () => evaluate('hydra.whiteboards.snapshot().length > 0'));
+  await evaluate(`hydra.workspaces.selectTab(hydra.database.snapshot().tabs.find(t=>t.url==='hydra-whiteboard://${id}').id)`);
+  await until('restored conversation', () => evaluate(`${el('.transcript')}?.textContent.includes('Launch on Monday')`));
+  assert.deepEqual((await board()).cards[0], persisted); assert.equal(await readFile(path.join(artifacts, 'count'), 'utf8'), '2');
+  await screenshot('05-restored-conversation');
+  await click('.wb-conversation-shield'); await click('[aria-label="Whiteboard title"]');
+  assert.equal(await evaluate(`${el(selector)}.dataset.active`), 'false');
+  const snapshot = await board();
+  viewer.setBoard({...snapshot, cards: snapshot.cards.map(({sessionId, ...card}) => card)});
+  await evaluate(`hydra.workspaces.createTab(${JSON.stringify(viewer.url)})`);
+  const viewerTarget = await until('published page', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === viewer.url));
+  const page = await cdp.attach(viewerTarget.targetId);
+  await until('conversation placeholder', () => cdp.evaluate(page, "!!document.querySelector('.wb-conversation-placeholder')"));
+  assert.equal(await cdp.evaluate(page, "!!document.querySelector('.agent-app, textarea')"), false);
+  await cdp.send('Page.captureScreenshot', {format: 'png'}, page);
+  await screenshot('06-published-placeholder');
+  await evaluate(`hydra.workspaces.selectTab(hydra.database.snapshot().tabs.find(t=>t.url==='hydra-whiteboard://${id}').id)`);
+  await until('card remounted', () => evaluate(`!!${el(selector)}`));
+  await click(selector + ' .wb-card-top'); await key('Backspace', 8);
+  await until('inactive conversation deleted', async () => !(await board()).cards.some(item => item.id === card.id));
+  await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots}, null, 2));
+  console.log('PASS: creation, activation, wheel routing, resize, zoom, cancellation, MCP reads, refreshed context and restart');
+  console.log(screenshots.join('\n'));
+} catch (error) {await screenshot('failure').catch(() => {}); console.error('Artifacts:', artifacts); throw error;}
+finally {await stop(); await viewer.close(); events.end(); browserLog.end();}

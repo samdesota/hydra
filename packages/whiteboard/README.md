@@ -5,7 +5,7 @@ exports `WhiteboardEditor` (repository-backed) and `Whiteboard` (document-based;
 set `readonly` to hide editing and disable mutations while retaining widget
 interaction and pan/zoom). Import `src/styles.css` alongside either component.
 
-Boards contain Markdown, raster-image and HTML/CSS/JavaScript cards. Hover a card to reveal borderless edit/delete controls in its top margin.
+Boards contain Markdown, raster-image, HTML/CSS/JavaScript and agent conversation cards. Hover a card to reveal borderless edit/delete controls in its top margin.
 Drag anywhere to move; click Markdown text to edit and select it until blur.
 The top margin always drags. Click a code preview to interact with its widget.
 Use the corner to resize, or focus the card/resize control and use arrow keys.
@@ -23,14 +23,36 @@ and Escape or × to close. This view does not change the saved card.
 Uploaded PNG/JPEG/GIF/WebP files are limited to 5 MB. Code previews run on Save;
 external scripts, network requests, frames, forms and popups are not supported.
 
+## Conversations
+
+In Hydra, right-click empty canvas and choose **New conversation**, then drag a
+rectangle to size it. Enter places a default viewport at the menu location;
+Escape cancels. Move and resize it like other cards. Click the conversation (or
+focus the card and press Enter) before typing or scrolling. Escape or a click
+outside returns wheel gestures to canvas panning; Ctrl/Command-scroll still
+zooms. Model/folder setup, streaming, Stop, and lazy history use the existing
+agent UI. Closing a board does not stop its turns. Deleting the card preserves
+session history, but revokes its whiteboard reads; subsequent turns report the
+missing placement. Imported/exported placeholders cannot start conversations.
+
+The browser supplies a conversation renderer to keep the standalone whiteboard
+package independent of agent execution. Local edits are flushed before sending.
+The worker validates and persists the session/board/card binding, adds a fresh,
+bounded spatial overview to every provider turn, and exposes read-only index,
+card-text and image tools scoped to that board. Reads include offscreen cards
+and retrieve current saved content. Large indexes/text are paginated; other
+conversation cards expose titles only, not private transcripts. Images require
+a vision-capable model. No filesystem folder is required for board access.
+
 ## Data and publication boundary
 
 `model.ts` defines a validated version-1 JSON document, stable IDs, card geometry,
 source content and embedded image assets. Export produces a portable document
 without local file paths or temporary object URLs. A future publishing service
 can serve a validated snapshot to the same `Whiteboard` with `readonly` enabled,
-without exposing a repository or write credentials. Publication/authentication
-and agent integration are deliberately not implemented.
+without exposing a repository or write credentials. Publication/authentication is not implemented. Conversation cards hold local session
+references; JSON export strips those references and the read-only viewer renders
+an inert title placeholder, without mounting an agent or loading private history.
 
 `server/store.ts` owns a durable HyDB database under the Chromium profile's
 `Agents/whiteboards` directory. It runs in the browser-owned Node worker and
@@ -90,6 +112,7 @@ the existing workspace commands.
 - `npm run ui`
 - `npm run test:whiteboard --workspace=@hydra/browser`
 - `npm run test:whiteboard-migration --workspace=@hydra/browser`
+- `npm run test:whiteboard-conversations --workspace=@hydra/browser`
 
 The interaction test uses isolated headless Hydra and retains PNGs, browser logs,
 and results under `.logs/whiteboard-*`. The binary **must include this worktree's

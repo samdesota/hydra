@@ -2,3 +2,5 @@ export type Session = {id: string; hostId: string; provider: string; model: stri
 export type Turn = {id: string; number: number; prompt: string; final: string; status: string; error: string; startedAt: number; endedAt: number; toolCount: number; finalItemId: string};
 export type Work = {id: string; itemId: string; turnId: string; position: number; kind: string; text: string; status: string; payload: string};
 export type AgentEvent = {sequence: number} & ({type: 'turn'; turn: Turn} | {type: 'work'; item: Work});
+
+export type WhiteboardContext = {boardId: string; cardId: string};

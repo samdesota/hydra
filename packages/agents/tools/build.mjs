@@ -8,6 +8,7 @@ export async function prepareWorker(destination = path.join(root, '.local/agents
   await mkdir(destination, {recursive: true});
   await build({entryPoints: [path.join(root, 'packages/agents/server/worker.mjs')], outfile: path.join(destination, 'worker.mjs'),
     bundle: true, platform: 'node', format: 'esm', target: 'node24', packages: 'external'});
+  await cp(path.join(root, 'packages/agents/server/whiteboard-mcp-bridge.mjs'), path.join(destination, 'whiteboard-mcp-bridge.mjs'));
   for (const name of ['node', 'node_modules']) await rm(path.join(destination, name), {recursive: true, force: true});
   if (packageRuntime) {
     await cp(process.execPath, path.join(destination, 'node')); await chmod(path.join(destination, 'node'), 0o755);

@@ -5,7 +5,7 @@ const [socketPath, token] = process.argv.slice(2);
 function rpc(value) {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(socketPath); let data = '';
-    socket.setEncoding('utf8'); socket.setTimeout(15000, () => socket.destroy(new Error('Whiteboard read timed out.')));
+    socket.setEncoding('utf8'); socket.setTimeout(15000, () => socket.destroy(new Error('Whiteboard request timed out.')));
     socket.on('error', reject);
     socket.on('connect', () => socket.write(JSON.stringify({token, ...value}) + '\n'));
     socket.on('data', chunk => {data += chunk; if (data.length > 8_000_000) socket.destroy(new Error('Oversized whiteboard response.'));});
@@ -16,7 +16,7 @@ const input = readline.createInterface({input: process.stdin});
 for await (const line of input) {
   let message;
   try {
-    if (line.length > 16384) throw new Error('Oversized request.');
+    if (line.length > 9_000_000) throw new Error('Oversized request.');
     message = JSON.parse(line);
     if (message.id === undefined) continue;
     let result;

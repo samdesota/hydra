@@ -15,7 +15,7 @@ if (!directory) throw new Error('Browser must supply the profile agent directory
 const store = await openStore(directory);
 const boardStore = await openBoardStore(path.join(directory, 'whiteboards'));
 const boardRequest = createBoardBridge(value => boardStore.request(value));
-const service = await createService(store, adapters, boardStore.readBoard);
+const service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard);
 const request = createRequests(store, service);
 let closing = false;
 async function close() {

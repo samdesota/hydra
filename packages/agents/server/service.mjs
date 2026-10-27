@@ -11,7 +11,7 @@ import {sessions, turns, work, events, sessionBoards} from './store.mjs';
 const promptInput = z.object({id: z.uuid(), prompt: z.string().trim().min(1).max(100000)});
 const sessionInput = promptInput.extend({sessionId: z.uuid(), provider: z.enum(['codex', 'anthropic', 'open']),
   model: z.string().trim().max(200), folders: z.array(z.string().min(1).max(4096)).max(16), whiteboard: z.object({boardId: z.uuid(), cardId: z.uuid()}).strict().optional()});
-export async function createService(store, adapters, readBoard = async () => undefined) {
+export async function createService(store, adapters, readBoard = async () => undefined, mutateCard) {
   const notifications = new EventEmitter(); notifications.setMaxListeners(0);
   const running = new Map();
   let tail = Promise.resolve(), closing = false;
@@ -45,7 +45,7 @@ export async function createService(store, adapters, readBoard = async () => und
       const cwd = session.folders[0] || path.join(store.directory, 'empty', session.id);
       await mkdir(cwd, {recursive: true});
       const binding = await store.get(sessionBoards, session.id);
-      const whiteboard = binding ? await whiteboardContext(readBoard, binding, session.id) : undefined;
+      const whiteboard = binding ? await whiteboardContext(readBoard, binding, session.id, mutateCard) : undefined;
       if (whiteboard && session.provider !== 'open') {bridge = await openWhiteboardMcp(whiteboard); whiteboard.mcp = bridge.config;}
       const adapter = adapters[session.provider];
       for await (const event of adapter.run({session, prompt: turn.prompt, whiteboard, cwd, signal: abort.signal,
@@ -112,7 +112,7 @@ export async function createService(store, adapters, readBoard = async () => und
       const input = sessionInput.parse(value);
       if (!adapters[input.provider]) throw new Error('Provider unavailable.');
       let session = await store.get(sessions, input.sessionId);
-      if (input.whiteboard) await whiteboardContext(readBoard, input.whiteboard, input.sessionId);
+      if (input.whiteboard) await whiteboardContext(readBoard, input.whiteboard, input.sessionId, mutateCard);
       if (session) {
         const binding = await store.get(sessionBoards, session.id);
         if ((binding?.boardId || '') !== (input.whiteboard?.boardId || '') || (binding?.cardId || '') !== (input.whiteboard?.cardId || '')) throw new Error('Session belongs to a different context.');

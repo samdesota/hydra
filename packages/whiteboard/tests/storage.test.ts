@@ -178,3 +178,37 @@ test('small and zero-size notes persist through patches and backend restart', as
     assert.equal(restored.width, size.width); assert.equal(restored.height, size.height);
   }
 });
+
+test('agent CRUD is scoped, durable, synchronized and preserves unrelated user edits', async t => {
+  const value = snapshot(), board = value.boards[0];
+  const self = {...card(), kind: 'conversation' as const, sessionId: crypto.randomUUID()};
+  board.cards.push(self);
+  const f = await fixture(t, value), repo = await f.open();
+  const binding = {id: self.sessionId, boardId: board.id, cardId: self.id};
+  const mutate = (mutation: unknown) => f.backend().mutateCard(binding, self.sessionId, mutation);
+  const created = await mutate({type: 'create', input: {kind: 'code', content: '<h1>Hello</h1>', x: 500, y: 0, width: 400, height: 300}});
+  await repo.refresh();
+  assert.equal(repo.get(board.id)!.cards.find(c => c.id === created.id)!.content, '<h1>Hello</h1>');
+  await Promise.all([
+    mutate({type: 'update', input: {id: created.id, patch: {content: '<h1>Updated</h1>'}}}),
+    repo.change({type: 'patchCard', id: board.id, cardId: created.id, patch: {x: 700}}),
+  ]);
+  await f.restart();
+  const saved = (await f.backend().readBoard(board.id))!.cards.find(c => c.id === created.id)!;
+  assert.equal(saved.x, 700); assert.equal(saved.content, '<h1>Updated</h1>');
+  await assert.rejects(mutate({type: 'update', input: {id: created.id, patch: {width: 1}}}), /at least/);
+  await assert.rejects(mutate({type: 'delete', input: {id: self.id}}), /Conversation/);
+  await assert.rejects(mutate({type: 'delete', input: {id: crypto.randomUUID()}}), /not found/);
+  await assert.rejects(f.backend().mutateCard({...binding, boardId: crypto.randomUUID()}, self.sessionId, {type: 'delete', input: {id: created.id}}), /no longer attached/);
+  const asset = {id: crypto.randomUUID(), name: 'tiny.png', data: 'data:image/png;base64,aGVsbG8='};
+  const image = await mutate({type: 'create', input: {kind: 'image', content: 'Caption', x: 0, y: 0, width: 300, height: 200, asset}});
+  await mutate({type: 'update', input: {id: image.id, patch: {content: 'New caption'}, asset: {...asset, name: 'replacement.png'}}});
+  assert.equal((await f.backend().readBoard(board.id))!.assets.length, 1);
+  await mutate({type: 'delete', input: {id: image.id}});
+  assert.equal((await f.backend().readBoard(board.id))!.assets.length, 0);
+  await mutate({type: 'delete', input: {id: created.id}});
+  await repo.refresh();
+  assert.equal(repo.get(board.id)!.cards.some(c => c.id === created.id), false);
+  await repo.change({type: 'removeCard', id: board.id, cardId: self.id});
+  await assert.rejects(mutate({type: 'delete', input: {id: board.cards[0].id}}), /no longer attached/);
+});

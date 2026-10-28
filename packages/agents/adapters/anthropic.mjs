@@ -15,7 +15,7 @@ export function anthropicAdapter(query) {
         permissionMode: 'acceptEdits',
         canUseTool: async (name, input) => whiteboard?.tools.some(tool => name === `mcp__hydra_whiteboard__${tool.name}`)
           ? {behavior: 'allow', updatedInput: input}
-          : {behavior: 'deny', message: 'This tool requires permissions unavailable in Hydra.'},
+          : {behavior: 'deny', message: 'This tool needs an interactive approval that Hydra does not support for Claude. Start a Codex session in Hydra or continue this request in the Claude CLI.'},
       }});
       try {
         for await (const message of stream) {

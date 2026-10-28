@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import {until} from '../../browser/tools/cdp.mjs';
+export async function checkApprovals({cdp, shell, evaluate, click, screenshot}) {
+  await until('setup', () => evaluate("return !!root.querySelector('[aria-label=\"First prompt\"]');"));
+  await until('connected model', () => evaluate("return root.querySelector('[data-select-trigger][aria-label=\"Model\"]')?.textContent.includes('Test model');"));
+  await click('[aria-label="First prompt"]');
+  await cdp.send('Input.insertText', {text: 'Remove the numbers from all ten cards'}, shell);
+  await click('.agent-app .primary');
+  const ready = () => evaluate('return !!root.querySelector(".approval-group [data-action=approve], .approval-request input");');
+  try {await until('approval request', ready);} catch (error) {console.log(await evaluate('return root.querySelector(".agent-app")?.textContent;')); await screenshot('approval-failure'); throw error;}
+  assert.equal(await evaluate('return root.querySelector("[data-action=approve]").disabled;'), false);
+  await screenshot('approval-pending');
+  await click('.work-heading');
+  assert.ok(await ready(), 'Approval stays visible when work details collapse');
+  const selected = await cdp.evaluate(shell, 'hydra.workspaces.state().selectedId');
+  const saved = await cdp.evaluate(shell, `hydra.database.snapshot().tabs.find(t=>t.id===${JSON.stringify(selected)})`);
+  await cdp.evaluate(shell, `hydra.workspaces.closeTab(${JSON.stringify(selected)})`);
+  await cdp.evaluate(shell, `hydra.workspaces.createTab(${JSON.stringify(saved.url)},${JSON.stringify(saved.title)})`);
+  await until('approval restored', ready);
+  await screenshot('approval-restored');
+  await click('[data-action=review]'); await screenshot('approval-details');
+  await click('[data-action=decline]');
+  await until('denied final', () => evaluate('return root.querySelector(".final-response")?.textContent.includes("Declined");'));
+  await screenshot('approval-denied');
+  await click('.work-heading');
+  await click('.approval-history summary');
+  await until('saved decision', () => evaluate('return root.querySelector(".approval-request input[value=Deny]")?.checked;'));
+  await screenshot('approval-decision-history');
+  await click('.work-heading');
+  const send = async text => {await click('[aria-label="Message agent"]'); await cdp.send('Input.insertText', {text}, shell); await click('.composer .primary'); await until('next approval', ready);};
+  await send('Try the edit again');
+  await click('.approval-request input[value="Accept"]'); await click('.approval-request .primary');
+  await until('approved final', () => evaluate('return [...root.querySelectorAll(".final-response")].some(e=>e.textContent.includes("Approved"));'));
+  await screenshot('approval-accepted');
+  await send('One more edit');
+  await click('.composer button');
+  await until('cancelled turn', () => evaluate('return root.querySelector(".turn-error")?.textContent.includes("cancelled");'));
+  assert.equal(await evaluate('return root.querySelectorAll(".approval-request .primary").length;'), 0);
+  await screenshot('approval-stopped');
+  console.log('PASS: pending approval, one-click single approval, collapse/reopen, deny, approve, resumed turn, and stop');
+}

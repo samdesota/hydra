@@ -1,37 +1,59 @@
-// Codex SDK exposes item snapshots, not token deltas or interactive approvals.
-// Only turn.completed promotes the last response to the durable final answer.
-export function codexAdapter(createClient) {
-  return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'items', approvals: false},
+import {codexTransport} from './codex-transport.mjs';
+import {codexApproval} from './codex-approval.mjs';
+
+export function codexAdapter(connect = codexTransport) {
+  return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'items', approvals: true},
     async *run({session, prompt, cwd, signal, whiteboard}) {
-      const client = await createClient(whiteboard ? {config: {mcp_servers: {hydra_whiteboard: {...whiteboard.mcp, enabled: true, required: true, enabled_tools: whiteboard.tools.map(tool => tool.name)}}}} : {});
-      const options = {workingDirectory: cwd, additionalDirectories: session.folders.slice(1),
-        model: session.model || undefined, skipGitRepoCheck: true,
-        sandboxMode: session.folders.length ? 'workspace-write' : 'read-only',
-        approvalPolicy: 'never', networkAccessEnabled: false, webSearchMode: 'disabled'};
-      const thread = session.resumeId ? client.resumeThread(session.resumeId, options) : client.startThread(options);
-      const {events} = await thread.runStreamed(whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt, {signal});
-      let candidate;
-      for await (const event of events) {
-        if (event.type === 'thread.started') yield {type: 'resume', id: event.thread_id};
-        if (event.type === 'error' || event.type === 'turn.failed') throw new Error(event.message || event.error?.message || 'Codex failed.');
-        if (event.item) {
-          const item = event.item;
-          let kind = 'tool', text = item.type.replaceAll('_', ' ');
-          if (item.type === 'agent_message') {kind = 'commentary'; text = item.text; candidate = item;}
-          else if (item.type === 'reasoning') {kind = 'thinking'; text = item.text;}
-          else if (item.type === 'error') {kind = 'error'; text = item.message;}
-          else if (item.type === 'command_execution') text = item.command;
-          else if (item.type === 'mcp_tool_call') text = `${item.server} · ${item.tool}`;
-          else if (item.type === 'web_search') text = `Search · ${item.query}`;
-          else if (item.type === 'file_change') text = `Changed ${item.changes.length} file${item.changes.length === 1 ? '' : 's'}`;
-          if (kind === 'tool') candidate = undefined;
-          yield {type: 'item', id: item.id, kind, text: kind === 'tool' ? text.slice(0, 240) : text,
-            status: item.status || (event.type === 'item.completed' ? 'completed' : 'running'),
-            ...(kind === 'tool' ? {payload: item} : {})};
-        }
-        if (event.type === 'turn.completed') {
-          yield {type: 'final', text: candidate?.text || '', itemId: candidate?.id || ''};
-        }
+      const config = {'web_search': 'disabled', 'sandbox_workspace_write.network_access': false,
+        'sandbox_workspace_write.writable_roots': session.folders.slice(1)};
+      if (whiteboard) for (const [key, value] of Object.entries({...whiteboard.mcp, enabled: true, required: true, enabled_tools: whiteboard.tools.map(tool => tool.name)})) {
+        config[`mcp_servers.hydra_whiteboard.${key}`] = value;
       }
+      const client = await connect({signal, config});
+      const items = new Map(), approvals = new Map();
+      let candidate;
+      try {
+        await client.request('initialize', {clientInfo: {name: 'hydra', version: '0.0.0'}, capabilities: {experimentalApi: true}});
+        client.notify('initialized');
+        const options = {cwd, model: session.model || null, approvalPolicy: 'on-request', approvalsReviewer: 'user',
+          sandbox: session.folders.length ? 'workspace-write' : 'read-only'};
+        const {thread} = await client.request(session.resumeId ? 'thread/resume' : 'thread/start', {...options, ...(session.resumeId ? {threadId: session.resumeId} : {})});
+        yield {type: 'resume', id: thread.id};
+        const {turn} = await client.request('turn/start', {threadId: thread.id, input: [{type: 'text', text: whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt}]});
+        for await (const message of client.messages()) {
+          signal.throwIfAborted();
+          const {method, params = {}} = message;
+          if (params.threadId && params.threadId !== thread.id) continue;
+          if (params.turnId && params.turnId !== turn.id) continue;
+          if (message.id !== undefined) {
+            const approval = codexApproval(message, items.get(params.itemId));
+            if (!approval) throw new Error(`Hydra cannot display this Codex request (${method}). Stop this turn and continue in the Codex CLI for this request, or update Hydra to support it.`);
+            const id = `approval-${String(message.id)}`;
+            approvals.set(message.id, id);
+            const {response, ...payload} = approval;
+            yield {type: 'approval', id, kind: 'approval', status: 'pending', text: approval.title, payload,
+              respond: answers => client.respond(message.id, response(answers))};
+          } else if (method === 'serverRequest/resolved') {
+            const id = approvals.get(params.requestId);
+            if (id) {yield {type: 'approval-resolved', id}; approvals.delete(params.requestId);}
+          } else if (method === 'item/started' || method === 'item/completed') {
+            const item = params.item; items.set(item.id, item);
+            if (item.type === 'userMessage') continue;
+            let kind = 'tool', text = item.type;
+            if (item.type === 'agentMessage') {kind = 'commentary'; text = item.text; if (method === 'item/completed') candidate = item;}
+            else if (item.type === 'reasoning') {kind = 'thinking'; text = [...(item.summary || []), ...(item.content || [])].join('\n\n');}
+            else if (item.type === 'commandExecution') text = item.command;
+            else if (item.type === 'mcpToolCall') text = `${item.server} · ${item.tool}`;
+            else if (item.type === 'fileChange') text = `Changed ${item.changes.length} files`;
+            if (kind === 'tool') candidate = undefined;
+            yield {type: 'item', id: item.id, kind, text: kind === 'tool' ? text.slice(0, 240) : text,
+              status: item.status || (method === 'item/completed' ? 'completed' : 'running'), ...(kind === 'tool' ? {payload: item} : {})};
+          } else if (method === 'turn/completed') {
+            if (params.turn.id !== turn.id) continue;
+            if (params.turn.status !== 'completed') throw new Error(params.turn.error?.message || `Codex turn ${params.turn.status}.`);
+            yield {type: 'final', text: candidate?.text || '', itemId: candidate?.id || ''}; return;
+          } else if (method === 'error' && !params.willRetry) throw new Error(params.error?.message || 'Codex failed.');
+        }
+      } finally {client.close();}
     }};
 }

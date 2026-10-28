@@ -1,16 +1,12 @@
-// Deterministic model substitute; the real SDK, worker, MCP and storage run.
+// Deterministic model substitute; the production adapter, worker, MCP and storage run.
 import {readFile, writeFile, access} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
 import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {markdownTable} from './conversation-browser.mjs';
 if (process.argv.includes('app-server')) {
-  for await (const line of createInterface({input: process.stdin})) {
-    const request = JSON.parse(line); if (!request.id) continue;
-    const result = request.method === 'account/read' ? {account: {type: 'chatgpt'}} : request.method === 'model/list'
-      ? {data: [{model: 'fixture-model', displayName: 'Test model', isDefault: true}], nextCursor: null} : {};
-    process.stdout.write(JSON.stringify({id: request.id, result}) + '\n');
-  }
+  const {fixtureServer} = await import('./codex-fixture-server.mjs');
+  await fixtureServer();
   process.exit(0);
 }
 const root = process.env.HYDRA_AGENT_FIXTURE;

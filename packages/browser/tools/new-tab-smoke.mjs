@@ -18,8 +18,14 @@ if (process.argv.includes('app-server')) {
   const {createInterface} = await import('node:readline');
   for await (const line of createInterface({input:process.stdin})) {
     const request=JSON.parse(line); if (!request.id) continue;
-    const result=request.method==='account/read' ? {account:{type:'chatgpt'}} : request.method==='model/list' ? {data:[{model:'fixture',displayName:'Test model',isDefault:true},{model:'fixture-alt',displayName:'Alternate test model'}],nextCursor:null} : {};
+    let result=request.method==='account/read' ? {account:{type:'chatgpt'}} : request.method==='model/list' ? {data:[{model:'fixture',displayName:'Test model',isDefault:true},{model:'fixture-alt',displayName:'Alternate test model'}],nextCursor:null} : {};
+    if (request.method.startsWith('thread/')) result={thread:{id:'fixture-thread'}};
+    if (request.method==='turn/start') result={turn:{id:'fixture-turn'}};
     process.stdout.write(JSON.stringify({id:request.id,result})+'\\n');
+    if (request.method==='turn/start') {
+      process.stdout.write(JSON.stringify({method:'item/completed',params:{threadId:'fixture-thread',turnId:'fixture-turn',item:{id:'answer',type:'agentMessage',text:'Local fixture complete.'}}})+'\\n');
+      process.stdout.write(JSON.stringify({method:'turn/completed',params:{threadId:'fixture-thread',turn:{id:'fixture-turn',status:'completed'}}})+'\\n');
+    }
   }
 } else {
   for await (const chunk of process.stdin) {}

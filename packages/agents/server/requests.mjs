@@ -33,6 +33,7 @@ export function createRequests(store, service) {
     if (!session) throw new Error('Session not found.');
     if (parts.length === 2 && body === undefined) return {session: publicSession(session), turns: await store.listTurns(session.id, number('before') || undefined)};
     if (parts[2] === 'turns' && body !== undefined) return service.send(session.id, body);
+    if (parts[2] === 'approvals' && parts.length === 4 && body !== undefined) return service.approve(session.id, parts[3], body);
     if (parts[2] === 'cancel' && body !== undefined) {service.cancel(session.id); return {ok: true};}
     if (parts[2] === 'events' && body === undefined) return (await store.listEvents(session.id, number('after'))).map(event => ({sequence: event.sequence, ...event.data}));
     if (parts[2] === 'work' && body === undefined) {

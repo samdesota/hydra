@@ -1,3 +1,5 @@
+import {approvalPreview} from './approval-preview.mjs';
+import {approvalRegistry} from './approvals.mjs';
 import {whiteboardContext} from './whiteboard-context.mjs';
 import {openWhiteboardMcp} from './whiteboard-mcp.mjs';
 import {randomUUID} from 'node:crypto';
@@ -22,7 +24,9 @@ export async function createService(store, adapters, readBoard = async () => und
     await tx.update(sessions, [sessionId], {cursor: sequence});
     await tx.insert(events, {id: `${sessionId}-${sequence}`, sessionId, sequence, data});
   }
+  const approvals = approvalRegistry(store, publish, notifications);
   async function finish(sessionId, turnId, status, error = '', final = '', finalItemId = '') {
+    await approvals.clear(turnId);
     await store.transact(async tx => {
       const turn = await tx.get(turns, [turnId]);
       if (turn.status !== 'running') return;
@@ -54,7 +58,10 @@ export async function createService(store, adapters, readBoard = async () => und
         await serial(async () => {
           if (event.type === 'resume') {
             await store.transact(tx => tx.update(sessions, [session.id], {resumeId: event.id}));
-          } else if (event.type === 'item') {
+          } else if (event.type === 'approval-resolved') {
+            await approvals.resolve(`${turn.id}-${Buffer.from(event.id).toString('base64url')}`);
+          } else if (event.type === 'item' || event.type === 'approval') {
+            if (event.type === 'approval') event.payload = await approvalPreview(event.payload, whiteboard);
             const key = `${turn.id}-${Buffer.from(event.id).toString('base64url')}`;
             const previous = await store.get(work, key);
             const payloadId = event.payload === undefined ? previous?.payload || '' : randomUUID();
@@ -71,6 +78,7 @@ export async function createService(store, adapters, readBoard = async () => und
               }
               await publish(tx, session.id, {type: 'work', item: row});
             });
+            if (event.type === 'approval') approvals.add(key, session.id, turn.id, event, abort.signal);
             notifications.emit(session.id);
           } else if (event.type === 'final') {
             await finish(session.id, turn.id, 'completed', '', event.text, event.itemId || '');
@@ -107,6 +115,7 @@ export async function createService(store, adapters, readBoard = async () => und
   }
   return {
     notifications, adapters,
+    approve: (sessionId, key, value) => serial(() => approvals.answer(sessionId, key, value)),
     create: value => serial(async () => {
       if (closing) throw new Error('Agent host is stopping.');
       const input = sessionInput.parse(value);

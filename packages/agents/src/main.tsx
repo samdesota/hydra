@@ -86,18 +86,19 @@ function Conversation(props: {id: string; newSession?: () => void; title: (title
     } catch (error) {setError(String(error));} finally {setSending(false);}
   }
   async function stop() {try {await api(`/sessions/${props.id}/cancel`, {});} catch (error) {setError(String(error));}}
-  onMount(() => {scrollRoot()?.addEventListener('scroll', trackScroll, {passive: true}); void load();});
-  onCleanup(() => {abort.abort(); clearTimeout(retry); scrollRoot()?.removeEventListener('scroll', trackScroll);});
+  const contentResize = new ResizeObserver(follow);
+  onMount(() => {scrollRoot()?.addEventListener('scroll', trackScroll, {passive: true}); contentResize.observe(container.querySelector('.transcript-content')!); void load();});
+  onCleanup(() => {abort.abort(); clearTimeout(retry); contentResize.disconnect(); scrollRoot()?.removeEventListener('scroll', trackScroll);});
   return <div class="conversation" ref={container}>
     <header><div><strong>{state.session?.title || 'Agent session'}</strong><span>{state.session?.provider}{state.session?.model ? ' · ' + state.session.model : ''} · {state.session?.folders.length ? state.session.folders.join(', ') : 'No working folder'}</span></div><small class="connection" role="status">{connection()}</small><Show when={props.newSession}><button type="button" onClick={props.newSession}>New session</button></Show></header>
-    <main class="transcript"><Show when={older()}><button class="subtle" onClick={loadOlder}>Load earlier turns</button></Show>
+    <main class="transcript"><div class="transcript-content"><Show when={older()}><button class="subtle" onClick={loadOlder}>Load earlier turns</button></Show>
       <For each={state.turns}>{turn => <TurnView turn={turn} sessionId={props.id} work={state.work[turn.id] || []}
         load={() => loadWork(turn.id, !!pages.has(turn.id) && !!moreWork[turn.id])} more={!!moreWork[turn.id]} error={workErrors[turn.id] || ''}/>}</For>
       <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
-    </main>
+    </div></main>
     <footer><form class="composer" onSubmit={send}><textarea aria-label="Message agent" placeholder="Follow up with your agent…" rows={2} value={prompt()} onInput={e => setPrompt(e.currentTarget.value)}
       onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e);}}/>
-      <div><span class="muted">{active() ? 'Agent is working' : '⌘ Enter to send'}</span><Show when={active()} fallback={<button class="primary" disabled={sending() || !prompt().trim()}>Send ↑</button>}><button type="button" onClick={stop}>Stop ■</button></Show></div>
+      <div><span class="muted">{active() ? (Object.values(state.work).flat().some(item => item.kind === 'approval' && item.status === 'pending') ? 'Waiting for your decision' : 'Agent is working') : '⌘ Enter to send'}</span><Show when={active()} fallback={<button class="primary" disabled={sending() || !prompt().trim()}>Send ↑</button>}><button type="button" onClick={stop}>Stop ■</button></Show></div>
     </form></footer>
   </div>;
 }

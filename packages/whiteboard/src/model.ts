@@ -1,7 +1,7 @@
 import {z} from 'zod';
 
 const cardFields = z.object({
-  id: z.uuid(), kind: z.enum(['markdown', 'image', 'code', 'conversation']),
+  id: z.uuid(), kind: z.enum(['markdown', 'image', 'code', 'conversation', 'browser']),
   x: z.number().finite(), y: z.number().finite(),
   width: z.number().nonnegative().max(2400), height: z.number().nonnegative().max(2400),
   sessionId: z.uuid().optional(),
@@ -9,7 +9,11 @@ const cardFields = z.object({
 });
 export const cardPatchSchema = cardFields.omit({id: true, kind: true, assetId: true, sessionId: true}).partial();
 export const cardSchema = cardFields.refine(card => card.kind === 'markdown' || (card.width >= 220 && card.height >= 160),
-  'Image, code and conversation cards must be at least 220 × 160');
+  'Image, code, conversation and browser cards must be at least 220 × 160').refine(card => {
+  if (card.kind !== 'browser') return true;
+  try {return ['http:', 'https:', 'about:', 'chrome:', 'chrome-extension:'].includes(new URL(card.content).protocol);}
+  catch {return false;}
+}, 'Browser cards require a supported URL');
 export function resizeCard(kind: Card['kind'], width: number, height: number) {
   return {width: Math.max(kind === 'markdown' ? 0 : 220, Math.min(2400, width)),
     height: Math.max(kind === 'markdown' ? 0 : 160, Math.min(2400, height))};

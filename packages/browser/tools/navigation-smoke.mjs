@@ -84,7 +84,7 @@ try {
     const address = `${root}.querySelector('[aria-label="Address"]')`;
     const button = label => `${root}.querySelector('.navigation-bar [aria-label="${label}"]')`;
     const tab = await cdp.evaluate(shell, `hydra.workspaces.createTab(${JSON.stringify(origin + '/navigation')})`);
-    const waitAddress = path => until('address ' + path, () => cdp.evaluate(shell, `${address}.value === ${JSON.stringify(origin + path)}`));
+    const waitAddress = path => until('address ' + path, () => cdp.evaluate(shell, `${address}.title.startsWith(${JSON.stringify(origin + path + '\n')}) && ${address}.value === 'Same title'`));
     const enter = async text => {
       await clickShell('[aria-label="Address"]');
       await cdp.evaluate(shell, `${address}.select()`);
@@ -93,8 +93,10 @@ try {
     };
     await waitAddress('/navigation');
     await until('no forward history', () => cdp.evaluate(shell, `${button('Forward')}.disabled`));
-    await enter('javascript:alert(1)');
-    await until('invalid URL reported', () => cdp.evaluate(shell, `${root}.querySelector('.error')?.textContent.includes('Unsupported navigation protocol')`));
+    await clickShell('[aria-label="Address"]');
+    await cdp.send('Input.insertText', {text:'javascript:alert(1)'}, shell);
+    assert.equal(await cdp.evaluate(shell, `${root}.querySelector('.address-suggestions:popover-open [role=option]')?.textContent.includes('Search Google')`), true);
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27}, shell);
     assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().native.find(t=>t.local&&t.active).url'), origin + '/navigation');
     await enter(origin + '/redirect');
     await waitAddress('/destination');

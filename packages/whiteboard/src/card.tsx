@@ -1,4 +1,4 @@
-import type {ConversationRenderer} from './editor';
+import type {BrowserRenderer, ConversationRenderer} from './editor';
 import {pointerDrag} from './pointer-drag';
 import {Show, createSignal, onCleanup, onMount, untrack} from 'solid-js';
 import {RichMarkdown} from './rich-markdown';
@@ -6,10 +6,11 @@ import {Markdown} from './markdown';
 import {resizeCard, previewUrl, type Board, type Card} from './model';
 
 export type CardPatch = Partial<Pick<Card, 'x' | 'y' | 'width' | 'height' | 'content'>>;
-export function BoardCard(props: {card: Card; board: Board; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; previewSource?: (code: string) => string;
+export function BoardCard(props: {card: Card; board: Board; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string;
   onPatch?: (patch: CardPatch) => Promise<void>; onDelete?: () => void; onExpand?: () => void; report?: (error: unknown) => void}) {
   let article!: HTMLElement;
   let activateMarkdown: ((x: number, y: number) => void) | undefined;
+  const [browserActive, setBrowserActive] = createSignal(false);
   const [conversationActive, setConversationActive] = createSignal(false);
   const [textActive, setTextActive] = createSignal(false);
   const [widgetActive, setWidgetActive] = createSignal(false);
@@ -20,7 +21,7 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
   const [geometry, setGeometry] = createSignal<CardPatch>();
   let cancelDrag: (() => void) | undefined;
   onCleanup(() => cancelDrag?.());
-  const deactivateOutside = (event: PointerEvent) => {if (!event.composedPath().includes(article)) setConversationActive(false);};
+  const deactivateOutside = (event: PointerEvent) => {if (!event.composedPath().includes(article)) {setConversationActive(false); setBrowserActive(false);}};
   onMount(() => document.addEventListener('pointerdown', deactivateOutside, true));
   onCleanup(() => document.removeEventListener('pointerdown', deactivateOutside, true));
   const card = () => ({...props.card, ...geometry()});
@@ -51,7 +52,7 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
   function startDrag(event: PointerEvent) {
     const target = event.target as HTMLElement;
     if (props.readonly || event.button !== 0 || target.closest('button,textarea,input') ||
-      (conversationActive() && target.closest('.wb-conversation-content')) || (textActive() && target.closest('.wb-rich-host')) || target.closest('.wb-card-editor')) return;
+      (browserActive() && target.closest('.wb-browser-content')) || (conversationActive() && target.closest('.wb-conversation-content')) || (textActive() && target.closest('.wb-rich-host')) || target.closest('.wb-card-editor')) return;
     event.preventDefault(); event.stopPropagation(); cancelDrag?.();
     const origin = {x: event.clientX, y: event.clientY};
     const clear = () => {
@@ -68,6 +69,7 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
       if (target.closest('.wb-rich-host')) activateMarkdown?.(next.clientX, next.clientY);
       else article.focus({preventScroll: true});
       if (target.closest('.wb-conversation-shield')) {setConversationActive(true); article.querySelector<HTMLElement>('.wb-conversation-content')?.focus({preventScroll: true});}
+      if (target.closest('.wb-browser-shield')) setBrowserActive(true);
       if (target.closest('.wb-widget-shield')) {setWidgetActive(true); article.querySelector('iframe')?.focus();}
     };
     article.setPointerCapture(event.pointerId);
@@ -80,18 +82,20 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
     catch (error) { props.report?.(error); }
     finally { setSaving(false); }
   }
-  return <article ref={article} class="wb-card" classList={{'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
-    data-active={conversationActive()} on:pointerdown={startDrag}
+  return <article ref={article} class="wb-card" classList={{'wb-browser-card': props.card.kind === 'browser', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
+    data-active={conversationActive() || browserActive()} on:pointerdown={startDrag}
     on:focusin={event => {if ((event.target as HTMLElement).closest('.wb-conversation-content')) setConversationActive(true); if ((event.target as HTMLElement).closest('.wb-rich-host')) setTextActive(true);}}
     on:focusout={event => {if (!article.contains(event.relatedTarget as Node | null)) setConversationActive(false); if (!article.contains(event.relatedTarget as Node | null) || !(event.relatedTarget as HTMLElement | null)?.closest('.wb-rich-host')) setTextActive(false); if (!(event.relatedTarget instanceof HTMLIFrameElement)) setWidgetActive(false);}}
     onKeyDown={event => {
       if (props.readonly) return;
+      if (event.key === 'Escape' && browserActive()) {event.preventDefault(); event.stopPropagation(); setBrowserActive(false); article.focus({preventScroll: true}); return;}
       if (event.key === 'Escape' && conversationActive()) {event.preventDefault(); event.stopPropagation(); setConversationActive(false); article.focus({preventScroll: true}); return;}
-      if (event.key === 'Backspace' && !editing() && !textActive() && !conversationActive() &&
+      if (event.key === 'Backspace' && !editing() && !textActive() && !conversationActive() && !browserActive() &&
         !(event.target as HTMLElement).closest('input,textarea,select,[contenteditable],iframe,.wb-conversation-content')) {
         event.preventDefault(); event.stopPropagation(); props.onDelete?.(); return;
       }
       if (event.target !== article) return;
+      if (event.key === 'Enter' && props.card.kind === 'browser') {setBrowserActive(true); return;}
       if (event.key === 'Enter' && props.card.kind === 'conversation' && props.card.sessionId && props.conversation) {setConversationActive(true); article.querySelector<HTMLElement>('.wb-conversation-content')?.focus(); return;}
       const directions: Record<string, [number, number]> = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
       const direction = directions[event.key]; if (!direction) return;
@@ -99,6 +103,7 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
       props.onPatch?.({x: props.card.x + direction[0] * step, y: props.card.y + direction[1] * step}).catch(props.report);
     }} data-card-id={props.card.id} style={{left: `${card().x}px`, top: `${card().y}px`, width: `${displaySize().width}px`, height: `${displaySize().height}px`}}>
     <Show when={!props.readonly || props.card.kind === 'image'}><div class="wb-card-top" aria-label="Drag card">
+      <Show when={props.card.kind === 'browser'}><span class="wb-browser-drag" title="Drag browser"/></Show>
       <div class="wb-card-controls" role="group" aria-label="Card controls">
         <Show when={props.card.kind === 'image'}><button aria-label="Expand image" onClick={props.onExpand}>⛶</button></Show>
         <Show when={!props.readonly}><Show when={props.card.kind === 'code'}><button aria-label={`Edit ${props.card.kind} card`} onClick={() => {setDraft(props.card.content); setEditing(true);}}>Edit</button></Show>
@@ -107,6 +112,13 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
     </div></Show>
     <Show when={props.card.kind === 'conversation'}><span class="wb-conversation-label">Conversation<Show when={!props.readonly && props.conversation && props.card.sessionId}> · {conversationActive() ? 'Escape to leave' : 'Click to interact'}</Show></span></Show>
     <div class="wb-card-content">
+      <Show when={props.card.kind === 'browser'}>
+        <Show when={!props.readonly && props.browser} fallback={<div class="wb-conversation-placeholder"><strong>Browser</strong><p>{props.card.content}</p><p>Open this board in Hydra to browse.</p></div>}>
+          <div class="wb-browser-content">{untrack(() => props.browser?.({card: () => props.card, active: browserActive,
+            onNavigate: content => {void props.onPatch?.({content}).catch(props.report);}}))}</div>
+          <Show when={!browserActive()}><div class="wb-browser-shield" title="Drag to move · Click to interact"/></Show>
+        </Show>
+      </Show>
       <Show when={props.card.kind === 'conversation'}>
         <Show when={!props.readonly && props.conversation && props.card.sessionId} fallback={<div class="wb-conversation-placeholder"><strong>{props.card.content || 'Agent conversation'}</strong><p>This conversation is available in its original local whiteboard.</p></div>}>
           <Show when={!conversationActive()}><div class="wb-conversation-shield" title="Drag to move · Click to interact"/></Show>

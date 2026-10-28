@@ -12,6 +12,7 @@ export function diagnostic(event: string, detail: Record<string, unknown> = {}) 
 export async function connect(app: WebuiBrowserAppElement) {
   const service = TabStripService.getRemote();
   const tabs = new Map<string, Tab>();
+  const embedded = new Map<string, HTMLElement>();
   const guests = new Map<string, GuestHandlerRemote>();
   const changes = new EventTarget();
   const region = app.$.contentRegion;
@@ -29,6 +30,7 @@ export async function connect(app: WebuiBrowserAppElement) {
     onNodesClosed(event) {
       for (const id of event.nodeIds) {
         tabs.delete(id);
+        embedded.delete(id);
         guests.get(id)?.$.close();
         guests.delete(id);
       }
@@ -53,7 +55,7 @@ export async function connect(app: WebuiBrowserAppElement) {
 
   function surface(id: string) {
     requireTab(id);
-    return [...region.shadowRoot.querySelectorAll('cr-tab-webview')]
+    return embedded.get(id) || [...region.shadowRoot.querySelectorAll('cr-tab-webview')]
         .find(view => view.tabId === id) || null;
   }
 
@@ -108,6 +110,25 @@ export async function connect(app: WebuiBrowserAppElement) {
         return {canGoBack: back.canGoBack, canGoForward: forward.canGoForward};
       },
       surface,
+      mount(id: string, host: HTMLElement) {
+        const view = surface(id);
+        if (!view) throw new Error('Browser surface is not ready');
+        if (!host.isConnected || !('moveBefore' in host)) throw new Error('State-preserving browser embedding is unavailable');
+        // Atomic moves keep the surface connector alive. appendChild/remove
+        // would detach it and break input routing.
+        embedded.set(id, view);
+        view.dataset['hydraEmbedded'] = 'true';
+        Object.assign(view.style, {position: 'absolute', inset: '0', width: '100%', height: '100%',
+          visibility: 'visible', border: '0'});
+        host.moveBefore(view, null);
+      },
+      park(id: string) {
+        const view = embedded.get(id);
+        if (!view) return;
+        view.style.visibility = 'hidden';
+        view.inert = true;
+        region.shadowRoot.moveBefore(view, null);
+      },
     }),
   });
   diagnostic('api-connected', {tabs: tabs.size});

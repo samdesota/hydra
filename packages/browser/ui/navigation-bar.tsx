@@ -1,15 +1,15 @@
-import {createEffect, createSignal, onCleanup, untrack} from 'solid-js';
-import {IconButton, Input} from './design-system';
+import {AddressBar} from './address-bar';
+import type {AddressSearch} from './address-results';
+import {createEffect, createSignal, onCleanup} from 'solid-js';
+import {IconButton} from './design-system';
 import type {NativeTab} from './controller';
-import {navigationUrl, type NavigationApi} from './navigation';
+import {type NavigationApi} from './navigation';
 import {pageToolbarStyle} from './page-toolbar-style';
 
 export function NavigationBar(props: {
-  tab?: NativeTab; api: NavigationApi; report: (error: unknown) => void;
+  tab?: NativeTab; search: AddressSearch; api: NavigationApi; report: (error: unknown) => void;
   run: (action: () => Promise<void>) => void;
 }) {
-  const [draft, setDraft] = createSignal('');
-  const [editing, setEditing] = createSignal(false);
   const [history, setHistory] = createSignal({canGoBack: false, canGoForward: false});
   let previousId: string | undefined;
   let request = 0;
@@ -17,10 +17,8 @@ export function NavigationBar(props: {
     const tab = props.tab;
     if (tab?.nativeId !== previousId) {
       previousId = tab?.nativeId;
-      setEditing(false);
       setHistory({canGoBack: false, canGoForward: false});
     }
-    if (!untrack(editing)) setDraft(tab?.url || '');
     const version = ++request;
     if (tab) void props.api.history(tab.nativeId).then(state => {
       if (version === request) setHistory(state);
@@ -38,26 +36,8 @@ export function NavigationBar(props: {
       disabled={!props.tab || !history().canGoForward} onClick={() => navigate('forward')}/>
     <IconButton variant="ghost" size="sm" icon="reload" label="Reload"
       disabled={!props.tab} onClick={() => navigate('reload')}/>
-    <form class="address-form" onSubmit={event => {
-      event.preventDefault();
-      const tab = props.tab;
-      if (!tab) return;
-      props.run(async () => {
-        const url = navigationUrl(draft());
-        const submitted = draft();
-        await props.api.navigate(tab.nativeId, url);
-        if (props.tab?.nativeId === tab.nativeId && draft() === submitted) setEditing(false);
-      });
-    }}>
-      <Input aria-label="Address" placeholder="Enter a URL" value={draft()} disabled={!props.tab}
-        spellcheck={false} autocomplete="off" autocapitalize="off"
-        onFocus={event => event.currentTarget.select()}
-        onInput={event => { setEditing(true); setDraft(event.currentTarget.value); }}
-        onKeyDown={event => {
-          if (event.key === 'Escape') {
-            setEditing(false); setDraft(props.tab?.url || ''); event.currentTarget.blur();
-          }
-        }}/>
-    </form>
+    <AddressBar identity={props.tab?.nativeId} url={props.tab?.url || ''} title={props.tab?.title} label="Address"
+      disabled={!props.tab} search={props.search} navigate={url => props.tab ? props.api.navigate(props.tab.nativeId, url) : Promise.resolve()}/>
+
   </nav>;
 }

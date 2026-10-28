@@ -1,4 +1,5 @@
 import {boardIdFromUrl, boardUrl} from '../../whiteboard/src/model';
+import {WhiteboardBrowser} from './whiteboard-browser';
 import {WhiteboardEditor} from '../../whiteboard/src/editor';
 import {openRepository as openWhiteboards} from '../../whiteboard/src/repository';
 import {openBrowserPersistence as openWhiteboardPersistence} from '../../whiteboard/src/persistence';
@@ -64,11 +65,21 @@ async function start() {
   whiteboards.subscribe(() => setBoardRevision(value => value + 1));
   const [error, setError] = createSignal('');
   const report = (cause: unknown) => { setError(String(cause)); diagnostic('workspace-error', {message: String(cause)}); };
+  // Retain ownership after deletion until native closure has completed, so a
+  // delayed close/beforeunload cannot promote a card into a sidebar tab.
+  const browserCards = new Set(whiteboards.snapshot().flatMap(board => board.cards.filter(card => card.kind === 'browser').map(card => card.id)));
   const controller = await createController(repository, api, {
     snapshot: () => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>,
     bind: (nativeId, id) => sendWithPromise('hydraBindTab', nativeId, id),
     activate: id => sendWithPromise('hydraActivateTab', id),
-  }, report);
+  }, report, id => browserCards.has(id));
+  let previousBrowserCards = new Set(browserCards);
+  whiteboards.subscribe(() => {
+    const current = new Set(whiteboards.snapshot().flatMap(board => board.cards.filter(card => card.kind === 'browser').map(card => card.id)));
+    for (const id of current) browserCards.add(id);
+    for (const id of previousBrowserCards) if (!current.has(id)) void controller.closeEmbeddedTab(id).catch(report);
+    previousBrowserCards = current;
+  });
   channel.onmessage = () => { void controller.reconcile().catch(report); };
   Object.defineProperty(window, 'hydra', {value: Object.freeze({...api, layout,
     workspaces: controller, whiteboards: {snapshot: whiteboards.snapshot, client: whiteboards.client, refresh: whiteboards.refresh}, database: {snapshot: repository.snapshot, client: repository.client},
@@ -81,6 +92,11 @@ async function start() {
   });
   const mount = document.createElement('div');
   mount.id = 'hydra-shell'; app.shadowRoot.append(mount);
+  const searchAddresses = (query: string) => {
+    if (!loadTimeData.valueExists('hydraLauncherSearch') || !loadTimeData.getBoolean('hydraLauncherSearch'))
+      return Promise.reject(new Error('Rebuild Hydra to enable bookmark, history, and web search.'));
+    return sendWithPromise('hydraLauncherSearch', query) as Promise<Suggestion[]>;
+  };
   const act = (action: () => unknown) => { setError(''); Promise.resolve().then(action).catch(report); };
   function Shell() {
     const selectedAgent = () => agentIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
@@ -185,7 +201,7 @@ async function start() {
         </div>
         <IconButton variant="ghost" size="sm" label="New workspace" icon="plus" onClick={() => edit('create')}/>
       </footer>
-      <Show when={!selectedAgent()}><NavigationBar api={api.tabs} report={report} run={act}
+      <Show when={!selectedAgent()}><NavigationBar search={searchAddresses} api={api.tabs} report={report} run={act}
         tab={selection().native.find(tab => tab.local && tab.active && tab.id === selection().selectedId)}/></Show>
       <aside id="hydra-sidebar" class="sidebar" aria-label="Workspace tabs">
         <Button class="new-tab" variant="ghost" onClick={() => setNewTabOpen(true)}><Icon name="plus" size={15}/>New tab</Button>
@@ -206,12 +222,9 @@ async function start() {
       <SidebarResizer host={app} initialWidth={repository.snapshot().preferences.find(row => row.id === 'profile')?.sidebarWidth}
         save={width => act(() => repository.client.dispatch('setSidebarWidth', width))}/>
       <Show when={newTabOpen()}><NewTabPopup close={() => setNewTabOpen(false)} navigate={url => controller.createTab(url)} whiteboard={createWhiteboard} agent={openAgent}
-        search={query => {
-          if (!loadTimeData.valueExists('hydraLauncherSearch') || !loadTimeData.getBoolean('hydraLauncherSearch'))
-            return Promise.reject(new Error('Rebuild Hydra to enable bookmark, history, and web search.'));
-          return sendWithPromise('hydraLauncherSearch', query) as Promise<Suggestion[]>;
-        }}/></Show>
-      <Show when={selectedBoard()} keyed>{id => <div class="whiteboard-host"><WhiteboardEditor id={id} repository={whiteboards} conversation={(card, boardId) => <AgentView id={card.sessionId!} whiteboard={{boardId, cardId: card.id}} beforeSend={() => whiteboards.flush()} open={id => act(() => openAgent(id))} title={title => {if (whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>}</Show>
+        search={searchAddresses}/></Show>
+      <Show when={selectedBoard()} keyed>{id => <div class="whiteboard-host"><WhiteboardEditor id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
+        ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <AgentView id={card.sessionId!} whiteboard={{boardId, cardId: card.id}} beforeSend={() => whiteboards.flush()} open={id => act(() => openAgent(id))} title={title => {if (whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>}</Show>
       <div class="empty-state" classList={{"has-whiteboard": !!selectedBoard(), "has-agent": !!selectedAgent()}}><EmptyState icon="layers" title={current()?.name || 'Hydra'} description="A fresh space for your next idea.">
         <Button variant="primary" onClick={() => setNewTabOpen(true)}><Icon name="plus" size={16}/>Open a tab</Button>
       </EmptyState></div>

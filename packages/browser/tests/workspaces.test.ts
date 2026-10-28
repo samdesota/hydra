@@ -1,3 +1,4 @@
+import {addressResults} from '../ui/address-results';
 import {navigationUrl} from '../ui/navigation';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
@@ -759,4 +760,72 @@ test('reorder reads the locked latest rows and preserves concurrently updated ti
   assert.deepEqual(stale.snapshot().tabs.map(tab => tab.id), [rows[1].id, rows[0].id, rows[2].id]);
   assert.equal(stale.snapshot().tabs.find(tab => tab.id === rows[0].id)?.title, 'Updated title');
   await first.close(); await stale.close();
+});
+
+test('embedded browsers bind before reconciliation and never replace the selected board', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  }});
+  const repository = await openRepository(persistence().storage);
+  const owned = new Set<string>(), errors: unknown[] = [];
+  let rows: NativeTab[] = [], creates = 0;
+  const changes = new EventTarget();
+  const api: BrowserApi = {changes, tabs: {
+    list: () => rows.map(row => ({id: row.nativeId, isActive: row.active})),
+    create: async (url = 'about:blank') => {
+      const row = {id: crypto.randomUUID(), nativeId: `native:${++creates}`, local: true, active: true, url, title: 'Browser'};
+      rows.push(row); changes.dispatchEvent(new Event('change')); return {id: row.nativeId};
+    },
+    activate: async () => {}, navigate: async () => {},
+    close: async id => {rows = rows.filter(row => row.nativeId !== id); changes.dispatchEvent(new Event('change'));},
+  }};
+  const bridge = {snapshot: async () => structuredClone(rows), activate: async () => true,
+    bind: async (nativeId: string, id: string) => {rows.find(row => row.nativeId === nativeId)!.id = id; return true;}};
+  const controller = await createController(repository, api, bridge, error => errors.push(error), id => owned.has(id));
+  try {
+    const board = await controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Board');
+    const cardId = crypto.randomUUID(); owned.add(cardId);
+    const nativeId = await controller.ensureEmbeddedTab(cardId, 'https://example.com/');
+    await controller.idle();
+    assert.equal(controller.state().selectedId, board.id);
+    assert.deepEqual(repository.snapshot().tabs.map(tab => tab.id), [board.id]);
+    assert.equal(await controller.ensureEmbeddedTab(cardId, 'https://example.com/'), nativeId);
+    assert.equal(creates, 1, 'remounting reuses the live page');
+    await controller.closeEmbeddedTab(cardId); await controller.idle();
+    assert.equal(rows.length, 0);
+    assert.equal(controller.state().selectedId, board.id);
+    assert.deepEqual(errors, []);
+  } finally {
+    controller.dispose(); await repository.close();
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});
+
+test('address suggestions prioritize explicit URLs and always offer Google search', () => {
+  const rows = addressResults('example.com/path', [
+    {kind: 'history', title: 'Duplicate', url: 'https://example.com/path'},
+    {kind: 'history', title: 'Earlier visit', url: 'https://example.com/earlier'},
+    {kind: 'search', title: 'Other provider', url: 'https://search.example/?q=test'},
+  ]);
+  assert.equal(rows[0].kind, 'url');
+  assert.equal(rows[0].url, 'https://example.com/path');
+  assert.equal(rows[1].url, 'https://www.google.com/search?q=example.com%2Fpath');
+  assert.deepEqual(rows.map(row => row.kind), ['url', 'search', 'history']);
+  assert.equal(addressResults('how to make coffee', [])[0].url, 'https://www.google.com/search?q=how%20to%20make%20coffee');
+  assert.equal(addressResults('http://localhost:8000/a', [])[0].kind, 'url');
+  assert.equal(addressResults('https://example.com/?q=two words', [])[0].kind, 'url');
+});
+
+test('address suggestions expose recent searches, deduplicate and reject unsafe history', () => {
+  const history = {kind: 'history' as const, title: 'Search', url: 'https://www.google.com/search?q=coffee+beans'};
+  const rows = addressResults('', [history, history, {kind: 'history', title: 'Unsafe', url: 'javascript:alert(1)'}]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].title, 'coffee beans');
+  assert.match(rows[0].detail, /^Recent search/);
+  assert.equal(addressResults('javascript:alert(1)', [])[0].kind, 'search');
+  assert.deepEqual(addressResults('   ', []), []);
 });

@@ -48,3 +48,15 @@ test('notes resize to zero and roundtrip below the old limits; other cards retai
   }
   assert.equal(cardSchema.safeParse({...markdown(), width: -1}).success, false);
 });
+
+test('browser cards retain URL and geometry in portable boards', () => {
+  const board = emptyBoard();
+  board.cards.push({...markdown(), kind: 'browser', content: 'https://example.com/research', width: 640, height: 480});
+  assert.deepEqual(parseBoard(serializeBoard(board)), board);
+  assert.deepEqual(resizeCard('browser', 10, 10), {width: 220, height: 160});
+});
+
+test('browser cards reject executable and malformed saved URLs', () => {
+  for (const content of ['javascript:alert(1)', 'data:text/html,test', 'not a URL'])
+    assert.equal(cardSchema.safeParse({...markdown(), kind: 'browser', content}).success, false);
+});

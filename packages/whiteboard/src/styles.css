@@ -96,3 +96,11 @@
 .wb-placing, .wb-placing * { cursor: crosshair !important; }
 
 .wb-conversation-card .wb-resize { z-index: 2; }
+
+.wb-browser-card > .wb-card-content { overflow: hidden; }
+.wb-browser-content { height: 100%; cursor: auto; user-select: text; }
+.wb-browser-shield { position: absolute; inset: 38px 0 0; z-index: 1; cursor: grab; border-radius: 0 0 12px 12px; }
+.wb-browser-card .wb-resize { z-index: 2; }
+.wb-browser-card > .wb-card-top { height: 38px; pointer-events: none; }
+.wb-browser-drag { display: block; width: 12px; height: 38px; pointer-events: auto; cursor: grab; }
+.wb-browser-card .wb-card-controls { top: 7px; }

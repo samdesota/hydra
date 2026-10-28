@@ -45,7 +45,7 @@ const board = () => evaluate('hydra.whiteboards.snapshot()[0]');
 const point = selector => evaluate(`(() => {const r=${el(selector)}.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
 async function mouse(type, p, button = 'left') {await cdp.send('Input.dispatchMouseEvent', {type, button, clickCount: 1, ...p}, shell);}
 async function click(selector) {const p = await point(selector); await mouse('mouseMoved', p); await mouse('mousePressed', p); await mouse('mouseReleased', p);}
-async function key(key, code) {for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode: code}, shell);}
+async function key(key, code) {for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode: code, ...(key === 'Enter' && type === 'keyDown' ? {text: '\r'} : {})}, shell);}
 async function screenshot(name) {const {data} = await cdp.send('Page.captureScreenshot', {format: 'png'}, shell); const file = path.join(artifacts, name + '.png'); await writeFile(file, Buffer.from(data, 'base64')); screenshots.push(file);}
 async function checkPromptFocus(selector, name) {
   assert.equal(await evaluate(`${el(selector)}.matches(':focus-visible')`), true);
@@ -101,6 +101,58 @@ try {
   await checkMarkdownTable(code => evaluate(`(() => {const root = ${root}; ${code}})()`));
   await evaluate(`${el('.final-response table')}.scrollIntoView({block: 'center'})`);
   await screenshot('markdown-table-embedded');
+  // Links open real workspace tabs; whiteboard links also support pointer placement.
+  const link = '.final-response table a';
+  const linkUrl = await evaluate(`${el(link)}.href`);
+  const revealLink = () => evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{${el(link)}.scrollIntoView({block:'center'});requestAnimationFrame(resolve);})))`);
+  const returnToBoard = async () => {
+    await evaluate(`hydra.workspaces.selectTab(hydra.database.snapshot().tabs.find(t=>t.url==='hydra-whiteboard://${id}').id)`);
+    await until('conversation remounted', () => evaluate(`!!${el(link)}`));
+    await click('.wb-conversation-shield');
+    await revealLink();
+  };
+  const tabCount = () => evaluate('hydra.database.snapshot().tabs.length');
+  const tabsBefore = await tabCount();
+  await until('turn finished', () => evaluate(`${el('.composer button')}?.textContent.includes('Send')`));
+  await click('.wb-conversation-shield');
+  await revealLink();
+  await click(link);
+  await until('link creates tab', async () => await tabCount() === tabsBefore + 1);
+  assert.equal(await evaluate(`hydra.database.snapshot().tabs.some(t=>t.url===${JSON.stringify(linkUrl)})`), true);
+  await returnToBoard();
+  const options = '.final-response table .conversation-link-options';
+  await click(options);
+  await until('link menu', () => evaluate(`${el('.final-response table .conversation-link-menu')}.matches(':popover-open')`));
+  assert.deepEqual(await evaluate(`[...${el('.final-response table .conversation-link-menu')}.querySelectorAll('button')].map(button=>button.textContent.trim())`), ['Open in new tab', 'Place on whiteboard']);
+  await screenshot('link-options');
+  await click('.final-response table .conversation-link-menu button:first-child');
+  await until('menu creates tab', async () => await tabCount() === tabsBefore + 2);
+  await returnToBoard();
+  await click('[aria-label="Zoom out"]');
+  // Include both pan and zoom in the expected drop coordinates.
+  await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel', x:bounds.x+50, y:bounds.y+50, deltaX:20, deltaY:30}, shell);
+  await click('.wb-conversation-shield');
+  await revealLink();
+  await click(options);
+  const dragOption = '.final-response table .conversation-link-place';
+  const origin = await point(dragOption);
+  const destination = {x: bounds.x + 80, y: bounds.y + 60};
+  const expected = await evaluate(`(() => {const r=${el('.wb-viewport')}.getBoundingClientRect();const matrix=new DOMMatrix(getComputedStyle(${el('.wb-world')}).transform);return {x:(${destination.x}-r.left-matrix.e)/matrix.a,y:(${destination.y}-r.top-matrix.f)/matrix.d};})()`);
+  const cardsBefore = (await board()).cards.length;
+  await mouse('mousePressed', origin); await mouse('mouseMoved', {...destination, buttons:1});
+  await screenshot('link-placement-preview');
+  await key('Escape', 27); await mouse('mouseReleased', destination);
+  assert.equal((await board()).cards.length, cardsBefore, 'Escape cancels link placement');
+  await click('.wb-conversation-shield');
+  await click(options); await drag(await point(dragOption), destination.x - (await point(dragOption)).x, destination.y - (await point(dragOption)).y);
+  await until('browser placed', async () => (await board()).cards.some(c=>c.kind==='browser'));
+  await saved();
+  const linkedBrowser = (await board()).cards.find(c=>c.kind==='browser');
+  assert.equal(linkedBrowser.content, linkUrl);
+  assert.ok(Math.abs(linkedBrowser.x-expected.x)<1 && Math.abs(linkedBrowser.y-expected.y)<1, 'Drop uses canvas coordinates');
+  await until('browser surface', () => evaluate(`!!${el(`[data-card-id="${linkedBrowser.id}"] .wb-browser-surface`)}?.firstElementChild`));
+  await screenshot('link-browser-placed');
+  await click('[aria-label="Reset view"]');
   const created = JSON.parse(await readFile(path.join(artifacts, 'created-card.json'), 'utf8'));
   await until('agent-created HTML synchronized', async () => (await board()).cards.some(c => c.id === created.id && c.content === created.content));
   await screenshot('07-agent-created-card');
@@ -137,6 +189,7 @@ try {
   await until('restored board', () => evaluate('hydra.whiteboards.snapshot().length > 0'));
   await evaluate(`hydra.workspaces.selectTab(hydra.database.snapshot().tabs.find(t=>t.url==='hydra-whiteboard://${id}').id)`);
   await until('restored conversation', () => evaluate(`${el('.transcript')}?.textContent.includes('Launch on Monday')`));
+  assert.deepEqual((await board()).cards.find(c=>c.id===linkedBrowser.id), linkedBrowser);
   assert.deepEqual((await board()).cards[0], persisted); assert.equal(await readFile(path.join(artifacts, 'count'), 'utf8'), '2');
   await screenshot('05-restored-conversation');
   await click('.wb-conversation-shield'); await click('[aria-label="Whiteboard title"]');
@@ -152,11 +205,34 @@ try {
   await screenshot('06-published-placeholder');
   await evaluate(`hydra.workspaces.selectTab(hydra.database.snapshot().tabs.find(t=>t.url==='hydra-whiteboard://${id}').id)`);
   await until('card remounted', () => evaluate(`!!${el(selector)}`));
+  // The same conversation in a standalone agent tab has ordinary links only.
+  await evaluate(`hydra.workspaces.createTab('hydra-agent://${card.sessionId}')`);
+  await until('standalone conversation', () => evaluate(`!!${el('.agent-host .final-response table a')}`));
+  assert.equal(await evaluate(`!!${el('.agent-host .conversation-link-options')}`), false);
+  await evaluate(`${el('.agent-host .final-response table a')}.scrollIntoView({block:'center'})`);
+  const standaloneTabs = await tabCount();
+  await click('.agent-host .final-response table a');
+  await until('standalone link creates tab', async () => await tabCount() === standaloneTabs + 1);
+  await returnToBoard();
+  // Keyboard users can navigate and dismiss the menu; placement requires dragging.
+  await click(options); await key('Escape', 27);
+  assert.equal(await evaluate(`${el('.final-response table .conversation-link-menu')}.matches(':popover-open')`), false);
+  assert.equal(await evaluate(`${el(options)}.matches(':focus')`), true);
+  await key('Enter', 13);
+  await until('keyboard opens menu', () => evaluate(`${el('.final-response table .conversation-link-menu')}.matches(':popover-open')`));
+  await key('ArrowDown', 40);
+  assert.equal(await evaluate(`${el(dragOption)}.matches(':focus')`), true);
+  const keyboardCards = (await board()).cards.length;
+  await key('Enter', 13);
+  assert.equal((await board()).cards.length, keyboardCards, 'Enter does not place a browser');
+  await key('Escape', 27); // Dismiss the menu.
+  await key('Escape', 27); // Leave the conversation before deleting its card.
+  await saved();
   await click(selector + ' .wb-card-top'); await key('Backspace', 8);
   await until('inactive conversation deleted', async () => !(await board()).cards.some(item => item.id === card.id));
   }
   await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots}, null, 2));
-  if (!process.argv.includes('--approval-preview')) console.log('PASS: creation, activation, wheel routing, resize, zoom, cancellation, MCP reads and CRUD, refreshed context and restart');
+  if (!process.argv.includes('--approval-preview')) console.log('PASS: conversation links create tabs, link menu and keyboard access, browser drag placement with pan/zoom and cancellation, persistence, and existing conversation checks');
   console.log(screenshots.join('\n'));
 } catch (error) {await screenshot('failure').catch(() => {}); console.error('Artifacts:', artifacts); throw error;}
 finally {await stop(); await viewer.close(); events.end(); browserLog.end();}

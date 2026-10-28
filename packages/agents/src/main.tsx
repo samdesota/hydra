@@ -1,3 +1,4 @@
+import {ConversationLinkContext} from './conversation-link';
 import {For, Show, createSignal, onCleanup, onMount} from 'solid-js';
 import {createStore, reconcile} from 'solid-js/store';
 import {api, watch} from './client';
@@ -101,17 +102,17 @@ function Conversation(props: {id: string; newSession?: () => void; title: (title
     </form></footer>
   </div>;
 }
-export function AgentView(props: {id: string; newSession?: () => void; title: (title: string) => void; open: (id: string) => void; whiteboard?: WhiteboardContext; beforeSend?: () => Promise<void>}) {
+export function AgentView(props: {openLink?: (url: string) => void; id: string; newSession?: () => void; title: (title: string) => void; open: (id: string) => void; whiteboard?: WhiteboardContext; beforeSend?: () => Promise<void>}) {
   const [exists, setExists] = createSignal(false), [ready, setReady] = createSignal(false), [error, setError] = createSignal('');
   async function load() {
     try {await api(`/sessions/${props.id}`); setExists(true); setReady(true); setError('');}
     catch (error) {if (String(error).includes('Session not found.')) {setExists(false); setReady(true); setError('');} else setError(String(error));}
   }
   onMount(load);
-  return <div class="agent-app" classList={{'agent-embedded': !!props.whiteboard}}><Show when={error()}><p role="alert" class="error">{error()}</p><button onClick={load}>Retry worker connection</button></Show>
+  return <ConversationLinkContext.Provider value={props.openLink}><div class="agent-app" classList={{'agent-embedded': !!props.whiteboard}}><Show when={error()}><p role="alert" class="error">{error()}</p><button onClick={load}>Retry worker connection</button></Show>
     <Show when={ready()} fallback={<p class="muted">Connecting to the browser worker…</p>}>
       <Show when={exists()} fallback={<Setup id={props.id} whiteboard={props.whiteboard} beforeSend={props.beforeSend} open={props.open} created={session => {props.title(session.title); setExists(true);}}/>}>
         <Conversation id={props.id} embedded={!!props.whiteboard} beforeSend={props.beforeSend} newSession={props.newSession} title={props.title}/>
       </Show>
-    </Show></div>;
+    </Show></div></ConversationLinkContext.Provider>;
 }

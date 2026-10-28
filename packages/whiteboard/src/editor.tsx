@@ -1,3 +1,4 @@
+import {BrowserPlacementContext, browserLink} from './browser-placement';
 import {ImageViewer} from './image-viewer';
 import {pointerDrag} from './pointer-drag';
 import {For, Show, batch, createEffect, createMemo, createSignal, onCleanup, type Accessor, type JSX} from 'solid-js';
@@ -12,7 +13,7 @@ type Placement = {x: number; y: number; width?: number; height?: number};
 export function Whiteboard(props: {board: Board; readonly?: boolean; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string;
   initialViewport?: Viewport; onViewportChange?: (viewport: Viewport) => void;
   onPatch?: (id: string, patch: CardPatch) => Promise<void>; onDelete?: (id: string) => void;
-  report?: (error: unknown) => void; onAdd?: (kind: Card['kind'], position: Placement) => void;
+  report?: (error: unknown) => void; onAdd?: (kind: Card['kind'], position: Placement, url?: string) => void;
   onImage?: (file: File, position: Placement) => void; onRename?: (title: string) => void; status?: string}) {
   const [placing, setPlacing] = createSignal<'conversation' | 'browser'>();
   const [placement, setPlacement] = createSignal<Placement>();
@@ -70,12 +71,30 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
     cancelPan = clear;
   }
 
+  const browserPlacement = {
+    drag(event: PointerEvent, url: string) {
+      if (props.readonly || !props.browser || !browserLink(url)) return;
+      cancelPan?.();
+      let moved = false;
+      let last = event;
+      const inside = () => {const r = viewport.getBoundingClientRect(); return last.clientX >= r.left && last.clientX < r.right && last.clientY >= r.top && last.clientY < r.bottom;};
+      cancelPan = pointerDrag(event, {target: viewport, cursor: 'grabbing', move: next => {
+        last = next;
+        moved ||= Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) >= 4;
+        setPlacement(moved && inside() ? {...worldPoint(next), width: 520, height: 480} : undefined);
+      }, finish: commit => {
+        if (commit && moved && inside()) props.onAdd?.('browser', {...worldPoint(last), width: 520, height: 480}, url);
+        setPlacement(undefined);
+      }});
+    },
+  };
+
   function exportBoard() {
     const url = URL.createObjectURL(new Blob([serializeBoard(props.board)], {type: 'application/json'}));
     const link = document.createElement('a'); link.href = url; link.download = 'whiteboard.json'; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  return <section class="wb" aria-label="Whiteboard" data-save-state={props.status}>
+  return <BrowserPlacementContext.Provider value={!props.readonly && props.browser ? browserPlacement : undefined}><section class="wb" aria-label="Whiteboard" data-save-state={props.status}>
     <header class="wb-toolbar" inert={!!expandedAsset()}>
       <div class="wb-identity">
         <Show when={!props.readonly} fallback={<strong>{props.board.title}</strong>}><input aria-label="Whiteboard title" value={props.board.title} maxLength={100}
@@ -134,7 +153,7 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
       <Show when={props.conversation}><button role="menuitem" onClick={() => {menu.hidePopover(); setPlacing('conversation'); viewport.focus();}}>New conversation</button></Show>
     </div></Show>
     <Show when={expandedAsset()}>{asset => <ImageViewer src={asset().data} alt={expandedCard()?.content || asset().name} onClose={() => {setExpanded(undefined); queueMicrotask(() => imageTrigger?.focus({preventScroll: true}));}}/>}</Show>
-  </section>;
+  </section></BrowserPlacementContext.Provider>;
 }
 
 export function WhiteboardEditor(props: {id: string; repository: Repository; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string}) {
@@ -152,9 +171,9 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; con
     catch (cause) { report(cause); throw cause; }
     finally { setPending(value => value - 1); }
   }
-  function add(kind: Card['kind'], position: Placement) {
+  function add(kind: Card['kind'], position: Placement, url?: string) {
     void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), kind, width: 340, height: 300, ...position, ...(kind === 'conversation' ? {sessionId: crypto.randomUUID()} : {}),
-      content: kind === 'code' ? sampleCode : kind === 'browser' ? 'about:blank' : ''}}).catch(() => {});
+      content: kind === 'code' ? sampleCode : kind === 'browser' ? url || 'about:blank' : ''}}).catch(() => {});
   }
   async function image(file: File, position: {x: number; y: number}) {
     try {

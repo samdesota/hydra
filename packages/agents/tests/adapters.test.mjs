@@ -1,29 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp, mkdir, symlink, rm, readFile, realpath} from 'node:fs/promises';
-import {codexAdapter} from '../adapters/codex.mjs';
 import {anthropicAdapter} from '../adapters/anthropic.mjs';
 import {openAdapter, fileTool} from '../adapters/open.mjs';
 const context = () => ({session: {model: '', resumeId: '', folders: []}, prompt: 'Hello', cwd: '/tmp', signal: new AbortController().signal});
 const iterable = values => (async function* () {yield* values;})();
-test('Codex normalizes exposed thinking and tools, then promotes only the terminal answer', async () => {
-  const events = [
-    {type: 'thread.started', thread_id: 'thread'},
-    {type: 'item.completed', item: {id: '1', type: 'agent_message', text: 'Checking'}},
-    {type: 'item.completed', item: {id: '2', type: 'reasoning', text: 'Reasoning summary'}},
-    {type: 'item.completed', item: {id: '3', type: 'command_execution', command: 'ls', aggregated_output: 'file.txt', status: 'completed'}},
-    {type: 'item.completed', item: {id: '4', type: 'agent_message', text: 'Finished'}},
-    {type: 'turn.completed'},
-  ];
-  let options;
-  const adapter = codexAdapter(() => ({startThread(value) {options = value; return {runStreamed: () => ({events: iterable(events)})};}}));
-  const output = await Array.fromAsync(adapter.run(context()));
-  assert.equal(options.sandboxMode, 'read-only'); assert.equal(output[2].kind, 'thinking');
-  assert.equal(output[3].payload.aggregated_output, 'file.txt');
-  assert.deepEqual(output.at(-1), {type: 'final', text: 'Finished', itemId: '4'});
-  events.splice(4, 1);
-  assert.equal((await Array.fromAsync(adapter.run(context()))).at(-1).text, '');
-});
 test('Claude tool results retain original input and failures are not final responses', async () => {
   const messages = [
     {type: 'assistant', session_id: 's', message: {id: 'm', content: [{type: 'tool_use', id: 't', name: 'Read', input: {file_path: '/example'}}]}},

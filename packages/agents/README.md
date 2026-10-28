@@ -27,15 +27,15 @@ verify this compatibility path.
 
 Provider setup:
 
-- **Codex:** installed Codex SDK and existing authentication; `HYDRA_CODEX_BIN`
+- **Codex:** installed Codex app-server and existing authentication; `HYDRA_CODEX_BIN`
   optionally overrides its executable. Item snapshots stream in real time.
   Selected folders use `workspace-write`; no folder uses an empty working
   directory with read-only tools. This is not filesystem read isolation.
-  Network and permission escalation are disabled.
+  Network is disabled by default. Requests for extra access or MCP tool approval appear in the conversation; choose an option and submit to continue. Decisions apply only to that request (permission grants last for the turn). Pending requests survive closing/reopening a tab, but expire when the turn stops or the worker restarts.
 - **Claude:** Claude Agent SDK with its existing authentication or
   `ANTHROPIC_API_KEY`. Read/Glob/Grep/Edit/Write are available with folders, and
   tools are disabled without folders. Edits are accepted and additional
-  permission requests denied. Exposed thinking and text deltas stream.
+  additional permission requests denied with directions to use a Codex session or the Claude CLI. Exposed thinking and text deltas stream.
 - **Open models:** Ollama (`HYDRA_OLLAMA_URL`, default `http://127.0.0.1:11434`),
   using a Hydra-owned tool loop. List/read/write tools are restricted to selected
   folders, with no tools without folders. No shell tool is exposed.
@@ -125,3 +125,25 @@ access is independent of filesystem folder permissions.
 Codex SDK with a deterministic model executable against the production worker,
 MCP bridge and durable board store. It verifies card creation/resize, activation,
 wheel routing, current context after edits, and browser restart without billing.
+
+Approval implementation uses the [Codex app-server protocol](https://learn.chatgpt.com/docs/app-server).
+The previous SDK adapter forced `approvalPolicy: never`; exposing destructive
+whiteboard tools did not authorize them, and the exec fixtures bypassed the
+runtime approval gate. Codex now uses `on-request` with the user as reviewer,
+including when resuming old sessions. Hydra handles command/file/permission
+approvals and choice-based tool input (including MCP approvals) and empty MCP confirmation forms. Secret or
+free-text input and MCP forms requiring data/URL flows are not supported yet; the
+turn fails with instructions to continue in the Codex CLI instead of hanging.
+The board binding and server-side mutation validation remain authoritative.
+
+A single yes/no approval has one-click Approve and Decline actions, with a
+compact before/after preview for whiteboard text edits when current card content
+is available. Multiple requests start with Approve all; Review changes reveals
+checkboxes for selecting a subset. Batch actions snapshot the currently
+listed requests; later arrivals and unselected requests remain pending. Each
+decision still uses the session-scoped, single-use endpoint. Partial failures
+remain visible for retry, and past decisions collapse into their own section.
+Choice-based questions without explicit approval metadata retain their individual
+answer controls and are never inferred to mean consent by their option labels.
+If the runtime emits requests sequentially, only already-pending requests can be
+listed or approved; Approve all does not authorize future requests.

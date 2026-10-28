@@ -26,7 +26,7 @@ async function start() {
     '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl', '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
     `--hydra-ui-dir=${path.join(repoRoot, '.local/ui-dev')}`, '--restore-last-session', '--no-first-run', '--no-default-browser-check',
     '--use-mock-keychain', '--enable-logging=stderr', '--window-size=1440,1000', 'about:blank'],
-    {env: {...process.env, HYDRA_CODEX_BIN: executable, HYDRA_AGENT_FIXTURE: artifacts}, stdio: ['ignore', 'pipe', 'pipe']});
+    {env: {...process.env, HYDRA_CODEX_BIN: executable, HYDRA_AGENT_FIXTURE: artifacts, ...(process.argv.includes('--approval-preview') ? {HYDRA_AGENT_APPROVAL_TEST: 'preview'} : {})}, stdio: ['ignore', 'pipe', 'pipe']});
   let launchError; child.on('error', error => {launchError = error;}); exited = new Promise(resolve => child.once('close', resolve));
   child.stdout.pipe(browserLog, {end: false}); child.stderr.pipe(browserLog, {end: false});
   const info = await until('debugging port', async () => {if (launchError) throw launchError; return readFile(path.join(profile, 'DevToolsActivePort'), 'utf8');}, 30000);
@@ -84,6 +84,17 @@ try {
   await click('[aria-label="First prompt"]'); await cdp.send('Input.insertText', {text: 'Review the note and mockup to my left'}, shell);
   await checkPromptFocus('[aria-label="First prompt"]', 'setup-prompt-focused');
   await click('[aria-label="Start agent"]');
+  if (process.argv.includes('--approval-preview')) {
+    await until('scoped before preview', () => evaluate(`${el('.approval-before')}?.textContent.includes('Launch on Friday')`));
+    assert.equal(await evaluate(`${el('[data-action="approve"]')}.disabled`), false);
+    assert.equal(await evaluate(`${el('.approval-group')}.querySelectorAll('input').length`), 0);
+    await until('visible approval action', () => evaluate(`(() => {const button=${el('[data-action="approve"]')}.getBoundingClientRect();const transcript=${el('.transcript')}.getBoundingClientRect();return button.top >= transcript.top && button.bottom <= transcript.bottom;})()`));
+    await screenshot('approval-before-after-embedded');
+    await click('.wb-conversation-shield');
+    await click('.composer button');
+    await until('stopped approval', () => evaluate(`${el('.turn-error')}?.textContent.includes('cancelled')`));
+    console.log('PASS: scoped before/after preview and one-click approval layout in embedded whiteboard');
+  } else {
   await until('live work', () => evaluate(`${el('.work-timeline')}?.textContent.includes('read_whiteboard_card')`)); await screenshot('03-reading-whiteboard');
   await writeFile(path.join(artifacts, 'release'), 'ready');
   await until('answer', () => evaluate(`${el('.final-response')}?.textContent.includes('Launch on Friday')`));
@@ -143,8 +154,9 @@ try {
   await until('card remounted', () => evaluate(`!!${el(selector)}`));
   await click(selector + ' .wb-card-top'); await key('Backspace', 8);
   await until('inactive conversation deleted', async () => !(await board()).cards.some(item => item.id === card.id));
+  }
   await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots}, null, 2));
-  console.log('PASS: creation, activation, wheel routing, resize, zoom, cancellation, MCP reads and CRUD, refreshed context and restart');
+  if (!process.argv.includes('--approval-preview')) console.log('PASS: creation, activation, wheel routing, resize, zoom, cancellation, MCP reads and CRUD, refreshed context and restart');
   console.log(screenshots.join('\n'));
 } catch (error) {await screenshot('failure').catch(() => {}); console.error('Artifacts:', artifacts); throw error;}
 finally {await stop(); await viewer.close(); events.end(); browserLog.end();}

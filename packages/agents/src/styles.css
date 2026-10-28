@@ -559,3 +559,42 @@ kbd { font: inherit; font-size: 10px; border: 1px solid var(--ds-border); border
     .composer .muted, .connection { display: none; }
   }
 }
+
+.approval-request {margin: 16px 0; padding: 18px; border: 1px solid var(--border, #657386); border-radius: 12px;}
+.approval-request fieldset {border: 0; padding: 0; margin: 16px 0; min-width: 0;}
+.approval-request legend {margin-bottom: 10px; white-space: pre-wrap; overflow-wrap: anywhere;}
+.approval-request label {display: flex; flex-direction: row; gap: 10px; align-items: flex-start; margin: 10px 0; cursor: pointer;}
+.approval-request input {width: auto; margin-top: 4px;}
+.approval-request small {display: block; opacity: .75;}
+.approval-request details {margin-top: 14px;}
+.approval-request pre {max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px;}
+
+.approval-group {margin: 16px 0; border: 1px solid var(--ds-border, #303c47); border-radius: 12px; background: var(--ds-surface, #1c242c); overflow: hidden;}
+.approval-heading {display: flex; gap: 12px; align-items: flex-start; padding: 18px 20px 12px;}
+.approval-mark {width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex-shrink: 0; color: var(--ds-text-muted, #a6bbcf); background: #9dbfdf0b;}
+.approval-heading strong {font-size: 14px; font-weight: 600; overflow-wrap: anywhere;}
+.approval-heading p {margin: 2px 0 0; font-size: 12px; color: var(--ds-text-muted, #8e9ba9);}
+.approval-change {display: grid; grid-template-columns: 42px minmax(0, 1fr); column-gap: 10px; row-gap: 5px; margin: 0 20px 14px 62px; font-size: 13px;}
+.approval-change > span {font-size: 11px; padding-top: 2px; color: var(--ds-text-muted, #8e9ba9);}
+.approval-change pre {margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 100px; overflow: auto;}
+.approval-before {color: var(--ds-text-muted, #919fac);}
+.approval-actions {display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 10px 16px 14px 20px;}
+.approval-actions > div {display: flex; gap: 8px; align-items: center; margin-left: auto;}
+.approval-actions .approval-review, .approval-actions .approval-decline {background: transparent; border-color: transparent; font-size: 12px; color: var(--ds-text-muted, #8e9ba9); padding: 8px;}
+.approval-actions .approval-review {padding-left: 0;}
+.approval-actions .primary {font-weight: 600; padding: 9px 15px;}
+.approval-selection {display: flex; justify-content: space-between; align-items: center; margin: 0 20px; padding: 10px 0 6px; border-top: 1px solid var(--ds-border, #303c47); font-size: 11px; color: var(--ds-text-muted, #8e9ba9);}
+.approval-selection button {font-size: 11px; background: transparent; border: 0; padding: 4px 0;}
+.approval-list {max-height: 290px; overflow-y: auto; margin: 0 20px; scrollbar-width: thin;}
+.approval-row {border-top: 1px solid var(--ds-border, #303c47); padding: 8px 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; font-size: 12px;}
+.approval-row label {display: flex; flex-direction: row; gap: 12px; align-items: center; cursor: pointer; min-height: 24px; font-size: 12px; overflow-wrap: anywhere;}
+.approval-row input[type=checkbox] {width: 15px; height: 15px; margin: 0; flex-shrink: 0; accent-color: var(--ds-accent, #b6d6f8);}
+.approval-row details {font-size: 11px; color: var(--ds-text-muted, #8e9ba9); padding-top: 3px;}
+.approval-row details[open] {grid-column: 1 / -1;}
+.approval-row pre, .approval-raw pre {white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; font-size: 12px;}
+.approval-raw {margin: 0 20px 12px 62px; border-top: 1px solid var(--ds-border, #303c47); color: var(--ds-text-muted, #8e9ba9);}
+.approval-row-error {color: var(--ds-danger, #f0aaa7); font-size: 12px; margin: 8px 20px 12px; overflow-wrap: anywhere;}
+.approval-load {padding: 12px 0; font-size: 13px;}
+.approval-batch-result {font-size: 12px; color: var(--ds-text-muted, #8e9ba9);}
+.approval-history {font-size: 12px; margin: 12px 0;}
+@media (max-width: 600px) {.approval-change, .approval-raw {margin-left: 20px;}}

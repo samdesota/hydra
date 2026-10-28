@@ -6,25 +6,23 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {CDP, until} from '../../browser/tools/cdp.mjs';
 import {browserBinary, displayArgs} from '../../browser/tools/test-browser.mjs';
+import {checkBatchApprovals} from './batch-approval-browser.mjs';
+import {checkApprovals} from './approval-browser.mjs';
 import {checkSelection, checkResponses, finalResponse} from './conversation-browser.mjs';
 import '../../browser/tools/ui.mjs';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 await mkdir(path.join(root, '.logs'), {recursive: true});
 const artifacts = await mkdtemp(path.join(root, '.logs/native-agents-'));
 const profile = path.join(artifacts, 'profile'); await mkdir(profile);
-// Exercise the installed Codex SDK and production worker through the actual
+// Exercise the app-server protocol and production worker through the actual
 // native bridge, with a deterministic executable standing in for the model.
 const executable = path.join(artifacts, 'codex-fixture.mjs');
 await writeFile(executable, `#!${process.execPath}
 import {readFile,writeFile,access} from 'node:fs/promises';
 const root = process.env.HYDRA_AGENT_FIXTURE;
 if (process.argv.includes('app-server')) {
-  const {createInterface} = await import('node:readline');
-  for await (const line of createInterface({input:process.stdin})) {
-    const request=JSON.parse(line); if (!request.id) continue;
-    const result=request.method==='account/read' ? {account:{type:'chatgpt'}} : request.method==='model/list' ? {data:[{model:'fixture-model',displayName:'Test model',isDefault:true}],nextCursor:null} : {};
-    process.stdout.write(JSON.stringify({id:request.id,result})+'\\n');
-  }
+  const {fixtureServer} = await import(${JSON.stringify(new URL('./codex-fixture-server.mjs', import.meta.url).href)});
+  await fixtureServer();
   process.exit(0);
 }
 const number = Number(await readFile(root+'/count','utf8').catch(()=> '0'))+1;
@@ -48,7 +46,7 @@ const child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`
   '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
   `--hydra-ui-dir=${path.join(root, '.local/ui-dev')}`, '--no-first-run', '--no-default-browser-check',
   '--use-mock-keychain', '--enable-logging=stderr', '--window-size=1280,1000', 'about:blank'],
-  {env: {...process.env, HYDRA_CODEX_BIN: executable, HYDRA_AGENT_FIXTURE: artifacts}, stdio: ['ignore','pipe','pipe']});
+  {env: {...process.env, HYDRA_CODEX_BIN: executable, HYDRA_AGENT_FIXTURE: artifacts, ...((process.argv.includes('--approvals') || process.argv.includes('--batch-approvals')) ? {HYDRA_AGENT_APPROVAL_TEST: process.argv.includes('--batch-approvals') ? 'batch' : '1'} : {})}, stdio: ['ignore','pipe','pipe']});
 child.stdout.pipe(browserLog); child.stderr.pipe(browserLog);
 const exited = new Promise(resolve => child.once('close', resolve));
 let cdp, shell, launchError; child.on('error', error => {launchError = error;});
@@ -180,6 +178,10 @@ try {
     await until('light theme',()=>cdp.evaluate(shell,"document.querySelector('webui-browser-app').dataset.theme==='light'")); await screenshot('setup-light');
     console.log('PASS: disconnected/connected models, connect panel, recent folders, folder browser, and reactive workspace hue');
     await writeFile(path.join(artifacts,'results.json'),JSON.stringify({passed:true,screenshots},null,2));console.log(screenshots.join('\n'));
+  } else if (process.argv.includes('--approvals') || process.argv.includes('--batch-approvals')) {
+    await (process.argv.includes('--batch-approvals') ? checkBatchApprovals : checkApprovals)({cdp, shell, evaluate, click, screenshot});
+    await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots}, null, 2));
+    console.log(screenshots.join('\n'));
   } else {
   await until('native setup',()=>evaluate("return !!root.querySelector('[aria-label=\"First prompt\"]');"));
   assert.equal(await cdp.evaluate(shell,'hydra.tabs.list().length'),nativeCount);
@@ -216,10 +218,10 @@ try {
   await click('[aria-label="Message agent"]');await cdp.send('Input.insertText',{text:'Check another thing'},shell);await click('.agent-app .primary');
   await until('follow-up started',async()=>await readFile(path.join(artifacts,'count'),'utf8')==='2');
   await screenshot('06-follow-up');
-  // Leave a live SDK process running: Browser.close must shut down its owner.
+  // Leave a live provider process running: Browser.close must shut down its owner.
   const sdkPid=Number(await readFile(path.join(artifacts,'sdk-pid'),'utf8'));
   await cdp.send('Browser.close');await exited;
-  await until('SDK exits with browser',async()=> {try {process.kill(sdkPid,0);return false;} catch {return true;}},15000);
+  await until('Provider exits with browser',async()=> {try {process.kill(sdkPid,0);return false;} catch {return true;}},15000);
   console.log('PASS: native tab has no URL bar or web page; worker starts on demand; live tab reopen, summary-only loading, tool laziness, and browser shutdown');
   await writeFile(path.join(artifacts,'results.json'),JSON.stringify({passed:true,screenshots},null,2));console.log(screenshots.join('\n'));
   }

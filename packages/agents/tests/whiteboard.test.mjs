@@ -89,8 +89,11 @@ test('all adapters supply board context and mutation tools with no filesystem fo
   whiteboard.mcp = {command: '/node', args: ['/bridge', '/socket', 'token']};
   const input = {session: {model: 'test', folders: [], resumeId: ''}, prompt: 'The note above?', cwd: '/tmp', signal: new AbortController().signal, whiteboard};
   let config, codexPrompt, claude;
-  await Array.fromAsync(codexAdapter(options => {config = options; return {startThread: () => ({runStreamed: prompt => {codexPrompt = prompt; return {events: (async function* () {yield {type: 'turn.completed'};})()};}})};}).run(input));
-  assert.equal(config.config.mcp_servers.hydra_whiteboard.command, '/node'); assert.match(codexPrompt, /Launch ideas/);
+  await Array.fromAsync(codexAdapter(options => {config = options; return {
+    request: async (method, params) => {if (method === 'turn/start') codexPrompt = params.input[0].text; return {thread: {id: 't'}, turn: {id: 'u'}};},
+    notify() {}, close() {}, async *messages() {yield {method: 'turn/completed', params: {turn: {id: 'u', status: 'completed'}}};},
+  };}).run(input));
+  assert.equal(config.config['mcp_servers.hydra_whiteboard.command'], '/node'); assert.match(codexPrompt, /Launch ideas/);
   await Array.fromAsync(anthropicAdapter(options => {claude = options; return (async function* () {yield {type: 'result', subtype: 'success', result: 'Done'};})();}).run(input));
   assert.equal(claude.options.mcpServers.hydra_whiteboard.command, '/node'); assert.deepEqual(claude.options.tools, []);
   assert.equal((await claude.options.canUseTool('mcp__hydra_whiteboard__read_whiteboard', {})).behavior, 'allow');

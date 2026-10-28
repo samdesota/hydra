@@ -82,3 +82,66 @@ test('host-neutral requests separate summaries, replay and payload ownership', a
   await assert.rejects(request({path: `/sessions/${create.sessionId}/work/${randomUUID()}`}), /Turn not found/);
   await assert.rejects(request({path: `/sessions/${create.sessionId}/events?after=-1`}), /Invalid cursor/);
 });
+
+async function pendingApproval(store, turnId) {
+  for (let n = 0; n < 200; n++) {
+    const row = (await store.listWork(turnId)).find(row => row.kind === 'approval' && row.status === 'pending');
+    if (row) return row;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error('Approval did not arrive.');
+}
+test('approval decisions are validated, scoped, replayable, single-use and gate ten edits', async t => {
+  const cards = Array.from({length: 10}, (_, i) => `${i + 1}. Card`);
+  const {store, service, input} = await fixture(t, async function* ({signal}) {
+    let answer;
+    const decided = new Promise((resolve, reject) => {answer = resolve; signal.addEventListener('abort', () => reject(signal.reason), {once: true});});
+    yield {type: 'approval', id: 'approval-0', kind: 'approval', text: 'Edit cards', status: 'pending', payload: {
+      title: 'Edit cards', details: 'Remove numbering', questions: [{id: 'decision', question: 'Update ten cards?', options: [{label: 'Approve'}, {label: 'Deny'}]}],
+    }, respond: answers => answer(answers.decision)};
+    if (await decided === 'Approve') cards.fill('Card');
+    yield {type: 'final', text: 'Done'};
+  });
+  const request = input(); await service.create(request);
+  const row = await pendingApproval(store, request.id);
+  assert.equal(cards[0], '1. Card');
+  assert.ok((await store.listEvents(request.sessionId, 0)).some(e => e.data.item?.id === row.id));
+  const routes = createRequests(store, service);
+  await assert.rejects(service.approve('wrong-session', row.id, {answers: {decision: 'Approve'}}), /no longer active/);
+  await assert.rejects(service.approve(request.sessionId, row.id, {answers: {decision: 'Anything'}}), /offered options/);
+  await routes({path: `/sessions/${request.sessionId}/approvals/${row.id}`, body: {answers: {decision: 'Deny'}}});
+  await settled(store, request.id); assert.equal(cards[9], '10. Card');
+  await assert.rejects(service.approve(request.sessionId, row.id, {answers: {decision: 'Approve'}}), /no longer active/);
+  const next = {id: randomUUID(), prompt: 'Try again'}; await service.send(request.sessionId, next);
+  const second = await pendingApproval(store, next.id);
+  await service.approve(request.sessionId, second.id, {answers: {decision: 'Approve'}});
+  await settled(store, next.id); assert.deepEqual(cards, Array(10).fill('Card'));
+});
+test('stopping a pending approval expires it and rejects delayed responses', async t => {
+  const {store, service, input} = await fixture(t, async function* ({signal}) {
+    yield {type: 'approval', id: 'pending', kind: 'approval', text: 'Approve?', status: 'pending', payload: {questions: [{id: 'q', options: [{label: 'Approve'}]}]}, respond() {assert.fail('must not respond');}};
+    await new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), {once: true}));
+  });
+  const request = input(); await service.create(request);
+  const row = await pendingApproval(store, request.id); service.cancel(request.sessionId);
+  assert.equal((await settled(store, request.id)).status, 'cancelled');
+  assert.equal((await store.listWork(request.id))[0].status, 'expired');
+  await assert.rejects(service.approve(request.sessionId, row.id, {answers: {q: 'Approve'}}), /no longer active/);
+});
+
+test('worker startup expires persisted approvals and marks their turn interrupted', async t => {
+  const directory = await mkdtemp('/tmp/hydra-agent-restart-'), store = await openStore(directory);
+  const {work} = await import('../server/store.mjs');
+  const id = randomUUID(), turnId = randomUUID(), key = randomUUID();
+  await store.transact(async tx => {
+    await tx.insert(sessions, {id, hostId: 'local', provider: 'codex', model: '', folders: [], title: 'Test', createdAt: 0, turnCount: 1, cursor: 0, activeTurn: turnId, resumeId: 'saved-thread'});
+    await tx.insert(turns, {id: turnId, sessionId: id, number: 1, prompt: 'Edit', final: '', status: 'running', error: '', startedAt: 0, endedAt: 0, toolCount: 0, finalItemId: ''});
+    await tx.insert(work, {id: key, sessionId: id, turnId, itemId: 'approval', position: 1, kind: 'approval', text: 'Allow?', status: 'pending', payload: ''});
+  });
+  const service = await createService(store, {});
+  t.after(async () => {await service.close(); await store.close(); await rm(directory, {recursive: true, force: true});});
+  assert.equal((await store.get(turns, turnId)).status, 'interrupted');
+  assert.equal((await store.get(work, key)).status, 'expired');
+  assert.equal((await store.get(sessions, id)).resumeId, 'saved-thread');
+  await assert.rejects(service.approve(id, key, {answers: {decision: 'Approve'}}), /no longer active/);
+});

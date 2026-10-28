@@ -1,5 +1,6 @@
 import {For, type JSX} from 'solid-js';
 import {marked, type Token} from 'marked';
+import {ConversationLink} from './conversation-link';
 
 export function safeLink(href: string): string | undefined {
   try { const url = new URL(href); return ['https:', 'http:', 'mailto:'].includes(url.protocol) ? url.href : undefined; }
@@ -22,7 +23,7 @@ function tokens(items: Token[]): JSX.Element {
       case 'br': return <br/>;
       case 'hr': return <hr/>;
       case 'space': return null;
-      case 'link': return <a href={safeLink(token.href)} target="_blank" rel="noopener noreferrer">{children()}</a>;
+      case 'link': return <ConversationLink href={safeLink(token.href)}>{children()}</ConversationLink>;
       case 'image': return <span>{token.text || 'Image'}</span>;
       case 'list': {
         const rows = () => <For each={token.items}>{(item: {task?: boolean; checked?: boolean; tokens: Token[]}) => <li>{item.task ? (item.checked ? '☑ ' : '☐ ') : ''}{tokens(item.tokens)}</li>}</For>;

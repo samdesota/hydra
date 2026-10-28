@@ -30,7 +30,7 @@ export interface NativeBridge {
 }
 export async function createController(
     repository: Awaited<ReturnType<typeof openRepository>>, api: BrowserApi,
-    bridge: NativeBridge, report: (error: unknown) => void) {
+    bridge: NativeBridge, report: (error: unknown) => void, isEmbedded: (id: string) => boolean = () => false) {
   let native: NativeTab[] = [];
   const faviconCache = createTabFaviconCache();
   let previous = new Set<string>();
@@ -66,7 +66,7 @@ export async function createController(
   };
   async function reconcile(closed: string[] = []) {
     await repository.refresh();
-    native = await bridge.snapshot();
+    native = (await bridge.snapshot()).filter(tab => !isEmbedded(tab.id));
     // Chromium supplies rasterized page and extension icons. Keep them live,
     // outside the persisted workspace records, and match by native identity.
     native = faviconCache.update(native, api.tabs.list());
@@ -140,7 +140,7 @@ export async function createController(
       remember();
       return;
     }
-    native = await bridge.snapshot();
+    native = (await bridge.snapshot()).filter(tab => !isEmbedded(tab.id));
     const existing = native.find(row => row.id === id);
     if (existing) {
       if (existing.local) await api.tabs.activate(existing.nativeId);
@@ -201,6 +201,21 @@ export async function createController(
       await reconcile();
       remember();
     }),
+    // Share the reconciliation queue so native create events cannot publish a
+    // card's transient tab identity into the sidebar before it is bound.
+    ensureEmbeddedTab: (id: string, url: string) => queued(async () => {
+      const existing = (await bridge.snapshot()).find(tab => tab.id === id && tab.local);
+      if (existing) return existing.nativeId;
+      const created = await api.tabs.create(url);
+      try {
+        if (!await bridge.bind(created.id, id)) throw new Error('Could not bind browser card');
+      } catch (error) {await api.tabs.close(created.id); throw error;}
+      return created.id;
+    }),
+    closeEmbeddedTab: (id: string) => queued(async () => {
+      const existing = (await bridge.snapshot()).find(tab => tab.id === id && tab.local);
+      if (existing) await api.tabs.close(existing.nativeId);
+    }),
     createTab: (url = 'chrome://newtab/', title = 'New tab') => queued(async () => {
       const row: SavedTab = {id: crypto.randomUUID(), workspaceId, url, title, position: nextPosition(repository.snapshot().tabs)};
       await repository.client.dispatch('putTabs', [row]);
@@ -225,7 +240,7 @@ export async function createController(
       remember();
     }),
     closeTab: (id: string) => queued(async () => {
-      native = await bridge.snapshot();
+      native = (await bridge.snapshot()).filter(tab => !isEmbedded(tab.id));
       const tab = native.find(row => row.id === id);
       if (tab && !tab.local) throw new Error('Close this tab in its owning window');
       if (tab) {

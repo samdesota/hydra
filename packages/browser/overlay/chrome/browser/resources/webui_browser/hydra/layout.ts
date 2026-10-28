@@ -23,6 +23,7 @@ export function createLayout(api: HydraApi, region: ContentRegionElement) {
       else selectedPane = index;
     }
     for (const view of region.shadowRoot.querySelectorAll('cr-tab-webview')) {
+      if (view.dataset['hydraEmbedded']) continue;
       const index = panes.indexOf(view.tabId);
       if (index !== -1) {
         Object.assign(view.style, {
@@ -39,6 +40,7 @@ export function createLayout(api: HydraApi, region: ContentRegionElement) {
       if (!focusListeners.has(view)) {
         focusListeners.add(view);
         view.addEventListener('focusin', () => {
+          if (view.dataset['hydraEmbedded']) return;
           const tab = api.tabs.list().find(item => item.id === view.tabId);
           if (tab && !tab.isActive) api.tabs.activate(tab.id).catch(console.error);
         });

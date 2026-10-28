@@ -1,0 +1,19 @@
+#hydra-shell { --address-menu-text: var(--ds-text); --address-menu-muted: var(--ds-text-muted); }
+.address-control { position: relative; flex: 1; min-width: 0; height: 30px; color: var(--ds-text); border: 1px solid transparent; border-radius: 6px; pointer-events: auto; }
+.address-control:hover { background: var(--ds-surface-hover); border-color: var(--ds-border); }
+.address-control.address-editing { color: var(--address-menu-text); background: var(--ds-surface); border-color: var(--ds-focus); }
+.address-control .address-input { display: block; width: 100%; min-width: 0; height: 100%; padding: 3px 28px 3px 9px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: 12px var(--ds-font); text-overflow: ellipsis; outline: none; cursor: text; }
+.wb .address-control .address-input:focus-visible { outline: none; }
+.address-edit-icon { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); opacity: .55; pointer-events: none; display: flex; }
+.address-control:hover .address-edit-icon, .address-editing .address-edit-icon { opacity: 1; }
+.address-suggestions { position: fixed; inset: auto; margin: 0; padding: 5px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface); color: var(--address-menu-text); box-shadow: 0 12px 32px #0003; font: 12px/1.4 var(--ds-font); pointer-events: auto; -webkit-app-region: no-drag; }
+.address-suggestions-heading { padding: 5px 8px 7px; font-size: 10px; color: var(--address-menu-muted); }
+.address-suggestions .address-suggestion { width: 100%; display: flex; align-items: center; gap: 9px; padding: 8px; border: 0; border-radius: 6px; color: inherit; background: transparent; text-align: left; cursor: pointer; }
+.address-suggestions .address-suggestion[aria-selected='true'] { background: var(--ds-accent-soft); color: var(--ds-accent-text); }
+.address-suggestion > svg { flex-shrink: 0; }
+.address-suggestion > span:not(.address-enter) { flex: 1; min-width: 0; }
+.address-suggestion strong, .address-suggestion small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.address-suggestion strong { font-size: 12px; font-weight: 500; }
+.address-suggestion small { color: var(--address-menu-muted); font-size: 10px; margin-top: 2px; }
+.address-enter { color: var(--address-menu-muted); font-size: 12px; }
+.address-feedback { margin: 6px 8px; color: var(--address-menu-muted); font-size: 11px; }

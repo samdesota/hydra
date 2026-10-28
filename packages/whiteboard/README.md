@@ -5,7 +5,7 @@ exports `WhiteboardEditor` (repository-backed) and `Whiteboard` (document-based;
 set `readonly` to hide editing and disable mutations while retaining widget
 interaction and pan/zoom). Import `src/styles.css` alongside either component.
 
-Boards contain Markdown, raster-image, HTML/CSS/JavaScript and agent conversation cards. Hover a card to reveal borderless edit/delete controls in its top margin.
+Boards contain Markdown, raster-image, HTML/CSS/JavaScript agent conversation and browser cards. Hover a card to reveal borderless edit/delete controls in its top margin.
 Drag anywhere to move; click Markdown text to edit and select it until blur.
 The top margin always drags. Click a code preview to interact with its widget.
 Use the corner to resize, or focus the card/resize control and use arrow keys.
@@ -22,6 +22,21 @@ viewer fills the board: drag or scroll to pan, pinch or use +/− to zoom, Fit t
 and Escape or × to close. This view does not change the saved card.
 Uploaded PNG/JPEG/GIF/WebP files are limited to 5 MB. Code previews run on Save;
 external scripts, network requests, frames, forms and popups are not supported.
+
+## Browsers
+
+In Hydra, right-click empty canvas and choose **New browser**, then drag to size
+it or press Enter for a default size. Use the compact address field and back/forward
+buttons to navigate. The shared address field displays the page title; click it
+to edit the URL, search Google, or choose local history and bookmarks. Explicit
+URLs appear first in the suggestions. Use arrow keys and Enter to choose, or
+Escape to return to the title. Click the page before scrolling or typing; click outside to
+return scrolling to canvas panning. Drag the left edge of the URL bar to move the
+card and use the corner to resize it. Native pages retain their history and form state when switching boards.
+Deleting the card closes its page. URLs and geometry are saved with the board;
+read-only standalone viewers show a URL placeholder. Browser surfaces use atomic
+DOM moves (`moveBefore`) to preserve Chromium's embedding connector when mounting
+and parking; ordinary append/remove operations must not be used for live surfaces.
 
 ## Conversations
 

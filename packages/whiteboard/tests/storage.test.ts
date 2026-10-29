@@ -241,3 +241,28 @@ test('bulk movement and groups persist atomically, roll back, and clean up on de
   assert.deepEqual(reopened.get(id)!.groups, []);
   assert.deepEqual(reopened.get(id)!.cards, []);
 });
+
+test('dropping transfers membership atomically and removing the last member preserves its card', async t => {
+  const f = await fixture(t), repo = await f.open(), id = f.source.boards[0].id;
+  const first = repo.get(id)!.cards[0], extra = card();
+  await repo.change({type: 'putCard', id, card: extra});
+  const source = {id: crypto.randomUUID(), title: 'Source', cardIds: [first.id]};
+  const target = {id: crypto.randomUUID(), title: 'Target', cardIds: [extra.id]};
+  await repo.change({type: 'putGroup', id, group: source});
+  await repo.change({type: 'putGroup', id, group: target});
+  const move = {type: 'moveCards' as const, id, cardIds: [first.id], dx: 100, dy: 50, memberships: [{cardId: first.id, groupId: target.id}]};
+  const before = repo.get(id);
+  f.fail(true);
+  await assert.rejects(repo.change(move), /Disconnected/);
+  assert.deepEqual(repo.get(id), before);
+  f.fail(false); await repo.refresh();
+  await repo.change(move);
+  await f.restart(); const reopened = await f.open();
+  assert.equal(reopened.get(id)!.cards[0].x, first.x + 100);
+  assert.deepEqual(reopened.get(id)!.groups, [{...target, cardIds: [extra.id, first.id]}]);
+  const cards = reopened.get(id)!.cards;
+  await reopened.change({type: 'removeFromGroup', id, cardId: first.id});
+  await reopened.change({type: 'removeFromGroup', id, cardId: extra.id});
+  assert.deepEqual(reopened.get(id)!.groups, []);
+  assert.deepEqual(reopened.get(id)!.cards, cards);
+});

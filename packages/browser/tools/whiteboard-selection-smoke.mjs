@@ -173,7 +173,8 @@ try {
     await until('wheel pans',async ()=>(await viewportState()).transform!==transform);
     await click('[aria-label="Reset view"]');
     await click('.wb-group-handle');
-    await cdp.evaluate(shell, `[...${root}.querySelectorAll('button')].find(button=>button.textContent==='Ungroup').click()`);
+    await key('g','KeyG',71,12);
+    assert.equal(await cdp.evaluate(shell, `!!${element('dialog[open]')}`), false);
     await until('ungrouped',async ()=>(await board()).groups.length===0);
     assert.equal((await board()).cards.length,3);
   });
@@ -189,6 +190,66 @@ try {
     await until('deleted selection',async ()=>(await board()).cards.length===0);
     assert.deepEqual((await board()).groups,[]);
     await screenshot('deleted-selection');
+  });
+  await check('group dialog, card menu and drop membership', async () => {
+    await cdp.evaluate(shell, `(async () => {
+      const id=${JSON.stringify(id)};
+      for (const [x,y,width,height,content] of [[100,100,200,100,'# First'],[520,440,200,100,'# Second'],[820,150,160,100,'# Incoming']])
+        await hydra.whiteboards.client.dispatch('change', {type:'putCard',id,card:{id:crypto.randomUUID(),kind:'markdown',x,y,width,height,content}});
+      const cards=hydra.whiteboards.snapshot().find(b=>b.id===id).cards;
+      await hydra.whiteboards.client.dispatch('change', {type:'putGroup',id,group:{id:crypto.randomUUID(),title:'Planning',cardIds:cards.slice(0,2).map(c=>c.id)}});
+    })()`);
+    await until('fixture group',()=>cdp.evaluate(shell, `!!${element('.wb-group')}`));
+    const incoming=(await board()).cards[2].id;
+    const incomingSelector=`[data-card-id="${incoming}"]`;
+    const button = async text => {
+      const selector=await cdp.evaluate(shell, `(() => {const buttons=[...${root}.querySelectorAll('button')];const b=buttons.find(b=>b.textContent===${JSON.stringify(text)});if(!b)throw Error('Missing button');b.dataset.testAction='active';return '[data-test-action="active"]';})()`);
+      await click(selector);
+      await cdp.evaluate(shell, `${root}.querySelectorAll('[data-test-action]').forEach(b=>delete b.dataset.testAction)`);
+    };
+    const rightClick=async selector=>{
+      const p=await point(selector);
+      for(const type of ['mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent',{type,button:'right',clickCount:1,...p},shell);
+      await until('card menu',()=>cdp.evaluate(shell, `!!${element('[aria-label="Card options"]')}`));
+    };
+    assert.equal(await cdp.evaluate(shell, `[...${root}.querySelectorAll('.wb-toolbar button')].some(b=>['Group selection','Delete selection'].includes(b.textContent))`),false);
+    await click('[aria-label="Delete group"]');
+    await until('delete dialog',()=>cdp.evaluate(shell, `${element('.wb-group-dialog')}.open`));
+    await screenshot('group-delete-dialog');
+    const before=await board();
+    await key('Escape','Escape',27);
+    assert.deepEqual(await board(),before);
+    await click('[aria-label="Delete group"]'); await button('Remove group, keep items');
+    await until('removed frame',async()=>(await board()).groups.length===0);
+    assert.deepEqual((await board()).cards,before.cards);
+    await cdp.evaluate(shell, `hydra.whiteboards.client.dispatch('change',${JSON.stringify({type:'putGroup',id,group:before.groups[0]})})`);
+    await key('Escape','Escape',27);
+    await click('[aria-label="Zoom in"]');
+    await drag(incomingSelector+' .wb-card-top',-120,120); await saved();
+    assert.equal((await board()).groups[0].cardIds.length,2);
+    await drag(incomingSelector+' .wb-card-top',-240,0,true); await saved();
+    assert.equal((await board()).groups[0].cardIds.length,2);
+    await drag(incomingSelector+' .wb-card-top',-240,0); await saved();
+    await until('joined group',async()=>(await board()).groups[0].cardIds.includes(incoming));
+    await click('[aria-label="Reset view"]');
+    await screenshot('card-added-to-group');
+    const joined=await board();
+    await drag('.wb-group-handle',24,12); await saved();
+    assert.equal((await board()).cards[2].x,joined.cards[2].x+24);
+    await key('Escape','Escape',27);
+    await drag(incomingSelector+' .wb-card-top',-12,0); await saved();
+    assert.equal((await board()).cards[0].x,joined.cards[0].x+24);
+    await rightClick(incomingSelector+' .wb-card-top');
+    await screenshot('card-context-menu');
+    const grouped=await board(); await button('Remove from group'); await saved();
+    await until('detached',async()=>!(await board()).groups[0].cardIds.includes(incoming));
+    assert.deepEqual((await board()).cards,grouped.cards);
+    await rightClick(incomingSelector+' .wb-card-top');
+    assert.equal(await cdp.evaluate(shell, `[...${root}.querySelectorAll('[aria-label="Card options"] button')].some(b=>b.textContent==='Remove from group')`),false);
+    await button('Delete card');
+    await until('card deleted',async()=>(await board()).cards.length===2);
+    await click('[aria-label="Delete group"]'); await button('Delete group and items');
+    await until('group and cards deleted',async()=>(await board()).cards.length===0 && (await board()).groups.length===0);
   });
 } catch (error) {
   await screenshot('failure').catch(()=>{}); throw error;

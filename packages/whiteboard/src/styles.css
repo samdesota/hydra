@@ -123,3 +123,8 @@
 .wb-link-menu button:hover, .wb-link-menu button:focus-visible { background: var(--ds-surface-hover); }
 .wb-link-menu button:disabled { opacity: .5; cursor: default; }
 .wb-placement-input { position: fixed; inset: auto; margin: 0; padding: 0; border: 0; background: transparent; cursor: crosshair; }
+.wb-group-delete { margin-left: auto; width: 26px; height: 26px; padding: 0; cursor: pointer; }
+.wb-group-dialog { max-width: min(480px, calc(100vw - 48px)); padding: 24px; border: 1px solid var(--wb-border); border-radius: 12px; background: var(--wb-surface); color: var(--wb-text, #e4eaf1); }
+.wb-group-dialog::backdrop { background: #0008; }
+.wb-group-dialog h2 { margin: 0 0 12px; font-size: 20px; }
+.wb-group-dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }

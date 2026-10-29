@@ -17,10 +17,12 @@ Heading/list prefixes and bold, italic and code delimiters format as you type;
 Command/Ctrl-B and -I toggle formatting, and Command/Ctrl-Z undoes edits.
 Drag empty canvas to select intersecting cards; Shift extends the selection.
 Drag any selected card to move the selection, or press Delete/Backspace to remove it.
-Choose **Group selection** or press **Command-G** to group two or more ungrouped cards.
+Press **Command-G** to group two or more ungrouped cards.
 Edit the group's title directly; drag its handle, heading background, or border to move all members.
 Clear selection with Escape before moving an individual member. The frame follows members' positions
-and sizes. **Ungroup** removes the frame while keeping its cards. Groups are non-nested and persisted.
+and sizes. **Command-Shift-G** (or **Ungroup**) removes selected group frames while keeping their cards. The group’s delete button offers to keep or delete its items.
+Drop a card fully inside a group to add it; cards from other groups transfer membership. Partial overlap or dropping outside leaves membership unchanged. Individual cards remain movable; moving a whole group does not merge groups.
+Right-click a card to **Delete card** or **Remove from group** without moving it. Groups are non-nested and persisted.
 Scroll to pan; use the header or Ctrl/Command-scroll to zoom.
 Escape cancels an active move or resize, including after interacting with a widget.
 Image cards show only the image, with hover controls and an expand button. The expanded

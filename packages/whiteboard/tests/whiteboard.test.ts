@@ -1,4 +1,4 @@
-import {groupBounds, intersects, selectionRect} from '../src/selection';
+import {dropMemberships, groupBounds, intersects, selectionRect} from '../src/selection';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {cardSchema, resizeCard, emptyBoard, boardIdFromUrl, boardUrl, parseBoard, serializeBoard, previewUrl, type Card} from '../src/model';
@@ -81,4 +81,13 @@ test('selection handles reversed drags and group frames follow all member edges'
   assert.equal(intersects(rect, {x: 201, y: 0, width: 200, height: 100}), false);
   assert.deepEqual(groupBounds([{x: -100, y: 20, width: 200, height: 100}, {x: 300, y: -80, width: 250, height: 200}]),
     {x: -120, y: -128, width: 690, height: 268});
+});
+
+test('drops require full containment and resolve overlapping groups consistently', () => {
+  const frame = {id: 'large', x: 0, y: 0, width: 300, height: 300};
+  const card = {id: 'card', x: 0, y: 0, width: 100, height: 100};
+  assert.deepEqual(dropMemberships([card], [frame]), [{cardId: 'card', groupId: 'large'}]);
+  assert.deepEqual(dropMemberships([{...card, x: 201}], [frame]), []);
+  assert.deepEqual(dropMemberships([{...card, y: -1}], [frame]), []);
+  assert.deepEqual(dropMemberships([card], [frame, {...frame, id: 'small', width: 100, height: 100}]), [{cardId: 'card', groupId: 'small'}]);
 });

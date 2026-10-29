@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {openStore} from '../server/store.mjs';
 import {createService} from '../server/service.mjs';
 import {boardRpc} from '../../whiteboard/src/bridge.ts';
+import {boardRecords} from '../../whiteboard/src/records.ts';
 const entry = fileURLToPath(new URL('../server/worker.mjs', import.meta.url));
 function start(directory) {
   const child = spawn(process.execPath, [entry, directory], {stdio: ['pipe', 'pipe', 'pipe']});
@@ -47,7 +48,8 @@ test('pipe closure drains an accepted whiteboard import before closing durable s
   assert.equal(await first.exited, 0);
   const restarted = start(directory); t.after(() => restarted.stop());
   const rpc = boardRpc(restarted);
-  const result = await rpc({type: 'sync', input: {}});
-  assert.deepEqual(result.changed.map(row => JSON.parse(row.document)), [board]);
+  const result = await rpc({type: 'sync'});
+  assert.equal(result.reset, true);
+  assert.deepEqual(result.changed, boardRecords(board));
   assert.ok((await rpc({type: 'migration', input: null})).digest);
 });

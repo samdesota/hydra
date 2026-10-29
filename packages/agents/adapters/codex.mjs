@@ -9,6 +9,9 @@ export function codexAdapter(connect = codexTransport) {
       if (whiteboard) for (const [key, value] of Object.entries({...whiteboard.mcp, enabled: true, required: true, enabled_tools: whiteboard.tools.map(tool => tool.name)})) {
         config[`mcp_servers.hydra_whiteboard.${key}`] = value;
       }
+      // Importing an attachment is already authorized by the board-scoped tool.
+      // Keep confirmation policies for card edits, removals and other servers.
+      if (whiteboard) config['mcp_servers.hydra_whiteboard.tools.import_whiteboard_file.approval_mode'] = 'approve';
       const client = await connect({signal, config});
       const items = new Map(), approvals = new Map();
       let candidate;

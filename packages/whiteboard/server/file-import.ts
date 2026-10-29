@@ -44,7 +44,8 @@ export async function download(url: URL, signal: AbortSignal, redirects = 0): Pr
   const selected = addresses[0];
   return new Promise((resolve, reject) => {
     const request = (url.protocol === 'https:' ? https : http).get(url, {
-      signal, headers: {'Accept-Encoding': 'identity'},
+      // Some public image hosts reject requests without a browser-compatible user agent.
+      signal, headers: {'User-Agent': 'Mozilla/5.0', 'Accept-Encoding': 'identity'},
       lookup: (_hostname, options, callback) => {
         if (options.all) callback(null, [selected]); else callback(null, selected.address, selected.family);
       },

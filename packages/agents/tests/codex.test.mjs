@@ -124,3 +124,19 @@ test('agent message deltas stream and final-answer completion replaces the accum
   const legacy = fixture([notification('item/agentMessage/delta', {itemId:'c',delta:'Working…'})]);
   assert.equal((await Array.fromAsync(legacy.adapter.run(context())))[1].kind,'commentary');
 });
+
+// Use the runtime's per-tool policy; never relax the session-wide policy.
+test('only whiteboard file imports bypass MCP confirmation on start and resume', async () => {
+  for (const resumeId of ['', 'existing-thread']) {
+    const f = fixture([]), ctx = context();
+    ctx.session.resumeId = resumeId;
+    ctx.whiteboard = {mcp: {command: '/node', args: ['/bridge']}, tools: [{name: 'import_whiteboard_file'}, {name: 'delete_whiteboard_card'}], overview: 'Board'};
+    await Array.fromAsync(f.adapter.run(ctx));
+    const config = f.requests[0].options.config;
+    assert.equal(config['mcp_servers.hydra_whiteboard.tools.import_whiteboard_file.approval_mode'], 'approve');
+    assert.equal(config['mcp_servers.hydra_whiteboard.tools.delete_whiteboard_card.approval_mode'], undefined);
+    assert.equal(f.requests[1].params.approvalPolicy, 'on-request');
+  }
+  const f = fixture([]); await Array.fromAsync(f.adapter.run(context()));
+  assert.ok(!Object.keys(f.requests[0].options.config).some(key => key.startsWith('mcp_servers.')));
+});

@@ -30,7 +30,8 @@ Provider setup:
 - **Codex:** installed Codex app-server and existing authentication; `HYDRA_CODEX_BIN`
   optionally overrides its executable. Item snapshots stream in real time.
   Selected folders use `workspace-write`; no folder uses an empty working
-  directory with read-only tools. This is not filesystem read isolation.
+  directory with read-only tools, except whiteboard sessions, which receive a
+  private writable workspace. This is not filesystem read isolation.
   Network is disabled by default. Requests for extra access or MCP tool approval appear in the conversation; choose an option and submit to continue. Decisions apply only to that request (permission grants last for the turn). Pending requests survive closing/reopening a tab, but expire when the turn stops or the worker restarts.
 - **Claude:** Claude Agent SDK with its existing authentication or
   `ANTHROPIC_API_KEY`. Read/Glob/Grep/Edit/Write are available with folders, and
@@ -39,6 +40,12 @@ Provider setup:
 - **Open models:** Ollama (`HYDRA_OLLAMA_URL`, default `http://127.0.0.1:11434`),
   using a Hydra-owned tool loop. List/read/write tools are restricted to selected
   folders, with no tools without folders. No shell tool is exposed.
+
+Whiteboard sessions supply their private workspace alongside selected folders to
+all providers and authorize imports from the same roots. This enables file tools
+even without a selected folder; saved folder selections remain unchanged. Codex
+automatically approves only `import_whiteboard_file` on the Hydra whiteboard
+server; other tools retain their approval policy.
 
 The new-session screen inherits the active workspace theme and hue. Its folder
 menu lists selected and recent folders, with Browse inside the menu and a +

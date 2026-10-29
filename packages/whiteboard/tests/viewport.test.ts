@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createViewportStore, defaultViewport} from '../src/viewport';
+import {createViewportStore, defaultViewport, fitViewport} from '../src/viewport';
 
 test('viewport roundtrips across store lifetimes, isolates boards, and persists reset', () => {
   const data = new Map<string, string>();
@@ -22,7 +22,7 @@ test('viewport roundtrips across store lifetimes, isolates boards, and persists 
 
 test('invalid persisted viewports safely use the default', () => {
   for (const raw of ['{', 'null', '{}', '42', '{"pan":{"x":null,"y":0},"zoom":1}',
-    '{"pan":{"x":0,"y":0},"zoom":0.1}', '{"pan":{"x":0,"y":0},"zoom":3}',
+    '{"pan":{"x":0,"y":0},"zoom":0}', '{"pan":{"x":0,"y":0},"zoom":3}',
     '{"pan":{"x":1e400,"y":0},"zoom":1}']) {
     const store = createViewportStore(() => ({getItem: () => raw, setItem() {}}));
     assert.deepEqual(store.read('a'), defaultViewport(), raw);
@@ -39,4 +39,17 @@ test('unavailable storage retains the latest viewport in memory and rejects inva
   assert.deepEqual(store.read('a'), view);
   view.pan.x = 99;
   assert.equal(store.read('a').pan.x, -20);
+});
+
+
+test('fit centers cards at 100% and contains oversized groups below 25%', () => {
+  assert.deepEqual(fitViewport({x: 100, y: -50, width: 400, height: 300}, 1000, 800),
+    {zoom: 1, pan: {x: 200, y: 300}});
+  for (const rect of [{x: -200, y: 500, width: 6000, height: 400}, {x: 50, y: -800, width: 400, height: 6000}]) {
+    const view = fitViewport(rect, 1000, 800);
+    assert.ok(view.zoom < .25);
+    assert.ok(rect.width * view.zoom <= 968 && rect.height * view.zoom <= 768);
+    assert.equal(view.pan.x + (rect.x + rect.width / 2) * view.zoom, 500);
+    assert.equal(view.pan.y + (rect.y + rect.height / 2) * view.zoom, 400);
+  }
 });

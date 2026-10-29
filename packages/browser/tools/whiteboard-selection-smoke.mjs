@@ -151,6 +151,15 @@ try {
     assert.equal((await board()).groups[0].title,'Product planning');
     await screenshot('named-group');
   });
+  await check('double-click group centers its frame without changing members', async () => {
+    const before = await board();
+    const p = await point('.wb-group-handle');
+    for (const clickCount of [1,2]) for (const type of ['mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type,button:'left',clickCount,...p},shell);
+    await until('group centered', () => cdp.evaluate(shell, `(() => {const r=${element('.wb-group')}.getBoundingClientRect(), v=${element('.wb-viewport')}.getBoundingClientRect();return Math.abs(r.x+r.width/2-v.x-v.width/2)<1 && Math.abs(r.y+r.height/2-v.y-v.height/2)<1 && r.width<=v.width && r.height<=v.height;})()`));
+    assert.deepEqual((await board()).cards, before.cards);
+    await screenshot('group-centered');
+    await click('[aria-label="Reset view"]');
+  });
   await check('canvas click clears multi-selection without a focus ring; group outlines distinguish selection', async () => {
     for (const theme of ['light', 'dark']) {
       await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: theme}]}, shell);

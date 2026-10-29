@@ -1,3 +1,4 @@
+import {checkFullscreen} from './whiteboard-fullscreen-check.mjs';
 import {checkMarkdownTable} from '../../agents/tests/conversation-browser.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -59,7 +60,9 @@ async function menu() {
 }
 async function saved() {await until('saved', () => evaluate(`${el('.wb')}.dataset.saveState === 'Saved locally'`));}
 try {
-  await start(); await click('.new-tab');
+  await start();
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  await click('.new-tab');
   await until('launcher options', () => evaluate(`!!${el('#launcher-results [role=option]')}`));
   await click('#launcher-results [role=option]');
   await until('board', () => evaluate(`!!${el('.wb')}`));
@@ -85,6 +88,8 @@ try {
   await until('model', () => evaluate(`${el('[aria-label="Model"]')}?.textContent.includes('Test model')`));
   await click('[aria-label="First prompt"]'); await cdp.send('Input.insertText', {text: 'Review the note and mockup to my left'}, shell);
   await checkPromptFocus('[aria-label="First prompt"]', 'setup-prompt-focused');
+  await checkFullscreen({cdp, shell, root, selector, screenshot});
+  assert.equal(await evaluate(`${el('[aria-label="First prompt"]')}.value`), 'Review the note and mockup to my left');
   await click('[aria-label="Start agent"]');
   if (process.argv.includes('--approval-preview')) {
     await until('scoped before preview', () => evaluate(`${el('.approval-before')}?.textContent.includes('Launch on Friday')`));

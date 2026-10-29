@@ -1,3 +1,4 @@
+import {checkFullscreen} from './whiteboard-fullscreen-check.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
@@ -128,6 +129,12 @@ try {
   });
   const pageTarget = await until('page target', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === origin + '/first'));
   let page = await cdp.attach(pageTarget.targetId);
+  await check('fullscreen and double-click centering', async () => {
+    await cdp.evaluate(page, "document.querySelector('input').value = 'Keep through fullscreen'");
+    await checkFullscreen({cdp, shell, root, selector: '.wb-browser-card', screenshot});
+    assert.equal(await cdp.evaluate(page, "document.querySelector('input').value"), 'Keep through fullscreen');
+    await cdp.evaluate(page, "document.querySelector('input').value = ''");
+  });
   // A native keycode makes CDP exercise the browser keyboard handler; without
   // it Chromium deliberately bypasses native shortcuts and notifications.
   async function command(held) {
@@ -139,6 +146,8 @@ try {
   const wheel = async (modifiers = 0) => {
     if (modifiers & 4) await command(true);
     const p = await point('.wb-browser-surface');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', modifiers, ...p}, shell);
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel', modifiers, ...p, deltaX:0, deltaY:80}, shell);
     if (modifiers & 4) await command(false);
   };

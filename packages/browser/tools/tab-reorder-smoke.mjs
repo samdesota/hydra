@@ -43,6 +43,11 @@ async function stop() {
   finally {clearTimeout(kill); cdp?.socket.close();}
 }
 async function check(name, action) {
+  const filter = process.env.HYDRA_TAB_REORDER_FILTER;
+  if (filter && !name.includes('mixed native') && !name.includes(filter)) {
+    results.push({name, skipped: true}); console.log('SKIP', name);
+    await writeFile(path.join(artifacts, 'results.json'), JSON.stringify(results, null, 2)); return;
+  }
   try {await action(); results.push({name, passed: true}); console.log('PASS', name);}
   catch (error) {await screenshot('failure').catch(() => {}); results.push({name, passed: false, error: String(error.stack)}); throw error;}
   finally {await writeFile(path.join(artifacts, 'results.json'), JSON.stringify(results, null, 2));}
@@ -169,11 +174,15 @@ try {
     await cdp.evaluate(shell, `hydra.workspaces.selectTab(${JSON.stringify(board)})`);
   });
   await check('dragging onto another workspace preserves tab identity', async () => {
+    await cdp.evaluate(shell, `hydra.workspaces.reorderTab(${JSON.stringify(board)}, ${JSON.stringify(web.id)})`);
     const other = await cdp.evaluate(shell, 'hydra.workspaces.createWorkspace("Reading")');
     await cdp.evaluate(shell, `hydra.workspaces.selectWorkspace(${JSON.stringify(home)})`);
+    await press(agent.id); await move(await point('.workspace-selector-trigger'));
+    await until('workspace dropdown opens during drag', () => cdp.evaluate(shell, `${element('.workspace-selector-menu')}.matches(':popover-open')`));
     const end = await point(`[data-workspace-id="${other.id}"]`);
-    await press(agent.id); await move(end);
+    await move(end);
     assert.equal(await cdp.evaluate(shell, `${element(`[data-workspace-id="${other.id}"]`)}.hasAttribute('data-tab-drop-target')`), true);
+    await screenshot('workspace-drop-target');
     await release(end);
     await until('tab transferred', () => cdp.evaluate(shell, `hydra.database.snapshot().tabs.some(tab => tab.id === ${JSON.stringify(agent.id)} && tab.workspaceId === ${JSON.stringify(other.id)})`));
     await cdp.evaluate(shell, `hydra.workspaces.moveTab(${JSON.stringify(agent.id)}, ${JSON.stringify(home)})`);

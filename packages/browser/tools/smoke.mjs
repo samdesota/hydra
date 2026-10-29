@@ -215,12 +215,14 @@ try {
   });
 
   await check('HTML menu renders and receives input above a web surface', async () => {
-    const point = await cdp.evaluate(shell, `(() => {
-      const button = document.querySelector('webui-browser-app').shadowRoot.querySelector('[aria-label="New workspace"]');
-      const r = button.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2};
-    })()`);
-    await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, ...point}, shell);
-    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', button: 'left', clickCount: 1, ...point}, shell);
+    for (const selector of ['.workspace-selector-trigger', '[aria-label="New workspace"]']) {
+      const point = await cdp.evaluate(shell, `(() => {
+        const button = document.querySelector('webui-browser-app').shadowRoot.querySelector(${JSON.stringify(selector)});
+        const r = button.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2};
+      })()`);
+      await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, ...point}, shell);
+      await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', button: 'left', clickCount: 1, ...point}, shell);
+    }
     assert.equal(await cdp.evaluate(shell,
       "document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu').open"), true);
     await screenshot('menu-over-web-page');

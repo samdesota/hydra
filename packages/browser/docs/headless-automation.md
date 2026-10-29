@@ -105,6 +105,7 @@ try {
   await screenshot(page, 'embedded-page');
 
   const root = "document.querySelector('webui-browser-app').shadowRoot";
+  await click(shell, `${root}.querySelector('.workspace-selector-trigger')`);
   await click(shell, `${root}.querySelector('[aria-label="New workspace"]')`);
   await until('dialog open', () => cdp.evaluate(shell, `${root}.querySelector('#hydra-menu').open`));
   await cdp.send('Input.insertText', {text: 'Headless workspace'}, shell);

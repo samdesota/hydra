@@ -10,10 +10,11 @@ import {sampleCode, serializeBoard, type Board, type Card} from './model';
 import type {Repository} from './repository';
 import {defaultViewport, viewportStore, type Viewport} from './viewport';
 
+export type IconRenderer = (props: {value: Accessor<string>; onChange: (emoji: string) => void}) => JSX.Element;
 export type ConversationRenderer = (card: Card, boardId: string) => JSX.Element;
 export type BrowserRenderer = (props: {card: Accessor<Card>; active: Accessor<boolean>; onNavigate: (url: string) => void}) => JSX.Element;
 type Placement = {x: number; y: number; width?: number; height?: number};
-export function Whiteboard(props: {board: Board; readonly?: boolean; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string;
+export function Whiteboard(props: {board: Board; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string;
   initialViewport?: Viewport; onViewportChange?: (viewport: Viewport) => void;
   onChange?: (change: Change) => Promise<void>;
   onPatch?: (id: string, patch: CardPatch) => Promise<void>; onDelete?: (id: string) => void;
@@ -151,6 +152,7 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
   } : undefined}><section class="wb" onKeyDown={shortcuts} aria-label="Whiteboard" data-save-state={props.status}>
     <header class="wb-toolbar" inert={!!expandedAsset()}>
       <div class="wb-identity">
+        <Show when={!props.readonly && props.icon} fallback={<Show when={props.board.emoji}><span class="wb-emoji">{props.board.emoji}</span></Show>}>{render => render()({value: () => props.board.emoji || '', onChange: emoji => {void change({type: 'setEmoji', id: props.board.id, emoji});}})}</Show>
         <Show when={!props.readonly} fallback={<strong>{props.board.title}</strong>}><input aria-label="Whiteboard title" value={props.board.title} maxLength={100}
           onChange={event => { const title = event.currentTarget.value.trim(); if (title) props.onRename?.(title); else event.currentTarget.value = props.board.title; }}/></Show></div>
       <Show when={!props.readonly}><input class="wb-file" ref={upload} type="file" accept="image/png,image/jpeg,image/gif,image/webp" aria-label="Upload image" onChange={event => {
@@ -239,7 +241,7 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
   </section></WhiteboardLinks>;
 }
 
-export function WhiteboardEditor(props: {id: string; repository: Repository; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string; openLink?: (url: string) => void}) {
+export function WhiteboardEditor(props: {id: string; repository: Repository; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string; openLink?: (url: string) => void}) {
   const [revision, setRevision] = createSignal(0);
   const [pending, setPending] = createSignal(0);
   const [error, setError] = createSignal('');
@@ -267,7 +269,7 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; con
     } catch (cause) { report(cause); }
   }
   return <><Show when={board()} fallback={<div class="wb-missing">{storageError() || 'This whiteboard could not be found.'}<Show when={storageError()}><button onClick={() => {void props.repository.refresh().catch(report);}}>Retry storage connection</button></Show></div>}>{value =>
-    <Whiteboard openLink={props.openLink} board={value()} conversation={props.conversation} browser={props.browser} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
+    <Whiteboard icon={props.icon} openLink={props.openLink} board={value()} conversation={props.conversation} browser={props.browser} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
       onChange={change} onRename={title => {void change({type: 'rename', id: props.id, title}).catch(() => {});}}
       onPatch={(cardId, patch) => change({type: 'patchCard', id: props.id, cardId, patch})}
       onDelete={cardId => {void change({type: 'removeCard', id: props.id, cardId}).catch(() => {});}}/>

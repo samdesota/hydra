@@ -91,3 +91,14 @@ test('drops require full containment and resolve overlapping groups consistently
   assert.deepEqual(dropMemberships([{...card, y: -1}], [frame]), []);
   assert.deepEqual(dropMemberships([card], [frame, {...frame, id: 'small', width: 100, height: 100}]), [{cardId: 'card', groupId: 'small'}]);
 });
+
+test('emoji icons roundtrip while legacy boards remain unchanged and invalid icons are rejected', () => {
+  const board = emptyBoard();
+  assert.deepEqual(parseBoard(serializeBoard(board)), board);
+  for (const emoji of ['🍕', '👩🏽‍🍳', '🇺🇸', '1️⃣', '']) {
+    assert.equal(parseBoard(serializeBoard({...board, emoji})).emoji, emoji);
+  }
+  for (const emoji of ['hello', '🍕🍕', '<script>', 'a'.repeat(100)]) {
+    assert.throws(() => parseBoard(JSON.stringify({...board, emoji})));
+  }
+});

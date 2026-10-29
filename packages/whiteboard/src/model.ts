@@ -23,8 +23,15 @@ export const assetSchema = z.object({id: z.uuid(), name: z.string().max(300),
   data: z.string().max(7_000_000).regex(/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$/)});
 // Shared agent inputs: conversation/session lifecycle is intentionally separate.
 export const agentCreateCardSchema = cardFields.omit({id: true, sessionId: true, assetId: true}).extend({
-  kind: z.enum(['markdown', 'code', 'image']), asset: assetSchema.optional(),
+  kind: z.enum(['markdown', 'code', 'image', 'browser']), asset: assetSchema.optional(),
 }).strict().refine(value => (value.kind === 'image') === Boolean(value.asset), 'Only image cards require an asset');
+// Every non-conversation card must be exposed to agents. Check both directions so
+// adding a saved card kind or narrowing the tool schema cannot silently drift.
+type AssertNoUncoveredKinds<T extends never> = T;
+export type AgentCardSchemaCoverage = AssertNoUncoveredKinds<
+  Exclude<Exclude<Card['kind'], 'conversation'>, z.infer<typeof agentCreateCardSchema>['kind']> |
+  Exclude<z.infer<typeof agentCreateCardSchema>['kind'], Exclude<Card['kind'], 'conversation'>>
+>;
 export const agentUpdateCardSchema = z.object({
   id: z.uuid(), patch: cardPatchSchema.strict().refine(value => Object.keys(value).length > 0, 'Patch must not be empty'),
   asset: assetSchema.optional(),

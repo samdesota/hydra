@@ -39,7 +39,11 @@ Agents use `import_whiteboard_file` with exactly one `{url}` or `{path}` and an
 optional display `name`. URL imports accept public HTTP(S) resources without
 cookies or credentials, validate and pin resolved addresses on each redirect,
 and have a 30-second timeout and five-redirect limit. Local paths must resolve
-inside the conversation's authorized folders. No folder is needed for URL imports.
+inside an attached folder or the private writable session workspace supplied in
+the agent context. No attached folder is needed for URL imports or session
+workspace files. Imports do not require tool approval; other approval policies
+are unchanged. URL requests send a browser-compatible User-Agent, but sites
+requiring cookies or authentication can still refuse them.
 The host copies bytes unchanged and returns `assetId`, `mimeType`, `byteSize`,
 SHA-256 and image dimensions. There is no automatic resizing or recompression.
 

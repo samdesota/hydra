@@ -95,20 +95,27 @@ test('URL imports reject private addresses, credentials and unsupported schemes 
 });
 
 test('URL downloads pin the public address, preserve bytes, and recheck redirects and streamed limits', async t => {
-  let redirect = false, tooLarge = false;
+  let redirect = false, tooLarge = false, publicRedirect = false, requests = 0;
   t.mock.method(http, 'get', (_url: URL, options: any, callback: any) => {
+    requests++;
+    assert.equal(options.headers['User-Agent'], 'Mozilla/5.0');
+    assert.equal(options.headers['Accept-Encoding'], 'identity');
     options.lookup('ignored', {all: true}, (error: unknown, addresses: unknown) => {
       assert.equal(error, null); assert.deepEqual(addresses, [{address: '93.184.215.14', family: 4}]);
     });
     const response: any = Readable.from(tooLarge ? [Buffer.alloc(21 * 1024 * 1024)] : [png.subarray(0, 20), png.subarray(20)]);
-    response.statusCode = redirect ? 302 : 200;
-    response.headers = redirect ? {location: 'http://127.0.0.1/private'} : {};
+    response.statusCode = redirect || publicRedirect ? 302 : 200;
+    response.headers = redirect ? {location: 'http://127.0.0.1/private'} : publicRedirect ? {location: 'http://93.184.215.14/redirected.png'} : {};
+    publicRedirect = false;
     queueMicrotask(() => callback(response)); return new EventEmitter();
   });
   const url = new URL('http://93.184.215.14/image.png');
   assert.deepEqual(await download(url, AbortSignal.timeout(1000)), png);
   const imported = await importSource({url: url.href}, []);
   assert.equal(imported.name, 'image.png'); assert.deepEqual(imported.bytes, png);
+  publicRedirect = true; requests = 0;
+  assert.deepEqual(await download(url, AbortSignal.timeout(1000)), png);
+  assert.equal(requests, 2);
   redirect = true;
   await assert.rejects(download(url, AbortSignal.timeout(1000)), /public/);
   redirect = false; tooLarge = true;

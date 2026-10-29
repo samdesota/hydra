@@ -46,18 +46,23 @@ export async function createService(store, adapters, readBoard = async () => und
   async function execute(session, turn, abort) {
     let completed = false, bridge;
     try {
-      const cwd = session.folders[0] || path.join(store.directory, 'empty', session.id);
-      await mkdir(cwd, {recursive: true});
       const binding = await store.get(sessionBoards, session.id);
+      // Retain the existing path so resumed sessions can import earlier outputs.
+      const workspace = path.join(store.directory, 'empty', session.id);
+      if (binding || !session.folders.length) await mkdir(workspace, {recursive: true, mode: 0o700});
+      const folders = binding ? [...new Set([...session.folders, await realpath(workspace)])] : session.folders;
+      const cwd = folders[0] || workspace;
+      const runtimeSession = {...session, folders};
       const whiteboard = binding ? await whiteboardContext(readBoard, binding, session.id, mutateCard, boardFiles && {
-        import: input => boardFiles.importFile(binding, session.id, input, session.folders, abort.signal),
+        import: input => boardFiles.importFile(binding, session.id, input, folders, abort.signal),
         read: assetId => boardFiles.readFile(binding.boardId, assetId),
         readCards: boardFiles.readCards && (ids => boardFiles.readCards(binding.boardId, ids)),
         remove: assetId => boardFiles.removeFile(binding, session.id, assetId),
       }) : undefined;
+      if (whiteboard) whiteboard.overview += '\nWritable session workspace (also authorized for local imports): ' + JSON.stringify(await realpath(workspace));
       if (whiteboard && session.provider !== 'open') {bridge = await openWhiteboardMcp(whiteboard); whiteboard.mcp = bridge.config;}
       const adapter = adapters[session.provider];
-      for await (const event of adapter.run({session, prompt: turn.prompt, whiteboard, cwd, signal: abort.signal,
+      for await (const event of adapter.run({session: runtimeSession, prompt: turn.prompt, whiteboard, cwd, signal: abort.signal,
         checkpoint: value => store.checkpoint(session.id, value)})) {
         abort.signal.throwIfAborted();
         await serial(async () => {

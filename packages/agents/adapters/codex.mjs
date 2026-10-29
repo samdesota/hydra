@@ -2,7 +2,7 @@ import {codexTransport} from './codex-transport.mjs';
 import {codexApproval} from './codex-approval.mjs';
 
 export function codexAdapter(connect = codexTransport) {
-  return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'items', approvals: true},
+  return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'tokens', approvals: true},
     async *run({session, prompt, cwd, signal, whiteboard}) {
       const config = {'web_search': 'disabled', 'sandbox_workspace_write.network_access': false,
         'sandbox_workspace_write.writable_roots': session.folders.slice(1)};
@@ -19,7 +19,7 @@ export function codexAdapter(connect = codexTransport) {
           sandbox: session.folders.length ? 'workspace-write' : 'read-only'};
         const {thread} = await client.request(session.resumeId ? 'thread/resume' : 'thread/start', {...options, ...(session.resumeId ? {threadId: session.resumeId} : {})});
         yield {type: 'resume', id: thread.id};
-        const {turn} = await client.request('turn/start', {threadId: thread.id, input: [{type: 'text', text: whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt}]});
+        const {turn} = await client.request('turn/start', {threadId: thread.id, summary: 'auto', input: [{type: 'text', text: whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt}]});
         for await (const message of client.messages()) {
           signal.throwIfAborted();
           const {method, params = {}} = message;
@@ -36,13 +36,29 @@ export function codexAdapter(connect = codexTransport) {
           } else if (method === 'serverRequest/resolved') {
             const id = approvals.get(params.requestId);
             if (id) {yield {type: 'approval-resolved', id}; approvals.delete(params.requestId);}
+          } else if (method === 'item/agentMessage/delta') {
+            const previous = items.get(params.itemId);
+            if (previous && previous.type !== 'agentMessage') continue;
+            const item = {...previous, id: params.itemId, type: 'agentMessage', text: (previous?.text || '') + (params.delta || '')};
+            items.set(item.id, item);
+            yield {type: 'item', id: item.id, kind: item.phase === 'final_answer' ? 'answer' : 'commentary', text: item.text, status: 'running'};
+          } else if (method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/summaryPartAdded') {
+            const previous = items.get(params.itemId);
+            if (previous && previous.type !== 'reasoning') continue;
+            const index = params.summaryIndex;
+            if (!Number.isInteger(index) || index < 0 || index > 10000) continue;
+            const summary = [...(previous?.summary || [])];
+            summary[index] = (summary[index] || '') + (method.endsWith('summaryTextDelta') ? params.delta || '' : '');
+            const item = {...previous, id: params.itemId, type: 'reasoning', summary};
+            items.set(item.id, item);
+            yield {type: 'item', id: item.id, kind: 'thinking', text: summary.filter(Boolean).join('\n\n'), status: 'running'};
           } else if (method === 'item/started' || method === 'item/completed') {
             const item = params.item; items.set(item.id, item);
             if (item.type === 'userMessage') continue;
             let kind = 'tool', text = item.type;
-            if (item.type === 'agentMessage') {kind = 'commentary'; text = item.text; if (method === 'item/completed') candidate = item;}
-            else if (item.type === 'reasoning') {kind = 'thinking'; text = [...(item.summary || []), ...(item.content || [])].join('\n\n');}
-            else if (item.type === 'commandExecution') text = item.command;
+            if (item.type === 'agentMessage') {kind = item.phase === 'final_answer' ? 'answer' : 'commentary'; text = item.text; if (method === 'item/completed') candidate = item;}
+            else if (item.type === 'reasoning') {kind = 'thinking'; text = (item.summary || []).join('\n\n');}
+            else if (item.type === 'commandExecution') text = `Command · ${item.command}`;
             else if (item.type === 'mcpToolCall') text = `${item.server} · ${item.tool}`;
             else if (item.type === 'fileChange') text = `Changed ${item.changes.length} files`;
             if (kind === 'tool') candidate = undefined;

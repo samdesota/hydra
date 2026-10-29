@@ -1,270 +1,189 @@
-import {For, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX} from 'solid-js';
+import {folderTree} from './folder-tree';
+import {For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX} from 'solid-js';
 import type {SavedTab} from './model';
-
-const easing = 'cubic-bezier(.2,.8,.2,1)';
-const sameOrder = (a: string[], b: string[]) => a.length === b.length && a.every((id, i) => id === b[i]);
-
-type Drag = {
-  id: string; pointerId: number; x: number; y: number; startX: number; startY: number;
-  offsetX: number; offsetY: number; width: number; height: number; workspaceId: string;
-  original: SavedTab[]; centers: number[]; active: boolean; target?: HTMLElement;
-  focus: HTMLElement | null;
-};
+import type {Folder, FolderTab, SidebarMove} from './folder-model';
+import {FolderName} from './folder-name';
+import {createSidebarDrag, type SidebarItem} from './sidebar-drag';
+import {Button, Dialog, Icon, IconButton} from './design-system';
 
 export function SidebarTabs(props: {
-  tabs: SavedTab[]; workspaceId: string; selectedId: string;
+  tabs: SavedTab[]; folders: Folder[]; memberships: FolderTab[]; workspaceId: string; selectedId: string;
   renderTab: (tab: () => SavedTab) => JSX.Element;
-  reorder: (id: string, beforeId: string | null, workspaceId: string) => Promise<void>;
-  move: (id: string, workspaceId: string) => Promise<void>;
-  report: (error: unknown) => void;
+  createFolder: (tabIds: string[], parentId?: string | null) => Promise<string>;
+  updateFolder: (id: string, values: {name?: string; collapsed?: number}) => Promise<void>;
+  removeFolder: (id: string, closeTabs: boolean) => Promise<void>;
+  closeTab: (id: string) => Promise<void>;
+  moveItems: (move: SidebarMove) => Promise<void>; report: (error: unknown) => void;
 }) {
-  let list!: HTMLElement;
-  let shield!: HTMLDivElement;
-  let ghost: HTMLElement | undefined;
-  let drag: Drag | undefined;
-  let frame = 0;
-  let lastFrame = 0;
-  let suppressClick = false;
-  let pending: string[] | undefined;
-  let alive = true;
-  const animations = new Map<HTMLElement, Animation>();
-  const [preview, setPreview] = createSignal<SavedTab[] | null>(null);
-  const [dragId, setDragId] = createSignal('');
-  const [announcement, setAnnouncement] = createSignal('');
-  const displayed = createMemo(() => preview() ?? props.tabs);
-  // Key rows by persistent identity so query refreshes never replace a pressed button.
-  const tabById = createMemo(() => new Map(displayed().map(tab => [tab.id, tab])));
-  const ids = createMemo(() => displayed().map(tab => tab.id));
-  const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const rows = () => Array.from(list.querySelectorAll<HTMLElement>(':scope > .tab-row'));
-
-  function animateOrder(next: SavedTab[]) {
-    const previous = new Map(rows().map(row => [row.dataset.tabId!, row.getBoundingClientRect().top]));
-    for (const animation of animations.values()) animation.cancel();
-    animations.clear();
+  let list!: HTMLElement, dropLine!: HTMLDivElement, shield!: HTMLDivElement, menu!: HTMLDivElement;
+  let contextFolderId: string | null = null;
+  let anchor = '', previousWorkspace = props.workspaceId;
+  let menuFocus: HTMLElement | null = null;
+  const [selected, setSelected] = createSignal<string[]>([]);
+  const [editing, setEditing] = createSignal('');
+  const [contextItem, setContextItem] = createSignal<SidebarItem | undefined>();
+  const [removing, setRemoving] = createSignal<Folder | null>(null);
+  const [removingBusy, setRemovingBusy] = createSignal(false);
+  const [removeError, setRemoveError] = createSignal('');
+  async function remove(closeTabs: boolean) {
+    const folder = removing();
+    if (!folder || removingBusy()) return;
+    setRemovingBusy(true); setRemoveError('');
+    try {await props.removeFolder(folder.id, closeTabs); setRemoving(null);}
+    catch (error) {setRemoveError(String(error instanceof Error ? error.message : error));}
+    finally {setRemovingBusy(false);}
+  }
+  const [preview, setPreview] = createSignal<SidebarItem[] | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const tabById = createMemo(() => new Map(props.tabs.map(tab => [tab.id, tab])));
+  const folderById = createMemo(() => new Map(props.folders.map(folder => [folder.id, folder])));
+  const tree = createMemo(() => folderTree({tabs: props.tabs, folders: props.folders, folderTabs: props.memberships}));
+  const ordered = createMemo<SidebarItem[]>(() => {
+    const result: SidebarItem[] = [], seen = new Set<string>();
+    function visit(parentId: string | null, depth: number) {
+      for (const row of tree().children(props.workspaceId, parentId)) {
+        if (seen.has(row.id)) continue;
+        seen.add(row.id);
+        const folder = folderById().get(row.id);
+        result.push({id: row.id, folderId: parentId, kind: folder ? 'folder' : 'tab', depth});
+        if (folder && !folder.collapsed) visit(row.id, depth + 1);
+      }
+    }
+    visit(null, 0); return result;
+  });
+  const displayed = () => preview() ?? ordered();
+  const items = createMemo(() => new Map(displayed().map(item => [item.id, item])));
+  const selection = () => tree().roots(ordered().filter(item => selected().includes(item.id)).map(item => item.id));
+  function animatePreview(next: SidebarItem[] | null) {
+    if (next?.map(item => item.id).join() === preview()?.map(item => item.id).join()) return;
+    const rows = [...list.querySelectorAll<HTMLElement>('[data-item-id]')];
+    const tops = new Map(rows.map(row => [row.dataset.itemId, row.getBoundingClientRect().top]));
     setPreview(next);
-    // Solid flushes the keyed list at the end of the input event.
     queueMicrotask(() => {
-      if (!alive || reducedMotion()) return;
-      for (const row of rows()) {
-        const top = previous.get(row.dataset.tabId!);
-        if (top === undefined || row.dataset.tabId === dragId()) continue;
-        const delta = top - row.getBoundingClientRect().top;
-        if (Math.abs(delta) < .5) continue;
-        const animation = row.animate([{transform: `translateY(${delta}px)`}, {transform: 'translateY(0)'}],
-          {duration: 220, easing});
-        animations.set(row, animation);
-        animation.finished.then(() => { if (animations.get(row) === animation) animations.delete(row); }).catch(() => {});
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      for (const row of rows) {
+        const delta = (tops.get(row.dataset.itemId) ?? 0) - row.getBoundingClientRect().top;
+        if (Math.abs(delta) > .5) row.animate([{transform: `translateY(${delta}px)`}, {transform: 'translateY(0)'}], {duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)'});
       }
     });
   }
-
-  function clearTarget() {
-    drag?.target?.removeAttribute('data-tab-drop-target');
-    if (drag) drag.target = undefined;
-  }
-
-  function cleanup() {
-    const previous = drag;
-    drag = undefined;
-    previous?.target?.removeAttribute('data-tab-drop-target');
-    cancelAnimationFrame(frame);
-    frame = 0;
-    if (previous && shield.hasPointerCapture(previous.pointerId)) shield.releasePointerCapture(previous.pointerId);
-    shield.hidePopover();
-    ghost?.remove();
-    ghost = undefined;
-    setDragId('');
-    if (previous?.focus?.isConnected) previous.focus.focus({preventScroll: true});
-  }
-
-  function cancel() {
-    if (!drag) return;
-    const active = drag.active;
-    cleanup();
-    if (active) animateOrder(props.tabs);
-    setPreview(null);
-    setAnnouncement(active ? 'Reordering cancelled.' : '');
-  }
-
-  function update() {
-    const state = drag;
-    if (!state?.active || !ghost) return;
-    ghost.style.transform = `translate3d(${state.x - state.offsetX}px, ${state.y - state.offsetY}px, 0)`;
-    const root = list.getRootNode() as ShadowRoot;
-    const target = Array.from(root.querySelectorAll<HTMLElement>('[data-workspace-id]')).find(element => {
-      const rect = element.getBoundingClientRect();
-      return state.x >= rect.left && state.x <= rect.right && state.y >= rect.top && state.y <= rect.bottom
-        && element.dataset.workspaceId !== state.workspaceId;
-    });
-    if (target !== state.target) {
-      clearTarget();
-      state.target = target;
-      target?.setAttribute('data-tab-drop-target', '');
-    }
-    const rect = list.getBoundingClientRect();
-    if (target || state.x < rect.left - 24 || state.x > rect.right + 24) return;
-    const center = state.y - state.offsetY + state.height / 2 - rect.top + list.scrollTop;
-    let index = 0;
-    for (let i = 1; i < state.centers.length; i++) {
-      if (center > (state.centers[i - 1]! + state.centers[i]!) / 2) index = i;
-    }
-    const next = state.original.filter(tab => tab.id !== state.id);
-    next.splice(index, 0, state.original.find(tab => tab.id === state.id)!);
-    if (!sameOrder(next.map(tab => tab.id), displayed().map(tab => tab.id))) {
-      animateOrder(next);
-      setAnnouncement(`Position ${index + 1} of ${next.length}.`);
-    }
-  }
-
-  function tick(time: number) {
-    if (!drag?.active) return;
-    const rect = list.getBoundingClientRect();
-    const dt = Math.min(32, time - lastFrame || 16);
-    lastFrame = time;
-    if (!drag.target && drag.x >= rect.left - 24 && drag.x <= rect.right + 24
-      && drag.y >= rect.top - 24 && drag.y <= rect.bottom + 24) {
-      const edge = Math.min(40, rect.height / 3);
-      const speed = drag.y < rect.top + edge ? -Math.min(1, (rect.top + edge - drag.y) / edge)
-        : drag.y > rect.bottom - edge ? Math.min(1, (drag.y - rect.bottom + edge) / edge) : 0;
-      list.scrollTop += speed * dt * .55;
-    }
-    update();
-    frame = requestAnimationFrame(tick);
-  }
-
-  function start(event: PointerEvent, id: string) {
-    suppressClick = false;
-    if (event.button !== 0 || !event.isPrimary || drag || pending
-      || (event.target as Element).closest('.tab-close')) return;
-    const row = event.currentTarget as HTMLElement;
-    const rect = row.getBoundingClientRect();
-    const root = list.getRootNode() as ShadowRoot;
-    drag = {id, pointerId: event.pointerId, x: event.clientX, y: event.clientY,
-      startX: event.clientX, startY: event.clientY, offsetX: event.clientX - rect.left,
-      offsetY: event.clientY - rect.top, width: rect.width, height: rect.height,
-      workspaceId: props.workspaceId, original: [...props.tabs], active: false,
-      centers: rows().map(row => row.offsetTop + row.offsetHeight / 2), focus: root.activeElement as HTMLElement | null};
-  }
-
-  function move(event: PointerEvent) {
-    const state = drag;
-    if (!state || event.pointerId !== state.pointerId) return;
-    state.x = event.clientX; state.y = event.clientY;
-    if (!state.active) {
-      if (Math.hypot(state.x - state.startX, state.y - state.startY) < 5) return;
-      const source = rows().find(row => row.dataset.tabId === state.id)!;
-      state.focus = (list.getRootNode() as ShadowRoot).activeElement as HTMLElement | null;
-      ghost = document.createElement('div');
-      ghost.className = 'tab-drag-preview';
-      ghost.style.width = `${state.width}px`;
-      ghost.style.height = `${state.height}px`;
-      const clone = source.cloneNode(true) as HTMLElement;
-      clone.removeAttribute('data-tab-id');
-      clone.classList.add('tab-drag-lift');
-      ghost.append(clone);
-      shield.append(ghost);
-      shield.showPopover();
-      shield.setPointerCapture(state.pointerId);
-      state.active = true;
-      suppressClick = true;
-      setPreview(state.original);
-      setDragId(state.id);
-      lastFrame = 0;
-      frame = requestAnimationFrame(tick);
-    }
-    event.preventDefault();
-    update();
-  }
-
-  async function finish(event: PointerEvent) {
-    // The browser may synthesize a click after pointerup, including after Escape.
-    setTimeout(() => { suppressClick = false; }, 0);
-    const state = drag;
-    if (!state || state.pointerId !== event.pointerId) return;
-    if (!state.active) { drag = undefined; return; }
-    state.x = event.clientX; state.y = event.clientY;
-    update();
-    const target = state.target?.dataset.workspaceId;
-    const rect = list.getBoundingClientRect();
-    if (!target && (state.x < rect.left - 24 || state.x > rect.right + 24
-      || state.y < rect.top - 24 || state.y > rect.bottom + 24)) { cancel(); return; }
-    cancelAnimationFrame(frame);
-    clearTarget();
-    const next = displayed();
-    const ids = next.map(tab => tab.id);
-    const index = ids.indexOf(state.id);
-    const changed = !sameOrder(ids, state.original.map(tab => tab.id));
-    pending = ids;
-    // Release pointer capture before waiting for persistence or the settling animation.
-    if (shield.hasPointerCapture(state.pointerId)) shield.releasePointerCapture(state.pointerId);
-    drag = undefined;
-    const destination = rows().find(row => row.dataset.tabId === state.id)!.getBoundingClientRect();
-    const animation = !target && !reducedMotion() ? ghost?.animate([
-      {transform: ghost.style.transform}, {transform: `translate3d(${destination.left}px, ${destination.top}px, 0)`},
-    ], {duration: 170, easing, fill: 'forwards'}) : undefined;
-    if (animation) ghost?.firstElementChild?.animate([
-      {transform: 'scale(1.025)'}, {transform: 'scale(1)', boxShadow: 'none'},
-    ], {duration: 170, easing, fill: 'forwards'});
-    try {
-      await Promise.all([
-        target ? props.move(state.id, target) : changed ? props.reorder(state.id, ids[index + 1] ?? null, state.workspaceId) : Promise.resolve(),
-        animation?.finished.catch(() => {}),
-      ]);
-      setAnnouncement(target ? 'Tab moved to workspace.' : `Tab moved to position ${index + 1} of ${ids.length}.`);
-    } catch (error) {
-      props.report(error);
-      setAnnouncement('Could not save tab order. Original order restored.');
-    } finally {
-      pending = undefined;
-      cleanup();
-      setPreview(null);
-      if (state.focus?.isConnected) state.focus.focus({preventScroll: true});
-    }
-  }
-
-  const escape = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' && drag?.active) { event.preventDefault(); event.stopPropagation(); cancel(); }
-  };
-  const lostCapture = () => { if (!pending) cancel(); };
+  const drag = createSidebarDrag({list: () => list, line: () => dropLine, shield: () => shield, items: ordered, workspace: () => props.workspaceId,
+    selected: selection, move: props.moveItems, report: props.report, preview: animatePreview});
   createEffect(() => {
-    const tabs = props.tabs;
-    const workspace = props.workspaceId;
-    if (drag && (workspace !== drag.workspaceId
-      || !sameOrder(tabs.map(tab => tab.id), drag.original.map(tab => tab.id)))) cancel();
+    const rows = ordered();
+    drag.invalidate(props.workspaceId, rows);
+    if (props.workspaceId !== previousWorkspace) {previousWorkspace = props.workspaceId; setSelected([]); setEditing(''); anchor = '';}
+    else setSelected(current => current.filter(id => rows.some(row => row.id === id)));
   });
-  window.addEventListener('pointermove', move, {passive: false});
-  window.addEventListener('pointerup', finish);
-  window.addEventListener('pointercancel', cancel);
-  window.addEventListener('blur', cancel);
-  window.addEventListener('keydown', escape, true);
-  const click = (event: MouseEvent) => {
-    if (suppressClick) { event.preventDefault(); event.stopPropagation(); suppressClick = false; }
-  };
-  onMount(() => list.addEventListener('click', click, true));
-  onCleanup(() => {
-    list.removeEventListener('click', click, true);
-    alive = false;
-    cleanup();
-    for (const animation of animations.values()) animation.cancel();
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', finish);
-    window.removeEventListener('pointercancel', cancel);
-    window.removeEventListener('blur', cancel);
-    window.removeEventListener('keydown', escape, true);
+  async function create(group: boolean) {
+    if (busy()) return;
+    setBusy(true);
+    try {setEditing(await props.createFolder(group ? selection() : [], group ? null : contextFolderId)); setSelected([]);}
+    catch (error) {props.report(error);}
+    finally {setBusy(false);}
+  }
+  function click(event: MouseEvent) {
+    if (drag.suppress()) {event.preventDefault(); event.stopPropagation(); return;}
+    const target = event.target as HTMLElement;
+    if (target.closest('.tab-close, .folder-close, input')) return;
+    if (target.closest('.folder-toggle')) {setSelected([]); return;}
+    const row = target.closest<HTMLElement>('[data-item-id]');
+    if (!row) return;
+    const id = row.dataset.itemId!;
+    if (event.shiftKey || event.metaKey || event.ctrlKey) {
+      event.preventDefault(); event.stopPropagation();
+      const visible = ordered().map(item => item.id);
+      if (event.shiftKey) {
+        const start = Math.max(0, visible.indexOf(anchor || props.selectedId || id));
+        const end = visible.indexOf(id);
+        const range = visible.slice(Math.min(start, end), Math.max(start, end) + 1);
+        setSelected(event.metaKey || event.ctrlKey ? [...new Set([...selected(), ...range])] : range);
+      } else {setSelected(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id]); anchor = id;}
+      row.querySelector<HTMLButtonElement>('.tab-select, .folder-name')?.focus();
+    } else {anchor = id; setSelected([id]);}
+  }
+  function key(event: KeyboardEvent) {
+    if ((event.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) return;
+    if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'g') {
+      event.preventDefault(); event.stopPropagation();
+      if (!selection().length && props.selectedId) setSelected([props.selectedId]);
+      void create(true);
+    } else if (event.key === 'Escape') {setSelected([]); anchor = '';}
+  }
+  function context(event: MouseEvent) {
+    if ((event.target as HTMLElement).closest('input')) return;
+    event.preventDefault();
+    const item = items().get((event.target as HTMLElement).closest<HTMLElement>('[data-item-id]')?.dataset.itemId || '');
+    setContextItem(item);
+    contextFolderId = item?.kind === 'folder' ? item.id : item?.folderId ?? null;
+    menuFocus = (list.getRootNode() as ShadowRoot).activeElement as HTMLElement | null;
+    menu.style.left = `${Math.min(event.clientX, innerWidth - 210)}px`;
+    menu.showPopover();
+    menu.style.top = `${Math.max(0, Math.min(event.clientY, innerHeight - menu.getBoundingClientRect().height - 8))}px`;
+    menu.querySelector<HTMLButtonElement>('button')?.focus();
+  }
+  onMount(() => {
+    const sidebar = list.closest('aside')!;
+    list.addEventListener('click', click, true);
+    sidebar.addEventListener('contextmenu', context);
+    sidebar.addEventListener('keydown', key, true);
+    onCleanup(() => {list.removeEventListener('click', click, true); sidebar.removeEventListener('contextmenu', context); sidebar.removeEventListener('keydown', key, true);});
   });
-
   return <>
-    <nav ref={list} class="tab-list" aria-label="Tabs" classList={{'tabs-dragging': !!dragId()}}
-      onDragStart={event => event.preventDefault()}>
-      <For each={ids()}>{id => {
-        const initial = tabById().get(id)!;
-        return <div class="tab-row" data-tab-id={id}
-          classList={{selected: props.selectedId === id, 'tab-drag-source': dragId() === id}}
-          onPointerDown={event => start(event, id)}>{props.renderTab(() => tabById().get(id) ?? initial)}</div>;
+    <nav ref={list} class="tab-list" aria-label="Tabs" classList={{'tabs-dragging': drag.active()}} onDragStart={event => event.preventDefault()}>
+      <For each={displayed().map(item => item.id)}>{id => {
+        const initial = items().get(id)!;
+        const item = () => items().get(id) ?? initial;
+        const initialTab = tabById().get(id)!;
+        const initialFolder = folderById().get(id)!;
+        const folder = () => folderById().get(id) ?? initialFolder;
+        return <div class={initial.kind === 'tab' ? 'tab-row' : 'folder-row'} data-item-id={id}
+          data-tab-id={initial.kind === 'tab' ? id : undefined} data-folder-id={initial.kind === 'folder' ? id : undefined}
+          classList={{selected: props.selectedId === id, 'multi-selected': selected().length > 1 && selected().includes(id), 'folder-child': !!item().folderId}}
+          style={{'margin-left': `${item().depth * 12}px`}}
+          onPointerDown={event => drag.start(event, item())}>
+          <Show when={initial.kind === 'folder'} fallback={props.renderTab(() => tabById().get(id) ?? initialTab)}>
+            <button type="button" class="folder-toggle" aria-label={`${folder()?.collapsed ? 'Expand' : 'Collapse'} ${folder()?.name}`}
+              aria-expanded={!folder()?.collapsed} onClick={() => void props.updateFolder(id, {collapsed: folder().collapsed ? 0 : 1}).catch(props.report)}>
+              <Icon name={folder()?.collapsed ? 'folder' : 'folder-open'} size={16}/>
+            </button>
+            <FolderName folder={folder()} editing={editing() === id} edit={() => setEditing(id)} finish={() => setEditing('')}
+              setCollapsed={collapsed => props.updateFolder(id, {collapsed})} save={name => props.updateFolder(id, {name})} report={props.report}/>
+            <IconButton class="folder-close" variant="ghost" size="sm" icon="close" label={`Remove ${folder()?.name} folder`}
+              onClick={() => {setRemoveError(''); setRemoving(folder());}}/>
+          </Show>
+        </div>;
       }}</For>
+      <div ref={dropLine} class="sidebar-drop-line" aria-hidden="true" hidden/>
     </nav>
-    <div ref={shield} class="tab-drag-shield" popover="manual" aria-hidden="true" onLostPointerCapture={lostCapture}/>
-    <span class="tab-reorder-announcement" role="status" aria-live="polite">{announcement()}</span>
+    <div ref={shield} class="tab-drag-shield" popover="manual" aria-hidden="true" onLostPointerCapture={() => {if (drag.active()) drag.cancel();}}/>
+    <div ref={menu} class="workspace-menu sidebar-menu" popover="auto" role="menu" aria-label="Sidebar actions" onKeyDown={event => {
+      if (event.key === 'Escape' || event.key === 'Tab') {menu.hidePopover(); menuFocus?.focus();}
+    }}><button type="button" role="menuitem" disabled={busy()} onClick={() => {menu.hidePopover(); void create(false);}}>
+      <Icon name="folder" size={15}/>Create new folder</button>
+      <Show when={contextItem()?.kind === 'folder'}>
+        <button type="button" role="menuitem" class="sidebar-rename-folder" onClick={() => {
+          menu.hidePopover(); setEditing(contextItem()!.id);
+        }}><Icon name="edit" size={15}/>Rename folder</button>
+        <button type="button" role="menuitem" class="sidebar-remove-folder" onClick={() => {
+          menu.hidePopover(); setRemoveError(''); setRemoving(folderById().get(contextItem()!.id) ?? null);
+        }}><Icon name="trash" size={15}/>Remove folder</button>
+      </Show>
+      <Show when={contextItem()?.kind === 'tab'}>
+        <button type="button" role="menuitem" class="sidebar-close-tab" onClick={() => {
+          menu.hidePopover(); void props.closeTab(contextItem()!.id).catch(props.report);
+        }}><Icon name="close" size={15}/>Close tab</button>
+      </Show>
+    </div>
+    <Dialog id="hydra-remove-folder" open={!!removing()} onClose={() => setRemoving(null)}
+      title={`Remove “${removing()?.name || 'folder'}”?`} description="Remove the folder and choose what happens to its tabs.">
+      <Show when={removeError()}><p class="dialog-error" role="alert">{removeError()}</p></Show>
+      <div class="folder-remove-actions">
+        <Button class="folder-remove-keep" disabled={removingBusy()} onClick={() => void remove(false)}>Keep tabs</Button>
+        <Button class="folder-remove-all" variant="danger" disabled={removingBusy()} onClick={() => void remove(true)}>Close tabs</Button>
+        <Button variant="ghost" disabled={removingBusy()} onClick={() => setRemoving(null)}>Cancel</Button>
+      </div>
+    </Dialog>
+    <span class="tab-reorder-announcement" role="status" aria-live="polite">{drag.announcement()}</span>
   </>;
 }

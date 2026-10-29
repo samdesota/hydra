@@ -43,6 +43,7 @@
     "test:whiteboard-conversations": "node tools/whiteboard-conversations.mjs",
     "test:whiteboard-migration": "node tools/whiteboard-migration.mjs",
     "test:new-tab": "node tools/new-tab-smoke.mjs",
-    "test:permissions": "node tools/permission-smoke.mjs"
+    "test:permissions": "node tools/permission-smoke.mjs",
+    "test:tab-folders": "node tools/tab-folders-smoke.mjs"
   }
 }

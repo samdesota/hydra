@@ -292,3 +292,21 @@ test('agent browser panes persist, synchronize, validate URLs and support update
   await repo.refresh();
   assert.equal(repo.get(board.id)!.cards.some(c => c.id === created.id), false);
 });
+
+test('emoji changes synchronize, survive restart, reset and roll back on failure', async t => {
+  const f = await fixture(t), first = await f.open(), second = await f.open();
+  const id = f.source.boards[0].id;
+  assert.equal(first.get(id)?.emoji, undefined);
+  await first.change({type: 'setEmoji', id, emoji: '👩🏽‍🍳'});
+  await second.refresh();
+  assert.equal(second.get(id)?.emoji, '👩🏽‍🍳');
+  await f.restart();
+  assert.equal((await f.open()).get(id)?.emoji, '👩🏽‍🍳');
+  f.fail(true);
+  await assert.rejects(first.change({type: 'setEmoji', id, emoji: '🍕'}), /Disconnected/);
+  assert.equal(first.get(id)?.emoji, '👩🏽‍🍳');
+  f.fail(false);
+  await first.change({type: 'setEmoji', id, emoji: ''});
+  await f.restart();
+  assert.equal((await f.open()).get(id)?.emoji, '');
+});

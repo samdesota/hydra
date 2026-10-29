@@ -24,6 +24,7 @@ import {openBrowserPersistence, openRepository} from './repository';
 import {tabsQuery, workspaceQuery, type Workspace} from './model';
 import {CaptureWidget} from '../../factory/widget/capture-widget';
 declare const __FACTORY_DEV__: boolean;
+import {WhiteboardIconPicker} from './whiteboard-icon-picker';
 import {EmojiPicker} from './emoji-picker';
 import {DEFAULT_HUE} from './workspace-appearance';
 import {WorkspaceSelector} from './workspace-selector';
@@ -110,6 +111,7 @@ async function start() {
     }
     const [settingsOpen, setSettingsOpen] = createSignal(false);
     const [newTabOpen, setNewTabOpen] = createSignal(false);
+    const boardEmoji = (url: string) => {boardRevision(); const id = boardIdFromUrl(url); return id ? whiteboards.get(id)?.emoji : undefined;};
     const boardTitle = (url: string) => { boardRevision(); const id = boardIdFromUrl(url); return id ? whiteboards.title(id) : undefined; };
     const selectedBoard = () => boardIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
     async function createWhiteboard() {
@@ -190,7 +192,7 @@ async function start() {
           closeTab={controller.closeTab} removeFolder={controller.removeFolder} createFolder={controller.createFolder} updateFolder={controller.updateFolder} moveItems={controller.moveSidebarItems} report={report} renderTab={tab => <>
             <Button variant="ghost" class="tab-select" title={agentIdFromUrl(tab().url) ? tab().title : tab().url} aria-current={selection().selectedId === tab().id ? 'page' : undefined}
               onClick={() => act(() => controller.selectTab(tab().id))}>
-              <Show when={boardIdFromUrl(tab().url) || agentIdFromUrl(tab().url)} fallback={<TabFavicon url={tab().url} src={selection().native.find(native => native.id === tab().id)?.faviconUrl}/>}><Icon name={boardIdFromUrl(tab().url) ? 'grid' : 'layers'} size={16}/></Show><span>{boardTitle(tab().url) || tab().title || 'New tab'}</span>
+              <Show when={boardIdFromUrl(tab().url) || agentIdFromUrl(tab().url)} fallback={<TabFavicon url={tab().url} src={selection().native.find(native => native.id === tab().id)?.faviconUrl}/>}><Show when={boardEmoji(tab().url)} fallback={<Icon name={boardIdFromUrl(tab().url) ? 'grid' : 'layers'} size={16}/>}><span class="whiteboard-emoji" aria-hidden="true">{boardEmoji(tab().url)}</span></Show></Show><span>{boardTitle(tab().url) || tab().title || 'New tab'}</span>
             </Button>
             <IconButton class="tab-close" variant="ghost" size="sm" icon="close" label={`Close ${tab().title || 'New tab'}`} onClick={() => act(() => controller.closeTab(tab().id))}/>
           </>}/>
@@ -204,7 +206,7 @@ async function start() {
         save={width => act(() => repository.client.dispatch('setSidebarWidth', width))}/>
       <Show when={newTabOpen()}><NewTabPopup close={() => setNewTabOpen(false)} navigate={url => controller.createTab(url)} whiteboard={createWhiteboard} agent={openAgent}
         search={searchAddresses}/></Show>
-      <Show when={selectedBoard()} keyed>{id => <div class="whiteboard-host"><WhiteboardEditor openLink={url => act(() => controller.createTab(url))} id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
+      <Show when={selectedBoard()} keyed>{id => <div class="whiteboard-host"><WhiteboardEditor icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url))} id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
         ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <AgentView openLink={url => act(() => controller.createTab(url))} id={card.sessionId!} whiteboard={{boardId, cardId: card.id}} beforeSend={() => whiteboards.flush()} open={id => act(() => openAgent(id))} title={title => {if (whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>}</Show>
       <div class="empty-state" classList={{"has-whiteboard": !!selectedBoard(), "has-agent": !!selectedAgent()}}><EmptyState icon="layers" title={current()?.name || 'Hydra'} description="A fresh space for your next idea.">
         <Button variant="primary" onClick={() => setNewTabOpen(true)}><Icon name="plus" size={16}/>Open a tab</Button>

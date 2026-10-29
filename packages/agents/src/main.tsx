@@ -4,12 +4,17 @@ import {createStore, reconcile} from 'solid-js/store';
 import {api, watch} from './client';
 import {Setup} from './setup';
 import {TurnView} from './turn';
+import {ApprovalGroup} from './approval-group';
+import {readDraft, writeDraft} from './draft';
 import type {Session, Turn, Work, WhiteboardContext} from './types';
 
 function Conversation(props: {id: string; newSession?: () => void; title: (title: string) => void; embedded?: boolean; beforeSend?: () => Promise<void>}) {
   const [state, setState] = createStore<{session?: Session; turns: Turn[]; work: Record<string, Work[]>}>({turns: [], work: {}});
   const [error, setError] = createSignal(''), [connection, setConnection] = createSignal('Connecting…');
-  const [prompt, setPrompt] = createSignal(''), [sending, setSending] = createSignal(false), [older, setOlder] = createSignal(false);
+  const [prompt, updatePrompt] = createSignal(readDraft(props.id)), [sending, setSending] = createSignal(false), [older, setOlder] = createSignal(false);
+  function setPrompt(value: string) {updatePrompt(value); writeDraft(props.id, value);}
+  const pendingApprovals = () => state.turns.filter(turn => turn.status === 'running').flatMap(turn =>
+    (state.work[turn.id] || []).filter(item => item.kind === 'approval' && item.status === 'pending'));
   const [workErrors, setWorkErrors] = createStore<Record<string, string>>({});
   const [moreWork, setMoreWork] = createStore<Record<string, boolean>>({});
   const pages = new Map<string, number>(), loading = new Set<string>();
@@ -78,11 +83,12 @@ function Conversation(props: {id: string; newSession?: () => void; title: (title
     event.preventDefault(); if (sending() || active() || !prompt().trim()) return;
     setSending(true); setError('');
     if (previousPrompt && previousPrompt !== prompt()) requestId = crypto.randomUUID();
-    previousPrompt = prompt();
+    const sentPrompt = prompt();
+    previousPrompt = sentPrompt;
     try {
       await props.beforeSend?.();
-      const turn = await api<Turn>(`/sessions/${props.id}/turns`, {id: requestId, prompt: prompt()});
-      mergeTurns([turn]); setPrompt(''); requestId = crypto.randomUUID(); previousPrompt = '';
+      const turn = await api<Turn>(`/sessions/${props.id}/turns`, {id: requestId, prompt: sentPrompt});
+      mergeTurns([turn]); if (prompt() === sentPrompt) setPrompt(''); requestId = crypto.randomUUID(); previousPrompt = '';
     } catch (error) {setError(String(error));} finally {setSending(false);}
   }
   async function stop() {try {await api(`/sessions/${props.id}/cancel`, {});} catch (error) {setError(String(error));}}
@@ -96,10 +102,13 @@ function Conversation(props: {id: string; newSession?: () => void; title: (title
         load={() => loadWork(turn.id, !!pages.has(turn.id) && !!moreWork[turn.id])} more={!!moreWork[turn.id]} error={workErrors[turn.id] || ''}/>}</For>
       <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
     </div></main>
-    <footer><form class="composer" onSubmit={send}><textarea aria-label="Message agent" placeholder="Follow up with your agent…" rows={2} value={prompt()} onInput={e => setPrompt(e.currentTarget.value)}
+    <footer><Show when={pendingApprovals().length} fallback={<form class="composer" onSubmit={send}><textarea aria-label="Message agent" placeholder="Follow up with your agent…" rows={2} value={prompt()} onInput={e => setPrompt(e.currentTarget.value)}
       onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e);}}/>
-      <div><span class="muted">{active() ? (Object.values(state.work).flat().some(item => item.kind === 'approval' && item.status === 'pending') ? 'Waiting for your decision' : 'Agent is working') : '⌘ Enter to send'}</span><Show when={active()} fallback={<button class="primary" disabled={sending() || !prompt().trim()}>Send ↑</button>}><button type="button" onClick={stop}>Stop ■</button></Show></div>
-    </form></footer>
+      <div><span class="muted">{active() ? 'Agent is working' : '⌘ Enter to send'}</span><Show when={active()} fallback={<button class="primary" disabled={sending() || !prompt().trim()}>Send ↑</button>}><button type="button" onClick={stop}>Stop ■</button></Show></div>
+    </form>}>
+      <div class="approval-dock"><div class="approval-dock-content"><ApprovalGroup sessionId={props.id} items={pendingApprovals()} stop={stop}/></div>
+      </div>
+    </Show></footer>
   </div>;
 }
 export function AgentView(props: {openLink?: (url: string) => void; id: string; newSession?: () => void; title: (title: string) => void; open: (id: string) => void; whiteboard?: WhiteboardContext; beforeSend?: () => Promise<void>}) {

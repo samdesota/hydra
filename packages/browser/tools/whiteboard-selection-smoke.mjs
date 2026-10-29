@@ -64,11 +64,12 @@ async function fill(selector, text) {
   await cdp.evaluate(shell, `${element(selector)}.select()`);
   await cdp.send('Input.insertText', {text}, shell);
 }
-async function drag(selector, dx, dy, cancel = false) {
+async function drag(selector, dx, dy, cancel = false, hovering) {
   const p = await point(selector);
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...p}, shell);
   await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, ...p}, shell);
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', button: 'left', buttons: 1, x: p.x + dx, y: p.y + dy}, shell);
+  await hovering?.({x: p.x + dx, y: p.y + dy});
   if (cancel) await cdp.send('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27}, shell);
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', button: 'left', clickCount: 1, x: p.x + dx, y: p.y + dy}, shell);
 }
@@ -103,7 +104,9 @@ async function marquee(start, end, modifiers = 0, cancel = false) {
 const selectedCount = () => cdp.evaluate(shell, `${root}.querySelectorAll('.wb-selected').length`);
 try {
   await start();
-  await click('.new-tab'); await key('Enter','Enter',13);
+  await cdp.evaluate(shell, `${element('.new-tab')}.click()`);
+  await until('whiteboard launcher option', () => cdp.evaluate(shell, `[...${root}.querySelectorAll('.launcher-result')].some(row => row.querySelector('strong')?.textContent === 'New whiteboard')`));
+  await cdp.evaluate(shell, `[...${root}.querySelectorAll('.launcher-result')].find(row => row.querySelector('strong')?.textContent === 'New whiteboard').click()`);
   await until('whiteboard', () => cdp.evaluate(shell, `!!${element('.wb')}`));
   const id = (await board()).id;
   const boardTab = await cdp.evaluate(shell, 'hydra.workspaces.state().selectedId');
@@ -157,9 +160,84 @@ try {
     await screenshot('group-centered');
     await click('[aria-label="Reset view"]');
   });
+  await check('canvas click clears multi-selection without a focus ring; group outlines distinguish selection', async () => {
+    for (const theme of ['light', 'dark']) {
+      await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: theme}]}, shell);
+      await click('.wb-group-handle');
+      assert.equal(await selectedCount(), 0);
+      assert.equal(await cdp.evaluate(shell, `${root}.querySelectorAll('.wb-group-selected').length`), 1);
+      const selected = await cdp.evaluate(shell, `getComputedStyle(${element('.wb-group')}).outlineStyle`);
+      assert.equal(selected, 'solid');
+      await screenshot(`group-selected-${theme}`);
+      const p = await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect(); return {x:r.x+40,y:r.y+100};})()`);
+      for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'left', clickCount:1, ...p}, shell);
+      assert.equal(await selectedCount(), 0);
+      const state = await cdp.evaluate(shell, `(() => {
+        const viewport=${element('.wb-viewport')}, group=getComputedStyle(${element('.wb-group')});
+        return {focused:${root}.activeElement === viewport, outline:getComputedStyle(viewport).outlineStyle,
+          groupOutline:group.outlineStyle, groupBorder:group.borderTopWidth};
+      })()`);
+      assert.deepEqual(state, {focused:true, outline:'none', groupOutline:'none', groupBorder:'1px'});
+      await screenshot(`group-unselected-${theme}`);
+    }
+  });
+  await check('group title uses a text-sized focus underline and delete icon is centered', async () => {
+    for (const theme of ['light', 'dark']) {
+      await cdp.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme',value:theme}]}, shell);
+      await until('theme applied', () => cdp.evaluate(shell, `document.querySelector('webui-browser-app').dataset.theme === '${theme}'`));
+      await fill('[aria-label="Group title"]', 'Plan');
+      const shortWidth = await cdp.evaluate(shell, `${element('[aria-label="Group title"]')}.getBoundingClientRect().width`);
+      await fill('[aria-label="Group title"]', 'Product planning');
+      const state = await cdp.evaluate(shell, `(() => {
+        const input=${element('[aria-label="Group title"]')}, style=getComputedStyle(input);
+        const button=${element('.wb-group-delete')}.getBoundingClientRect(), icon=${element('.wb-group-delete svg')}.getBoundingClientRect();
+        return {width:input.getBoundingClientRect().width, outline:style.outlineStyle, border:style.borderBottomWidth,
+          borderColor:style.borderBottomColor, dx:Math.abs(button.x+button.width/2-icon.x-icon.width/2), dy:Math.abs(button.y+button.height/2-icon.y-icon.height/2)};
+      })()`);
+      assert.ok(state.width > shortWidth + 40);
+      assert.equal(state.outline, 'none');
+      assert.equal(state.border, '1px');
+      assert.notEqual(state.borderColor, 'rgba(0, 0, 0, 0)');
+      assert.ok(state.dx < 1 && state.dy < 1);
+      await screenshot(`group-title-editing-${theme}`);
+      await click('.wb-group-handle'); await saved();
+    }
+    await key('Escape','Escape',27);
+    await click(selector(0)+' .wb-card-top');
+    assert.equal(await selectedCount(), 1);
+    assert.equal(await cdp.evaluate(shell, `!!${element('.wb-group-selected')}`), false);
+    await key('Escape','Escape',27);
+  });
+  await check('clicking a member replaces group selection with just that card', async () => {
+    const assertCardOnly = async () => {
+      assert.equal(await selectedCount(), 1);
+      assert.equal(await cdp.evaluate(shell, `${element('.wb-selected')}.dataset.cardId`), initial[0].id);
+      assert.equal(await cdp.evaluate(shell, `!!${element('.wb-group-selected')}`), false);
+      assert.equal(await cdp.evaluate(shell, `${element('.wb-toolbar-end > .wb-status')}.textContent`), '1 selected');
+    };
+    for (const theme of ['light', 'dark']) {
+      await cdp.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme',value:theme}]}, shell);
+      await until('theme applied', () => cdp.evaluate(shell, `document.querySelector('webui-browser-app').dataset.theme === '${theme}'`));
+      await click('.wb-group-handle');
+      assert.equal(await cdp.evaluate(shell, `!!${element('.wb-group-selected')}`), true);
+      await click(selector(0)+' .wb-card-top');
+      await assertCardOnly();
+      await screenshot(`card-selected-after-group-${theme}`);
+    }
+    const before = await board();
+    await click('.wb-group-handle');
+    await drag(selector(0)+' .wb-card-top',24,12,true, assertCardOnly);
+    await saved();
+    assert.deepEqual(await board(), before);
+    await key('Escape','Escape',27);
+  });
   await check('group drag moves members; individual movement and resize update frame', async () => {
     const before = await board();
-    await drag('.wb-group-handle',40,25); await saved();
+    await drag('.wb-group-handle',40,25,false, async () => {
+      assert.equal(await selectedCount(), 0);
+      assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element('.wb-group-selected')}).outlineStyle`), 'solid');
+      await screenshot('dragging-selected-group');
+    }); await saved();
     await until('group moved',async ()=>(await board()).cards[0].x===before.cards[0].x+40);
     assert.equal((await board()).cards[1].y,before.cards[1].y+25);
     await key('Escape','Escape',27);
@@ -178,7 +256,7 @@ try {
     assert.deepEqual(await board(),before);
     const transform=(await viewportState()).transform;
     const p=await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect();return {x:r.x+40,y:r.y+100};})()`);
-    await cdp.send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:20,deltaY:30,...p},shell);
+    await cdp.send('Input.dispatchMouseEvent',{type:'mouseWheel',modifiers:4,deltaX:20,deltaY:30,...p},shell);
     await until('wheel pans',async ()=>(await viewportState()).transform!==transform);
     await click('[aria-label="Reset view"]');
     await click('.wb-group-handle');
@@ -233,13 +311,36 @@ try {
     assert.deepEqual((await board()).cards,before.cards);
     await cdp.evaluate(shell, `hydra.whiteboards.client.dispatch('change',${JSON.stringify({type:'putGroup',id,group:before.groups[0]})})`);
     await key('Escape','Escape',27);
-    await click('[aria-label="Zoom in"]');
-    await drag(incomingSelector+' .wb-card-top',-120,120); await saved();
+    await click('[aria-label="Zoom out"]');
+    await drag(incomingSelector+' .wb-card-top',-60,120); await saved();
     assert.equal((await board()).groups[0].cardIds.length,2);
-    await drag(incomingSelector+' .wb-card-top',-240,0,true); await saved();
+    const highlighted = () => cdp.evaluate(shell, `!!${element('.wb-group-drop-target')}`);
+    const waitForHighlight = async () => {
+      assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element('[aria-label="Dragging card or canvas"]')}).outlineStyle`), 'none');
+      assert.equal(await highlighted(), false);
+      await until('delayed group drop highlight', highlighted);
+      assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element('.wb-group-drop-target')}).outlineStyle`), 'dashed');
+    };
+    await drag(incomingSelector+' .wb-card-top',-120,0,true, waitForHighlight); await saved();
     assert.equal((await board()).groups[0].cardIds.length,2);
-    await drag(incomingSelector+' .wb-card-top',-240,0); await saved();
+    assert.equal(await highlighted(), false);
+    const oldFrame = await cdp.evaluate(shell, `${element('.wb-group')}.getBoundingClientRect().right`);
+    await drag(incomingSelector+' .wb-card-top',-120,0,false, async p => {
+      await waitForHighlight();
+      for (const theme of ['light', 'dark']) {
+        await cdp.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme',value:theme}]}, shell);
+        await until('theme applied', () => cdp.evaluate(shell, `document.querySelector('webui-browser-app').dataset.theme === '${theme}'`));
+        await screenshot(`group-drop-target-${theme}`);
+      }
+      await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',button:'left',buttons:1,x:p.x+400,y:p.y}, shell);
+      assert.equal(await highlighted(), false);
+      await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',button:'left',buttons:1,...p}, shell);
+      await waitForHighlight();
+    }); await saved();
     await until('joined group',async()=>(await board()).groups[0].cardIds.includes(incoming));
+    assert.equal(await highlighted(), false);
+    assert.ok(await cdp.evaluate(shell, `${element('.wb-group')}.getBoundingClientRect().right`) > oldFrame);
+    await screenshot('group-expanded-after-drop');
     await click('[aria-label="Reset view"]');
     await screenshot('card-added-to-group');
     const joined=await board();

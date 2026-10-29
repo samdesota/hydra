@@ -23,7 +23,7 @@ Clear selection with Escape before moving an individual member. The frame follow
 and sizes. **Command-Shift-G** (or **Ungroup**) removes selected group frames while keeping their cards. The group’s delete button offers to keep or delete its items.
 Drop a card fully inside a group to add it; cards from other groups transfer membership. Partial overlap or dropping outside leaves membership unchanged. Individual cards remain movable; moving a whole group does not merge groups.
 Right-click a card to **Delete card** or **Remove from group** without moving it. Groups are non-nested and persisted.
-Scroll to pan; use the header or Ctrl/Command-scroll to zoom.
+Hold Command and scroll to pan; hold Command and pinch to zoom, or use the header zoom buttons.
 Escape cancels an active move or resize, including after interacting with a widget.
 Image cards show only the image, with hover controls and an expand button. The expanded
 viewer fills the board: drag or scroll to pan, pinch or use +/− to zoom, Fit to reset,
@@ -40,8 +40,8 @@ it or press Enter for a default size. Use the compact address field and back/for
 buttons to navigate. The shared address field displays the page title; click it
 to edit the URL, search Google, or choose local history and bookmarks. Explicit
 URLs appear first in the suggestions. Use arrow keys and Enter to choose, or
-Escape to return to the title. Click the page before scrolling or typing; click outside to
-return scrolling to canvas panning. Drag the left edge of the URL bar to move the
+Escape to return to the title. Scroll or pinch over the page to navigate its contents. Hold Command to pan or
+zoom the whiteboard instead. Drag the left edge of the URL bar to move the
 card and use the corner to resize it. Native pages retain their history and form state when switching boards.
 Deleting the card closes its page. URLs and geometry are saved with the board;
 read-only standalone viewers show a URL placeholder. Browser surfaces use atomic
@@ -52,10 +52,10 @@ and parking; ordinary append/remove operations must not be used for live surface
 
 In Hydra, right-click empty canvas and choose **New conversation**, then drag a
 rectangle to size it. Enter places a default viewport at the menu location;
-Escape cancels. Move and resize it like other cards. Click the conversation (or
-focus the card and press Enter) before typing or scrolling. Escape or a click
-outside returns wheel gestures to canvas panning; Ctrl/Command-scroll still
-zooms. Model/folder setup, streaming, Stop, and lazy history use the existing
+Escape cancels. Move and resize it like other cards. Scroll over a conversation to scroll its contents without activating it first.
+Hold Command while scrolling to pan the whiteboard, or while pinching to zoom
+the whiteboard around the pointer. Without Command, browser panes scroll and
+pinch-zoom their own pages. Drag panel headers to move cards. Model/folder setup, streaming, Stop, and lazy history use the existing
 agent UI. Closing a board does not stop its turns. Deleting the card preserves
 session history, but revokes its whiteboard reads; subsequent turns report the
 missing placement. Imported/exported placeholders cannot start conversations.

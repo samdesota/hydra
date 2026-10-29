@@ -101,8 +101,9 @@ const evaluate = code => cdp.evaluate(shell, code);
 async function key(key, code) {for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode: code, text: key === 'Enter' && type === 'keyDown' ? '\r' : ''}, shell);}
 try {
   await start();
-  await cdp.evaluate(shell, `${root}.querySelector('.new-tab').click()`);
-  await until('launcher ready', () => cdp.evaluate(shell, `!!${root}.querySelector('#launcher-results [role=option]')`));
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  await click('.new-tab');
+  await until('launcher options', () => evaluate(`!!${element('#launcher-results [role=option]')}`));
   await click('#launcher-results [role=option]');
   await until('whiteboard', () => evaluate(`!!${element('.wb')}`));
   await check('create browser from board menu', async () => {
@@ -128,42 +129,50 @@ try {
   });
   const pageTarget = await until('page target', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === origin + '/first'));
   let page = await cdp.attach(pageTarget.targetId);
-  const wheel = async () => {const p = await point('.wb-browser-surface'); await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel', ...p, deltaX:0, deltaY:80}, shell);};
   await check('fullscreen and double-click centering', async () => {
     await cdp.evaluate(page, "document.querySelector('input').value = 'Keep through fullscreen'");
     await checkFullscreen({cdp, shell, root, selector: '.wb-browser-card', screenshot});
     assert.equal(await cdp.evaluate(page, "document.querySelector('input').value"), 'Keep through fullscreen');
     await cdp.evaluate(page, "document.querySelector('input').value = ''");
   });
-  await check('inactive wheel pans board, active wheel scrolls page', async () => {
-    const before = (await viewportState()).transform;
+  // A native keycode makes CDP exercise the browser keyboard handler; without
+  // it Chromium deliberately bypasses native shortcuts and notifications.
+  async function command(held) {
+    await cdp.send('Input.dispatchKeyEvent', {type:held?'rawKeyDown':'keyUp',key:'Meta',code:'MetaLeft',windowsVirtualKeyCode:91,nativeVirtualKeyCode:55,modifiers:held?4:0}, shell);
+    await until(held?'Command shield shown':'Command shield removed', () => evaluate(`!!${element('.wb-command-shield')} === ${held}`));
+    // Native hit testing follows the compositor frame, not just the DOM update.
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  }
+  const wheel = async (modifiers = 0) => {
+    if (modifiers & 4) await command(true);
+    const p = await point('.wb-browser-surface');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', modifiers, ...p}, shell);
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel', modifiers, ...p, deltaX:0, deltaY:80}, shell);
+    if (modifiers & 4) await command(false);
+  };
+  await check('hover scrolls page; Command scroll pans only the board', async () => {
+    const before = await viewportState();
     await wheel();
-    await until('board pan', async () => (await viewportState()).transform !== before);
-    assert.equal(await cdp.evaluate(page, 'scrollY'), 0);
-    await click('.wb-browser-shield');
-    const active = (await viewportState()).transform;
-    await wheel();
-    await until('page scroll', () => cdp.evaluate(page, 'scrollY > 0'));
-    assert.equal((await viewportState()).transform, active);
-    assert.equal(await evaluate(`!!${element('.wb')}`), true, 'page focus retains board selection');
-    await screenshot('browser-active');
-    await click('[aria-label="Whiteboard title"]');
-    assert.equal(await evaluate(`!!${element('.wb-browser-shield')}`), true);
+    await until('page scroll without activation', () => cdp.evaluate(page, 'scrollY > 0'));
+    assert.deepEqual(await viewportState(), before);
+    const scroll = await cdp.evaluate(page, 'scrollY');
+    await wheel(4);
+    await until('Command board pan', async () => (await viewportState()).transform !== before.transform);
+    assert.equal(await cdp.evaluate(page, 'scrollY'), scroll);
+    await click('[aria-label="Reset view"]');
     await cdp.evaluate(page, 'scrollTo(0, 0)');
+    await screenshot('browser-hover-scroll');
   });
   async function pageClick(selector) {
     const offset = await evaluate(`(() => {const r=${element('.wb-browser-surface')}.getBoundingClientRect();return {x:r.x,y:r.y,scale:r.width/${element('.wb-browser-surface')}.offsetWidth};})()`);
     const p = await cdp.evaluate(page, `(() => {const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
     for (const type of ['mouseMoved','mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'left', clickCount:1,x:offset.x+p.x*offset.scale,y:offset.y+p.y*offset.scale}, shell);
   }
-  await check('active page pinch zoom leaves shell and whiteboard unchanged', async () => {
+  await check('hover pinch zoom leaves shell and whiteboard unchanged', async () => {
     const before = await viewportState();
     const shellScale = await evaluate('visualViewport.scale');
     const pageScale = await cdp.evaluate(page, 'visualViewport.scale');
-    await click('.wb-browser-shield');
-    await pageClick('input');
-    await until('active page receives focus', () => cdp.evaluate(page,
-      "document.activeElement === document.querySelector('input')"));
     const p = await point('.wb-browser-surface');
     await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...p}, shell);
     for (const session of [shell, page]) await cdp.evaluate(session, `(() => {
@@ -193,6 +202,42 @@ try {
     assert.equal(await evaluate('visualViewport.scale'), shellScale);
     await click('[aria-label="Whiteboard title"]');
   });
+  await check('Command pinch over focused page zooms only the board; release restores page input', async () => {
+    await pageClick('input');
+    const before = await viewportState();
+    const pageScale = await cdp.evaluate(page, 'visualViewport.scale');
+    const scroll = await cdp.evaluate(page, 'scrollY');
+    const p = await point('.wb-browser-surface');
+    await command(true);
+    assert.equal(await cdp.evaluate(page, "document.activeElement === document.querySelector('input')"), true, 'shield preserves page keyboard focus');
+    await cdp.send('Input.synthesizePinchGesture', {...p, scaleFactor:1.3, relativeSpeed:400, gestureSourceType:'mouse'}, shell);
+    await until('Command pinch zoom', async () => (await viewportState()).zoom !== before.zoom);
+    await screenshot('browser-command-zoom');
+    await command(false);
+    assert.ok(Math.abs(await cdp.evaluate(page, 'visualViewport.scale') - pageScale) < .00001, 'page scale is unchanged');
+    assert.equal(await cdp.evaluate(page, 'scrollY'), scroll);
+    await click('[aria-label="Reset view"]');
+    await wheel();
+    await until('page scroll after Command release', () => cdp.evaluate(page, `scrollY > ${scroll}`));
+    await screenshot('browser-command-gestures');
+    await cdp.evaluate(page, 'scrollTo(0, 0)');
+  });
+  await check('shield resets on blur and ordinary browser shortcuts retain page input', async () => {
+    await pageClick('input');
+    await cdp.evaluate(page, "document.querySelector('input').value = 'Command still edits the page'");
+    await command(true);
+    await cdp.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:4,commands:['selectAll']}, shell);
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:4}, shell);
+    assert.equal(await cdp.evaluate(page, "document.activeElement === document.querySelector('input')"), true);
+    assert.equal(await cdp.evaluate(page, "(() => {const input=document.querySelector('input');return input.selectionStart===0 && input.selectionEnd===input.value.length;})()"), true, 'Command+A reaches the page');
+    await evaluate("window.dispatchEvent(new Event('blur'))");
+    assert.equal(await evaluate(`!!${element('.wb-command-shield')}`), false);
+    await command(false);
+    await wheel();
+    await until('page scroll after reset', () => cdp.evaluate(page, 'scrollY > 0'));
+    await cdp.evaluate(page, 'scrollTo(0,0)');
+    await cdp.evaluate(page, "document.querySelector('input').value = ''");
+  });
   await check('canvas zoom preserves page viewport, proportions and edge input', async () => {
     // A fixed-size marker near the lower-right edge catches a surface that is
     // clipped or scaled independently of its card, including input routing.
@@ -209,7 +254,7 @@ try {
       await evaluate(`(() => {
         const viewport=${element('.wb-viewport')}, card=${element('.wb-card')}.getBoundingClientRect();
         const current=new DOMMatrix(getComputedStyle(${element('.wb-world')}).transform).a;
-        viewport.dispatchEvent(new WheelEvent('wheel', {bubbles:true,cancelable:true,ctrlKey:true,
+        viewport.dispatchEvent(new WheelEvent('wheel', {bubbles:true,cancelable:true,ctrlKey:true,metaKey:true,
           deltaY:-Math.log(${scale}/current)/.01,clientX:card.x+card.width/2,clientY:card.y+card.height/2}));
       })()`);
       await saved();
@@ -232,7 +277,6 @@ try {
       })()`);
       assert.ok(Math.abs(geometry.width-geometry.logicalWidth*scale) <= 1);
       assert.ok(Math.abs(geometry.height-geometry.logicalHeight*scale) <= 1);
-      if (await evaluate(`!!${element('.wb-browser-shield')}`)) await click('.wb-browser-shield');
       await pageClick('#zoom-marker');
       clicks++;
       await until('scaled edge target receives click', () => cdp.evaluate(page,
@@ -249,7 +293,7 @@ try {
     await cdp.evaluate(page, "document.querySelector('#zoom-marker').remove()");
   });
   await check('web-pane link menu, placement, and toolbar history', async () => {
-    await click('.wb-browser-shield'); await pageClick('input');
+    await pageClick('input');
     await cdp.send('Input.insertText', {text:'Persistent page state'}, shell);
     await until('page input', () => cdp.evaluate(page, `document.querySelector('input').value === 'Persistent page state'`));
     const supportsLinks = await evaluate(`(async () => {const {sendWithPromise}=await import('chrome://resources/js/cr.js');return (await sendWithPromise('hydraNativeTabs')).every(tab=>tab.whiteboardLinks);})()`);
@@ -261,7 +305,6 @@ try {
     await screenshot('native-link-menu');
     await click('.wb-link-menu button:last-child'); await key('Escape', 27);
     assert.equal((await board()).cards.length, 1, 'Escape cancels native-link placement');
-    if (await evaluate(`!!${element('.wb-browser-shield')}`)) await click('.wb-browser-shield');
     await cdp.evaluate(page, `document.querySelector('a').target = '_blank'`);
     const tabsBeforeLink = await evaluate('hydra.database.snapshot().tabs.length');
     await pageClick('a');
@@ -294,7 +337,7 @@ try {
     await screenshot('browser-zoomed');
     const target = (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === origin+'/second');
     page = await cdp.attach(target.targetId);
-    await click('.wb-browser-shield'); await pageClick('input');
+    await pageClick('input');
     await cdp.send('Input.insertText', {text:'Survives board switch'}, shell);
     const current = await evaluate('hydra.workspaces.state().selectedId');
     await evaluate(`hydra.workspaces.createTab('hydra-whiteboard://' + crypto.randomUUID(), 'Other board')`);
@@ -302,7 +345,7 @@ try {
     await evaluate(`hydra.workspaces.selectTab(${JSON.stringify(current)})`);
     await until('restored surface', () => evaluate(`!!${element('.wb-browser-surface cr-tab-webview')}`));
     assert.equal(await cdp.evaluate(page, `document.querySelector('input').value`), 'Survives board switch');
-    await click('.wb-browser-shield'); await pageClick('input');
+    await pageClick('input');
     await cdp.send('Input.insertText', {text:'!'}, shell);
     assert.equal((await cdp.evaluate(page, `document.querySelector('input').value`)).replace('!', ''), 'Survives board switch');
     await screenshot('browser-restored');

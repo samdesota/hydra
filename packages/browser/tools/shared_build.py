@@ -13,6 +13,7 @@ from shared_build_state import (atomic_json, build_lock, checkout_identity, read
                                receipt_matches, record_success, require_compatible, source_identity)
 from shared_build_sync import synchronize
 from shared_build_plan import estimate, timings
+from shared_build_transaction import Preparation
 
 
 def execute(command, cwd, log, timeout=None):
@@ -75,54 +76,61 @@ def prepare(repository, worktree, budget=180, allow_large=False, preview=False, 
     with build_lock(local):
         identity = source_identity(root)
         require_compatible(root, src, identity)
-        applied, texts = synchronize(repository, root, local, src, identity)
-        checkout = checkout_identity(src, applied, texts)
-        receipt = read_receipt(local)
-        if receipt_matches(receipt, identity, checkout, src):
-            print('Native browser is up to date; reusing the successful build.', flush=True)
-            return on_ready()
-        # Old receipts may have mistaken a dry-run manifest regeneration for a
-        # clean build. Never leave one reusable if preparation fails.
-        (local / 'shared-build/success.json').unlink(missing_ok=True)
-        history = timings(out)  # Read before dry-run rotates build logs.
-        stamp = time.strftime('%Y%m%d-%H%M%S') + '-' + str(os.getpid())
-        log = repository / '.logs' / (stamp + '-shared-build-preview.log')
-        # Siso -n only simulates GN regeneration and can report zero build steps
-        # against the stale graph. Generate the real graph before previewing it.
-        execute([src / 'buildtools/mac/gn', 'gen', 'out/Hydra'], src,
-                repository / '.logs' / (stamp + '-shared-build-gn.log'), timeout=60)
-        command = [local / 'depot_tools/autoninja', '-C', 'out/Hydra', '--fast_local']
-        output = execute([*command, '-n', 'chrome'], src, log, timeout=60)
-        plan = estimate(output, history, budget)
-        atomic_json(local / 'shared-build/last-plan.json', {**plan, 'worktree': str(worktree), 'log': str(log)})
-        if not plan['steps']:
-            # Bootstrap an existing successful build without blindly trusting a matching source tree.
+        with Preparation(repository, root, local, src, identity) as preparation:
+            applied, texts = synchronize(repository, root, local, src, identity)
+            checkout = checkout_identity(src, applied, texts)
+            receipt = read_receipt(local)
+            if receipt_matches(receipt, identity, checkout, src):
+                print('Native browser is up to date; reusing the successful build.', flush=True)
+                preparation.keep = True
+                return on_ready()
+            # Old receipts may have mistaken a dry-run manifest regeneration for a
+            # clean build. Never leave one reusable if preparation fails.
+            (local / 'shared-build/success.json').unlink(missing_ok=True)
+            history = timings(out)  # Read before dry-run rotates build logs.
+            stamp = time.strftime('%Y%m%d-%H%M%S') + '-' + str(os.getpid())
+            log = repository / '.logs' / (stamp + '-shared-build-preview.log')
+            # Siso -n only simulates GN regeneration and can report zero build steps
+            # against the stale graph. Generate the real graph before previewing it.
+            preparation.restore_graph = lambda: execute([src / 'buildtools/mac/gn', 'gen', 'out/Hydra'], src,
+                    repository / '.logs' / (stamp + '-shared-build-rollback-gn.log'), timeout=60)
+            execute([src / 'buildtools/mac/gn', 'gen', 'out/Hydra'], src,
+                    repository / '.logs' / (stamp + '-shared-build-gn.log'), timeout=60)
+            command = [local / 'depot_tools/autoninja', '-C', 'out/Hydra', '--fast_local']
+            output = execute([*command, '-n', 'chrome'], src, log, timeout=60)
+            plan = estimate(output, history, budget)
+            atomic_json(local / 'shared-build/last-plan.json', {**plan, 'worktree': str(worktree), 'log': str(log)})
+            if not plan['steps']:
+                # Bootstrap an existing successful build without blindly trusting a matching source tree.
+                if source_identity(root) != identity or checkout_identity(src, applied, texts) != checkout:
+                    raise RuntimeError('Native sources changed during the preview. Run app again.')
+                record_success(local, identity, checkout, src)
+                print('Native build preview is clean; no rebuild needed.', flush=True)
+                preparation.keep = True
+                return on_ready()
+            print(f"Native rebuild: {plan['steps']} preview steps, {plan['compiles']} C++ compilations; " +
+                  (f"estimated {plan['seconds']} seconds including a relink allowance (estimate, not a guarantee)."
+                   if plan['seconds'] is not None else 'duration unknown; automatic rebuild is disabled for this plan.'), flush=True)
+            if preview:
+                print('Preview only; no compilation started.', flush=True)
+                return
+            if not plan['fast'] and not allow_large:
+                retry = retry_command or shlex.join([sys.executable, str(Path(__file__).resolve()), '--repository', str(repository),
+                                    '--worktree', str(worktree), '--allow-large-build'])
+                raise RuntimeError(f'This build is large or uncertain; automatic limit is {budget}s. No app was launched. To build explicitly:\n{retry}')
+            if running_browser(repository):
+                raise RuntimeError('A legacy Hydra app is using the shared Chromium output or Library/Caches/Hydra/Development. Quit that app before rebuilding. Apps launched from task or everyday snapshots can stay open.')
+            (local / 'shared-build/success.json').unlink(missing_ok=True)
+            # From here onward compilation may modify outputs: never restore an old receipt.
+            preparation.keep = True
+            print('Building shared native browser…', flush=True)
+            execute([*command, 'chrome'], src, repository / '.logs' / (stamp + '-shared-build.log'),
+                    timeout=None if allow_large else budget)
             if source_identity(root) != identity or checkout_identity(src, applied, texts) != checkout:
-                raise RuntimeError('Native sources changed during the preview. Run app again.')
+                raise RuntimeError('Native sources changed during compilation. Run app again to build the current version.')
             record_success(local, identity, checkout, src)
-            print('Native build preview is clean; no rebuild needed.', flush=True)
+            print('Native build succeeded and was saved for reuse.', flush=True)
             return on_ready()
-        print(f"Native rebuild: {plan['steps']} preview steps, {plan['compiles']} C++ compilations; " +
-              (f"estimated {plan['seconds']} seconds including a relink allowance (estimate, not a guarantee)."
-               if plan['seconds'] is not None else 'duration unknown; automatic rebuild is disabled for this plan.'), flush=True)
-        if preview:
-            print('Preview only; no compilation started.', flush=True)
-            return
-        if not plan['fast'] and not allow_large:
-            retry = retry_command or shlex.join([sys.executable, str(Path(__file__).resolve()), '--repository', str(repository),
-                                '--worktree', str(worktree), '--allow-large-build'])
-            raise RuntimeError(f'This build is large or uncertain; automatic limit is {budget}s. No app was launched. To build explicitly:\n{retry}')
-        if running_browser(repository):
-            raise RuntimeError('A legacy Hydra app is using the shared Chromium output or Library/Caches/Hydra/Development. Quit that app before rebuilding. Apps launched from task or everyday snapshots can stay open.')
-        (local / 'shared-build/success.json').unlink(missing_ok=True)
-        print('Building shared native browser…', flush=True)
-        execute([*command, 'chrome'], src, repository / '.logs' / (stamp + '-shared-build.log'),
-                timeout=None if allow_large else budget)
-        if source_identity(root) != identity or checkout_identity(src, applied, texts) != checkout:
-            raise RuntimeError('Native sources changed during compilation. Run app again to build the current version.')
-        record_success(local, identity, checkout, src)
-        print('Native build succeeded and was saved for reuse.', flush=True)
-        return on_ready()
 
 
 def main():
@@ -169,7 +177,7 @@ def main():
         print('Hydra:', error, file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print('Shared build cancelled; no success recorded.', file=sys.stderr)
+        print('Shared build cancelled.', file=sys.stderr)
         return 130
     finally:
         if browser and browser.poll() is None:

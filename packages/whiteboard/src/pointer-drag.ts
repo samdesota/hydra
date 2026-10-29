@@ -9,7 +9,7 @@ export function pointerDrag(event: PointerEvent, options: {
   shield.setAttribute('popover', 'manual');
   shield.tabIndex = -1;
   shield.setAttribute('aria-label', 'Dragging card or canvas');
-  shield.style.cssText = `position:fixed;inset:0;width:auto;height:auto;margin:0;padding:0;border:0;background:transparent;pointer-events:auto;touch-action:none;user-select:none;cursor:${options.cursor}`;
+  shield.style.cssText = `position:fixed;inset:0;width:auto;height:auto;margin:0;padding:0;border:0;outline:none;background:transparent;pointer-events:auto;touch-action:none;user-select:none;cursor:${options.cursor}`;
   target.closest('.wb')!.append(shield);
   let ended = false;
   const finish = (commit: boolean) => {

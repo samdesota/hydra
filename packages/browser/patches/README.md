@@ -21,6 +21,7 @@ Keep each patch limited to one purpose. Implement Hydra behavior in `overlay/` w
 | 0019 | Size embedded pages from the untransformed plugin content box so canvas zoom is applied once by the compositor. |
 | 0020 | Keep touchpad pinch and double-tap zoom within the embedded page viewport instead of forwarding it to the browser shell. |
 | 0021 | Send synthetic pinch begin/end at the requested anchor so browser-pane zoom regressions target the embedded page. |
+| 0023 | Notify the shell when Command is pressed/released so its existing input shield can capture canvas gestures. |
 
 Patch 0003 addresses a specific upstream gap: built-in panels wrap a named WebView, whereas extension panels are WebViews themselves. Patch 0005 preserves upstream's explicit visibility handling for tabs that have not attached a surface yet.
 

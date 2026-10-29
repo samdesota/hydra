@@ -60,8 +60,10 @@ async function menu() {
 }
 async function saved() {await until('saved', () => evaluate(`${el('.wb')}.dataset.saveState === 'Saved locally'`));}
 try {
-  await start(); await cdp.evaluate(shell, `${root}.querySelector('.new-tab').click()`);
-  await until('launcher ready', () => cdp.evaluate(shell, `!!${root}.querySelector('#launcher-results [role=option]')`));
+  await start();
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  await click('.new-tab');
+  await until('launcher options', () => evaluate(`!!${el('#launcher-results [role=option]')}`));
   await click('#launcher-results [role=option]');
   await until('board', () => evaluate(`!!${el('.wb')}`));
   const id = (await board()).id;
@@ -78,26 +80,26 @@ try {
   await evaluate(`(async () => {const canvas=document.createElement('canvas');canvas.width=360;canvas.height=240;const ctx=canvas.getContext('2d');ctx.fillStyle='#e9e3fb';ctx.fillRect(0,0,360,240);ctx.fillStyle='#6350a5';ctx.font='24px sans-serif';ctx.fillText('Make room for ideas.',24,65);ctx.fillRect(24,100,150,40);ctx.fillStyle='white';ctx.font='15px sans-serif';ctx.fillText('Get started',55,125);const asset={id:crypto.randomUUID(),name:'mockup.png',data:canvas.toDataURL()};await hydra.whiteboards.client.dispatch('change',{type:'putCard',id:${JSON.stringify(id)},asset,card:{id:crypto.randomUUID(),kind:'image',assetId:asset.id,x:100,y:370,width:340,height:230,content:'Homepage mockup'}});})()`);
   await until('setup', () => evaluate(`!!${el('.agent-embedded .setup')}`)); await screenshot('02-conversation-setup');
   const transform = await evaluate(`${el('.wb-world')}.style.transform`);
-  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseWheel', ...await point(selector), deltaX: 0, deltaY: 70}, shell);
-  await until('inactive wheel pans', () => evaluate(`${el('.wb-world')}.style.transform !== ${JSON.stringify(transform)}`));
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseWheel', modifiers: 4, ...await point(selector), deltaX: 0, deltaY: 70}, shell);
+  await until('Command wheel pans', () => evaluate(`${el('.wb-world')}.style.transform !== ${JSON.stringify(transform)}`));
   await click('[aria-label="Reset view"]');
-  await click('.wb-conversation-shield');
+  await click('.wb-conversation-content');
   assert.equal(await evaluate(`${el(selector)}.dataset.active`), 'true');
   await until('model', () => evaluate(`${el('[aria-label="Model"]')}?.textContent.includes('Test model')`));
   await click('[aria-label="First prompt"]'); await cdp.send('Input.insertText', {text: 'Review the note and mockup to my left'}, shell);
   await checkPromptFocus('[aria-label="First prompt"]', 'setup-prompt-focused');
   await checkFullscreen({cdp, shell, root, selector, screenshot});
   assert.equal(await evaluate(`${el('[aria-label="First prompt"]')}.value`), 'Review the note and mockup to my left');
-  if (await evaluate(`!!${el('.wb-conversation-shield')}`)) await click('.wb-conversation-shield');
   await click('[aria-label="Start agent"]');
   if (process.argv.includes('--approval-preview')) {
     await until('scoped before preview', () => evaluate(`${el('.approval-before')}?.textContent.includes('Launch on Friday')`));
     assert.equal(await evaluate(`${el('[data-action="approve"]')}.disabled`), false);
     assert.equal(await evaluate(`${el('.approval-group')}.querySelectorAll('input').length`), 0);
-    await until('visible approval action', () => evaluate(`(() => {const button=${el('[data-action="approve"]')}.getBoundingClientRect();const transcript=${el('.transcript')}.getBoundingClientRect();return button.top >= transcript.top && button.bottom <= transcript.bottom;})()`));
+    await until('visible approval action', () => evaluate(`(() => {const button=${el('[data-action="approve"]')}.getBoundingClientRect();const footer=${el('.conversation footer')}.getBoundingClientRect();return button.top >= footer.top && button.bottom <= footer.bottom;})()`));
+    assert.equal(await evaluate(`!!${el('.conversation footer .approval-group')} && !${el('.conversation .composer')}`), true);
     await screenshot('approval-before-after-embedded');
-    await click('.wb-conversation-shield');
-    await click('.composer button');
+    await click('.wb-conversation-content');
+    await click('[data-action="stop"]');
     await until('stopped approval', () => evaluate(`${el('.turn-error')}?.textContent.includes('cancelled')`));
     console.log('PASS: scoped before/after preview and one-click approval layout in embedded whiteboard');
   } else {
@@ -114,13 +116,13 @@ try {
   const returnToBoard = async () => {
     await evaluate(`hydra.workspaces.selectTab(hydra.database.snapshot().tabs.find(t=>t.url==='hydra-whiteboard://${id}').id)`);
     await until('conversation remounted', () => evaluate(`!!${el(link)}`));
-    await click('.wb-conversation-shield');
+    await click('.wb-conversation-content');
     await revealLink();
   };
   const tabCount = () => evaluate('hydra.database.snapshot().tabs.length');
   const tabsBefore = await tabCount();
   await until('turn finished', () => evaluate(`${el('.composer button')}?.textContent.includes('Send')`));
-  await click('.wb-conversation-shield');
+  await click('.wb-conversation-content');
   await revealLink();
   const options = link;
   await click(options);
@@ -134,8 +136,8 @@ try {
   await returnToBoard();
   await click('[aria-label="Zoom out"]');
   // Include both pan and zoom in the expected drop coordinates.
-  await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel', x:bounds.x+50, y:bounds.y+50, deltaX:20, deltaY:30}, shell);
-  await click('.wb-conversation-shield');
+  await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel', modifiers:4, x:bounds.x+50, y:bounds.y+50, deltaX:20, deltaY:30}, shell);
+  await click('.wb-conversation-content');
   await revealLink();
   await click(options);
   const dragOption = '.wb-link-menu button:last-child';
@@ -150,7 +152,7 @@ try {
   await screenshot('link-placement-preview');
   await key('Escape', 27); await mouse('mouseReleased', destination);
   assert.equal((await board()).cards.length, cardsBefore, 'Escape cancels link placement');
-  await click('.wb-conversation-shield');
+  await click('.wb-conversation-content');
   await click(options); await click(dragOption); await drag(destination, 360, 280);
   await until('browser placed', async () => (await board()).cards.some(c=>c.kind==='browser'));
   await saved();
@@ -167,12 +169,19 @@ try {
   await click('.wb-conversation-content');
   await key('Backspace', 8);
   assert.ok((await board()).cards.some(item => item.id === card.id), 'Backspace inside an active conversation does not delete its card');
-  // Start above the bottom, then verify active scrolling does not move the board.
+  // Scrolling works without activation, including after clicking outside.
+  await click('[aria-label="Whiteboard title"]');
+  // Start above the bottom, then verify scrolling does not move the board.
   await evaluate(`${el('.transcript')}.scrollTop=0`);
   const beforeWheel = await evaluate(`${el('.wb-world')}.style.transform`);
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseWheel', ...await point('.transcript'), deltaX: 0, deltaY: 160}, shell);
   await until('transcript scroll', () => evaluate(`${el('.transcript')}.scrollTop > 0`));
   assert.equal(await evaluate(`${el('.wb-world')}.style.transform`), beforeWheel);
+  await evaluate(`${el('.transcript')}.scrollTop=${el('.transcript')}.scrollHeight`);
+  await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel', ...await point('.transcript'), deltaX:0, deltaY:160}, shell);
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  assert.equal(await evaluate(`${el('.wb-world')}.style.transform`), beforeWheel, 'scroll boundary cannot pan board');
+
   await screenshot('04-active-conversation'); await key('Escape', 27);
   assert.equal(await evaluate(`${el(selector)}.dataset.active`), 'false');
   await drag(await point(selector + ' .wb-resize'), 50, 30); await saved();
@@ -183,7 +192,7 @@ try {
   assert.ok(Math.abs((await board()).cards[0].x - beforeMove.x - 30) < 1);
   const resizePoint = await point(selector + ' .wb-resize'); await mouse('mousePressed', resizePoint); await mouse('mouseMoved', {...resizePoint, x: resizePoint.x + 80, buttons: 1}); await key('Escape', 27); await mouse('mouseReleased', {...resizePoint, x: resizePoint.x + 80});
   assert.equal((await board()).cards[0].width, 620); await click('[aria-label="Reset view"]');
-  await click('.wb-conversation-shield'); await click('[aria-label="Message agent"]'); await cdp.send('Input.insertText', {text: 'What changed in the note?'}, shell);
+  await click('.wb-conversation-content'); await click('[aria-label="Message agent"]'); await cdp.send('Input.insertText', {text: 'What changed in the note?'}, shell);
   await checkPromptFocus('[aria-label="Message agent"]', 'follow-up-prompt-focused');
   await key('Tab', 9);
   for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8}, shell);
@@ -200,7 +209,7 @@ try {
   assert.deepEqual((await board()).cards.find(c=>c.id===linkedBrowser.id), linkedBrowser);
   assert.deepEqual((await board()).cards[0], persisted); assert.equal(await readFile(path.join(artifacts, 'count'), 'utf8'), '2');
   await screenshot('05-restored-conversation');
-  await click('.wb-conversation-shield'); await click('[aria-label="Whiteboard title"]');
+  await click('.wb-conversation-content'); await click('[aria-label="Whiteboard title"]');
   assert.equal(await evaluate(`${el(selector)}.dataset.active`), 'false');
   const snapshot = await board();
   viewer.setBoard({...snapshot, cards: snapshot.cards.map(({sessionId, ...card}) => card)});
@@ -262,7 +271,6 @@ try {
   await until('HTML frame', () => evaluate(`!!${el(htmlCard + ' iframe')}`));
   await evaluate(`window.dispatchEvent(new MessageEvent('message',{source:window,data:{type:'hydra-whiteboard-link',url:'https://example.com/forged',x:20,y:20}}))`);
   assert.equal(await evaluate(`${el('.wb-link-menu')}.matches(':popover-open')`), false, 'Unrelated senders cannot open the preview link menu');
-  await click(htmlCard + ' .wb-widget-shield');
   const previewTarget = await until('HTML link target', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.url.startsWith('chrome-untrusted://hydra-whiteboard-preview/') && decodeURIComponent(t.url).includes('HTML reference')));
   const preview = await cdp.attach(previewTarget.targetId);
   const offset = await evaluate(`(() => {const r=${el(htmlCard + ' iframe')}.getBoundingClientRect();return {x:r.left,y:r.top};})()`);

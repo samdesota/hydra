@@ -1,6 +1,6 @@
 import {For, Show, createMemo, createSignal, createUniqueId} from 'solid-js';
 import {Button, Icon, Input} from './design-system';
-import {isWorkspaceEmoji} from './workspace-appearance';
+import {isBoardEmoji} from '../../whiteboard/src/model';
 
 const choices = [
   ['🏠', 'Home house'], ['💼', 'Work briefcase'], ['❤️', 'Love heart'], ['⭐', 'Star favorite'],
@@ -17,12 +17,12 @@ const choices = [
   ['📅', 'Calendar planning'], ['💰', 'Money finance'], ['🛒', 'Shopping cart'], ['🎁', 'Gift presents'],
 ];
 
-export function EmojiPicker(props: {value: string; onChange: (value: string) => void}) {
+export function EmojiPicker(props: {label?: string; value: string; onChange: (value: string) => void}) {
   const id = createUniqueId();
   const [search, setSearch] = createSignal('');
   const matches = createMemo(() => {
     const query = search().trim();
-    if (query && isWorkspaceEmoji(query)) return [[query, 'Use this emoji']];
+    if (query && isBoardEmoji(query)) return [[query, 'Use this emoji']];
     return choices.filter(([emoji, name]) => `${emoji} ${name}`.toLowerCase().includes(query.toLowerCase()));
   });
   function move(event: KeyboardEvent) {
@@ -36,7 +36,7 @@ export function EmojiPicker(props: {value: string; onChange: (value: string) => 
     buttons[next]?.focus();
   }
   return <div class="emoji-picker">
-    <div class="emoji-heading"><label for={id}>Workspace icon</label>
+    <div class="emoji-heading"><label for={id}>{props.label || 'Workspace icon'}</label>
       <Button size="sm" variant="ghost" aria-pressed={!props.value} onClick={() => props.onChange('')}><Icon name="grid" size={14}/>Default icon</Button>
     </div>
     <Input id={id} type="search" leadingIcon="search" placeholder="Search or paste any emoji…" value={search()}

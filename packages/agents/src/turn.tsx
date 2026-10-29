@@ -1,4 +1,3 @@
-import {ApprovalGroup} from './approval-group';
 import {Approval} from './approval';
 import {For, Show, createEffect, createSignal, untrack} from 'solid-js';
 import {api} from './client';
@@ -48,7 +47,6 @@ export function TurnView(props: {turn: Turn; sessionId: string; work: Work[]; lo
       <span classList={{pulse: props.turn.status === 'running' && !waiting()}}>{props.turn.status === 'running' ? (waiting() ? 'Waiting for your decision' : 'Working') : `Worked for ${seconds()}s`}</span>
       <span>{expanded() ? '⌄' : '›'}</span><Show when={props.turn.toolCount}><small>{props.turn.toolCount} {props.turn.toolCount === 1 ? 'tool' : 'tools'}</small></Show>
     </button>
-    <ApprovalGroup sessionId={props.sessionId} items={props.work.filter(item => item.kind === 'approval' && item.status === 'pending' && props.turn.status === 'running')}/>
     <Show when={expanded()}><div class="work-timeline">
       <For each={props.work.filter(item => item.itemId !== props.turn.finalItemId && item.kind !== 'approval')}>{item =>
         <Show when={item.kind === 'tool'} fallback={<div classList={{thinking: item.kind === 'thinking'}}><Show when={item.kind === 'thinking'}><small>Thinking</small></Show><Show when={item.kind === 'commentary'} fallback={<Markdown text={item.text}/>}><AgentResponse text={item.text}/></Show></div>}>

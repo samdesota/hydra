@@ -174,3 +174,20 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .wb .wb-browser-navigation button { padding: 2px 7px; font-size: 16px; }
 .wb-browser-surface { flex: 1; min-height: 0; position: relative; overflow: hidden; background: white; }
 .wb-browser-error { position: absolute; bottom: 8px; left: 8px; right: 8px; padding: 8px; background: var(--wb-surface); color: var(--ds-danger); z-index: 2; }
+
+/* Folder labels toggle on click and edit inline on double-click. */
+.folder-row { display: flex; align-items: center; gap: 0; min-height: 37px; margin: 3px 0; border-radius: var(--ds-radius-md); touch-action: none; }
+.folder-row:hover { background: var(--ds-surface-muted); }
+.folder-toggle { display: flex; align-items: center; justify-content: center; padding: 8px 3px 8px 10px; border: 0; background: transparent; color: var(--ds-text-muted); cursor: pointer; }
+.folder-name, .folder-name-input { font: inherit; font-size: 13px; font-weight: 500; color: inherit; min-width: 0; flex: 1; padding: 4px 5px; border: 1px solid transparent; border-radius: 4px; background: transparent; text-align: left; }
+.folder-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.folder-name-input { border-color: var(--ds-accent); background: var(--ds-surface); outline: none; }
+.tab-row.multi-selected, .folder-row.multi-selected { outline: 1px solid var(--ds-accent); outline-offset: -1px; background: var(--ds-accent-soft); }
+[data-folder-drop] { outline: 2px solid var(--ds-accent); outline-offset: -2px; background: var(--ds-accent-soft); }
+.sidebar-drop-line { position: absolute; right: 0; height: 2px; border-radius: 0; background: var(--ds-accent); pointer-events: none; z-index: 2; }
+.sidebar-menu { position: fixed; inset: auto; margin: 0; min-width: 200px; }
+.folder-drag-count { display: block; padding: 4px 8px; font-size: 11px; background: var(--ds-surface); }
+
+.folder-close { margin-right: 3px; opacity: 0; }
+.folder-row:hover .folder-close, .folder-row:focus-within .folder-close { opacity: 1; }
+.folder-remove-actions { display: flex; justify-content: flex-start; gap: 8px; }

@@ -1,3 +1,5 @@
+import {folderTree} from './folder-tree';
+import type {SidebarMove} from './folder-model';
 import {boardIdFromUrl} from '../../whiteboard/src/model';
 import {agentIdFromUrl} from '../../agents/src/tabs';
 import {DEFAULT_HUE} from './workspace-appearance';
@@ -83,7 +85,7 @@ export async function createController(
     }
     for (const id of Object.keys(selections)) if (!state.workspaces.some(row => row.id === id)) delete selections[id];
     const known = new Map(state.tabs.map(row => [row.id, row]));
-    let position = nextPosition(state.tabs);
+    let position = nextPosition([...state.tabs, ...state.folders]);
     const updates: SavedTab[] = [];
     for (const tab of native) {
       const saved = known.get(tab.id);
@@ -154,6 +156,17 @@ export async function createController(
     await reconcile();
     remember();
   }
+  async function closeTab(id: string) {
+    native = (await bridge.snapshot()).filter(tab => !isEmbedded(tab.id));
+    const tab = native.find(row => row.id === id);
+    if (tab && !tab.local) throw new Error('Close this tab in its owning window');
+    if (tab) {
+      await api.tabs.close(tab.nativeId);
+      // beforeunload can refuse or delay closure. Only disappearance from
+      // the native snapshot counts as a close, now or in a later reconcile.
+      await reconcile();
+    } else await reconcile([id]);
+  }
   await reconcile();
   const onNativeChange = () => { void queued(reconcile).catch(report); };
   api.changes.addEventListener('change', onNativeChange);
@@ -217,7 +230,7 @@ export async function createController(
       if (existing) await api.tabs.close(existing.nativeId);
     }),
     createTab: (url = 'chrome://newtab/', title = 'New tab') => queued(async () => {
-      const row: SavedTab = {id: crypto.randomUUID(), workspaceId, url, title, position: nextPosition(repository.snapshot().tabs)};
+      const row: SavedTab = {id: crypto.randomUUID(), workspaceId, url, title, position: nextPosition([...repository.snapshot().tabs, ...repository.snapshot().folders])};
       await repository.client.dispatch('putTabs', [row]);
       await select(row.id);
       return row;
@@ -227,6 +240,38 @@ export async function createController(
       if (row && row.title !== title) await repository.client.dispatch('putTabs', [{...row, title}]);
       emit();
     }),
+    removeFolder: (id: string, closeTabs: boolean) => queued(async () => {
+      await repository.refresh();
+      if (closeTabs) {
+        const state = repository.snapshot(), descendants = folderTree(state).subtree(id);
+        const members = state.tabs.filter(row => descendants.has(row.id));
+        const currentNative = await bridge.snapshot();
+        if (members.some(member => currentNative.some(tab => tab.id === member.id && !tab.local))) {
+          throw new Error('Some tabs are open in another window. Remove this folder there, or keep its tabs.');
+        }
+        for (const member of members) {
+          await repository.refresh();
+          if (!folderTree(repository.snapshot()).subtree(id).has(member.id)) continue;
+          await closeTab(member.id);
+          if (repository.snapshot().tabs.some(row => row.id === member.id)) {
+            throw new Error('A tab is still open. Finish or cancel its close prompt, then try again.');
+          }
+        }
+      }
+      await repository.client.dispatch('removeFolder', {id, onlyIfEmpty: closeTabs});
+      remember();
+    }),
+    createFolder: (tabIds: string[], parentId: string | null = null) => queued(async () => {
+      const id = crypto.randomUUID();
+      await repository.client.dispatch('createFolder', {id, workspaceId, tabIds, parentId, name: 'New folder'});
+      emit(); return id;
+    }),
+    updateFolder: (id: string, values: {name?: string; collapsed?: number}) => queued(async () => {
+      await repository.client.dispatch('updateFolder', {id, ...values}); emit();
+    }),
+    moveSidebarItems: (input: SidebarMove) => queued(async () => {
+      await repository.client.dispatch('moveSidebarItems', input); remember();
+    }),
     reorderTab: (id: string, beforeId: string | null, sourceWorkspace = workspaceId) => queued(async () => {
       await repository.client.dispatch('reorderTab', {workspaceId: sourceWorkspace, id, beforeId});
       emit();
@@ -235,21 +280,12 @@ export async function createController(
       const state = repository.snapshot();
       const row = state.tabs.find(tab => tab.id === id);
       if (!row || !state.workspaces.some(workspace => workspace.id === target)) throw new Error('Missing tab or workspace');
-      await repository.client.dispatch('putTabs', [{...row, workspaceId: target, position: nextPosition(state.tabs)}]);
+      await repository.client.dispatch('putTabs', [{...row, workspaceId: target, position: nextPosition([...state.tabs, ...state.folders])}]);
       if (selections[workspaceId] === id) delete selections[workspaceId];
       remember();
     }),
-    closeTab: (id: string) => queued(async () => {
-      native = (await bridge.snapshot()).filter(tab => !isEmbedded(tab.id));
-      const tab = native.find(row => row.id === id);
-      if (tab && !tab.local) throw new Error('Close this tab in its owning window');
-      if (tab) {
-        await api.tabs.close(tab.nativeId);
-        // beforeunload can refuse or delay closure. Only disappearance from
-        // the native snapshot counts as a close, now or in a later reconcile.
-        await reconcile();
-      } else await reconcile([id]);
-    }),
+    closeTab: (id: string) => queued(() => closeTab(id)),
+
     dispose() { disposed = true; clearInterval(timer); api.changes.removeEventListener('change', onNativeChange); },
   };
 }

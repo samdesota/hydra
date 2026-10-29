@@ -96,7 +96,7 @@ test('legacy profiles acquire preferences without losing workspace or tab data',
   await repository.client.dispatch('setSidebarWidth', 300);
   assert.deepEqual(repository.snapshot().workspaces, [work]);
   assert.deepEqual(repository.snapshot().tabs, [tab]);
-  assert.equal(repository.snapshot().version, 3);
+  assert.equal(repository.snapshot().version, 4);
   assert.equal(repository.snapshot().revision, 8);
   await repository.close();
   const reopened = await openRepository(storage);
@@ -258,7 +258,7 @@ test('legacy workspace appearance preserves the old hue once and defaults invali
     const legacy = {version, revision: 5, workspaces: [row], tabs: [], ...(version === 2 ? {preferences: [{id: 'profile', sidebarWidth: 300}]} : {})};
     const migrated = migrateSnapshot(legacy, '145');
     assert.deepEqual(migrated.workspaces, [{...row, emoji: '', hue: 145}]);
-    assert.equal(migrated.version, 3);
+    assert.equal(migrated.version, 4);
     assert.equal(migrated.revision, 5);
     assert.deepEqual(migrateSnapshot(migrated, 300), migrated, 'legacy global hue no longer controls migrated workspaces');
     assert.equal(migrateSnapshot(legacy, 'bad').workspaces[0].hue, 250);
@@ -828,4 +828,177 @@ test('address suggestions expose recent searches, deduplicate and reject unsafe 
   assert.match(rows[0].detail, /^Recent search/);
   assert.equal(addressResults('javascript:alert(1)', [])[0].kind, 'search');
   assert.deepEqual(addressResults('   ', []), []);
+});
+
+test('v3 profiles migrate losslessly and folders preserve membership through metadata updates and reopen', async () => {
+  const disk = persistence(), home = workspace('Folders');
+  const rows = ['First', 'Second', 'Third'].map((title, index) => ({id: crypto.randomUUID(), workspaceId: home.id, title, url: 'about:blank', position: String(index)}));
+  const migrated = migrateSnapshot({version: 3, revision: 9, workspaces: [home], tabs: rows, preferences: []});
+  assert.equal(migrated.version, 4); assert.deepEqual(migrated.tabs, rows); assert.deepEqual(migrated.folders, []);
+  await disk.storage.write(migrated);
+  const repo = await openRepository(disk.storage), folder = crypto.randomUUID();
+  await repo.client.dispatch('createFolder', {id: folder, workspaceId: home.id, tabIds: [rows[0].id, rows[2].id], name: 'Reading'});
+  await repo.client.dispatch('putTabs', [{...repo.snapshot().tabs.find(row => row.id === rows[0].id)!, title: 'Updated title'}]);
+  await repo.client.dispatch('updateFolder', {id: folder, name: 'Research', collapsed: 1});
+  assert.deepEqual(repo.snapshot().folderTabs.map(row => row.id).sort(), [rows[0].id, rows[2].id].sort());
+  const expected = repo.snapshot(); await repo.close();
+  const reopened = await openRepository(disk.storage); assert.deepEqual(reopened.snapshot(), expected); await reopened.close();
+});
+
+test('folder moves validate destinations, preserve concurrent edits, and move whole folders across workspaces', async () => {
+  const disk = persistence(), left = await openRepository(disk.storage), right = await openRepository(disk.storage);
+  const home = workspace('Home'), other = workspace('Other'), folder = crypto.randomUUID();
+  await left.client.dispatch('putWorkspace', home); await left.client.dispatch('putWorkspace', other);
+  const rows = ['A', 'B', 'C'].map((title, index) => ({id: crypto.randomUUID(), workspaceId: home.id, title, url: 'about:blank', position: String(index)}));
+  await left.client.dispatch('putTabs', rows);
+  await left.client.dispatch('createFolder', {id: folder, workspaceId: home.id, tabIds: [rows[0].id], name: 'Folder'});
+  await right.client.dispatch('putTabs', [{...rows[1], title: 'Concurrent update'}]);
+  await left.client.dispatch('moveSidebarItems', {ids: [rows[1].id, rows[2].id], workspaceId: home.id, folderId: folder, beforeId: rows[0].id});
+  assert.deepEqual(left.snapshot().tabs.map(row => row.id), [rows[1].id, rows[2].id, rows[0].id]);
+  assert.equal(left.snapshot().tabs[0].title, 'Concurrent update');
+  const before = left.snapshot();
+  await assert.rejects(left.client.dispatch('moveSidebarItems', {ids: [folder], workspaceId: home.id, folderId: folder, beforeId: null}), /nested/);
+  await assert.rejects(left.client.dispatch('moveSidebarItems', {ids: [rows[0].id], workspaceId: other.id, folderId: folder, beforeId: null}), /folder/);
+  assert.deepEqual(left.snapshot(), before);
+  await left.client.dispatch('moveSidebarItems', {ids: [rows[2].id], workspaceId: home.id, folderId: null, beforeId: folder});
+  assert.equal(left.snapshot().folderTabs.some(row => row.id === rows[2].id), false);
+  await left.client.dispatch('moveSidebarItems', {ids: [folder], workspaceId: other.id, folderId: null, beforeId: null});
+  assert.equal(left.snapshot().folders[0].workspaceId, other.id);
+  assert.deepEqual(left.snapshot().tabs.filter(row => row.workspaceId === other.id).map(row => row.id), [rows[1].id, rows[0].id]);
+  await left.client.dispatch('removeTabs', [rows[0].id]);
+  assert.equal(left.snapshot().folderTabs.some(row => row.id === rows[0].id), false);
+  await left.client.dispatch('removeWorkspace', {id: other.id, targetId: home.id});
+  assert.equal(left.snapshot().folders[0].workspaceId, home.id);
+  assert.ok(left.snapshot().tabs.every(row => row.workspaceId === home.id));
+  await left.close(); await right.close();
+});
+
+test('failed grouping leaves tabs, folder membership and published state intact', async () => {
+  const disk = persistence(), repo = await openRepository(disk.storage), home = workspace('Home');
+  await repo.client.dispatch('putWorkspace', home);
+  const row = {id: crypto.randomUUID(), workspaceId: home.id, title: 'A', url: 'about:blank', position: '1'};
+  await repo.client.dispatch('putTabs', [row]);
+  const before = repo.snapshot();
+  await assert.rejects(repo.client.dispatch('createFolder', {id: crypto.randomUUID(), workspaceId: home.id, tabIds: [crypto.randomUUID()], name: 'Stale'}));
+  assert.deepEqual(repo.snapshot(), before);
+  disk.fail();
+  await assert.rejects(repo.client.dispatch('createFolder', {id: crypto.randomUUID(), workspaceId: home.id, tabIds: [row.id], name: 'Unsaved'}), /Disk full/);
+  assert.deepEqual(repo.snapshot(), before); await repo.close();
+});
+
+test('removing a folder keeps its tabs in place, includes concurrent additions, and rolls back failed saves', async () => {
+  const disk = persistence(), repo = await openRepository(disk.storage), other = await openRepository(disk.storage);
+  const home = workspace('Home'), folder = crypto.randomUUID();
+  await repo.client.dispatch('putWorkspace', home);
+  const rows = ['Before', 'First', 'Second', 'After'].map((title, i) => ({id: crypto.randomUUID(), workspaceId: home.id, title, url: 'about:blank', position: String(i)}));
+  await repo.client.dispatch('putTabs', rows);
+  await repo.client.dispatch('createFolder', {id: folder, workspaceId: home.id, tabIds: [rows[1].id, rows[2].id], name: 'Folder'});
+  const before = repo.snapshot();
+  await assert.rejects(repo.client.dispatch('removeFolder', {id: folder, onlyIfEmpty: true}), /still open/);
+  assert.deepEqual(repo.snapshot(), before);
+  await other.client.dispatch('moveSidebarItems', {ids: [rows[3].id], workspaceId: home.id, folderId: folder, beforeId: null});
+  await repo.client.dispatch('removeFolder', {id: folder});
+  assert.deepEqual(repo.snapshot().tabs.map(row => row.id), rows.map(row => row.id));
+  assert.deepEqual(repo.snapshot().folders, []); assert.deepEqual(repo.snapshot().folderTabs, []);
+  await repo.client.dispatch('createFolder', {id: folder, workspaceId: home.id, tabIds: [rows[0].id], name: 'Again'});
+  const saved = repo.snapshot(); disk.fail();
+  await assert.rejects(repo.client.dispatch('removeFolder', {id: folder}), /Disk full/);
+  assert.deepEqual(repo.snapshot(), saved);
+  await repo.close(); await other.close();
+});
+
+test('removing a folder with close tabs closes native and internal tabs without affecting other tabs', async () => {
+  await withCloseFixture(async f => {
+    const folder = crypto.randomUUID(), internal = crypto.randomUUID();
+    await f.repository.client.dispatch('putTabs', [{id: internal, workspaceId: f.home, url: 'hydra-agent://' + crypto.randomUUID(), title: 'Agent', position: '99'}]);
+    await f.repository.client.dispatch('createFolder', {id: folder, workspaceId: f.home, tabIds: [f.ids[0], internal], name: 'Close these'});
+    await f.controller.removeFolder(folder, true);
+    assert.equal(f.repository.snapshot().folders.length, 0);
+    assert.equal(f.repository.snapshot().folderTabs.length, 0);
+    assert.ok(!f.repository.snapshot().tabs.some(tab => [f.ids[0], internal].includes(tab.id)));
+    assert.ok(f.repository.snapshot().tabs.some(tab => tab.id === f.ids[1]));
+    assert.ok(!f.controller.state().native.some(tab => tab.id === f.ids[0]));
+  });
+});
+
+test('cancelled native closure keeps the folder and its still-open tabs', async () => {
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {getItem: () => null, setItem: () => {}}});
+  const repo = await openRepository(persistence().storage), home = workspace('Home'), folder = crypto.randomUUID(), id = crypto.randomUUID();
+  await repo.client.dispatch('putWorkspace', home);
+  const tab = {id, workspaceId: home.id, title: 'Unsaved page', url: 'https://example.com', position: '1'};
+  await repo.client.dispatch('putTabs', [tab]);
+  await repo.client.dispatch('createFolder', {id: folder, workspaceId: home.id, tabIds: [id], name: 'Unsaved'});
+  const native = {id, nativeId: '1:1', local: true, active: true, url: tab.url, title: tab.title};
+  const api: BrowserApi = {changes: new EventTarget(), tabs: {list: () => [{id: '1:1', isActive: true}], create: async () => ({id: '1:1'}), activate: async () => {}, close: async () => {}, navigate: async () => {}}};
+  let controller: Awaited<ReturnType<typeof createController>> | undefined;
+  try {
+    controller = await createController(repo, api, {snapshot: async () => [native], bind: async () => true, activate: async () => true}, () => {});
+    await assert.rejects(controller.removeFolder(folder, true), /still open/);
+    assert.equal(repo.snapshot().folders[0].id, folder);
+    assert.equal(repo.snapshot().folderTabs[0].id, id);
+    assert.equal(repo.snapshot().tabs[0].id, id);
+  } finally {
+    controller?.dispose(); await repo.close();
+    if (previousStorage) Object.defineProperty(globalThis, 'sessionStorage', previousStorage);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});
+
+test('nested grouping, moving trees, cycle rejection and removal preserve hierarchy and order', async () => {
+  const disk = persistence(), repo = await openRepository(disk.storage), home = workspace('Home'), other = workspace('Other');
+  await repo.client.dispatch('putWorkspace', home); await repo.client.dispatch('putWorkspace', other);
+  const rows = ['A', 'B', 'C', 'D'].map((title, index) => ({id: crypto.randomUUID(), workspaceId: home.id, title, url: 'about:blank', position: String(index)}));
+  await repo.client.dispatch('putTabs', rows);
+  const outer = crypto.randomUUID(), inner = crypto.randomUUID(), deepest = crypto.randomUUID();
+  await repo.client.dispatch('createFolder', {id: outer, workspaceId: home.id, tabIds: rows.slice(0, 3).map(row => row.id), name: 'Outer'});
+  await repo.client.dispatch('createFolder', {id: inner, workspaceId: home.id, tabIds: rows.slice(0, 2).map(row => row.id), name: 'Inner'});
+  await repo.client.dispatch('createFolder', {id: deepest, workspaceId: home.id, tabIds: [], parentId: inner, name: 'Deepest'});
+  const parent = (id: string) => repo.snapshot().folderTabs.find(row => row.id === id)?.folderId;
+  assert.equal(parent(inner), outer); assert.equal(parent(deepest), inner);
+  assert.equal(parent(rows[0].id), inner); assert.equal(parent(rows[2].id), outer);
+  const before = repo.snapshot();
+  await assert.rejects(repo.client.dispatch('moveSidebarItems', {ids: [outer], workspaceId: home.id, folderId: deepest, beforeId: null}), /descendants/);
+  assert.deepEqual(repo.snapshot(), before);
+  await repo.client.dispatch('moveSidebarItems', {ids: [rows[3].id], workspaceId: home.id, folderId: deepest, beforeId: null});
+  await repo.client.dispatch('moveSidebarItems', {ids: [outer, inner], workspaceId: other.id, folderId: null, beforeId: null});
+  assert.ok(repo.snapshot().folders.every(row => row.workspaceId === other.id));
+  assert.ok(repo.snapshot().tabs.every(row => row.workspaceId === other.id));
+  assert.equal(parent(inner), outer); assert.equal(parent(deepest), inner);
+  await repo.client.dispatch('removeFolder', {id: inner});
+  assert.equal(parent(deepest), outer); assert.equal(parent(rows[0].id), outer);
+  assert.equal(parent(rows[3].id), deepest);
+  const reopened = await openRepository(disk.storage); assert.deepEqual(reopened.snapshot(), repo.snapshot());
+  await reopened.close(); await repo.close();
+});
+
+test('grouping folders avoids duplicate descendants and supports moving nested folders back to root', async () => {
+  const repo = await openRepository(persistence().storage), home = workspace('Home');
+  await repo.client.dispatch('putWorkspace', home);
+  const first = crypto.randomUUID(), second = crypto.randomUUID(), group = crypto.randomUUID(), child = crypto.randomUUID();
+  for (const id of [first, second]) await repo.client.dispatch('createFolder', {id, workspaceId: home.id, tabIds: [], name: id});
+  await repo.client.dispatch('createFolder', {id: child, workspaceId: home.id, tabIds: [], parentId: first, name: 'Child'});
+  await repo.client.dispatch('createFolder', {id: group, workspaceId: home.id, tabIds: [first, child, second], name: 'Group'});
+  assert.deepEqual(repo.snapshot().folderTabs.filter(row => row.folderId === group).map(row => row.id).sort(), [first, second].sort());
+  await repo.client.dispatch('moveSidebarItems', {ids: [first], workspaceId: home.id, folderId: second, beforeId: null});
+  assert.equal(repo.snapshot().folderTabs.find(row => row.id === first)?.folderId, second);
+  await repo.client.dispatch('moveSidebarItems', {ids: [first], workspaceId: home.id, folderId: null, beforeId: group});
+  assert.equal(repo.snapshot().folderTabs.some(row => row.id === first), false);
+  assert.equal(repo.snapshot().folderTabs.find(row => row.id === child)?.folderId, first);
+  await repo.client.dispatch('removeFolder', {id: first, onlyIfEmpty: true});
+  assert.ok(!repo.snapshot().folders.some(row => [first, child].includes(row.id)));
+  assert.ok(!repo.snapshot().folderTabs.some(row => [first, child].includes(row.id)));
+  await repo.close();
+});
+
+test('closing a parent folder closes descendant tabs and removes all nested folders', async () => {
+  await withCloseFixture(async f => {
+    const outer = crypto.randomUUID(), inner = crypto.randomUUID();
+    await f.repository.client.dispatch('createFolder', {id: outer, workspaceId: f.home, tabIds: [f.ids[0], f.ids[1]], name: 'Outer'});
+    await f.repository.client.dispatch('createFolder', {id: inner, workspaceId: f.home, tabIds: [f.ids[0]], name: 'Inner'});
+    await f.controller.removeFolder(outer, true);
+    assert.equal(f.repository.snapshot().folders.length, 0);
+    assert.equal(f.repository.snapshot().folderTabs.length, 0);
+    assert.ok(!f.repository.snapshot().tabs.some(row => [f.ids[0], f.ids[1]].includes(row.id)));
+  });
 });

@@ -1,3 +1,4 @@
+import {folders, folderTabs, foldersQuery, folderTabsQuery} from './folder-model';
 import {readLegacyHue} from './workspace-appearance';
 import {hydb, memoryStorage, storageMutation, type Query} from '@438d/hydb';
 import {hyapp, type GatewayClientTransport} from '@438d/hyapp';
@@ -43,6 +44,8 @@ async function materialize(snapshot: Snapshot) {
   const mutations = [
     ...snapshot.workspaces.map(row => storageMutation.insert(workspaces, row)),
     ...snapshot.tabs.map(row => storageMutation.insert(tabs, row)),
+    ...snapshot.folders.map(row => storageMutation.insert(folders, row)),
+    ...snapshot.folderTabs.map(row => storageMutation.insert(folderTabs, row)),
     ...snapshot.preferences.map(row => storageMutation.insert(preferences, row)),
   ];
   if (mutations.length) await storage.commit({expectedVersion: 0, mutations});
@@ -56,7 +59,7 @@ async function materialize(snapshot: Snapshot) {
 // policy-checked commands. Web Locks serialize writers across browser windows.
 // Publish only after durable commit; a failed command/write leaves the old view.
 export async function openRepository(persistence: Persistence, notify = () => {}) {
-  let current: Snapshot = await persistence.read() || {version: 3, revision: 0, workspaces: [], tabs: [], preferences: []};
+  let current: Snapshot = await persistence.read() || {version: 4, revision: 0, workspaces: [], tabs: [], preferences: [], folders: [], folderTabs: []};
   let view = await materialize(current);
   const listeners = new Set<() => void>();
   let tail: Promise<unknown> = Promise.resolve();
@@ -93,8 +96,9 @@ export async function openRepository(persistence: Persistence, notify = () => {}
       try {
         // HyApp checks command contracts and the local profile policy.
         const result = await next.session.dispatch(request.command as keyof ReturnType<typeof createServerCommands>, request.input as never);
-        const snapshot: Snapshot = {version: 3, revision: previous.revision + 1,
+        const snapshot: Snapshot = {version: 4, revision: previous.revision + 1,
           workspaces: await next.database.fetch(workspaceQuery), tabs: await next.database.fetch(tabsQuery),
+          folders: await next.database.fetch(foldersQuery), folderTabs: await next.database.fetch(folderTabsQuery),
           preferences: await next.database.fetch(preferencesQuery)};
         await persistence.write(snapshot);
         await publish(snapshot, next);

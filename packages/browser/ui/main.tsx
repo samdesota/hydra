@@ -1,3 +1,4 @@
+import {foldersQuery, folderTabsQuery} from './folder-model';
 import {boardIdFromUrl, boardUrl} from '../../whiteboard/src/model';
 import {WhiteboardBrowser} from './whiteboard-browser';
 import {WhiteboardEditor} from '../../whiteboard/src/editor';
@@ -99,6 +100,8 @@ async function start() {
   };
   const act = (action: () => unknown) => { setError(''); Promise.resolve().then(action).catch(report); };
   function Shell() {
+    const folders = createGatewayQuery(repository.client, foldersQuery);
+    const memberships = createGatewayQuery(repository.client, folderTabsQuery);
     const selectedAgent = () => agentIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
     async function openAgent(id: string) {
       const existing = repository.snapshot().tabs.find(tab => agentIdFromUrl(tab.url) === id);
@@ -206,7 +209,8 @@ async function start() {
       <aside id="hydra-sidebar" class="sidebar" aria-label="Workspace tabs">
         <Button class="new-tab" variant="ghost" onClick={() => setNewTabOpen(true)}><Icon name="plus" size={15}/>New tab</Button>
         <SidebarTabs tabs={visibleTabs()} workspaceId={selection().workspaceId} selectedId={selection().selectedId}
-          reorder={controller.reorderTab} move={controller.moveTab} report={report} renderTab={tab => <>
+          folders={(folders.data() ?? []).filter(folder => folder.workspaceId === selection().workspaceId)} memberships={memberships.data() ?? []}
+          closeTab={controller.closeTab} removeFolder={controller.removeFolder} createFolder={controller.createFolder} updateFolder={controller.updateFolder} moveItems={controller.moveSidebarItems} report={report} renderTab={tab => <>
             <Button variant="ghost" class="tab-select" title={agentIdFromUrl(tab().url) ? tab().title : tab().url} aria-current={selection().selectedId === tab().id ? 'page' : undefined}
               onClick={() => act(() => controller.selectTab(tab().id))}>
               <Show when={boardIdFromUrl(tab().url) || agentIdFromUrl(tab().url)} fallback={<TabFavicon url={tab().url} src={selection().native.find(native => native.id === tab().id)?.faviconUrl}/>}><Icon name={boardIdFromUrl(tab().url) ? 'grid' : 'layers'} size={16}/></Show><span>{boardTitle(tab().url) || tab().title || 'New tab'}</span>

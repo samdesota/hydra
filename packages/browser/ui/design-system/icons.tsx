@@ -1,5 +1,5 @@
 import type {JSX} from 'solid-js';
-export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-plus' | 'globe' | 'more' | 'warning' | 'reload' | 'new-tab';
+export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'more' | 'warning' | 'reload' | 'new-tab';
 const paths: Record<IconName, () => JSX.Element> = {
   'new-tab': () => <><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M12 8v8m-4-4h8"/></>,
   reload: () => <><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5M20 12l-3-5"/></>,
@@ -19,6 +19,7 @@ const paths: Record<IconName, () => JSX.Element> = {
   copy: () => <><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V3H3v12h5"/></>,
   external: () => <><path d="M14 3h7v7m0-7L10 14M10 3H3v18h18v-7"/></>,
   'folder-plus': () => <><path d="M21 11V9a2 2 0 0 0-2-2h-7l-2-3H5a2 2 0 0 0-2 2v13h9M18 14v8m-4-4h8"/></>,
+  'folder-open': () => <><path d="M3 19V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v2"/><path d="M3 19l3-8h17l-3 8Z"/></>,
   folder: () => <path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10H3Z"/>,
   globe: () => <><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></>,
   more: () => <><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></>,

@@ -136,7 +136,7 @@ class SharedBuildTest(unittest.TestCase):
         with patch('shared_build.execute', return_value='unknown\nBuild Succeeded: 100 steps') as execute:
             with self.assertRaisesRegex(RuntimeError, 'large or uncertain'):
                 shared_build.prepare(self.repository, self.repository, on_ready=lambda: launched.append(True))
-            self.assertEqual(execute.call_count, 2)
+            self.assertEqual(execute.call_count, 3)
         self.assertFalse(launched)
         self.assertIsNone(read_receipt(self.local))
         with patch('shared_build.execute', side_effect=['GN generated', small, 'success']) as execute:
@@ -182,11 +182,11 @@ class SharedBuildTest(unittest.TestCase):
         launched = []
         preview = ('../../buildtools/mac/gn --root=../.. -q --regeneration gen .\n'
                    'rebuild manifest finished\nBuild Succeeded: 0 steps')
-        with patch('shared_build.execute', side_effect=['GN generated', preview]) as execute:
+        with patch('shared_build.execute', side_effect=['GN generated', preview, 'restored GN']) as execute:
             with self.assertRaisesRegex(RuntimeError, 'regeneration'):
                 shared_build.prepare(self.repository, self.repository,
                                      on_ready=lambda: launched.append(True))
-            self.assertEqual(execute.call_count, 2)
+            self.assertEqual(execute.call_count, 3)
         self.assertFalse(launched)
         self.assertIsNone(read_receipt(self.local))
 
@@ -196,7 +196,87 @@ class SharedBuildTest(unittest.TestCase):
         with patch('shared_build.execute', return_value='../../clang++ -c a.cc -o a.o\nBuild Succeeded: 1 steps') as execute:
             with self.assertRaisesRegex(RuntimeError, 'legacy Hydra app'):
                 shared_build.prepare(self.repository, self.repository)
-            self.assertEqual(execute.call_count, 2)
+            self.assertEqual(execute.call_count, 3)
+
+    @patch('shared_build.require_compatible')
+    def test_precompile_exits_restore_sources_timestamps_metadata_and_receipt(self, compatible):
+        with patch('shared_build.execute', return_value='Build Succeeded: 0 steps'):
+            shared_build.prepare(self.repository, self.repository)
+        receipt = (self.local / 'shared-build/success.json').read_bytes()
+        tracked = [self.src / 'file.cc', self.src / 'native/test.cc', self.local / 'applied.json']
+        before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in tracked}
+        candidate = self.repository / 'task'
+        root = candidate / 'packages/browser'
+        shutil.copytree(self.root, root)
+        (root / 'patches/one.patch').write_text(self.patch_text.replace('+patched', '+candidate'))
+        (root / 'overlay/native/test.cc').unlink()
+        (root / 'overlay/native/added.cc').write_text('new input')
+        large = 'unknown\nBuild Succeeded: 100 steps'
+        for failure in ['rejected', 'preview', 'cancelled', 'gn_failed', 'running']:
+            with self.subTest(failure=failure):
+                def execute(command, cwd, log, timeout=None):
+                    if 'rollback-gn' in str(log):
+                        self.assertEqual((self.src / 'file.cc').read_text(), 'patched\n')
+                        return 'restored GN'
+                    self.assertEqual((self.src / 'file.cc').read_text(), 'candidate\n')
+                    if 'shared-build-gn' in str(log):
+                        if failure == 'gn_failed':
+                            raise RuntimeError('GN failed')
+                        return 'GN generated'
+                    if failure == 'cancelled':
+                        raise KeyboardInterrupt()
+                    return '../../clang++ -c a.cc -o a.o\nBuild Succeeded: 1 steps' if failure == 'running' else large
+                with patch('shared_build.execute', side_effect=execute), patch('shared_build.running_browser', return_value=True):
+                    if failure == 'preview':
+                        shared_build.prepare(self.repository, candidate, preview=True)
+                    else:
+                        with self.assertRaises(KeyboardInterrupt if failure == 'cancelled' else RuntimeError):
+                            shared_build.prepare(self.repository, candidate)
+                self.assertEqual({p: (p.read_bytes(), p.stat().st_mtime_ns) for p in tracked}, before)
+                self.assertFalse((self.src / 'native/added.cc').exists())
+                self.assertEqual((self.local / 'shared-build/success.json').read_bytes(), receipt)
+                with patch('shared_build.execute', side_effect=AssertionError('must reuse original build')):
+                    shared_build.prepare(self.repository, self.repository)
+
+    @patch('shared_build.require_compatible')
+    @patch('shared_build.running_browser', return_value=False)
+    def test_started_compilation_keeps_candidate_and_invalidates_old_receipt(self, running, compatible):
+        with patch('shared_build.execute', return_value='Build Succeeded: 0 steps'):
+            shared_build.prepare(self.repository, self.repository)
+        (self.root / 'overlay/native/test.cc').write_text('candidate')
+        small = '../../clang++ -c a.cc -o a.o\nBuild Succeeded: 1 steps'
+        with patch('shared_build.execute', side_effect=['GN generated', small, KeyboardInterrupt()]):
+            with self.assertRaises(KeyboardInterrupt):
+                shared_build.prepare(self.repository, self.repository)
+        self.assertEqual((self.src / 'native/test.cc').read_text(), 'candidate')
+        self.assertIsNone(read_receipt(self.local))
+
+
+    @patch('shared_build.require_compatible')
+    def test_rollback_failure_does_not_restore_success_receipt(self, compatible):
+        with patch('shared_build.execute', return_value='Build Succeeded: 0 steps'):
+            shared_build.prepare(self.repository, self.repository)
+        (self.root / 'overlay/native/test.cc').write_text('candidate')
+        with patch('shared_build.execute', side_effect=['GN generated',
+                'unknown\nBuild Succeeded: 100 steps', RuntimeError('restore GN failed')]):
+            with self.assertRaisesRegex(RuntimeError, 'restore GN failed'):
+                shared_build.prepare(self.repository, self.repository)
+        self.assertEqual((self.src / 'native/test.cc').read_text(), 'native one')
+        self.assertIsNone(read_receipt(self.local))
+
+    @patch('shared_build.require_compatible')
+    def test_changed_outputs_prevent_restoring_receipt(self, compatible):
+        with patch('shared_build.execute', return_value='Build Succeeded: 0 steps'):
+            shared_build.prepare(self.repository, self.repository)
+        (self.root / 'overlay/native/test.cc').write_text('candidate')
+        def execute(*args, **kwargs):
+            (self.src / 'out/Hydra/libchrome_dll.dylib').write_text('unexpected change')
+            return 'unknown\nBuild Succeeded: 100 steps'
+        with patch('shared_build.execute', side_effect=execute):
+            with self.assertRaisesRegex(RuntimeError, 'large or uncertain'):
+                shared_build.prepare(self.repository, self.repository)
+        self.assertEqual((self.src / 'native/test.cc').read_text(), 'native one')
+        self.assertIsNone(read_receipt(self.local))
 
 
 class ProcessSafetyTest(unittest.TestCase):

@@ -1,13 +1,13 @@
 .wb { --wb-bg: var(--ds-canvas, #f8f9fc); --wb-surface: var(--ds-surface, #fff); --wb-text: var(--ds-text, #202331); --wb-muted: var(--ds-text-muted, #747989); --wb-border: var(--ds-border, #e3e5ed); color: var(--wb-text); background: var(--wb-bg); height: 100%; position: relative; display: flex; flex-direction: column; -webkit-app-region: no-drag; font: 13px/1.5 var(--ds-font, system-ui); }
 .wb * { box-sizing: border-box; }
-.wb button:not(:where(.wb-conversation-content *)), .wb input:not(:where(.wb-conversation-content *)), .wb textarea:not(:where(.wb-conversation-content *)) { font: inherit; color: inherit; }
-.wb button:not(:where(.wb-conversation-content *)) { border: 1px solid transparent; background: transparent; border-radius: 7px; cursor: pointer; padding: 6px 10px; }
-.wb button:not(:where(.wb-conversation-content *)):hover { background: var(--ds-surface-hover, #eeedf5); }
+.wb button:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *)), .wb input:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *)), .wb textarea:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *)) { font: inherit; color: inherit; }
+.wb button:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *)) { border: 1px solid transparent; background: transparent; border-radius: 7px; cursor: pointer; padding: 6px 10px; }
+.wb button:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *)):hover { background: var(--ds-surface-hover, #eeedf5); }
 .wb button:focus-visible, .wb input:focus-visible, .wb textarea:focus-visible { outline: 2px solid var(--ds-accent, #7659e8); outline-offset: 2px; }
-.wb button:not(:where(.wb-conversation-content *)):disabled { cursor: default; opacity: .55; }
+.wb button:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *)):disabled { cursor: default; opacity: .55; }
 .wb-toolbar { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; z-index: 3; pointer-events: none; }
 .wb-identity { display: flex; align-items: center; min-width: 0; }
-.wb-identity input { field-sizing: content; width: auto; min-width: 1ch; max-width: 24vw; padding: 0; background: transparent; border: none; font-size: 12px; font-weight: 600; }
+.wb-identity > input { field-sizing: content; width: auto; min-width: 1ch; max-width: 24vw; padding: 0; background: transparent; border: none; font-size: 12px; font-weight: 600; }
 .wb-toolbar-end { margin-left: auto; display: flex; gap: 4px; align-items: center; }
 .wb-toolbar-end > button { border-color: transparent; }
 .wb-status { font-size: 11px; color: var(--wb-muted); white-space: nowrap; }
@@ -68,7 +68,7 @@
 
 .wb-identity, .wb-toolbar-end { min-height: 30px; padding: 3px 6px; border: 1px solid color-mix(in srgb, var(--wb-border) 70%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--wb-surface) 78%, transparent); backdrop-filter: blur(16px) saturate(1.2); box-shadow: 0 3px 14px #00000010; pointer-events: auto; -webkit-app-region: no-drag; }
 .wb-toolbar input, .wb-toolbar button { -webkit-app-region: no-drag; }
-.wb-identity input, .wb-identity strong { font-size: 12px; }
+.wb-identity > input, .wb-identity strong { font-size: 12px; }
 .wb-toolbar button { padding: 2px 6px; font-size: 11px; border-radius: 5px; }
 .wb-zoom { border: 0; }
 
@@ -130,6 +130,19 @@
 .wb-group-dialog::backdrop { background: #0008; }
 .wb-group-dialog h2 { margin: 0 0 12px; font-size: 20px; }
 .wb-group-dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+
+/* Keep the live pane mounted; the top layer escapes canvas transforms while matching the whiteboard bounds. */
+.wb-card.wb-fullscreen { position: fixed; inset: auto !important; left: calc(var(--wb-fullscreen-left) + 24px) !important; top: calc(var(--wb-fullscreen-top) + 24px) !important; margin: 0; width: calc(var(--wb-fullscreen-width) - 48px) !important; height: calc(var(--wb-fullscreen-height) - 48px) !important; max-width: none; max-height: none; border-radius: 12px; transform: none; outline: none; }
+/* No viewport-sized backdrop box: even transparent boxes can affect native drag regions. */
+.wb-card.wb-fullscreen::backdrop { display: none; }
+.wb-fullscreen .wb-card-controls { top: 2px; right: 5px; opacity: 1; pointer-events: auto; }
+.wb-fullscreen .wb-card-controls button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 24px; padding: 0 6px; border-radius: 6px; font-size: 12px; line-height: 1; }
+.wb-browser-card.wb-fullscreen .wb-card-controls { top: 7px; }
+.wb-fullscreen .wb-card-controls svg { display: block; flex: none; }
+.wb-fullscreen-overlay { position: fixed; inset: auto; margin: 0; padding: 0; border: 0; max-width: none; max-height: none; background: #0006; -webkit-app-region: no-drag; }
+.wb-fullscreen-overlay::backdrop { display: none; }
+.wb-fullscreen > .wb-card-top { cursor: default; }
+.wb-emoji { font-size: 16px; line-height: 1; margin-right: 6px; }
 
 /* Capture gestures above native surfaces without stealing page keyboard focus. */
 .wb-command-shield { position: absolute; inset: 0; z-index: 2; background: transparent; touch-action: none; }

@@ -12,10 +12,50 @@ import {resizeCard, type Board, type Card} from './model';
 
 export type CardPatch = Partial<Pick<Card, 'x' | 'y' | 'width' | 'height' | 'content'>>;
 export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileResolver; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string;
+  fullscreen?: boolean; obscured?: boolean; onFullscreen?: () => void; onExitFullscreen?: () => void; onCenter?: () => void;
   selected?: boolean; onSelect?: (extend: boolean) => void;
   onMove?: (event: PointerEvent, origin: {x: number; y: number}) => void; onBounds?: (rect: Rect) => void;
   onPatch?: (patch: CardPatch) => Promise<void>; onDelete?: () => void; onExpand?: () => void; report?: (error: unknown) => void}) {
   let article!: HTMLElement;
+  let previousActive = {browser: false, conversation: false};
+  let wasFullscreen = false;
+  createEffect(() => {
+    if (props.fullscreen) {
+      previousActive = untrack(() => ({browser: browserActive(), conversation: conversationActive()}));
+      wasFullscreen = true;
+      const board = article.closest<HTMLElement>('.wb')!;
+      const overlay = document.createElement('div');
+      overlay.className = 'wb-fullscreen-overlay';
+      overlay.setAttribute('popover', 'manual');
+      overlay.setAttribute('aria-hidden', 'true');
+      board.append(overlay);
+      overlay.showPopover();
+      const updateBounds = () => {
+        const rect = board.getBoundingClientRect();
+        Object.assign(overlay.style, {left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`});
+        for (const [key, value] of Object.entries({left: rect.left, top: rect.top, width: rect.width, height: rect.height})) article.style.setProperty(`--wb-fullscreen-${key}`, `${value}px`);
+      };
+      updateBounds();
+      const observer = new ResizeObserver(updateBounds);
+      observer.observe(board);
+      window.addEventListener('resize', updateBounds);
+      onCleanup(() => {
+        observer.disconnect(); window.removeEventListener('resize', updateBounds);
+        overlay.hidePopover(); overlay.remove();
+        for (const key of ['left', 'top', 'width', 'height']) article.style.removeProperty(`--wb-fullscreen-${key}`);
+      });
+      article.showPopover();
+      setConversationActive(props.card.kind === 'conversation');
+      setBrowserActive(props.card.kind === 'browser');
+      article.querySelector<HTMLButtonElement>('[aria-label="Close fullscreen"]')?.focus({preventScroll: true});
+    } else if (wasFullscreen) {
+      if (article.matches(':popover-open')) article.hidePopover();
+      setBrowserActive(previousActive.browser);
+      setConversationActive(previousActive.conversation);
+      article.querySelector<HTMLButtonElement>('[aria-label="Fullscreen pane"]')?.focus({preventScroll: true});
+      wasFullscreen = false;
+    }
+  });
   const links = useContext(WhiteboardLinkContext);
   const previewLink = (event: MessageEvent) => {
     const frame = article.querySelector('iframe');
@@ -56,7 +96,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
   };
   createEffect(() => props.onBounds?.({...card(), ...displaySize()}));
   function gesture(event: PointerEvent, resize = false, origin = {x: event.clientX, y: event.clientY}) {
-    if (props.readonly || (event.type === 'pointerdown' ? event.button !== 0 : !(event.buttons & 1))) return;
+    if (props.fullscreen || props.readonly || (event.type === 'pointerdown' ? event.button !== 0 : !(event.buttons & 1))) return;
     event.preventDefault(); event.stopPropagation();
     cancelDrag?.();
     if (!resize && props.onMove) {props.onMove(event, origin); return;}
@@ -74,11 +114,12 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
     move(event);
     cancelDrag = pointerDrag(event, {target: article, cursor: resize ? 'nwse-resize' : 'grabbing', move, finish: end});
   }
+  let lastBrowserClick: {time: number; x: number; y: number} | undefined;
   function startDrag(event: PointerEvent) {
     const target = event.target as HTMLElement;
     // Idle browser addresses share the card's click-versus-drag threshold.
     const dragInput = target.closest<HTMLInputElement>('input[data-card-drag-input="true"]');
-    if (props.readonly || event.button !== 0 || (!dragInput && target.closest('a,button,textarea,input')) ||
+    if (props.fullscreen || props.readonly || event.button !== 0 || (!dragInput && target.closest('a,button,textarea,input')) ||
       (!dragInput && target.closest('.wb-browser-content')) || target.closest('.wb-conversation-content') || (textActive() && target.closest('.wb-rich-host')) || target.closest('.wb-card-editor')) return;
     event.preventDefault(); event.stopPropagation(); cancelDrag?.();
     props.onSelect?.(event.shiftKey);
@@ -92,6 +133,15 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
         gesture(next, false, origin);
       }, finish: commit => {
         if (commit && !event.shiftKey) dragInput?.focus({preventScroll: true});
+        // The native-surface shield consumes click/dblclick events. Recognize
+        // two stationary handle clicks here while retaining immediate shielding.
+        if (!dragInput && commit && !event.shiftKey) {
+          const previous = lastBrowserClick;
+          lastBrowserClick = {time: event.timeStamp, ...origin};
+          if (previous && event.timeStamp - previous.time < 500 && Math.hypot(origin.x - previous.x, origin.y - previous.y) < 4) {
+            lastBrowserClick = undefined; props.onCenter?.();
+          }
+        } else lastBrowserClick = undefined;
       }});
       return;
     }
@@ -120,11 +170,16 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
     catch (error) { props.report?.(error); }
     finally { setSaving(false); }
   }
-  return <article ref={article} class="wb-card" classList={{'wb-selected': !!props.selected, 'wb-browser-card': props.card.kind === 'browser', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
+  return <article ref={article} popover={props.fullscreen ? "manual" : undefined} inert={props.obscured} class="wb-card" classList={{'wb-fullscreen': !!props.fullscreen, 'wb-selected': !!props.selected, 'wb-browser-card': props.card.kind === 'browser', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
     data-active={conversationActive() || browserActive()} on:pointerdown={startDrag}
+    onDblClick={event => {
+      const target = (article.getRootNode() as Document | ShadowRoot).elementFromPoint(event.clientX, event.clientY);
+      if (target?.closest('.wb-card-top') && !target.closest('button,input')) {event.stopPropagation(); props.onCenter?.();}
+    }}
     on:focusin={event => {if ((event.target as HTMLElement).closest('.wb-conversation-content')) setConversationActive(true); if ((event.target as HTMLElement).closest('.wb-rich-host')) setTextActive(true);}}
     on:focusout={event => {if (ownsLinkMenu(event.relatedTarget)) return; if (!article.contains(event.relatedTarget as Node | null)) setConversationActive(false); if (!article.contains(event.relatedTarget as Node | null) || !(event.relatedTarget as HTMLElement | null)?.closest('.wb-rich-host')) setTextActive(false);}}
     onKeyDown={event => {
+      if (props.fullscreen) {if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); props.onExitFullscreen?.();} return;}
       if (props.readonly) return;
       if (event.key === 'Escape' && browserActive()) {event.preventDefault(); event.stopPropagation(); setBrowserActive(false); article.focus({preventScroll: true}); return;}
       if (event.key === 'Escape' && conversationActive()) {event.preventDefault(); event.stopPropagation(); setConversationActive(false); article.focus({preventScroll: true}); return;}
@@ -143,8 +198,10 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
     <Show when={!props.readonly || props.card.kind === 'image'}><div class="wb-card-top" aria-label="Drag card">
       <Show when={props.card.kind === 'browser'}><span class="wb-browser-drag" title="Drag browser"/></Show>
       <div class="wb-card-controls" role="group" aria-label="Card controls">
+        <Show when={props.fullscreen}><button aria-label="Close fullscreen" onClick={props.onExitFullscreen}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg><span>Close</span></button></Show>
+        <Show when={!props.fullscreen && !props.readonly && (props.card.kind === 'conversation' || props.card.kind === 'browser')}><button aria-label="Fullscreen pane" title="Fullscreen pane" onClick={props.onFullscreen}>⛶</button></Show>
         <Show when={props.card.kind === 'image'}><button aria-label="Expand image" onClick={props.onExpand}>⛶</button></Show>
-        <Show when={!props.readonly}><Show when={props.card.kind === 'code'}><button aria-label={`Edit ${props.card.kind} card`} onClick={() => {setDraft(props.card.content); setEditing(true);}}>Edit</button></Show>
+        <Show when={!props.readonly && !props.fullscreen}><Show when={props.card.kind === 'code'}><button aria-label={`Edit ${props.card.kind} card`} onClick={() => {setDraft(props.card.content); setEditing(true);}}>Edit</button></Show>
         <button aria-label="Delete card" onClick={props.onDelete}>×</button></Show>
       </div>
     </div></Show>
@@ -174,7 +231,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
         </form>
       </Show>
     </div>
-    <Show when={!props.readonly}><button class="wb-resize" aria-label="Resize card" on:pointerdown={event => gesture(event, true)}
+    <Show when={!props.readonly && !props.fullscreen}><button class="wb-resize" aria-label="Resize card" on:pointerdown={event => gesture(event, true)}
       onKeyDown={event => {
         if (!['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
         event.preventDefault(); props.onPatch?.(resizeCard(props.card.kind, props.card.width + (event.key === 'ArrowRight' ? 20 : event.key === 'ArrowLeft' ? -20 : 0),

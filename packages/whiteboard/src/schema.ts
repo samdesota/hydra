@@ -1,7 +1,7 @@
 import {hydb, id, text} from '@438d/hydb';
 import {hyapp, createClientCommandFactory, createCommandContract} from '@438d/hyapp';
 import {z} from 'zod';
-import {assetSchema, groupSchema, boardSchema, cardSchema, cardPatchSchema, emptyBoard, type Board} from './model.ts';
+import {emojiSchema, assetSchema, groupSchema, boardSchema, cardSchema, cardPatchSchema, emptyBoard, type Board} from './model.ts';
 
 export const boards = hydb.table('whiteboards', {id: id().primaryKey(), document: text().notNull()});
 export const receipts = hydb.table('whiteboardImports', {id: text().primaryKey(), digest: text().notNull()});
@@ -12,6 +12,7 @@ export const writePolicies = [boards, receipts].map(table => hydb.writePolicy(pr
 export const readPolicies = [boards, receipts].map(table => hydb.readPolicy(principal).allowAll(table));
 export const changeSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('create'), id: z.uuid()}),
+  z.object({type: z.literal('setEmoji'), id: z.uuid(), emoji: emojiSchema}),
   z.object({type: z.literal('rename'), id: z.uuid(), title: z.string().trim().min(1).max(100)}),
   z.object({type: z.literal('putAsset'), id: z.uuid(), asset: assetSchema}),
   z.object({type: z.literal('removeAsset'), id: z.uuid(), assetId: z.uuid()}),
@@ -36,6 +37,7 @@ export function applyChange(current: Board | undefined, input: Change): Board {
   if (input.type === 'create') return current || emptyBoard(input.id);
   if (!current) throw new Error('Whiteboard not found');
   const board = structuredClone(current);
+  if (input.type === 'setEmoji') board.emoji = input.emoji;
   if (input.type === 'rename') board.title = input.title;
   if (input.type === 'putAsset') board.assets = [...board.assets.filter(asset => asset.id !== input.asset.id), input.asset];
   if (input.type === 'removeAsset') {

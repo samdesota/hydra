@@ -14,7 +14,7 @@ export async function loadApproval(sessionId: string, itemId: string): Promise<A
     if (page.next >= page.size) return JSON.parse(text); offset = page.next;
   }
 }
-export function Approval(props: {item: Work; sessionId: string; active: boolean}) {
+export function Approval(props: {item: Work; sessionId: string; active: boolean; stop?: () => void}) {
   const [request, setRequest] = createSignal<ApprovalRequest>(), [error, setError] = createSignal('');
   const [answers, setAnswers] = createSignal<Record<string, string>>({}), [busy, setBusy] = createSignal(false);
   const [answered, setAnswered] = createSignal(false);
@@ -41,7 +41,7 @@ export function Approval(props: {item: Work; sessionId: string; active: boolean}
             onChange={() => setAnswers(previous => ({...previous, [question.id]: option.label}))}/>
           <span><b>{option.label}</b><small>{option.description}</small></span>
         </label>}</For></fieldset>}</For>
-        <Show when={pending()}><button class="primary" disabled={busy() || value().questions.some(q => !answers()[q.id])}>{busy() ? 'Sending…' : 'Submit decision'}</button></Show>
+        <Show when={pending()}><div class="approval-form-actions"><Show when={props.stop}><button type="button" class="approval-stop" data-action="stop" onClick={props.stop}>Stop agent</button></Show><button class="primary" disabled={busy() || value().questions.some(q => !answers()[q.id])}>{busy() ? 'Sending…' : 'Submit decision'}</button></div></Show>
       </form><details><summary>Request details</summary><pre>{value().details}</pre></details>
     </>}</Show>
     <Show when={error()}><p role="alert" class="error">{error()}</p></Show>

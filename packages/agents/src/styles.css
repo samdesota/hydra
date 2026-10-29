@@ -599,3 +599,12 @@ kbd { font: inherit; font-size: 10px; border: 1px solid var(--ds-border); border
 .approval-batch-result {font-size: 12px; color: var(--ds-text-muted, #8e9ba9);}
 .approval-history {font-size: 12px; margin: 12px 0;}
 @media (max-width: 600px) {.approval-change, .approval-raw {margin-left: 20px;}}
+
+.approval-dock {min-height: 0;}
+.approval-dock-content {max-height: min(50vh, 480px); overflow-y: auto; overscroll-behavior: contain;}
+.approval-dock .approval-group, .approval-dock .approval-request {margin: 0;}
+.approval-dock .approval-request + .approval-request {margin-top: 12px;}
+.approval-stop {background: transparent; border-color: transparent; font-size: 12px; color: var(--ds-text-muted, #8e9ba9); padding: 8px;}
+.approval-form-actions {display: flex; align-items: center; justify-content: flex-end; gap: 8px;}
+.approval-actions button {white-space: nowrap;}
+@media (max-width: 600px) {.approval-actions > div {gap: 4px;}}

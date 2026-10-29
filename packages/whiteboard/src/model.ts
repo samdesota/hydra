@@ -1,6 +1,13 @@
 import {z} from 'zod';
 import {fileManifest, storedFileSchema} from './files.ts';
 
+const emojiSegmenter = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
+export function isBoardEmoji(value: string) {
+  return value === '' || (value.length <= 64 && [...emojiSegmenter.segment(value)].length === 1 &&
+    /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(value));
+}
+export const emojiSchema = z.string().refine(isBoardEmoji, 'Choose a single emoji');
+
 const cardFields = z.object({
   id: z.uuid(), kind: z.enum(['markdown', 'image', 'code', 'conversation', 'browser']),
   x: z.number().finite(), y: z.number().finite(),
@@ -52,6 +59,7 @@ export const groupSchema = z.object({id: z.uuid(), title: z.string().trim().min(
 export type Group = z.infer<typeof groupSchema>;
 export const boardSchema = z.object({version: z.literal(1), id: z.uuid(), title: z.string().trim().min(1).max(100),
   // Optional to preserve legacy migration fingerprints.
+  emoji: emojiSchema.optional(),
   groups: z.array(groupSchema).max(1000).optional(),
   cards: z.array(cardSchema).max(1000), assets: z.array(assetSchema).max(1000),
 }).superRefine((board, context) => {

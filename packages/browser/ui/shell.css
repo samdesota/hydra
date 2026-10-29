@@ -208,3 +208,9 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 @media (hover: none) { .workspace-check { visibility: hidden; } }
 
 @media (prefers-reduced-motion: reduce) { .workspace-caret, .workspace-check { transition: none; transform: none !important; } }
+
+.sidebar-move > button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: var(--ds-radius-sm); background: transparent; color: inherit; text-align: left; font: 12px var(--ds-font); cursor: pointer; }
+.sidebar-move > button:hover, .sidebar-move > button:focus-visible, .sidebar-move > button[aria-expanded="true"] { background: var(--ds-surface-hover); outline: none; }
+.sidebar-move-trigger > span { flex: 1; }
+.sidebar-move-menu { position-anchor: auto; inset: auto; margin: 0; max-height: calc(100vh - 16px); overflow-y: auto; }
+.sidebar-move-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

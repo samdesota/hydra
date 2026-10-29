@@ -1002,3 +1002,68 @@ test('closing a parent folder closes descendant tabs and removes all nested fold
     assert.ok(!f.repository.snapshot().tabs.some(row => [f.ids[0], f.ids[1]].includes(row.id)));
   });
 });
+
+test('context moves append native, whiteboard and agent tabs and select them in the destination', async () => {
+  await withCloseFixture(async f => {
+    const board = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Board');
+    const agent = await f.controller.createTab(`hydra-agent://${crypto.randomUUID()}`, 'Agent');
+    const folder = await f.controller.createFolder([board.id, agent.id]);
+    for (const id of [f.ids[1], board.id, agent.id]) {
+      await f.controller.selectWorkspace(f.home);
+      await f.controller.moveItemToWorkspace(id, f.other);
+      const state = f.repository.snapshot();
+      assert.equal(f.controller.state().workspaceId, f.other);
+      assert.equal(f.controller.state().selectedId, id);
+      assert.equal(state.tabs.filter(tab => tab.workspaceId === f.other).at(-1)?.id, id);
+      assert.ok(!state.folderTabs.some(row => row.id === id));
+    }
+    assert.ok(f.repository.snapshot().folders.some(row => row.id === folder && row.workspaceId === f.home));
+    await f.restart();
+    assert.equal(f.controller.state().selectedId, agent.id);
+    assert.equal(f.controller.state().workspaceId, f.other);
+  });
+});
+
+test('context folder moves retain descendants, collapse state and selection, and append at root', async () => {
+  await withCloseFixture(async f => {
+    const outer = await f.controller.createFolder([f.ids[0], f.ids[1]]);
+    const inner = await f.controller.createFolder([f.ids[0]], outer);
+    await f.controller.updateFolder(inner, {name: 'Nested', collapsed: 1});
+    await f.controller.selectTab(f.ids[0]);
+    const before = f.repository.snapshot();
+    await f.controller.moveItemToWorkspace(outer, f.other);
+    const state = f.repository.snapshot();
+    assert.equal(f.controller.state().workspaceId, f.other);
+    assert.equal(f.controller.state().selectedId, f.ids[0]);
+    assert.deepEqual(state.folderTabs, before.folderTabs);
+    assert.equal(state.folders.find(row => row.id === inner)?.collapsed, 1);
+    assert.equal(state.folders.find(row => row.id === inner)?.name, 'Nested');
+    assert.ok(state.folders.every(row => row.workspaceId === f.other));
+    assert.ok(state.tabs.filter(row => [f.ids[0], f.ids[1]].includes(row.id)).every(row => row.workspaceId === f.other));
+    assert.ok(state.folders.find(row => row.id === outer)!.position > state.tabs.find(row => row.id === f.foreign)!.position);
+    await f.controller.selectWorkspace(f.home);
+    const empty = await f.controller.createFolder([]);
+    await f.controller.moveItemToWorkspace(empty, f.other);
+    assert.equal(f.controller.state().selectedId, f.ids[0], 'retain destination selection when moving an unrelated folder');
+    await f.restart();
+    assert.deepEqual(f.repository.snapshot().folderTabs, before.folderTabs);
+  });
+});
+
+test('moving a nested empty folder detaches it and handles an empty destination', async () => {
+  await withCloseFixture(async f => {
+    const outer = await f.controller.createFolder([]);
+    const inner = await f.controller.createFolder([], outer);
+    const destination = await f.controller.createWorkspace('Empty');
+    await f.controller.selectWorkspace(f.home);
+    await f.controller.moveItemToWorkspace(inner, destination.id);
+    assert.equal(f.controller.state().workspaceId, destination.id);
+    assert.equal(f.controller.state().selectedId, '');
+    const state = f.repository.snapshot();
+    assert.equal(state.folders.find(row => row.id === inner)?.workspaceId, destination.id);
+    assert.equal(state.folders.find(row => row.id === outer)?.workspaceId, f.home);
+    assert.ok(!state.folderTabs.some(row => row.id === inner));
+    await f.controller.moveItemToWorkspace(inner, destination.id);
+    assert.deepEqual(f.repository.snapshot(), state, 'current workspace is a no-op');
+  });
+});

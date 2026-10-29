@@ -1,3 +1,4 @@
+import {checkFullscreen} from './whiteboard-fullscreen-check.mjs';
 import {checkMarkdownTable} from '../../agents/tests/conversation-browser.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -59,7 +60,9 @@ async function menu() {
 }
 async function saved() {await until('saved', () => evaluate(`${el('.wb')}.dataset.saveState === 'Saved locally'`));}
 try {
-  await start(); await click('.new-tab'); await click('#launcher-results [role=option]');
+  await start(); await cdp.evaluate(shell, `${root}.querySelector('.new-tab').click()`);
+  await until('launcher ready', () => cdp.evaluate(shell, `!!${root}.querySelector('#launcher-results [role=option]')`));
+  await click('#launcher-results [role=option]');
   await until('board', () => evaluate(`!!${el('.wb')}`));
   const id = (await board()).id;
   await evaluate(`hydra.whiteboards.client.dispatch('change',{type:'rename',id:${JSON.stringify(id)},title:'Launch ideas'})`);
@@ -83,6 +86,9 @@ try {
   await until('model', () => evaluate(`${el('[aria-label="Model"]')}?.textContent.includes('Test model')`));
   await click('[aria-label="First prompt"]'); await cdp.send('Input.insertText', {text: 'Review the note and mockup to my left'}, shell);
   await checkPromptFocus('[aria-label="First prompt"]', 'setup-prompt-focused');
+  await checkFullscreen({cdp, shell, root, selector, screenshot});
+  assert.equal(await evaluate(`${el('[aria-label="First prompt"]')}.value`), 'Review the note and mockup to my left');
+  if (await evaluate(`!!${el('.wb-conversation-shield')}`)) await click('.wb-conversation-shield');
   await click('[aria-label="Start agent"]');
   if (process.argv.includes('--approval-preview')) {
     await until('scoped before preview', () => evaluate(`${el('.approval-before')}?.textContent.includes('Launch on Friday')`));

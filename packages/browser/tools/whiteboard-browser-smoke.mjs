@@ -1,3 +1,4 @@
+import {checkFullscreen} from './whiteboard-fullscreen-check.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
@@ -100,7 +101,9 @@ const evaluate = code => cdp.evaluate(shell, code);
 async function key(key, code) {for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode: code, text: key === 'Enter' && type === 'keyDown' ? '\r' : ''}, shell);}
 try {
   await start();
-  await click('.new-tab'); await click('#launcher-results [role=option]');
+  await cdp.evaluate(shell, `${root}.querySelector('.new-tab').click()`);
+  await until('launcher ready', () => cdp.evaluate(shell, `!!${root}.querySelector('#launcher-results [role=option]')`));
+  await click('#launcher-results [role=option]');
   await until('whiteboard', () => evaluate(`!!${element('.wb')}`));
   await check('create browser from board menu', async () => {
     const edge = await evaluate(`({x:innerWidth-8,y:innerHeight-45})`);
@@ -126,6 +129,12 @@ try {
   const pageTarget = await until('page target', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === origin + '/first'));
   let page = await cdp.attach(pageTarget.targetId);
   const wheel = async () => {const p = await point('.wb-browser-surface'); await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel', ...p, deltaX:0, deltaY:80}, shell);};
+  await check('fullscreen and double-click centering', async () => {
+    await cdp.evaluate(page, "document.querySelector('input').value = 'Keep through fullscreen'");
+    await checkFullscreen({cdp, shell, root, selector: '.wb-browser-card', screenshot});
+    assert.equal(await cdp.evaluate(page, "document.querySelector('input').value"), 'Keep through fullscreen');
+    await cdp.evaluate(page, "document.querySelector('input').value = ''");
+  });
   await check('inactive wheel pans board, active wheel scrolls page', async () => {
     const before = (await viewportState()).transform;
     await wheel();

@@ -25,7 +25,9 @@ external scripts, network requests, frames, forms and popups are not supported.
 
 ## Browsers
 
-In Hydra, right-click empty canvas and choose **New browser**, then drag to size
+Click a web link in a whiteboard to choose **Open in new tab** or **Place on whiteboard**. Placement switches to a crosshair: drag on the canvas to set the pane’s position and size, press Enter for a default size, or Escape to cancel. Markdown, conversations, sandboxed HTML previews, and mounted web panes share this menu.
+
+In Hydra, right-click empty canvas and choose **New Web Pane**, then drag to size
 it or press Enter for a default size. Use the compact address field and back/forward
 buttons to navigate. The shared address field displays the page title; click it
 to edit the URL, search Google, or choose local history and bookmarks. Explicit

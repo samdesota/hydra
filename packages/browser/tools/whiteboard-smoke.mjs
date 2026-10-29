@@ -201,13 +201,36 @@ try {
     await until('code executed', () => cdp.evaluate(frame, "!!document.querySelector('#count')?.onclick"));
     const p = await cdp.evaluate(frame, "(() => {const r=document.querySelector('#count').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()");
     const offset = await cdp.evaluate(shell, `(() => {const r=${element(selector + ' iframe')}.getBoundingClientRect();return {x:r.x,y:r.y};})()`);
-    await click(selector + ' .wb-widget-shield');
     for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, x: offset.x + p.x, y: offset.y + p.y}, shell);
     await until('widget click', () => cdp.evaluate(frame, "document.querySelector('#count').textContent === 'Clicked 1 times'"));
     assert.equal(await cdp.evaluate(frame, "(() => {try {return !!parent.document;} catch {return false;}})()"), false);
     assert.equal(await cdp.evaluate(frame, "(() => {try {localStorage.setItem('escape','1');return true;} catch {return false;}})()"), false);
     assert.equal(await cdp.evaluate(frame, "typeof chrome?.send"), 'undefined');
     assert.equal(await cdp.evaluate(frame, "fetch('https://example.com').then(()=>true,()=>false)"), false);
+    const beforeGesture = await viewportState();
+    const shellScale = await cdp.evaluate(shell, 'visualViewport.scale');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',modifiers:2,deltaX:0,deltaY:-20,x:offset.x+p.x,y:offset.y+p.y},shell);
+    await cdp.evaluate(shell, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    assert.deepEqual(await viewportState(), beforeGesture, 'preview pinch cannot change the board');
+    assert.equal(await cdp.evaluate(shell, 'visualViewport.scale'), shellScale, 'preview pinch cannot zoom the shell');
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Meta',code:'MetaLeft',windowsVirtualKeyCode:91,modifiers:4}, shell);
+    await until('iframe Command shield', () => cdp.evaluate(shell, `!!${element('.wb-command-shield')}`));
+    await cdp.evaluate(shell, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    const widgetPoint = {x: offset.x + p.x, y: offset.y + p.y};
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',modifiers:4,deltaX:15,deltaY:20,...widgetPoint},shell);
+    await until('Command scroll over iframe pans board', async () => (await viewportState()).transform !== beforeGesture.transform);
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyUp',key:'Meta',code:'MetaLeft',windowsVirtualKeyCode:91,modifiers:0}, shell);
+    await until('iframe Command shield released', () => cdp.evaluate(shell, `!${element('.wb-command-shield')}`));
+    await click('[aria-label="Reset view"]');
+    const zoomPoint = await point(selector + ' iframe');
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Meta',code:'MetaLeft',windowsVirtualKeyCode:91,modifiers:4}, shell);
+    await until('Command shield before pinch', () => cdp.evaluate(shell, `!!${element('.wb-command-shield')}`));
+    await cdp.evaluate(shell, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',modifiers:6,deltaX:0,deltaY:-20,...zoomPoint},shell);
+    await until('Command pinch over iframe zooms board', async () => (await viewportState()).zoom !== beforeGesture.zoom);
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyUp',key:'Meta',code:'MetaLeft',windowsVirtualKeyCode:91,modifiers:0}, shell);
+    await until('Command shield after pinch', () => cdp.evaluate(shell, `!${element('.wb-command-shield')}`));
+    await click('[aria-label="Reset view"]');
     await screenshot('all-card-types');
   });
   await check('zoomed dragging, cancellation and background selection preserve the viewport', async () => {
@@ -237,7 +260,7 @@ try {
     await cdp.evaluate(shell, `${element('.wb-viewport')}.focus()`);
     const before = await card();
     await drag(selector + ' .wb-rich-host', 25, 15);
-    await until('body drag persisted', async () => (await card()).x === before.x + 25);
+    await until('body drag persisted', async () => (await card()).x === before.x + 25); await saved();
     await click(selector + ' .wb-rich-editor p');
     assert.equal(await cdp.evaluate(shell, `${element(selector)}.classList.contains('wb-text-active')`), true);
     const focused = await card();
@@ -268,11 +291,18 @@ try {
     assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element(selector + ' .wb-card-controls')}).opacity`), '1');
     await screenshot('hover-card-controls');
     const original = await cdp.evaluate(shell, `${element('.wb-world')}.style.transform`);
-    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',deltaX:120,deltaY:160,...empty},shell);
+    const shellScale = await cdp.evaluate(shell, 'visualViewport.scale');
+    for (const modifiers of [0, 2]) {
+      await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',modifiers,deltaX:0,deltaY:-40,...empty},shell);
+      await cdp.evaluate(shell, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      assert.equal(await cdp.evaluate(shell, `${element('.wb-world')}.style.transform`), original);
+      assert.equal(await cdp.evaluate(shell, 'visualViewport.scale'), shellScale);
+    }
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',modifiers:4,deltaX:120,deltaY:160,...empty},shell);
     await until('wheel pans canvas', () => cdp.evaluate(shell, `${element('.wb-world')}.style.transform !== ${JSON.stringify(original)}`));
     // Exercise blank canvas, card content and header, including large diagonal deltas.
     for (const location of [empty, await point(selector + ' .wb-card-content'), await point('.wb-toolbar')]) {
-      await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',deltaX:700,deltaY:900,...location},shell);
+      await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',modifiers:4,deltaX:700,deltaY:900,...location},shell);
     }
     await cdp.evaluate(shell, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     assert.equal(await cdp.evaluate(shell, `window.scrollX === 0 && window.scrollY === 0 && [document.documentElement,document.body,${root}.host,${element('#rootContainer')},${element('#hydra-shell')}].every(node => node.scrollTop === 0 && node.scrollLeft === 0)`), true);
@@ -293,7 +323,7 @@ try {
     assert.equal(await cdp.evaluate(shell, `${element('.wb-viewport')}.style.backgroundSize`), '26.4px 26.4px');
     const position = await cdp.evaluate(shell, `${element('.wb-viewport')}.style.backgroundPosition`);
     const p = await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect();return {x:r.x+40,y:r.y+100};})()`);
-    await cdp.send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:43,deltaY:61,...p},shell);
+    await cdp.send('Input.dispatchMouseEvent',{type:'mouseWheel',modifiers:4,deltaX:43,deltaY:61,...p},shell);
     await until('grid pans', () => cdp.evaluate(shell, `${element('.wb-viewport')}.style.backgroundPosition !== ${JSON.stringify(position)}`));
     assert.equal(await cdp.evaluate(shell, `(() => {const viewport=${element('.wb-viewport')}; const matrix=new DOMMatrix(getComputedStyle(${element('.wb-world')}).transform); return parseFloat(viewport.style.backgroundPositionX) === matrix.e && parseFloat(viewport.style.backgroundPositionY) === matrix.f;})()`), true);
     await screenshot('floating-bars-panned-grid');
@@ -370,9 +400,9 @@ try {
   await check('native tab switching restores wheel pan and pinch zoom', async () => {
     const p = await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect();return {x:r.x+40,y:r.bottom-80};})()`);
     const previous = await viewportState();
-    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',deltaX:45,deltaY:30,...p}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',modifiers:4,deltaX:45,deltaY:30,...p}, shell);
     await until('wheel pan', async () => (await viewportState()).transform !== previous.transform);
-    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',modifiers:2,deltaX:0,deltaY:-12,...p}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',modifiers:6,deltaX:0,deltaY:-12,...p}, shell);
     await until('pinch zoom', async () => (await viewportState()).zoom !== previous.zoom);
     viewportBeforeRestart = await viewportState();
     const normal = await cdp.evaluate(shell, "hydra.workspaces.createTab('about:blank')");

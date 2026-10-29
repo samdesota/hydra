@@ -1,0 +1,24 @@
+--- a/chrome/browser/ui/webui_browser/webui_browser_window.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_window.cc
+@@ -1049,6 +1049,21 @@
+ content::KeyboardEventProcessingResult
+ WebUIBrowserWindow::PreHandleKeyboardEvent(
+     const input::NativeWebKeyboardEvent& event) {
++  // Embedded pages own keyboard focus. Notify the shell of Command changes
++  // without consuming the key or changing focus; the whiteboard's DOM shield
++  // decides where subsequent pointer gestures go.
++  if ((event.GetType() == blink::WebInputEvent::Type::kRawKeyDown ||
++       event.GetType() == blink::WebInputEvent::Type::kKeyUp) &&
++      (event.windows_key_code == ui::VKEY_LWIN ||
++       event.windows_key_code == ui::VKEY_RWIN)) {
++    const bool held = event.GetModifiers() & blink::WebInputEvent::kMetaKey;
++    web_view_->GetWebContents()->GetPrimaryMainFrame()->ExecuteJavaScript(
++        held ? u"window.dispatchEvent(new CustomEvent('hydra-command-state',"
++               u"{detail:true}));"
++             : u"window.dispatchEvent(new CustomEvent('hydra-command-state',"
++               u"{detail:false}));",
++        base::NullCallback());
++  }
+ #if !defined(OFFICIAL_BUILD)
+   constexpr int kHyper = blink::WebInputEvent::kControlKey |
+                          blink::WebInputEvent::kAltKey |

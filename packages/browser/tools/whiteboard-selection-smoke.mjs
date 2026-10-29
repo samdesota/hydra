@@ -169,7 +169,7 @@ try {
     assert.deepEqual(await board(),before);
     const transform=(await viewportState()).transform;
     const p=await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect();return {x:r.x+40,y:r.y+100};})()`);
-    await cdp.send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:20,deltaY:30,...p},shell);
+    await cdp.send('Input.dispatchMouseEvent',{type:'mouseWheel',modifiers:4,deltaX:20,deltaY:30,...p},shell);
     await until('wheel pans',async ()=>(await viewportState()).transform!==transform);
     await click('[aria-label="Reset view"]');
     await click('.wb-group-handle');

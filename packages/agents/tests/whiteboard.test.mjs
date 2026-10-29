@@ -4,7 +4,8 @@ import {randomUUID} from 'node:crypto';
 import {mkdtemp, rm} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import readline from 'node:readline';
-import {whiteboardContext} from '../server/whiteboard-context.mjs';
+import {cardSchema} from '../../whiteboard/src/model.ts';
+import {whiteboardTools, whiteboardContext} from '../server/whiteboard-context.mjs';
 import {openWhiteboardMcp} from '../server/whiteboard-mcp.mjs';
 import {openStore, turns} from '../server/store.mjs';
 import {createService} from '../server/service.mjs';
@@ -61,6 +62,11 @@ test('stdio MCP exposes scoped text and image tools and loses access after turn 
     const created = await request('tools/call', {name: 'create_whiteboard_card', arguments: {kind: 'code', content, x: 0, y: 0, width: 400, height: 300}});
     assert.equal(parse(created.result).id, f.note.id);
     assert.equal(mutations[0][2].input.content, content);
+    const browser = {kind: 'browser', content: 'https://example.com/research', x: 600, y: 0, width: 640, height: 480};
+    const pane = await request('tools/call', {name: 'create_whiteboard_card', arguments: browser});
+    assert.equal(pane.result.isError, undefined);
+    assert.equal(parse(pane.result).id, f.note.id);
+    assert.deepEqual(mutations[1], [f.binding, f.sessionId, {type: 'create', input: browser}]);
   } finally {await bridge.close();}
   assert.equal((await request('tools/call', {name: 'read_whiteboard', arguments: {}})).result.isError, true);
 });
@@ -130,4 +136,10 @@ test('mutation tools validate arguments, pass trusted binding, and expose own bo
   f.self.sessionId = randomUUID();
   await assert.rejects(context.call('delete_whiteboard_card', {id: f.note.id}), /no longer attached/);
   assert.equal(calls.length, 3);
+});
+
+test('published create schema covers exactly every non-conversation card kind', () => {
+  const schema = whiteboardTools.find(tool => tool.name === 'create_whiteboard_card').inputSchema;
+  assert.deepEqual([...schema.properties.kind.enum].sort(),
+    cardSchema.shape.kind.options.filter(kind => kind !== 'conversation').sort());
 });

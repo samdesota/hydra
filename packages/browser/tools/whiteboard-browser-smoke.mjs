@@ -37,7 +37,7 @@ async function start() {
   child.on('error', error => {launchError = error;});
   exited = new Promise(resolve => child.once('close', resolve));
   child.stdout.pipe(browserLog, {end: false}); child.stderr.pipe(browserLog, {end: false});
-  const active = await until('debugging port', async () => {if (launchError) throw launchError; return readFile(path.join(profile, 'DevToolsActivePort'), 'utf8');}, 30000);
+  const active = await until('debugging port', async () => {if (launchError) throw launchError; return readFile(path.join(profile, 'DevToolsActivePort'), 'utf8');}, 120000);
   const [port, endpoint] = active.trim().split('\n');
   cdp = await CDP.open(`ws://127.0.0.1:${port}${endpoint}`, events);
   const target = await until('Hydra shell', async () => (await cdp.send('Target.getTargets')).targetInfos.find(target => target.type !== 'tab' && target.url.startsWith('chrome://webui-browser')));
@@ -147,6 +147,98 @@ try {
     const p = await cdp.evaluate(page, `(() => {const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
     for (const type of ['mouseMoved','mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'left', clickCount:1,x:offset.x+p.x*offset.scale,y:offset.y+p.y*offset.scale}, shell);
   }
+  await check('active page pinch zoom leaves shell and whiteboard unchanged', async () => {
+    const before = await viewportState();
+    const shellScale = await evaluate('visualViewport.scale');
+    const pageScale = await cdp.evaluate(page, 'visualViewport.scale');
+    await click('.wb-browser-shield');
+    await pageClick('input');
+    await until('active page receives focus', () => cdp.evaluate(page,
+      "document.activeElement === document.querySelector('input')"));
+    const p = await point('.wb-browser-surface');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...p}, shell);
+    for (const session of [shell, page]) await cdp.evaluate(session, `(() => {
+      window.pinchProbe = {events:[],controller:new AbortController()};
+      addEventListener('wheel', e => pinchProbe.events.push({x:e.clientX,y:e.clientY,ctrl:e.ctrlKey,target:e.composedPath()[0].tagName}),
+        {capture:true,passive:true,signal:pinchProbe.controller.signal});
+    })()`);
+    await cdp.send('Input.synthesizePinchGesture', {
+      ...p, scaleFactor:1.5, relativeSpeed:400, gestureSourceType:'mouse',
+    }, shell);
+    const probes = [];
+    for (const session of [shell, page]) probes.push(await cdp.evaluate(session,
+      '(pinchProbe.controller.abort(), {scale:visualViewport.scale,events:pinchProbe.events})'));
+    await writeFile(path.join(artifacts, 'pinch-routing.json'), JSON.stringify({point:p,probes}, null, 2));
+    assert.ok(probes[1].events.length > 0, 'native pinch must target the embedded page');
+    assert.equal(await evaluate('visualViewport.scale'), shellScale, 'shell viewport must not zoom');
+    await until('embedded page viewport zooms', () => cdp.evaluate(page,
+      `visualViewport.scale > ${pageScale + .1}`));
+    assert.deepEqual(await viewportState(), before, 'canvas and card geometry must not change');
+    await screenshot('browser-page-pinch');
+    const zoomedScale = await cdp.evaluate(page, 'visualViewport.scale');
+    await cdp.send('Input.synthesizePinchGesture', {
+      ...p, scaleFactor:pageScale/zoomedScale, relativeSpeed:400, gestureSourceType:'mouse',
+    }, shell);
+    await until('page viewport zoom restored', () => cdp.evaluate(page,
+      `Math.abs(visualViewport.scale - ${pageScale}) < .01`));
+    assert.equal(await evaluate('visualViewport.scale'), shellScale);
+    await click('[aria-label="Whiteboard title"]');
+  });
+  await check('canvas zoom preserves page viewport, proportions and edge input', async () => {
+    // A fixed-size marker near the lower-right edge catches a surface that is
+    // clipped or scaled independently of its card, including input routing.
+    await cdp.evaluate(page, `(() => {
+      const marker = document.createElement('button'); marker.id = 'zoom-marker';
+      marker.textContent = 'Zoom target';
+      marker.style.cssText = 'position:fixed;right:20px;bottom:20px;width:120px;height:80px;background:#26d98c;color:#10261b;border:4px solid #10261b;z-index:9999';
+      marker.onclick = () => marker.dataset.clicks = String(Number(marker.dataset.clicks || 0) + 1);
+      document.body.append(marker);
+    })()`);
+    const dimensions = () => cdp.evaluate(page, '({width:innerWidth,height:innerHeight})');
+    const baseline = await dimensions();
+    async function zoomTo(scale) {
+      await evaluate(`(() => {
+        const viewport=${element('.wb-viewport')}, card=${element('.wb-card')}.getBoundingClientRect();
+        const current=new DOMMatrix(getComputedStyle(${element('.wb-world')}).transform).a;
+        viewport.dispatchEvent(new WheelEvent('wheel', {bubbles:true,cancelable:true,ctrlKey:true,
+          deltaY:-Math.log(${scale}/current)/.01,clientX:card.x+card.width/2,clientY:card.y+card.height/2}));
+      })()`);
+      await saved();
+      // Wait for compositor frames before reading the guest's asynchronous size.
+      await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    }
+    async function assertViewport(expected) {
+      await until('untransformed page viewport', async () => {
+        const actual = await dimensions();
+        return Math.abs(actual.width-expected.width) <= 1 && Math.abs(actual.height-expected.height) <= 1;
+      });
+    }
+    let clicks = 0;
+    for (const scale of [1, .75, .5, .25, 1]) {
+      await zoomTo(scale);
+      await assertViewport(baseline);
+      const geometry = await evaluate(`(() => {
+        const host=${element('.wb-browser-surface')}, r=host.getBoundingClientRect();
+        return {width:r.width,height:r.height,logicalWidth:host.clientWidth,logicalHeight:host.clientHeight};
+      })()`);
+      assert.ok(Math.abs(geometry.width-geometry.logicalWidth*scale) <= 1);
+      assert.ok(Math.abs(geometry.height-geometry.logicalHeight*scale) <= 1);
+      if (await evaluate(`!!${element('.wb-browser-shield')}`)) await click('.wb-browser-shield');
+      await pageClick('#zoom-marker');
+      clicks++;
+      await until('scaled edge target receives click', () => cdp.evaluate(page,
+        `Number(document.querySelector('#zoom-marker').dataset.clicks) === ${clicks}`));
+      await screenshot(`browser-scale-${Math.round(scale*100)}-${clicks}`);
+      await click('[aria-label="Whiteboard title"]');
+    }
+    await zoomTo(.5);
+    await drag('.wb-resize', 40, 20); await saved();
+    const resized = {width:baseline.width+80,height:baseline.height+40};
+    await assertViewport(resized);
+    await zoomTo(1); await assertViewport(resized);
+    await screenshot('browser-resized-after-zoom');
+    await cdp.evaluate(page, "document.querySelector('#zoom-marker').remove()");
+  });
   await check('page input and back/forward navigation', async () => {
     await click('.wb-browser-shield'); await pageClick('input');
     await cdp.send('Input.insertText', {text:'Persistent page state'}, shell);

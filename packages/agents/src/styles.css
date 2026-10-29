@@ -560,6 +560,14 @@ kbd { font: inherit; font-size: 10px; border: 1px solid var(--ds-border); border
   }
 }
 
+.conversation-link { white-space: normal; }
+.agent-app .conversation-link-options { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; margin-left: 3px; border: 0; border-radius: 4px; background: transparent; color: inherit; vertical-align: baseline; cursor: pointer; }
+.agent-app .conversation-link-options:hover, .agent-app .conversation-link-options[aria-expanded="true"] { background: var(--ds-surface-hover); }
+.conversation-link-menu { position: fixed; inset: auto; margin: 0; padding: 5px; min-width: 180px; border: 1px solid var(--ds-border-strong); border-radius: 8px; background: var(--ds-surface-raised); color: var(--ds-text); box-shadow: 0 8px 28px #0006; font: 13px/1.4 system-ui, sans-serif; }
+.agent-app .conversation-link-menu button { display: block; width: 100%; padding: 9px 10px; border: 0; border-radius: 4px; background: transparent; color: inherit; text-align: left; font: inherit; }
+.agent-app .conversation-link-menu button:hover, .agent-app .conversation-link-menu button:focus-visible { background: var(--ds-surface-hover); }
+.agent-app .conversation-link-menu .conversation-link-place { cursor: grab; touch-action: none; }
+
 .approval-request {margin: 16px 0; padding: 18px; border: 1px solid var(--border, #657386); border-radius: 12px;}
 .approval-request fieldset {border: 0; padding: 0; margin: 16px 0; min-width: 0;}
 .approval-request legend {margin-bottom: 10px; white-space: pre-wrap; overflow-wrap: anywhere;}

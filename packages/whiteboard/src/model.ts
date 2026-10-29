@@ -1,11 +1,12 @@
 import {z} from 'zod';
+import {fileManifest, storedFileSchema} from './files.ts';
 
 const cardFields = z.object({
   id: z.uuid(), kind: z.enum(['markdown', 'image', 'code', 'conversation', 'browser']),
   x: z.number().finite(), y: z.number().finite(),
   width: z.number().nonnegative().max(2400), height: z.number().nonnegative().max(2400),
   sessionId: z.uuid().optional(),
-  content: z.string().max(200_000), assetId: z.uuid().optional(),
+  content: z.string().max(200_000), assetId: z.uuid().optional(), files: fileManifest.optional(),
 });
 export const cardPatchSchema = cardFields.omit({id: true, kind: true, assetId: true, sessionId: true}).partial();
 export const cardSchema = cardFields.refine(card => card.kind === 'markdown' || (card.width >= 220 && card.height >= 160),
@@ -19,12 +20,13 @@ export function resizeCard(kind: Card['kind'], width: number, height: number) {
     height: Math.max(kind === 'markdown' ? 0 : 160, Math.min(2400, height))};
 }
 // Portable assets, never profile-specific file paths or temporary blob URLs.
-export const assetSchema = z.object({id: z.uuid(), name: z.string().max(300),
+export const inlineAssetSchema = z.object({id: z.uuid(), name: z.string().max(300),
   data: z.string().max(7_000_000).regex(/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$/)});
+export const assetSchema = z.union([storedFileSchema, inlineAssetSchema]);
 // Shared agent inputs: conversation/session lifecycle is intentionally separate.
-export const agentCreateCardSchema = cardFields.omit({id: true, sessionId: true, assetId: true}).extend({
-  kind: z.enum(['markdown', 'code', 'image', 'browser']), asset: assetSchema.optional(),
-}).strict().refine(value => (value.kind === 'image') === Boolean(value.asset), 'Only image cards require an asset');
+export const agentCreateCardSchema = cardFields.omit({id: true, sessionId: true}).extend({
+  kind: z.enum(['markdown', 'code', 'image', 'browser']), asset: inlineAssetSchema.optional(),
+}).strict().refine(value => (value.kind === 'image') === Boolean(value.asset || value.assetId) && !(value.asset && value.assetId), 'Image cards require exactly one asset or assetId');
 // Every non-conversation card must be exposed to agents. Check both directions so
 // adding a saved card kind or narrowing the tool schema cannot silently drift.
 type AssertNoUncoveredKinds<T extends never> = T;
@@ -33,14 +35,17 @@ export type AgentCardSchemaCoverage = AssertNoUncoveredKinds<
   Exclude<z.infer<typeof agentCreateCardSchema>['kind'], Exclude<Card['kind'], 'conversation'>>
 >;
 export const agentUpdateCardSchema = z.object({
-  id: z.uuid(), patch: cardPatchSchema.strict().refine(value => Object.keys(value).length > 0, 'Patch must not be empty'),
-  asset: assetSchema.optional(),
-}).strict();
+  id: z.uuid(), patch: cardPatchSchema.strict(), assetId: z.uuid().optional(),
+  asset: inlineAssetSchema.optional(),
+}).strict().refine(value => Object.keys(value.patch).length > 0 || value.asset || value.assetId, 'Patch must not be empty')
+  .refine(value => !(value.asset && value.assetId), 'Supply asset or assetId');
 export const agentDeleteCardSchema = z.object({id: z.uuid()}).strict();
 export const agentMutationSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('create'), input: agentCreateCardSchema}),
   z.object({type: z.literal('update'), input: agentUpdateCardSchema}),
   z.object({type: z.literal('delete'), input: agentDeleteCardSchema}),
+  z.object({type: z.literal('putFile'), input: storedFileSchema}),
+  z.object({type: z.literal('removeFile'), input: z.object({id: z.uuid()})}),
 ]);
 export const groupSchema = z.object({id: z.uuid(), title: z.string().trim().min(1).max(100),
   cardIds: z.array(z.uuid()).min(1).max(1000)});
@@ -63,8 +68,14 @@ export const boardSchema = z.object({version: z.literal(1), id: z.uuid(), title:
       members.add(id);
     }
   }
-  for (const card of board.cards) if (card.kind === 'image' && !board.assets.some(asset => asset.id === card.assetId))
-    context.addIssue({code: 'custom', message: 'Image asset is missing'});
+  for (const card of board.cards) {
+    if (card.kind === 'image' && !board.assets.some(asset => asset.id === card.assetId && (!('mimeType' in asset) || asset.mimeType.startsWith('image/'))))
+      context.addIssue({code: 'custom', message: 'Image asset is missing or is not an image'});
+    if (card.kind !== 'image' && card.assetId) context.addIssue({code: 'custom', message: 'Only image cards accept assetId'});
+    if (card.files && card.kind !== 'code') context.addIssue({code: 'custom', message: 'Only code cards accept files'});
+    for (const file of card.files || []) if (!board.assets.some(asset => asset.id === file.assetId))
+      context.addIssue({code: 'custom', message: 'Attached file is missing'});
+  }
 });
 export type Card = z.infer<typeof cardSchema>;
 export type Asset = z.infer<typeof assetSchema>;
@@ -75,7 +86,7 @@ export function boardIdFromUrl(url: string): string | undefined {
   const match = /^hydra-whiteboard:\/\/([\da-f-]+)$/i.exec(url);
   return match && z.uuid().safeParse(match[1]).success ? match[1] : undefined;
 }
-export function serializeBoard(board: Board) { return JSON.stringify(boardSchema.parse({...board, cards: board.cards.map(({sessionId, ...card}) => card)}), null, 2); }
+export function serializeBoard(board: Board) { if (board.assets.some(asset => !asset.data)) throw new Error('Resolve file bytes before exporting'); return JSON.stringify(boardSchema.parse({...board, cards: board.cards.map(({sessionId, ...card}) => card)}), null, 2); }
 export function parseBoard(json: string) { return boardSchema.parse(JSON.parse(json)); }
 export const sampleCode = '<!doctype html>\n<style>body{font:16px system-ui;padding:24px;background:#f5f3ff}button{padding:12px 20px;border:0;border-radius:12px;background:#6d4aff;color:white;cursor:pointer}</style>\n<h2>A little interaction</h2>\n<button id="count">Clicked 0 times</button>\n<script>let n=0; document.querySelector("button").onclick=e=>e.target.textContent=`Clicked ${++n} times`;</script>';
 // Standalone web renderer: a sandboxed data document with a restrictive CSP.

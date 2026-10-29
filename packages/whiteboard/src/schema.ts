@@ -13,6 +13,8 @@ export const readPolicies = [boards, receipts].map(table => hydb.readPolicy(prin
 export const changeSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('create'), id: z.uuid()}),
   z.object({type: z.literal('rename'), id: z.uuid(), title: z.string().trim().min(1).max(100)}),
+  z.object({type: z.literal('putAsset'), id: z.uuid(), asset: assetSchema}),
+  z.object({type: z.literal('removeAsset'), id: z.uuid(), assetId: z.uuid()}),
   z.object({type: z.literal('putCard'), id: z.uuid(), card: cardSchema, asset: assetSchema.optional()}),
   z.object({type: z.literal('patchCard'), id: z.uuid(), cardId: z.uuid(), patch: cardPatchSchema}),
   z.object({type: z.literal('moveCards'), id: z.uuid(), cardIds: z.array(z.uuid()).min(1).max(1000), dx: z.number().finite(), dy: z.number().finite(), memberships: z.array(z.object({cardId: z.uuid(), groupId: z.uuid()})).max(1000).optional()}),
@@ -35,6 +37,11 @@ export function applyChange(current: Board | undefined, input: Change): Board {
   if (!current) throw new Error('Whiteboard not found');
   const board = structuredClone(current);
   if (input.type === 'rename') board.title = input.title;
+  if (input.type === 'putAsset') board.assets = [...board.assets.filter(asset => asset.id !== input.asset.id), input.asset];
+  if (input.type === 'removeAsset') {
+    if (board.cards.some(card => card.assetId === input.assetId || card.files?.some(file => file.assetId === input.assetId))) throw new Error('File is still referenced by a card');
+    board.assets = board.assets.filter(asset => asset.id !== input.assetId);
+  }
   if (input.type === 'putCard') {
     if (input.asset) board.assets = [...board.assets.filter(asset => asset.id !== input.asset!.id), input.asset];
     board.cards = [...board.cards.filter(card => card.id !== input.card.id), input.card];
@@ -77,6 +84,6 @@ export function applyChange(current: Board | undefined, input: Change): Board {
     board.groups = board.groups?.map(group => ({...group, cardIds: group.cardIds.filter(id => board.cards.some(card => card.id === id))}))
       .filter(group => group.cardIds.length);
   }
-  board.assets = board.assets.filter(asset => board.cards.some(card => card.assetId === asset.id));
+  board.assets = board.assets.filter(asset => 'sha256' in asset || board.cards.some(card => card.assetId === asset.id || card.files?.some(file => file.assetId === asset.id)));
   return boardSchema.parse(board);
 }

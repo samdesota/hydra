@@ -13,7 +13,7 @@ import {sessions, turns, work, events, sessionBoards} from './store.mjs';
 const promptInput = z.object({id: z.uuid(), prompt: z.string().trim().min(1).max(100000)});
 const sessionInput = promptInput.extend({sessionId: z.uuid(), provider: z.enum(['codex', 'anthropic', 'open']),
   model: z.string().trim().max(200), folders: z.array(z.string().min(1).max(4096)).max(16), whiteboard: z.object({boardId: z.uuid(), cardId: z.uuid()}).strict().optional()});
-export async function createService(store, adapters, readBoard = async () => undefined, mutateCard) {
+export async function createService(store, adapters, readBoard = async () => undefined, mutateCard, boardFiles) {
   const notifications = new EventEmitter(); notifications.setMaxListeners(0);
   const running = new Map();
   let tail = Promise.resolve(), closing = false;
@@ -49,7 +49,11 @@ export async function createService(store, adapters, readBoard = async () => und
       const cwd = session.folders[0] || path.join(store.directory, 'empty', session.id);
       await mkdir(cwd, {recursive: true});
       const binding = await store.get(sessionBoards, session.id);
-      const whiteboard = binding ? await whiteboardContext(readBoard, binding, session.id, mutateCard) : undefined;
+      const whiteboard = binding ? await whiteboardContext(readBoard, binding, session.id, mutateCard, boardFiles && {
+        import: input => boardFiles.importFile(binding, session.id, input, session.folders, abort.signal),
+        read: assetId => boardFiles.readFile(binding.boardId, assetId),
+        remove: assetId => boardFiles.removeFile(binding, session.id, assetId),
+      }) : undefined;
       if (whiteboard && session.provider !== 'open') {bridge = await openWhiteboardMcp(whiteboard); whiteboard.mcp = bridge.config;}
       const adapter = adapters[session.provider];
       for await (const event of adapter.run({session, prompt: turn.prompt, whiteboard, cwd, signal: abort.signal,

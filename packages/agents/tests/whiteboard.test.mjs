@@ -54,7 +54,7 @@ test('stdio MCP exposes scoped text and image tools and loses access after turn 
   t.after(() => {child.kill(); lines.close();});
   try {
     assert.ok((await request('initialize', {protocolVersion: '2024-11-05'})).result.capabilities.tools);
-    assert.equal((await request('tools/list')).result.tools.length, 6);
+    assert.equal((await request('tools/list')).result.tools.length, 10);
     const result = await request('tools/call', {name: 'read_whiteboard_card', arguments: {id: f.note.id}});
     assert.equal(parse(result.result).content, 'Launch on Friday');
     assert.equal((await request('tools/call', {name: 'view_whiteboard_image', arguments: {id: f.image.id}})).result.content[1].type, 'image');
@@ -107,7 +107,7 @@ test('all adapters supply board context and mutation tools with no filesystem fo
   assert.equal((await claude.options.canUseTool('Bash', {})).behavior, 'deny');
   let count = 0;
   await Array.fromAsync(openAdapter('http://fixture', async (_url, options) => {
-    const body = JSON.parse(options.body); assert.equal(body.tools.length, 6);
+    const body = JSON.parse(options.body); assert.equal(body.tools.length, 10);
     if (++count === 1) {assert.match(body.messages.at(-1).content, /Launch ideas/); return new Response(JSON.stringify({message: {tool_calls: [{function: {name: 'view_whiteboard_image', arguments: {id: f.image.id}}}]}, done: true}) + '\n');}
     if (count === 2) {
       assert.deepEqual(body.messages.at(-1).images, ['aGVsbG8=']);

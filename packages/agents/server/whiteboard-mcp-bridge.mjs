@@ -5,10 +5,10 @@ const [socketPath, token] = process.argv.slice(2);
 function rpc(value) {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(socketPath); let data = '';
-    socket.setEncoding('utf8'); socket.setTimeout(15000, () => socket.destroy(new Error('Whiteboard request timed out.')));
+    socket.setEncoding('utf8'); socket.setTimeout(60000, () => socket.destroy(new Error('Whiteboard request timed out.')));
     socket.on('error', reject);
     socket.on('connect', () => socket.write(JSON.stringify({token, ...value}) + '\n'));
-    socket.on('data', chunk => {data += chunk; if (data.length > 8_000_000) socket.destroy(new Error('Oversized whiteboard response.'));});
+    socket.on('data', chunk => {data += chunk; if (data.length > 30_000_000) socket.destroy(new Error('Oversized whiteboard response.'));});
     socket.on('end', () => {try {const result = JSON.parse(data); if (result.error) reject(new Error(result.error)); else resolve(result.result);} catch (error) {reject(error);}});
   });
 }

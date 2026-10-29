@@ -22,7 +22,7 @@ const request = (method, params) => new Promise(resolve => {const id = ++sequenc
 const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
 try {
   await request('initialize', {protocolVersion: '2024-11-05'});
-  assert.equal((await request('tools/list')).tools.length, 6);
+  assert.equal((await request('tools/list')).tools.length, 10);
   const index = JSON.parse((await request('tools/call', {name: 'read_whiteboard', arguments: {}})).content[0].text);
   const note = index.cards.find(card => card.kind === 'markdown');
   const result = await request('tools/call', {name: 'read_whiteboard_card', arguments: {id: note.id}});

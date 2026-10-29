@@ -1,15 +1,17 @@
 import {WhiteboardLinkContext} from './link-menu';
-import {withPreviewLinks} from './preview-links';
+import {Widget} from './widget';
+import {FileImage} from './file-image';
+import type {FileResolver} from './files';
 import type {BrowserRenderer, ConversationRenderer} from './editor';
 import type {Rect} from './selection';
 import {pointerDrag} from './pointer-drag';
 import {Show, createEffect, createSignal, onCleanup, onMount, untrack, useContext} from 'solid-js';
 import {RichMarkdown} from './rich-markdown';
 import {Markdown} from './markdown';
-import {resizeCard, previewUrl, type Board, type Card} from './model';
+import {resizeCard, type Board, type Card} from './model';
 
 export type CardPatch = Partial<Pick<Card, 'x' | 'y' | 'width' | 'height' | 'content'>>;
-export function BoardCard(props: {card: Card; board: Board; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string;
+export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileResolver; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string;
   selected?: boolean; onSelect?: (extend: boolean) => void;
   onMove?: (event: PointerEvent, origin: {x: number; y: number}) => void; onBounds?: (rect: Rect) => void;
   onPatch?: (patch: CardPatch) => Promise<void>; onDelete?: () => void; onExpand?: () => void; report?: (error: unknown) => void}) {
@@ -161,8 +163,8 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
       </Show>
       <Show when={editing()} fallback={<>
         <Show when={props.card.kind === 'markdown'}><Show when={!props.readonly} fallback={<Markdown text={props.card.content}/>}><RichMarkdown onReady={activate => {activateMarkdown = activate;}} text={props.card.content} onChange={content => {void props.onPatch?.({content}).catch(props.report);}}/></Show></Show>
-        <Show when={props.card.kind === 'image'}><img class="wb-card-image" draggable={false} src={props.board.assets.find(asset => asset.id === props.card.assetId)?.data} alt={props.card.content} onLoad={event => {const img = event.currentTarget; if (img.naturalHeight) setImageRatio(img.naturalWidth / img.naturalHeight);}}/></Show>
-        <Show when={props.card.kind === 'code'}><iframe title="Interactive code preview" sandbox="allow-scripts" referrerpolicy="no-referrer" src={(props.previewSource || previewUrl)(withPreviewLinks(props.card.content))}/></Show>
+        <Show when={props.card.kind === 'image'}><FileImage asset={props.board.assets.find(asset => asset.id === props.card.assetId)} resolveFile={props.resolveFile} alt={props.card.content} onRatio={setImageRatio}/></Show>
+        <Show when={props.card.kind === 'code'}><Widget card={props.card} board={props.board} resolveFile={props.resolveFile} previewSource={props.previewSource}/></Show>
       </>}>
         <form class="wb-card-editor" onSubmit={event => {event.preventDefault(); void save();}}>
           <label>{props.card.kind === 'image' ? 'Alternative text' : props.card.kind === 'code' ? 'HTML, CSS and JavaScript' : 'Markdown'}

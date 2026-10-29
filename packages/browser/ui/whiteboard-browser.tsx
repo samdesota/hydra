@@ -95,7 +95,7 @@ export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
     <nav class="wb-browser-navigation" aria-label="Browser card navigation">
       <button type="button" aria-label="Back" disabled={!history().canGoBack} onClick={() => void navigate('back')}>←</button>
       <button type="button" aria-label="Forward" disabled={!history().canGoForward} onClick={() => void navigate('forward')}>→</button>
-      <AddressBar identity={nativeId()} url={page().url} title={page().title} label="Browser address" disabled={!nativeId()}
+      <AddressBar display="title-url" identity={nativeId()} url={page().url} title={page().title} label="Browser address" disabled={!nativeId()}
         search={props.search} navigate={url => props.api.navigate(nativeId(), url)}/>
     </nav>
     <div ref={host} class="wb-browser-surface" tabindex="-1"/>

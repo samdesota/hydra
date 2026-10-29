@@ -78,11 +78,12 @@ async function click(selector) {
   const p = await point(selector);
   for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, ...p}, shell);
 }
-async function drag(selector, dx, dy, cancel = false) {
+async function drag(selector, dx, dy, cancel = false, capture) {
   const p = await point(selector);
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...p}, shell);
   await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, ...p}, shell);
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', button: 'left', buttons: 1, x: p.x + dx, y: p.y + dy}, shell);
+  if (capture) await screenshot(capture);
   if (cancel) await cdp.send('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27}, shell);
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', button: 'left', clickCount: 1, x: p.x + dx, y: p.y + dy}, shell);
 }
@@ -98,15 +99,44 @@ async function replace(label, text) {
 try {
   await start();
   async function exercise(label, page, url, title, prefix) {
-    await check(prefix + ': page title becomes editable URL', async () => {
-      await until('page title', () => evaluate(`${element(label)}.value === ${JSON.stringify(title)}`));
+    const idle = (address, heading) => (prefix === 'board' ? heading + ' ' : '') + address.replace(/^https?:\/\//, '');
+    await check(prefix + ': formatted address becomes full editable URL', async () => {
+      await until('idle address', () => evaluate(`${element(label)}.value === ${JSON.stringify(idle(url, title))}`));
+      assert.equal(await evaluate(`${element(label)}.parentElement.querySelector('.address-domain').textContent`), '127.0.0.1');
       await screenshot(prefix + '-title');
+      await evaluate(`${element(label)}.parentElement.style.cssText = 'flex: none; width: 220px'`);
+      if (prefix === 'board') {
+        assert.equal(await evaluate(`(() => {const url = ${element(label)}.parentElement.querySelector('.address-url'); return url.scrollWidth > url.clientWidth && getComputedStyle(url).textOverflow === 'ellipsis';})()`), true);
+      }
+      await screenshot(prefix + '-narrow');
+      await evaluate(`${element(label)}.parentElement.removeAttribute('style')`);
       await click(label);
       assert.equal(await evaluate(`${element(label)}.value`), url);
       assert.equal(await evaluate(`${element(label)}.getAttribute('aria-expanded')`), 'true');
+      await screenshot(prefix + '-editing');
       await key('Escape', 27);
-      assert.equal(await evaluate(`${element(label)}.value`), title);
+      assert.equal(await evaluate(`${element(label)}.value`), idle(url, title));
       assert.equal(await evaluate(`!!${element(visibleMenu)}`), false);
+    });
+    if (prefix === 'board') await check('board: address click edits, drag moves, Escape cancels', async () => {
+      const bounds = () => evaluate(`(() => {const card = ${element(label)}.closest('.wb-card'); return {x:parseFloat(card.style.left), y:parseFloat(card.style.top)};})()`);
+      const before = await bounds();
+      await click('.wb-browser-shield');
+      await drag(label, 60, 30, false, 'board-address-dragging'); await saved();
+      assert.deepEqual(await bounds(), {x:before.x+60, y:before.y+30});
+      assert.equal(await evaluate(`${element(label)}.getAttribute('aria-expanded')`), 'false');
+      assert.equal(await evaluate(`!!${element(visibleMenu)}`), false);
+      await screenshot('board-address-dragged');
+      await drag(label, 40, 20, true); await saved();
+      assert.deepEqual(await bounds(), {x:before.x+60, y:before.y+30});
+      assert.equal(await evaluate(`${element(label)}.getAttribute('aria-expanded')`), 'false');
+      // Small pointer movement still counts as a click, with focus only on release.
+      await drag(label, 2, 1);
+      assert.equal(await evaluate(`${element(label)}.getAttribute('aria-expanded')`), 'true');
+      assert.equal(await evaluate(`${element(label)}.value`), url);
+      await drag(label, 30, 0);
+      assert.deepEqual(await bounds(), {x:before.x+60, y:before.y+30}, 'editing selects text instead of moving the card');
+      await key('Escape', 27);
     });
     await check(prefix + ': explicit URL is first, with Google and history options', async () => {
       await replace(label, origin + '/next');
@@ -123,7 +153,7 @@ try {
       await screenshot(prefix + '-search-suggestions');
       await key('Enter', 13);
       await until('Google search URL', () => cdp.evaluate(page, `location.href === 'https://www.google.com/search?q=coffee%20beans'`));
-      await until('search page title', () => evaluate(`${element(label)}.value === 'Coffee search results'`));
+      await until('search page title', () => evaluate(`${element(label)}.value === ${JSON.stringify(idle('https://www.google.com/search?q=coffee%20beans', 'Coffee search results'))}`));
       await replace(label, '');
       await until('recent search', () => evaluate(`[...${element(visibleMenu)}.querySelectorAll('[role="option"]')].some(row => row.textContent.includes('Recent search') && row.textContent.includes('coffee beans'))`));
       await screenshot(prefix + '-recent-history');
@@ -132,7 +162,7 @@ try {
       await key('ArrowDown', 40);
       assert.equal(await evaluate(`${element(visibleMenu)}.querySelectorAll('[role="option"]')[1].getAttribute('aria-selected')`), 'true');
       await key('Enter', 13);
-      await until('history navigation', () => evaluate(`${element(label)}.value === 'Reference library'`));
+      await until('history navigation', () => evaluate(`${element(label)}.value === ${JSON.stringify(idle(origin+'/next', 'Reference library'))}`));
       await screenshot(prefix + '-history-selected');
     });
   }
@@ -144,7 +174,7 @@ try {
   await until('whiteboard', () => evaluate(`!!${element('.wb')}`));
   const p = await point('.wb-viewport');
   for (const type of ['mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent',{type,button:'right',clickCount:1,...p},shell);
-  await evaluate(`[...${element('.wb-context-menu')}.querySelectorAll('button')].find(button => button.textContent === 'New browser').click()`);
+  await evaluate(`[...${element('.wb-context-menu')}.querySelectorAll('button')].find(button => button.textContent === 'New Web Pane').click()`);
   await key('Enter',13);
   await until('browser', () => evaluate(`!!${element('.wb-browser-surface cr-tab-webview')}`));
   await drag('.wb-browser-drag', -460, -340); await saved();

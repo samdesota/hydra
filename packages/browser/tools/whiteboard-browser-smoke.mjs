@@ -263,7 +263,7 @@ try {
     const placed = (await board()).cards.find(card => card.id !== browserId);
     assert.equal(placed.content, origin + '/second');
     await until('linked surface mounted', () => evaluate(`!!${element(`[data-card-id="${placed.id}"] .wb-browser-surface cr-tab-webview`)}`));
-    await until('linked page loaded', () => evaluate(`${element(`[data-card-id="${placed.id}"] [aria-label="Browser address"]`)}.value === 'Browser fixture'`));
+    await until('linked page loaded', () => evaluate(`${element(`[data-card-id="${placed.id}"] [aria-label="Browser address"]`)}.parentElement.querySelector('.address-page-title')?.textContent === 'Browser fixture'`));
     await saved();
     await screenshot('native-link-placed');
     await evaluate(`hydra.whiteboards.client.dispatch('change',{type:'removeCard',id:${JSON.stringify(fixtureBoardId)},cardId:${JSON.stringify(placed.id)}})`);
@@ -306,7 +306,7 @@ try {
     await until('restored card', () => evaluate(`!!${element('.wb-browser-surface cr-tab-webview')}`));
     assert.deepEqual((await board()).cards[0], before);
     assert.equal(await evaluate(`hydra.database.snapshot().tabs.some(tab => tab.id === ${JSON.stringify(before.id)})`), false);
-    await until('restored address', () => evaluate(`${element('[aria-label="Browser address"]')}.value === 'Browser fixture'`));
+    await until('restored address', () => evaluate(`${element('[aria-label="Browser address"]')}.parentElement.querySelector('.address-page-title')?.textContent === 'Browser fixture'`));
     await screenshot('browser-restarted');
   });
   await check('delete closes the owned native page', async () => {

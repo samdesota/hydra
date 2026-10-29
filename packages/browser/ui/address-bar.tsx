@@ -1,10 +1,11 @@
 import {createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show} from 'solid-js';
+import {addressDisplay} from './address-display';
 import {Icon} from './design-system';
 import {addressResults, type AddressResult, type AddressSearch} from './address-results';
 import type {Suggestion} from './new-tab-model';
 
 export function AddressBar(props: {
-  identity?: string; url: string; title?: string; label: string; disabled?: boolean;
+  display: 'url' | 'title-url'; identity?: string; url: string; title?: string; label: string; disabled?: boolean;
   search: AddressSearch; navigate: (url: string) => Promise<unknown>;
 }) {
   let input!: HTMLInputElement, menu!: HTMLDivElement, control!: HTMLDivElement;
@@ -16,7 +17,9 @@ export function AddressBar(props: {
   const [loading, setLoading] = createSignal(false), [error, setError] = createSignal('');
   const rows = createMemo(() => addressResults(draft(), suggestions()));
   const selected = () => rows().find(row => row.id === active()) || rows()[0];
-  const title = () => props.title && props.title !== 'about:blank' ? props.title : props.url === 'about:blank' ? '' : props.url;
+  const display = createMemo(() => addressDisplay(props.url));
+  const title = () => props.display === 'title-url' && props.title && props.title !== 'about:blank' && props.title !== props.url ? props.title : '';
+  const idleValue = () => [title(), display().text].filter(Boolean).join(' ');
   function close() {setEditing(false); setActive(''); input.blur();}
   createEffect(() => {
     if (props.identity !== previousIdentity || props.disabled) {previousIdentity = props.identity; close();}
@@ -66,14 +69,20 @@ export function AddressBar(props: {
     }
   }
   return <div ref={control} class="address-control" classList={{'address-editing': editing()}}>
-    <input ref={input} class="address-input" role="combobox" aria-label={props.label} aria-autocomplete="list"
+    <input ref={input} data-card-drag-input={props.display === 'title-url' && !editing() && !props.disabled ? 'true' : undefined} class="address-input" role="combobox" aria-label={props.label} aria-autocomplete="list"
       aria-expanded={editing()} aria-controls={`${id}-results`} aria-activedescendant={editing() && selected() ? `${id}-option-${rows().indexOf(selected()!)}` : undefined}
       title={editing() ? undefined : `${props.url === 'about:blank' ? '' : props.url + '\n'}Click to edit address or search`}
-      placeholder="Search or enter URL" value={editing() ? draft() : title()} disabled={props.disabled}
+      placeholder="Search or enter URL" value={editing() ? draft() : idleValue()} disabled={props.disabled}
       spellcheck={false} autocomplete="off" autocapitalize="off" maxLength={8192}
       onFocus={() => {setDraft(props.url === 'about:blank' ? '' : props.url); setTyped(false); setActive(''); setEditing(true); input.select();}}
       onInput={event => {setDraft(event.currentTarget.value); setTyped(true); setActive('');}}
       onBlur={() => setEditing(false)} onKeyDown={key}/>
+    <Show when={!editing() && idleValue()}>
+      <span class="address-display" classList={{'address-with-title': !!title()}} aria-hidden="true">
+        <Show when={title()}><span class="address-page-title">{title()}</span></Show>
+        <span class="address-url"><span class="address-muted">{display().prefix}</span><span class="address-domain">{display().domain}</span><span class="address-muted">{display().suffix}</span></span>
+      </span>
+    </Show>
     <Show when={editing()}><span class="address-edit-icon"><Icon name="search" size={13}/></span></Show>
     <div ref={menu} popover="manual" class="address-suggestions" on:pointerdown={event => event.stopPropagation()} on:wheel={event => event.stopPropagation()}>
       <div class="address-suggestions-heading">{draft().trim() ? 'Go to a website or search' : 'Recent history'}</div>

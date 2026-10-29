@@ -71,11 +71,25 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
   }
   function startDrag(event: PointerEvent) {
     const target = event.target as HTMLElement;
-    if (props.readonly || event.button !== 0 || target.closest('a,button,textarea,input') ||
-      (browserActive() && target.closest('.wb-browser-content')) || (conversationActive() && target.closest('.wb-conversation-content')) || (textActive() && target.closest('.wb-rich-host')) || target.closest('.wb-card-editor')) return;
+    // Idle browser addresses share the card's click-versus-drag threshold.
+    const dragInput = target.closest<HTMLInputElement>('input[data-card-drag-input="true"]');
+    if (props.readonly || event.button !== 0 || (!dragInput && target.closest('a,button,textarea,input')) ||
+      (!dragInput && browserActive() && target.closest('.wb-browser-content')) || (conversationActive() && target.closest('.wb-conversation-content')) || (textActive() && target.closest('.wb-rich-host')) || target.closest('.wb-card-editor')) return;
     event.preventDefault(); event.stopPropagation(); cancelDrag?.();
     props.onSelect?.(event.shiftKey);
     const origin = {x: event.clientX, y: event.clientY};
+    if (dragInput) {
+      // Shield immediately: native browser surfaces can otherwise swallow the
+      // first move before the pointer has crossed the drag threshold.
+      cancelDrag = pointerDrag(event, {target: article, cursor: 'grabbing', move: next => {
+        if (Math.hypot(next.clientX - origin.x, next.clientY - origin.y) < 4) return;
+        cancelDrag?.();
+        gesture(next, false, origin);
+      }, finish: commit => {
+        if (commit && !event.shiftKey) dragInput.focus({preventScroll: true});
+      }});
+      return;
+    }
     const clear = () => {
       article.removeEventListener('pointermove', move); article.removeEventListener('pointerup', up);
       article.removeEventListener('pointercancel', clear);

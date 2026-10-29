@@ -1,6 +1,9 @@
+import {WhiteboardLinkContext} from '../../whiteboard/src/link-menu';
+// @ts-ignore Chromium-provided bridge
+import {sendWithPromise, addWebUiListener, removeWebUiListener} from 'chrome://resources/js/cr.js';
 import {AddressBar} from './address-bar';
 import type {AddressSearch} from './address-results';
-import {createEffect, createSignal, onCleanup, onMount, Show} from 'solid-js';
+import {createEffect, createSignal, onCleanup, onMount, Show, useContext} from 'solid-js';
 import type {BrowserRenderer} from '../../whiteboard/src/editor';
 import {type NavigationApi} from './navigation';
 
@@ -12,9 +15,12 @@ interface EmbeddedApi extends NavigationApi {
 export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
   search: AddressSearch; api: EmbeddedApi; changes: EventTarget;
   ensure: (id: string, url: string) => Promise<string>;
-  snapshot: () => Promise<{nativeId: string; url: string; title: string}[]>;
+  snapshot: () => Promise<{nativeId: string; url: string; title: string; whiteboardLinks?: boolean}[]>;
 }) {
   let host!: HTMLDivElement;
+  const links = useContext(WhiteboardLinkContext);
+  let routing = false;
+  let listener: unknown;
   let disposed = false;
   let bound: string | undefined;
   let frame = 0, revision = 0;
@@ -31,12 +37,24 @@ export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
       if (disposed || request !== revision) return;
       const tab = tabs.find(tab => tab.nativeId === id);
       if (!tab) {setError('This browser was closed. Reopen the board to restore it.'); return;}
+      if (links && tab.whiteboardLinks && !routing) {
+        routing = true;
+        await sendWithPromise('hydraWhiteboardLinks', id, true);
+        if (disposed || request !== revision) return;
+      }
       setHistory(state);
       setPage({url: tab.url, title: tab.title});
       if (tab.url && tab.url !== props.card().content) props.onNavigate(tab.url);
     } catch (cause) {report(cause);}
   }
   onMount(() => {
+    listener = addWebUiListener('hydra-whiteboard-link', (event: {id: string; url: string; x: number; y: number}) => {
+      if (event.id !== nativeId() || disposed) return;
+      const rect = host.getBoundingClientRect();
+      const point = event.x >= rect.left && event.x <= rect.right && event.y >= rect.top && event.y <= rect.bottom
+        ? {x: event.x, y: event.y} : {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
+      links?.open(event.url, point, host);
+    });
     props.changes.addEventListener('change', refresh);
     void props.ensure(props.card().id, props.card().content || 'about:blank').then(id => {
       bound = id;
@@ -57,7 +75,10 @@ export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
     if (surface) {surface.inert = !active; surface.style.pointerEvents = active ? 'auto' : 'none';}
   });
   onCleanup(() => {
-    disposed = true; revision++; cancelAnimationFrame(frame);
+    disposed = true; revision++;
+    if (listener) removeWebUiListener(listener);
+    if (routing && nativeId()) void sendWithPromise('hydraWhiteboardLinks', nativeId(), false).catch(() => {});
+    cancelAnimationFrame(frame);
     props.changes.removeEventListener('change', refresh);
     // Park before Solid removes the card. Switching boards retains the live
     // page, form values and history without detaching the native connector.
@@ -77,7 +98,7 @@ export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
       <AddressBar identity={nativeId()} url={page().url} title={page().title} label="Browser address" disabled={!nativeId()}
         search={props.search} navigate={url => props.api.navigate(nativeId(), url)}/>
     </nav>
-    <div ref={host} class="wb-browser-surface"/>
+    <div ref={host} class="wb-browser-surface" tabindex="-1"/>
     <Show when={error()}><div class="wb-browser-error" role="alert">{error()}</div></Show>
   </div>;
 }

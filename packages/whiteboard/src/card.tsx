@@ -1,7 +1,9 @@
+import {WhiteboardLinkContext} from './link-menu';
+import {withPreviewLinks} from './preview-links';
 import type {BrowserRenderer, ConversationRenderer} from './editor';
 import type {Rect} from './selection';
 import {pointerDrag} from './pointer-drag';
-import {Show, createEffect, createSignal, onCleanup, onMount, untrack} from 'solid-js';
+import {Show, createEffect, createSignal, onCleanup, onMount, untrack, useContext} from 'solid-js';
 import {RichMarkdown} from './rich-markdown';
 import {Markdown} from './markdown';
 import {resizeCard, previewUrl, type Board, type Card} from './model';
@@ -12,6 +14,18 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
   onMove?: (event: PointerEvent, origin: {x: number; y: number}) => void; onBounds?: (rect: Rect) => void;
   onPatch?: (patch: CardPatch) => Promise<void>; onDelete?: () => void; onExpand?: () => void; report?: (error: unknown) => void}) {
   let article!: HTMLElement;
+  const links = useContext(WhiteboardLinkContext);
+  const previewLink = (event: MessageEvent) => {
+    const frame = article.querySelector('iframe');
+    const data = event.data;
+    if (!frame || event.source !== frame.contentWindow || data?.type !== 'hydra-whiteboard-link' ||
+        typeof data.url !== 'string' || !Number.isFinite(data.x) || !Number.isFinite(data.y)) return;
+    if (data.x < 0 || data.y < 0 || data.x > frame.clientWidth || data.y > frame.clientHeight) return;
+    const rect = frame.getBoundingClientRect();
+    links?.open(data.url, {x: rect.left + data.x * props.zoom, y: rect.top + data.y * props.zoom}, frame);
+  };
+  onMount(() => window.addEventListener('message', previewLink));
+  onCleanup(() => window.removeEventListener('message', previewLink));
   let activateMarkdown: ((x: number, y: number) => void) | undefined;
   const [browserActive, setBrowserActive] = createSignal(false);
   const [conversationActive, setConversationActive] = createSignal(false);
@@ -24,7 +38,8 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
   const [geometry, setGeometry] = createSignal<CardPatch>();
   let cancelDrag: (() => void) | undefined;
   onCleanup(() => cancelDrag?.());
-  const deactivateOutside = (event: PointerEvent) => {if (!event.composedPath().includes(article)) {setConversationActive(false); setBrowserActive(false);}};
+  const ownsLinkMenu = (target: EventTarget | null) => target instanceof HTMLElement && target.closest<HTMLElement>('.wb-link-menu')?.dataset.sourceCard === props.card.id;
+  const deactivateOutside = (event: PointerEvent) => {if (!event.composedPath().includes(article) && !ownsLinkMenu(event.composedPath()[0])) {setConversationActive(false); setBrowserActive(false);}};
   onMount(() => document.addEventListener('pointerdown', deactivateOutside, true));
   onCleanup(() => document.removeEventListener('pointerdown', deactivateOutside, true));
   const card = () => ({...props.card, ...geometry()});
@@ -56,7 +71,7 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
   }
   function startDrag(event: PointerEvent) {
     const target = event.target as HTMLElement;
-    if (props.readonly || event.button !== 0 || target.closest('button,textarea,input') ||
+    if (props.readonly || event.button !== 0 || target.closest('a,button,textarea,input') ||
       (browserActive() && target.closest('.wb-browser-content')) || (conversationActive() && target.closest('.wb-conversation-content')) || (textActive() && target.closest('.wb-rich-host')) || target.closest('.wb-card-editor')) return;
     event.preventDefault(); event.stopPropagation(); cancelDrag?.();
     props.onSelect?.(event.shiftKey);
@@ -92,7 +107,7 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
   return <article ref={article} class="wb-card" classList={{'wb-selected': !!props.selected, 'wb-browser-card': props.card.kind === 'browser', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
     data-active={conversationActive() || browserActive()} on:pointerdown={startDrag}
     on:focusin={event => {if ((event.target as HTMLElement).closest('.wb-conversation-content')) setConversationActive(true); if ((event.target as HTMLElement).closest('.wb-rich-host')) setTextActive(true);}}
-    on:focusout={event => {if (!article.contains(event.relatedTarget as Node | null)) setConversationActive(false); if (!article.contains(event.relatedTarget as Node | null) || !(event.relatedTarget as HTMLElement | null)?.closest('.wb-rich-host')) setTextActive(false); if (!(event.relatedTarget instanceof HTMLIFrameElement)) setWidgetActive(false);}}
+    on:focusout={event => {if (ownsLinkMenu(event.relatedTarget)) return; if (!article.contains(event.relatedTarget as Node | null)) setConversationActive(false); if (!article.contains(event.relatedTarget as Node | null) || !(event.relatedTarget as HTMLElement | null)?.closest('.wb-rich-host')) setTextActive(false); if (!(event.relatedTarget instanceof HTMLIFrameElement)) setWidgetActive(false);}}
     onKeyDown={event => {
       if (props.readonly) return;
       if (event.key === 'Escape' && browserActive()) {event.preventDefault(); event.stopPropagation(); setBrowserActive(false); article.focus({preventScroll: true}); return;}
@@ -135,7 +150,7 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
       <Show when={editing()} fallback={<>
         <Show when={props.card.kind === 'markdown'}><Show when={!props.readonly} fallback={<Markdown text={props.card.content}/>}><RichMarkdown onReady={activate => {activateMarkdown = activate;}} text={props.card.content} onChange={content => {void props.onPatch?.({content}).catch(props.report);}}/></Show></Show>
         <Show when={props.card.kind === 'image'}><img class="wb-card-image" draggable={false} src={props.board.assets.find(asset => asset.id === props.card.assetId)?.data} alt={props.card.content} onLoad={event => {const img = event.currentTarget; if (img.naturalHeight) setImageRatio(img.naturalWidth / img.naturalHeight);}}/></Show>
-        <Show when={props.card.kind === 'code'}><Show when={!props.readonly && !widgetActive()}><div class="wb-widget-shield" title="Drag to move · Click to interact"/></Show><iframe title="Interactive code preview" sandbox="allow-scripts" referrerpolicy="no-referrer" src={(props.previewSource || previewUrl)(props.card.content)}/></Show>
+        <Show when={props.card.kind === 'code'}><Show when={!props.readonly && !widgetActive()}><div class="wb-widget-shield" title="Drag to move · Click to interact"/></Show><iframe title="Interactive code preview" sandbox="allow-scripts" referrerpolicy="no-referrer" src={(props.previewSource || previewUrl)(withPreviewLinks(props.card.content))}/></Show>
       </>}>
         <form class="wb-card-editor" onSubmit={event => {event.preventDefault(); void save();}}>
           <label>{props.card.kind === 'image' ? 'Alternative text' : props.card.kind === 'code' ? 'HTML, CSS and JavaScript' : 'Markdown'}

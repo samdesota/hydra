@@ -18,6 +18,9 @@ Keep each patch limited to one purpose. Implement Hydra behavior in `overlay/` w
 | 0015 | Anchor FedCM sign-in bubbles to the native shell when WebUI windows have no native tab WebView. |
 | 0016 | Restore Hydra sessions by default and keep empty workspace windows alive without automatic New Tab pages. |
 | 0017 | Route New tab commands to the Hydra launcher and add profile-local bookmark/history/search dependencies. |
+| 0019 | Size embedded pages from the untransformed plugin content box so canvas zoom is applied once by the compositor. |
+| 0020 | Keep touchpad pinch and double-tap zoom within the embedded page viewport instead of forwarding it to the browser shell. |
+| 0021 | Send synthetic pinch begin/end at the requested anchor so browser-pane zoom regressions target the embedded page. |
 
 Patch 0003 addresses a specific upstream gap: built-in panels wrap a named WebView, whereas extension panels are WebViews themselves. Patch 0005 preserves upstream's explicit visibility handling for tabs that have not attached a surface yet.
 

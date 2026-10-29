@@ -1,6 +1,6 @@
 import {groupBounds, intersects, selectionRect, type Rect} from './selection';
 import type {Change} from './schema';
-import {BrowserPlacementContext, browserLink} from './browser-placement';
+import {WhiteboardLinks} from './link-menu';
 import {ImageViewer} from './image-viewer';
 import {pointerDrag} from './pointer-drag';
 import {For, Show, batch, createEffect, createMemo, createSignal, onCleanup, type Accessor, type JSX} from 'solid-js';
@@ -17,7 +17,7 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
   onChange?: (change: Change) => Promise<void>;
   onPatch?: (id: string, patch: CardPatch) => Promise<void>; onDelete?: (id: string) => void;
   report?: (error: unknown) => void; onAdd?: (kind: Card['kind'], position: Placement, url?: string) => void;
-  onImage?: (file: File, position: Placement) => void; onRename?: (title: string) => void; status?: string}) {
+  openLink?: (url: string) => void; onImage?: (file: File, position: Placement) => void; onRename?: (title: string) => void; status?: string}) {
   const [selected, setSelected] = createSignal<string[]>([]);
   const [marquee, setMarquee] = createSignal<Rect>();
   const [moving, setMoving] = createSignal<{ids: string[]; dx: number; dy: number}>();
@@ -65,6 +65,8 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
     if ((event.key === 'Delete' || event.key === 'Backspace') && selectedIds().length) {event.preventDefault(); removeSelection();}
   }
   const [placing, setPlacing] = createSignal<'conversation' | 'browser'>();
+  let placementUrl: string | undefined;
+  const resetPlacement = () => {setPlacing(undefined); setPlacement(undefined); placementUrl = undefined;};
   const [placement, setPlacement] = createSignal<Placement>();
   const [expanded, setExpanded] = createSignal<string>();
   const expandedCard = () => props.board.cards.find(card => card.id === expanded());
@@ -100,8 +102,8 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
         setPlacement({x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
           width: Math.max(320, Math.min(2400, Math.abs(end.x - start.x))), height: Math.max(240, Math.min(2400, Math.abs(end.y - start.y)))});
       }, finish: commit => {
-        if (commit) props.onAdd?.(placing()!, placement()!);
-        setPlacing(undefined); setPlacement(undefined);
+        if (commit) props.onAdd?.(placing()!, placement()!, placementUrl);
+        resetPlacement();
       }});
       return;
     }
@@ -130,30 +132,18 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
     cancelPan = clear;
   }
 
-  const browserPlacement = {
-    drag(event: PointerEvent, url: string) {
-      if (props.readonly || !props.browser || !browserLink(url)) return;
-      cancelPan?.();
-      let moved = false;
-      let last = event;
-      const inside = () => {const r = viewport.getBoundingClientRect(); return last.clientX >= r.left && last.clientX < r.right && last.clientY >= r.top && last.clientY < r.bottom;};
-      cancelPan = pointerDrag(event, {target: viewport, cursor: 'grabbing', move: next => {
-        last = next;
-        moved ||= Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) >= 4;
-        setPlacement(moved && inside() ? {...worldPoint(next), width: 520, height: 480} : undefined);
-      }, finish: commit => {
-        if (commit && moved && inside()) props.onAdd?.('browser', {...worldPoint(last), width: 520, height: 480}, url);
-        setPlacement(undefined);
-      }});
-    },
-  };
+  function beginPlacement(kind: 'browser' | 'conversation', url?: string) {
+    cancelPan?.(); resetPlacement(); placementUrl = url; setPlacing(kind); viewport.focus({preventScroll: true});
+  }
 
   function exportBoard() {
     const url = URL.createObjectURL(new Blob([serializeBoard(props.board)], {type: 'application/json'}));
     const link = document.createElement('a'); link.href = url; link.download = 'whiteboard.json'; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  return <BrowserPlacementContext.Provider value={!props.readonly && props.browser ? browserPlacement : undefined}><section class="wb" onKeyDown={shortcuts} aria-label="Whiteboard" data-save-state={props.status}>
+  return <WhiteboardLinks openTab={props.openLink} place={!props.readonly && props.browser ? (url, point) => {
+    setMenuPosition(worldPoint({clientX: point.x, clientY: point.y} as MouseEvent)); beginPlacement('browser', url);
+  } : undefined}><section class="wb" onKeyDown={shortcuts} aria-label="Whiteboard" data-save-state={props.status}>
     <header class="wb-toolbar" inert={!!expandedAsset()}>
       <div class="wb-identity">
         <Show when={!props.readonly} fallback={<strong>{props.board.title}</strong>}><input aria-label="Whiteboard title" value={props.board.title} maxLength={100}
@@ -165,8 +155,8 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
     </header>
     <div ref={viewport} class="wb-viewport" tabindex="-1" classList={{'wb-placing': !!placing()}} onKeyDown={event => {
         if (!placing()) return;
-        if (event.key === 'Escape') {setPlacing(undefined); setPlacement(undefined);}
-        if (event.key === 'Enter') {props.onAdd?.(placing()!, {...menuPosition(), width: 520, height: 480}); setPlacing(undefined);}
+        if (event.key === 'Escape') {resetPlacement();}
+        if (event.key === 'Enter') {props.onAdd?.(placing()!, {...menuPosition(), width: 520, height: 480}, placementUrl); resetPlacement();}
       }} inert={!!expandedAsset()} style={{"--wb-dot-radius": `${zoom()}px`, "background-position": `${pan().x}px ${pan().y}px`, "background-size": `${22 * zoom()}px ${22 * zoom()}px`}} on:pointerdown={panStart}
       onDblClick={event => {if (!props.readonly && !placing() && !(event.target as HTMLElement).closest('.wb-card,.wb-group')) props.onAdd?.('markdown', worldPoint(event));}}
       onContextMenu={event => {
@@ -192,7 +182,12 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
         const file = event.dataTransfer?.files[0]; if (file) props.onImage?.(file, {x: (event.clientX - rect.left - pan().x) / zoom(), y: (event.clientY - rect.top - pan().y) / zoom()});
       }}>
       <Show when={!props.board.cards.length}><div class="wb-welcome"><span>ROOM FOR YOUR NEXT IDEA</span><h1>Start anywhere.</h1><p>Double-click to write a thought. Right-click to add a card, or drop an image anywhere.</p></div></Show>
-      <Show when={placing()}><div class="wb-placement-hint" role="status">Drag to size your {placing() === 'browser' ? 'browser' : 'conversation'} · Enter for default size · Escape to cancel</div></Show>
+      <Show when={placing()}><div popover="manual" class="wb-placement-input" ref={element => {
+        const rect = viewport.getBoundingClientRect();
+        Object.assign(element.style, {left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`});
+        queueMicrotask(() => {if (element.isConnected) {element.showPopover(); viewport.focus({preventScroll: true});}});
+      }}/></Show>
+      <Show when={placing()}><div class="wb-placement-hint" role="status">Drag to size your {placing() === 'browser' ? 'web pane' : 'conversation'} · Enter for default size · Escape to cancel</div></Show>
       <div class="wb-world" style={{transform: `translate(${pan().x}px, ${pan().y}px) scale(${zoom()})`}}>
         <For each={props.board.groups || []}>{group => {
           const rect = () => groupBounds(group.cardIds.flatMap(id => {const card = props.board.cards.find(card => card.id === id); return card ? [bounds()[id] || displayedCard(card)] : [];}));
@@ -222,14 +217,14 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
       <button role="menuitem" onClick={() => {menu.hidePopover(); props.onAdd?.('markdown', menuPosition());}}>Markdown card</button>
       <button role="menuitem" onClick={() => {menu.hidePopover(); imagePosition = menuPosition(); upload.click();}}>Image card</button>
       <button role="menuitem" onClick={() => {menu.hidePopover(); props.onAdd?.('code', menuPosition());}}>Code card</button>
-      <Show when={props.browser}><button role="menuitem" onClick={() => {menu.hidePopover(); setPlacing('browser'); viewport.focus();}}>New browser</button></Show>
-      <Show when={props.conversation}><button role="menuitem" onClick={() => {menu.hidePopover(); setPlacing('conversation'); viewport.focus();}}>New conversation</button></Show>
+      <Show when={props.browser}><button role="menuitem" onClick={() => {menu.hidePopover(); beginPlacement('browser');}}>New Web Pane</button></Show>
+      <Show when={props.conversation}><button role="menuitem" onClick={() => {menu.hidePopover(); beginPlacement('conversation');}}>New conversation</button></Show>
     </div></Show>
     <Show when={expandedAsset()}>{asset => <ImageViewer src={asset().data} alt={expandedCard()?.content || asset().name} onClose={() => {setExpanded(undefined); queueMicrotask(() => imageTrigger?.focus({preventScroll: true}));}}/>}</Show>
-  </section></BrowserPlacementContext.Provider>;
+  </section></WhiteboardLinks>;
 }
 
-export function WhiteboardEditor(props: {id: string; repository: Repository; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string}) {
+export function WhiteboardEditor(props: {id: string; repository: Repository; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string; openLink?: (url: string) => void}) {
   const [revision, setRevision] = createSignal(0);
   const [pending, setPending] = createSignal(0);
   const [error, setError] = createSignal('');
@@ -257,7 +252,7 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; con
     } catch (cause) { report(cause); }
   }
   return <><Show when={board()} fallback={<div class="wb-missing">{storageError() || 'This whiteboard could not be found.'}<Show when={storageError()}><button onClick={() => {void props.repository.refresh().catch(report);}}>Retry storage connection</button></Show></div>}>{value =>
-    <Whiteboard board={value()} conversation={props.conversation} browser={props.browser} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
+    <Whiteboard openLink={props.openLink} board={value()} conversation={props.conversation} browser={props.browser} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
       onChange={change} onRename={title => {void change({type: 'rename', id: props.id, title}).catch(() => {});}}
       onPatch={(cardId, patch) => change({type: 'patchCard', id: props.id, cardId, patch})}
       onDelete={cardId => {void change({type: 'removeCard', id: props.id, cardId}).catch(() => {});}}/>

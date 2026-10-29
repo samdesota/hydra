@@ -1,0 +1,43 @@
+diff --git a/content/common/input/synthetic_touchpad_pinch_gesture.cc b/content/common/input/synthetic_touchpad_pinch_gesture.cc
+--- a/content/common/input/synthetic_touchpad_pinch_gesture.cc
++++ b/content/common/input/synthetic_touchpad_pinch_gesture.cc
+@@ -82,6 +82,12 @@
+ void SyntheticTouchpadPinchGesture::ForwardGestureEvents(
+     const base::TimeTicks& timestamp,
+     SyntheticGestureTarget* target) {
++  // PinchBegin latches the input target. Use the requested anchor for the
++  // entire sequence, not just updates, so embedded pages can be targeted.
++  auto dispatch = [&](blink::WebGestureEvent event) {
++    event.SetPositionInWidget(params().anchor);
++    target->DispatchInputEventToPlatform(event);
++  };
+   switch (state_) {
+     case STARTED:
+       // Check for an early finish.
+@@ -93,7 +99,7 @@
+       CalculateEndTime(target);
+ 
+       // Send the start event.
+-      target->DispatchInputEventToPlatform(
++      dispatch(
+           blink::SyntheticWebGestureEventBuilder::Build(
+               blink::WebGestureEvent::Type::kGesturePinchBegin,
+               blink::WebGestureDevice::kTouchpad,
+@@ -110,7 +116,7 @@
+       current_scale_ = target_scale;
+ 
+       // Send the incremental scale event.
+-      target->DispatchInputEventToPlatform(
++      dispatch(
+           blink::SyntheticWebGestureEventBuilder::BuildPinchUpdate(
+               incremental_scale, params().anchor.x(), params().anchor.y(),
+               params().from_devtools_debugger
+@@ -119,7 +125,7 @@
+               blink::WebGestureDevice::kTouchpad));
+ 
+       if (HasReachedTarget(event_timestamp)) {
+-        target->DispatchInputEventToPlatform(
++        dispatch(
+             blink::SyntheticWebGestureEventBuilder::Build(
+                 blink::WebGestureEvent::Type::kGesturePinchEnd,
+                 blink::WebGestureDevice::kTouchpad,

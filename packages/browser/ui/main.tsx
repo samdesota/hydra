@@ -84,7 +84,7 @@ async function start() {
   });
   channel.onmessage = () => { void controller.reconcile().catch(report); };
   Object.defineProperty(window, 'hydra', {value: Object.freeze({...api, layout,
-    workspaces: controller, whiteboards: {snapshot: whiteboards.snapshot, client: whiteboards.client, refresh: whiteboards.refresh}, database: {snapshot: repository.snapshot, client: repository.client},
+    workspaces: controller, whiteboards: {snapshot: whiteboards.snapshot, client: whiteboards.client, refresh: whiteboards.refresh, uploadFile: whiteboards.uploadFile, readFile: whiteboards.readFile, importBoard: whiteboards.importBoard}, database: {snapshot: repository.snapshot, client: repository.client},
   })});
   const style = document.createElement('link');
   style.rel = 'stylesheet'; style.href = 'hydra/shell.css';

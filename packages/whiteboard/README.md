@@ -28,8 +28,62 @@ Escape cancels an active move or resize, including after interacting with a widg
 Image cards show only the image, with hover controls and an expand button. The expanded
 viewer fills the board: drag or scroll to pan, pinch or use +/− to zoom, Fit to reset,
 and Escape or × to close. This view does not change the saved card.
-Uploaded PNG/JPEG/GIF/WebP files are limited to 5 MB. Code previews run on Save;
-external scripts, network requests, frames, forms and popups are not supported.
+Uploaded PNG/JPEG/GIF/WebP files retain their original bytes, up to 20 MiB/file,
+40 megapixels/image and 100 MiB/board. Code previews run on Save; attached CSS,
+classic JavaScript and JSON files are supported. External network requests,
+frames, forms and popups remain blocked.
+
+## Image imports and widget attachments
+
+Agents use `import_whiteboard_file` with exactly one `{url}` or `{path}` and an
+optional display `name`. URL imports accept public HTTP(S) resources without
+cookies or credentials, validate and pin resolved addresses on each redirect,
+and have a 30-second timeout and five-redirect limit. Local paths must resolve
+inside the conversation's authorized folders. No folder is needed for URL imports.
+The host copies bytes unchanged and returns `assetId`, `mimeType`, `byteSize`,
+SHA-256 and image dimensions. There is no automatic resizing or recompression.
+
+Use `create_whiteboard_card` with `kind: "image"` and `assetId` to place an imported
+image. Supply the usual caption (`content`) and geometry; the renderer preserves
+aspect ratio within those bounds. `update_whiteboard_card` can replace `assetId`
+without changing the caption or position. Legacy inline assets remain supported.
+`list_whiteboard_files` returns paginated metadata and referencing card IDs;
+`view_whiteboard_file` inspects an imported image before placement.
+
+For widgets, create a code card with a manifest such as:
+
+```json
+{"files": [{"path": "assets/meal.jpg", "assetId": "<imported UUID>"}],
+ "content": "<img src=\"assets/meal.jpg\" alt=\"Roasted vegetables\">"}
+```
+
+Attach CSS, classic `.js` and UTF-8 `.json` files the same way. Relative HTML image
+paths, `srcset`, stylesheet links, CSS `url(...)`, script sources and
+`fetch("data/meals.json")` resolve only attached files. Paths are relative, unique,
+and cannot traverse directories. Use `hydraFiles.url("assets/meal.jpg")` for images
+created dynamically by widget JavaScript. Module scripts and CSS `@import` are
+not supported; use classic scripts and explicit stylesheet links. Fetch supports
+GET/HEAD only and cannot contact the network. Missing files show an error.
+
+Only manifests and metadata are saved in board JSON. File bytes live under
+`Agents/whiteboards/files/<board-id>/<sha256>` and are fetched on demand. The
+sandbox receives an attachment snapshot after its small bootstrap loads, so
+neither image bytes nor large widget content are put in its URL. It constructs
+lossless data URLs internally to work with the existing restrictive native CSP;
+agents do not author base64 or squeeze images into the HTML character limit.
+Widgets without attachments retain the existing preview path.
+
+Replace attachments atomically with `update_whiteboard_card` and `patch.files`.
+Imported files remain available after detaching/deleting cards, allowing reuse.
+`remove_whiteboard_file` removes an unused asset, refusing if any card references
+it; shared bytes remain until the last asset ID is removed. Startup removes
+orphaned files from interrupted imports. Board deletion is not currently exposed.
+
+Export includes file bytes and strips conversation session references. The
+repository's `importBoard` restores portable JSON into a new board, verifies
+hashes and types, and never overwrites an existing board. Standalone readers can
+render exported files directly or provide `resolveFile(assetId)` when using a
+metadata-only document. Legacy JSON and migration receipts remain unchanged.
 
 ## Browsers
 
@@ -76,7 +130,7 @@ a vision-capable model. No filesystem folder is required for board access.
 ## Data and publication boundary
 
 `model.ts` defines a validated version-1 JSON document, stable IDs, card geometry,
-source content and embedded image assets. Export produces a portable document
+source content, widget file manifests, legacy embedded images and stored-file metadata. Export resolves all file bytes into a portable JSON document
 without local file paths or temporary object URLs. A future publishing service
 can serve a validated snapshot to the same `Whiteboard` with `readonly` enabled,
 without exposing a repository or write credentials. Publication/authentication is not implemented. Conversation cards hold local session
@@ -110,7 +164,7 @@ or restart, the receipt prevents reimporting an old snapshot over newer backend
 edits. A different legacy snapshot or conflicting backend board fails explicitly;
 neither copy is silently overwritten. The UI surfaces migration/storage errors
 and supports retry. Large images use 48,000-character chunks to fit the native
-512 KiB request limit; transfers have a 128 Mi-character limit and abandoned
+512 KiB request limit; transfers have a 160 Mi-character limit and abandoned
 transfers expire. The backend must be reachable before edits can be saved.
 
 The importer runs against the profile of the app being launched, including the
@@ -123,8 +177,9 @@ opening a task preview alone does not migrate the running personal app.
 The package accepts `previewSource(code)` as a host adapter. Standalone web hosts
 can use the default sandboxed data URL if their CSP permits it. Hydra instead
 uses `chrome-untrusted://hydra-whiteboard-preview/`, served by its native adapter
-with a restricted response CSP and sandbox. It has no Mojo bindings. Neither
-`allow-same-origin` nor parent messaging capabilities are granted. Markdown is
+with a restricted response CSP and sandbox. It has no Mojo bindings. The iframe does not receive `allow-same-origin` or a privileged parent API.
+The parent sends only the current widget’s attached files in a one-time message;
+existing link and Command-key messages remain narrowly scoped to their frame. Markdown is
 rendered as text/DOM from tokens, never inserted as HTML into the shell.
 
 Hydra saves board URLs in its existing workspace-tab table. The controller treats
@@ -140,6 +195,7 @@ the existing workspace commands.
 - `npm run test --workspace=@hydra/browser`
 - `npm run ui`
 - `npm run test:whiteboard --workspace=@hydra/browser`
+- `node packages/browser/tools/whiteboard-files-smoke.mjs` (from repository root)
 - `npm run test:whiteboard-selection --workspace=@hydra/browser`
 - `npm run test:whiteboard-migration --workspace=@hydra/browser`
 - `npm run test:whiteboard-conversations --workspace=@hydra/browser`

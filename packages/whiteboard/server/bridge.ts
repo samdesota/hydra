@@ -3,7 +3,7 @@ import {CHUNK_SIZE} from '../src/bridge.ts';
 
 // Expired transfers are discarded, never partially applied to the database.
 // Bound abandoned uploads rather than allowing a renderer to exhaust the worker.
-const MAX_TRANSFER = 128 * 1024 * 1024, MAX_BUFFERED = 256 * 1024 * 1024;
+const MAX_TRANSFER = 160 * 1024 * 1024, MAX_BUFFERED = 320 * 1024 * 1024;
 const requestSchema = z.object({id: z.uuid(), offset: z.number().int().nonnegative().optional(), data: z.string().max(CHUNK_SIZE).optional()});
 export function createBoardBridge(call: (input: unknown) => Promise<unknown>) {
   const transfers = new Map<string, {data: string; output: boolean; touched: number}>();

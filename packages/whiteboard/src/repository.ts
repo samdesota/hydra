@@ -1,7 +1,7 @@
 import {hydb, memoryStorage} from '@438d/hydb';
 import {hyapp, type GatewayClientTransport, type GatewayCommandRequest} from '@438d/hyapp';
 import {applyChange, boards, boardQuery, schema, principal, writePolicies, clientCommands, snapshotSchema, type Change, type Snapshot} from './schema';
-import {parseBoard, type Board} from './model';
+import {parseBoard, type Asset, type Board} from './model';
 import {boardRpc, type BoardTransport} from './bridge';
 export {snapshotSchema, type Snapshot, type Change} from './schema';
 export interface LegacyPersistence {
@@ -119,6 +119,14 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
   if (pollMs > 0) timer = setTimeout(poll, pollMs);
   return {
     client,
+    readFile: (boardId: string, assetId: string) => rpc<string>({type: 'file', input: {boardId, assetId}}),
+    async uploadFile(boardId: string, name: string, data: string) {
+      const asset = await rpc<Asset>({type: 'uploadFile', input: {boardId, name, data}});
+      await refresh(); return asset;
+    },
+    async importBoard(board: Board) {
+      const id = await rpc<string>({type: 'importBoard', input: board}); await refresh(); return id;
+    },
     error: () => failure,
     title: (id: string) => current.get(id)?.title,
     get: (id: string): Board | undefined => structuredClone(current.get(id)),

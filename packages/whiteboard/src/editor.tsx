@@ -2,7 +2,8 @@ import {dropMemberships, groupBounds, intersects, selectionRect, type Rect} from
 import type {Change} from './schema';
 import {GroupDeleteDialog, CardMenu} from './group-controls';
 import {WhiteboardLinks} from './link-menu';
-import {ImageViewer} from './image-viewer';
+import {FileImage} from './file-image';
+import {MAX_FILE_BYTES, type FileResolver} from './files';
 import {pointerDrag} from './pointer-drag';
 import {commandShield} from './command-shield';
 import {For, Show, batch, createEffect, createMemo, createSignal, onCleanup, type Accessor, type JSX} from 'solid-js';
@@ -15,7 +16,7 @@ export type IconRenderer = (props: {value: Accessor<string>; onChange: (emoji: s
 export type ConversationRenderer = (card: Card, boardId: string) => JSX.Element;
 export type BrowserRenderer = (props: {card: Accessor<Card>; active: Accessor<boolean>; onNavigate: (url: string) => void}) => JSX.Element;
 type Placement = {x: number; y: number; width?: number; height?: number};
-export function Whiteboard(props: {board: Board; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string;
+export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string;
   initialViewport?: Viewport; onViewportChange?: (viewport: Viewport) => void;
   onChange?: (change: Change) => Promise<void>;
   onPatch?: (id: string, patch: CardPatch) => Promise<void>; onDelete?: (id: string) => void;
@@ -184,10 +185,13 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; icon?: Icon
     cancelPan?.(); resetPlacement(); placementUrl = url; setPlacing(kind); viewport.focus({preventScroll: true});
   }
 
-  function exportBoard() {
-    const url = URL.createObjectURL(new Blob([serializeBoard(props.board)], {type: 'application/json'}));
-    const link = document.createElement('a'); link.href = url; link.download = 'whiteboard.json'; link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  async function exportBoard() {
+    try {
+      const portable = {...props.board, assets: await Promise.all(props.board.assets.map(async asset => {const data = asset.data || await props.resolveFile?.(asset.id); if (!data) throw new Error('Cannot export missing file: ' + asset.name); return {...asset, data};}))};
+      const url = URL.createObjectURL(new Blob([serializeBoard(portable)], {type: 'application/json'}));
+      const link = document.createElement('a'); link.href = url; link.download = 'whiteboard.json'; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {props.report?.(error);}
   }
   return <WhiteboardLinks openTab={props.openLink} place={!props.readonly && props.browser ? (url, point) => {
     setMenuPosition(worldPoint({clientX: point.x, clientY: point.y} as MouseEvent)); beginPlacement('browser', url);
@@ -264,7 +268,7 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; icon?: Icon
             setSelected(previous => extend ? previous.includes(id) ? previous.filter(value => value !== id) : [...previous, id] : !fromGroup && previous.includes(id) ? previous : [id]);
           }}
           onMove={(event, origin) => moveCards(event, selectedIds().includes(id) ? selectedIds() : [id], origin)}
-          onBounds={rect => setBounds(previous => {const old = previous[id]; return old && old.x === rect.x && old.y === rect.y && old.width === rect.width && old.height === rect.height ? previous : {...previous, [id]: rect};})} board={props.board} zoom={zoom()} readonly={props.readonly} conversation={props.conversation} browser={props.browser} previewSource={props.previewSource}
+          onBounds={rect => setBounds(previous => {const old = previous[id]; return old && old.x === rect.x && old.y === rect.y && old.width === rect.width && old.height === rect.height ? previous : {...previous, [id]: rect};})} board={props.board} resolveFile={props.resolveFile} zoom={zoom()} readonly={props.readonly} conversation={props.conversation} browser={props.browser} previewSource={props.previewSource}
           onExpand={() => {imageTrigger = viewport.querySelector(`[data-card-id="${id}"] [aria-label="Expand image"]`); setExpanded(id);}} onPatch={patch => props.onPatch!(id, patch)} onDelete={() => props.onChange ? removeSelection(id) : props.onDelete?.(id)} report={props.report}/>}</For>
         <Show when={marquee()}>{rect => <div class="wb-marquee" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
         <Show when={placement()}>{rect => <div class="wb-placement" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
@@ -291,7 +295,7 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; icon?: Icon
     <Show when={cardMenu()}>{target => <CardMenu target={target()} grouped={!!props.board.groups?.some(group => group.cardIds.includes(target().id))} onClose={() => {setCardMenu(undefined); viewport.focus({preventScroll: true});}} onAction={remove => {
       void change(remove ? {type: 'removeFromGroup', id: props.board.id, cardId: target().id} : {type: 'removeCard', id: props.board.id, cardId: target().id});
     }}/>}</Show>
-    <Show when={expandedAsset()}>{asset => <ImageViewer src={asset().data} alt={expandedCard()?.content || asset().name} onClose={() => {setExpanded(undefined); queueMicrotask(() => imageTrigger?.focus({preventScroll: true}));}}/>}</Show>
+    <Show when={expandedAsset()}>{asset => <FileImage expanded asset={asset()} resolveFile={props.resolveFile} alt={expandedCard()?.content || asset().name} onClose={() => {setExpanded(undefined); queueMicrotask(() => imageTrigger?.focus({preventScroll: true}));}}/>}</Show>
   </section></WhiteboardLinks>;
 }
 
@@ -316,14 +320,14 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; ico
   }
   async function image(file: File, position: {x: number; y: number}) {
     try {
-      if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type) || file.size > 5_000_000) throw new Error('Choose a PNG, JPEG, GIF or WebP image under 5 MB.');
+      if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type) || file.size > MAX_FILE_BYTES) throw new Error('Choose a PNG, JPEG, GIF or WebP image under 20 MiB.');
       const data = await new Promise<string>((resolve, reject) => {const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file);});
-      const asset = {id: crypto.randomUUID(), name: file.name.slice(0, 300), data};
+      const asset = await props.repository.uploadFile(props.id, file.name.slice(0, 300), data.slice(data.indexOf(',') + 1));
       await change({type: 'putCard', id: props.id, asset, card: {id: crypto.randomUUID(), kind: 'image', ...position, width: 340, height: 300, content: file.name, assetId: asset.id}});
     } catch (cause) { report(cause); }
   }
   return <><Show when={board()} fallback={<div class="wb-missing">{storageError() || 'This whiteboard could not be found.'}<Show when={storageError()}><button onClick={() => {void props.repository.refresh().catch(report);}}>Retry storage connection</button></Show></div>}>{value =>
-    <Whiteboard icon={props.icon} openLink={props.openLink} board={value()} conversation={props.conversation} browser={props.browser} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
+    <Whiteboard icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} conversation={props.conversation} browser={props.browser} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
       onChange={change} onRename={title => {void change({type: 'rename', id: props.id, title}).catch(() => {});}}
       onPatch={(cardId, patch) => change({type: 'patchCard', id: props.id, cardId, patch})}
       onDelete={cardId => {void change({type: 'removeCard', id: props.id, cardId}).catch(() => {});}}/>

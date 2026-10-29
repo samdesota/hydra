@@ -12,7 +12,7 @@ export async function openWhiteboardMcp(context) {
   const socketPath = path.join(directory, 'rpc'), token = randomUUID(), connections = new Set();
   const server = net.createServer(socket => {
     connections.add(socket); socket.on('close', () => connections.delete(socket));
-    socket.on('error', () => {}); socket.setTimeout(15000, () => socket.destroy());
+    socket.on('error', () => {}); socket.setTimeout(60000, () => socket.destroy());
     let buffer = '', handled = false;
     socket.setEncoding('utf8');
     socket.on('data', async chunk => {

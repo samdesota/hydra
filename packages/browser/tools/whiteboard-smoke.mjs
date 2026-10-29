@@ -140,13 +140,14 @@ try {
     await until('resize persisted', async () => (await board()).cards[0].height > before.height);
     await screenshot('markdown-card');
   });
-  await check('image upload embeds a portable asset', async () => {
+  await check('image upload stores original bytes outside board JSON', async () => {
     // Feed a real raster fixture through the upload input, including FileReader.
     await cdp.evaluate(shell, `(() => {const canvas=document.createElement('canvas');canvas.width=480;canvas.height=280;const context=canvas.getContext('2d');context.fillStyle='#e4dcff';context.fillRect(0,0,480,280);context.fillStyle='#7759cd';context.beginPath();context.arc(240,140,85,0,Math.PI*2);context.fill();context.fillStyle='white';context.font='24px sans-serif';context.fillText('A bright idea',171,148);return new Promise(resolve=>canvas.toBlob(blob=>{const input=${element('.wb-file')};const transfer=new DataTransfer();transfer.items.add(new File([blob],'idea.png',{type:'image/png'}));input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));resolve();}));})()`);
-    await until('image saved', async () => (await board()).assets.length === 1);
+    await until('image saved', async () => (await board()).cards.some(card => card.kind === 'image'));
     const image = (await board()).cards.find(card => card.kind === 'image');
     await drag(`[data-card-id="${image.id}"] .wb-card-top`, 130, -140); await saved();
-    assert.ok((await board()).assets[0].data.startsWith('data:image/png;base64,'));
+    assert.equal((await board()).assets[0].data, undefined);
+    assert.ok((await cdp.evaluate(shell, `hydra.whiteboards.readFile('${(await board()).id}', '${(await board()).assets[0].id}')`)).startsWith('data:image/png;base64,'));
   });
   await check('frameless images expand into a board-sized viewer with independent zoom and pan', async () => {
     const image = (await board()).cards.find(card => card.kind === 'image');
@@ -158,6 +159,7 @@ try {
     await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',...await point(selector + ' img')},shell);
     await screenshot('frameless-image-hover');
     await click(selector + ' [aria-label="Expand image"]');
+    await until('image viewer ready', () => cdp.evaluate(shell, `!!${element('.wb-image-viewer')}`));
     await until('image overlay', () => cdp.evaluate(shell, `!!${element('.wb-image-viewer')}`));
     assert.equal(await cdp.evaluate(shell, `(() => {const a=${element('.wb-image-viewer')}.getBoundingClientRect(),b=${element('.wb')}.getBoundingClientRect();return a.x===b.x&&a.y===b.y&&a.width===b.width&&a.height===b.height;})()`), true);
     assert.equal(await cdp.evaluate(shell, `${element('.wb-viewport')}.inert`), true);
@@ -178,10 +180,12 @@ try {
     await until('image overlay closed', () => cdp.evaluate(shell, `!${element('.wb-image-viewer')}`));
     assert.equal(await cdp.evaluate(shell, `${root}.activeElement === ${element(selector + ' [aria-label="Expand image"]')}`), true);
     await click(selector + ' [aria-label="Expand image"]');
+    await until('image viewer ready', () => cdp.evaluate(shell, `!!${element('.wb-image-viewer')}`));
     await drag('.wb-image-viewer-canvas', 25, 20);
     await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27},shell);
     await until('Escape after image pan', () => cdp.evaluate(shell, `!${element('.wb-image-viewer')}`));
-    await click(selector + ' [aria-label="Expand image"]'); await click('[aria-label="Close expanded image"]');
+    await click(selector + ' [aria-label="Expand image"]');
+    await until('image viewer ready', () => cdp.evaluate(shell, `!!${element('.wb-image-viewer')}`)); await click('[aria-label="Close expanded image"]');
   });
   await check('code card runs interactively inside an isolated preview', async () => {
     const menuPoint = await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect();return {x:r.x+r.width/2-170,y:r.y+r.height/2+180};})()`);
@@ -424,7 +428,7 @@ try {
     await screenshot('restored-whiteboard');
   });
   await check('portable read-only viewer renders without editing or storage access', async () => {
-    viewer.setBoard(beforeRestart);
+    viewer.setBoard({...beforeRestart, assets: await Promise.all(beforeRestart.assets.map(async asset => ({...asset, data: asset.data || await cdp.evaluate(shell, `hydra.whiteboards.readFile('${beforeRestart.id}', '${asset.id}')`)})))});
     await cdp.evaluate(shell, `hydra.workspaces.createTab(${JSON.stringify(viewer.url)})`);
     const target = await until('viewer page', async () => (await cdp.send('Target.getTargets')).targetInfos.find(target => target.type === 'page' && target.url === viewer.url));
     const page = await cdp.attach(target.targetId);

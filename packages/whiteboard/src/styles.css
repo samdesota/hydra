@@ -12,8 +12,8 @@
 .wb-toolbar-end > button { border-color: transparent; }
 .wb-status { font-size: 11px; color: var(--wb-muted); white-space: nowrap; }
 .wb-file { display: none; }
-.wb-viewport { flex: 1; min-height: 0; position: relative; overflow: hidden; overscroll-behavior: none; touch-action: none; background-image: radial-gradient(var(--wb-border) var(--wb-dot-radius, 1px), transparent var(--wb-dot-radius, 1px)); background-size: 22px 22px; cursor: grab; }
-.wb-viewport:active { cursor: grabbing; }
+.wb-viewport { flex: 1; min-height: 0; position: relative; overflow: hidden; overscroll-behavior: none; touch-action: none; background-image: radial-gradient(var(--wb-border) var(--wb-dot-radius, 1px), transparent var(--wb-dot-radius, 1px)); background-size: 22px 22px; cursor: default; }
+.wb-viewport:active { cursor: default; }
 .wb-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .wb-welcome { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; text-align: center; padding: 40px; }
 .wb-welcome > span { color: var(--ds-accent, #7659e8); font-size: 10px; letter-spacing: 2px; }
@@ -104,3 +104,15 @@
 .wb-browser-card > .wb-card-top { height: 38px; pointer-events: none; }
 .wb-browser-drag { display: block; width: 12px; height: 38px; pointer-events: auto; cursor: grab; }
 .wb-browser-card .wb-card-controls { top: 7px; }
+
+.wb-selected { outline: 2px solid var(--ds-accent, #7659e8); outline-offset: 3px; }
+.wb-marquee { position: absolute; pointer-events: none; border: 1px solid var(--ds-accent, #7659e8); background: color-mix(in srgb, var(--ds-accent, #7659e8) 12%, transparent); z-index: 3; }
+.wb-group { position: absolute; border: 2px solid color-mix(in srgb, var(--ds-accent, #7659e8) 50%, var(--wb-border)); border-radius: 16px; pointer-events: none; }
+.wb-group::before { content: ''; position: absolute; inset: -4px; border: 8px solid transparent; border-radius: inherit; pointer-events: auto; clip-path: polygon(0 0,100% 0,100% 100%,0 100%,0 0,8px 8px,8px calc(100% - 8px),calc(100% - 8px) calc(100% - 8px),calc(100% - 8px) 8px,8px 8px); cursor: grab; }
+.wb-group-heading { position: absolute; top: 8px; left: 12px; right: 12px; display: flex; gap: 6px; align-items: center; pointer-events: auto; cursor: grab; }
+.wb-group-heading input { min-width: 40px; width: min(240px, 80%); background: transparent; border: 0; font-weight: 600; }
+.wb-group-handle { padding: 0 4px; color: var(--wb-muted); }
+
+/* Saving status must not shift action buttons underneath the pointer. */
+.wb-toolbar-end { position: relative; }
+.wb-toolbar-end > .wb-status[role="status"] { position: absolute; right: 0; top: calc(100% + 6px); padding: 2px 6px; border-radius: 5px; background: var(--wb-surface); }

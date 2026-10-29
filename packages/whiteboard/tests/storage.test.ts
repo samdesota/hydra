@@ -212,3 +212,32 @@ test('agent CRUD is scoped, durable, synchronized and preserves unrelated user e
   await repo.change({type: 'removeCard', id: board.id, cardId: self.id});
   await assert.rejects(mutate({type: 'delete', input: {id: board.cards[0].id}}), /no longer attached/);
 });
+
+
+test('bulk movement and groups persist atomically, roll back, and clean up on deletion', async t => {
+  const f = await fixture(t), repo = await f.open(), original = f.source.boards[0], id = original.id;
+  const extra = card(); await repo.change({type: 'putCard', id, card: extra});
+  const cardIds = repo.get(id)!.cards.map(card => card.id);
+  const group = {id: crypto.randomUUID(), title: 'Ideas', cardIds};
+  await repo.change({type: 'putGroup', id, group});
+  await repo.change({type: 'moveCards', id, cardIds, dx: -120, dy: 75});
+  assert.ok(repo.get(id)!.cards.every(card => card.x === -110 && card.y === 95));
+  const before = repo.get(id);
+  await assert.rejects(repo.change({type: 'moveCards', id, cardIds: [...cardIds, crypto.randomUUID()], dx: 50, dy: 50}), /no longer exists/);
+  assert.deepEqual(repo.get(id), before);
+  f.fail(true);
+  await assert.rejects(repo.change({type: 'removeCards', id, cardIds}), /Disconnected/);
+  assert.deepEqual(repo.get(id), before);
+  f.fail(false); await repo.refresh();
+  await repo.change({type: 'renameGroup', id, groupId: group.id, title: 'Roadmap'});
+  await f.restart(); const reopened = await f.open();
+  assert.equal(reopened.get(id)!.groups![0].title, 'Roadmap');
+  await reopened.change({type: 'removeGroup', id, groupId: group.id});
+  assert.equal(reopened.get(id)!.cards.length, 2);
+  await reopened.change({type: 'putGroup', id, group});
+  await reopened.change({type: 'removeCard', id, cardId: cardIds[0]});
+  assert.deepEqual(reopened.get(id)!.groups![0].cardIds, [cardIds[1]]);
+  await reopened.change({type: 'removeCards', id, cardIds});
+  assert.deepEqual(reopened.get(id)!.groups, []);
+  assert.deepEqual(reopened.get(id)!.cards, []);
+});

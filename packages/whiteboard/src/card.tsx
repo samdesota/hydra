@@ -1,12 +1,15 @@
 import type {BrowserRenderer, ConversationRenderer} from './editor';
+import type {Rect} from './selection';
 import {pointerDrag} from './pointer-drag';
-import {Show, createSignal, onCleanup, onMount, untrack} from 'solid-js';
+import {Show, createEffect, createSignal, onCleanup, onMount, untrack} from 'solid-js';
 import {RichMarkdown} from './rich-markdown';
 import {Markdown} from './markdown';
 import {resizeCard, previewUrl, type Board, type Card} from './model';
 
 export type CardPatch = Partial<Pick<Card, 'x' | 'y' | 'width' | 'height' | 'content'>>;
 export function BoardCard(props: {card: Card; board: Board; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string;
+  selected?: boolean; onSelect?: (extend: boolean) => void;
+  onMove?: (event: PointerEvent, origin: {x: number; y: number}) => void; onBounds?: (rect: Rect) => void;
   onPatch?: (patch: CardPatch) => Promise<void>; onDelete?: () => void; onExpand?: () => void; report?: (error: unknown) => void}) {
   let article!: HTMLElement;
   let activateMarkdown: ((x: number, y: number) => void) | undefined;
@@ -31,10 +34,12 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
     const width = Math.min(current.width, current.height * imageRatio());
     return {width, height: width / imageRatio()};
   };
+  createEffect(() => props.onBounds?.({...card(), ...displaySize()}));
   function gesture(event: PointerEvent, resize = false, origin = {x: event.clientX, y: event.clientY}) {
     if (props.readonly || (event.type === 'pointerdown' ? event.button !== 0 : !(event.buttons & 1))) return;
     event.preventDefault(); event.stopPropagation();
     cancelDrag?.();
+    if (!resize && props.onMove) {props.onMove(event, origin); return;}
     const start = {...props.card, ...displaySize()}, x = origin.x, y = origin.y;
     const move = (e: PointerEvent) => {
       const dx = (e.clientX - x) / props.zoom, dy = (e.clientY - y) / props.zoom;
@@ -54,6 +59,7 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
     if (props.readonly || event.button !== 0 || target.closest('button,textarea,input') ||
       (browserActive() && target.closest('.wb-browser-content')) || (conversationActive() && target.closest('.wb-conversation-content')) || (textActive() && target.closest('.wb-rich-host')) || target.closest('.wb-card-editor')) return;
     event.preventDefault(); event.stopPropagation(); cancelDrag?.();
+    props.onSelect?.(event.shiftKey);
     const origin = {x: event.clientX, y: event.clientY};
     const clear = () => {
       article.removeEventListener('pointermove', move); article.removeEventListener('pointerup', up);
@@ -66,6 +72,7 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
     };
     const up = (next: PointerEvent) => {
       clear();
+      if (event.shiftKey) {article.focus({preventScroll: true}); return;}
       if (target.closest('.wb-rich-host')) activateMarkdown?.(next.clientX, next.clientY);
       else article.focus({preventScroll: true});
       if (target.closest('.wb-conversation-shield')) {setConversationActive(true); article.querySelector<HTMLElement>('.wb-conversation-content')?.focus({preventScroll: true});}
@@ -82,7 +89,7 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
     catch (error) { props.report?.(error); }
     finally { setSaving(false); }
   }
-  return <article ref={article} class="wb-card" classList={{'wb-browser-card': props.card.kind === 'browser', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
+  return <article ref={article} class="wb-card" classList={{'wb-selected': !!props.selected, 'wb-browser-card': props.card.kind === 'browser', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
     data-active={conversationActive() || browserActive()} on:pointerdown={startDrag}
     on:focusin={event => {if ((event.target as HTMLElement).closest('.wb-conversation-content')) setConversationActive(true); if ((event.target as HTMLElement).closest('.wb-rich-host')) setTextActive(true);}}
     on:focusout={event => {if (!article.contains(event.relatedTarget as Node | null)) setConversationActive(false); if (!article.contains(event.relatedTarget as Node | null) || !(event.relatedTarget as HTMLElement | null)?.closest('.wb-rich-host')) setTextActive(false); if (!(event.relatedTarget instanceof HTMLIFrameElement)) setWidgetActive(false);}}
@@ -90,7 +97,7 @@ export function BoardCard(props: {card: Card; board: Board; zoom: number; readon
       if (props.readonly) return;
       if (event.key === 'Escape' && browserActive()) {event.preventDefault(); event.stopPropagation(); setBrowserActive(false); article.focus({preventScroll: true}); return;}
       if (event.key === 'Escape' && conversationActive()) {event.preventDefault(); event.stopPropagation(); setConversationActive(false); article.focus({preventScroll: true}); return;}
-      if (event.key === 'Backspace' && !editing() && !textActive() && !conversationActive() && !browserActive() &&
+      if ((event.key === 'Backspace' || event.key === 'Delete') && !editing() && !textActive() && !conversationActive() && !browserActive() &&
         !(event.target as HTMLElement).closest('input,textarea,select,[contenteditable],iframe,.wb-conversation-content')) {
         event.preventDefault(); event.stopPropagation(); props.onDelete?.(); return;
       }

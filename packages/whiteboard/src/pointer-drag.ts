@@ -1,7 +1,7 @@
 // A top-layer shield keeps a drag in this document when the pointer crosses an
 // interactive code iframe or Hydra's native embedded page surfaces.
 export function pointerDrag(event: PointerEvent, options: {
-  target?: HTMLElement; cursor: 'grabbing' | 'nwse-resize'; move(event: PointerEvent): void; finish(commit: boolean): void;
+  target?: HTMLElement; cursor: 'grabbing' | 'nwse-resize' | 'crosshair'; move(event: PointerEvent): void; finish(commit: boolean): void;
 }) {
   const target = options.target || event.currentTarget as HTMLElement;
   const document = target.ownerDocument;

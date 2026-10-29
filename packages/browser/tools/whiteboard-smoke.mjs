@@ -101,7 +101,7 @@ try {
     assert.equal(await cdp.evaluate(shell, 'hydra.tabs.list().length'), nativeCount);
     boardTab = await cdp.evaluate(shell, 'hydra.workspaces.state().selectedId');
     await screenshot('empty-whiteboard');
-    await fill('[aria-label="Whiteboard title"]', 'Launch ideas'); await click('.wb-toolbar'); await saved();
+    await fill('[aria-label="Whiteboard title"]', 'Launch ideas'); await cdp.evaluate(shell, `${element('.wb-viewport')}.focus()`); await saved();
     assert.equal((await board()).title, 'Launch ideas');
   });
   await check('Markdown edits, safe rendering, dragging and resizing persist', async () => {
@@ -118,7 +118,7 @@ try {
     assert.equal(await cdp.evaluate(shell, `${element(selector + ' strong')}.textContent`), 'think together');
     await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13},shell);
     await cdp.send('Input.insertText', {text:'<script>window.whiteboardXss = true</script>'},shell);
-    await click('.wb-toolbar'); await saved();
+    await cdp.evaluate(shell, `${element('.wb-viewport')}.focus()`); await saved();
     assert.equal(await cdp.evaluate(shell, `${element('[aria-label="Edit markdown card"]')} === null`), true);
     assert.equal(await cdp.evaluate(shell, `${element('.wb-footer,.wb-add')} === null`), true);
     assert.equal(await cdp.evaluate(shell, `${element('.wb-toolbar')}.getBoundingClientRect().top`), 12);
@@ -131,7 +131,7 @@ try {
     await saved();
     await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'z',code:'KeyZ',windowsVirtualKeyCode:90,modifiers:4},shell);
     await until('undo pasted content', () => cdp.evaluate(shell, `!${element(selector + ' [contenteditable]')}.textContent.includes('Pasted Markdown')`));
-    await click('.wb-toolbar'); await saved();
+    await cdp.evaluate(shell, `${element('.wb-viewport')}.focus()`); await saved();
     const before = (await board()).cards[0];
     await drag(selector + ' .wb-card-top', -290, -140); await saved();
     await until('drag persisted', async () => (await board()).cards[0].x !== before.x);
@@ -210,7 +210,7 @@ try {
     assert.equal(await cdp.evaluate(frame, "fetch('https://example.com').then(()=>true,()=>false)"), false);
     await screenshot('all-card-types');
   });
-  await check('zoomed dragging, cancellation and canvas panning work', async () => {
+  await check('zoomed dragging, cancellation and background selection preserve the viewport', async () => {
     const selector = `[data-card-id="${markdownId}"]`;
     const previous = (await board()).cards.find(card => card.id === markdownId);
     await drag(selector + ' .wb-card-top', 70, 20, true);
@@ -222,19 +222,19 @@ try {
     await until('zoomed movement persisted', async () => Math.abs((await board()).cards.find(card => card.id === markdownId).x - previous.x - 20) < .1);
     assert.ok(Math.abs((await board()).cards.find(card => card.id === markdownId).y - previous.y - 10) < .1);
     await click('[aria-label="Reset view"]');
-    // Pan from an empty portion of the viewport, avoiding cards and frames.
+    // Select from an empty portion of the viewport, avoiding cards and frames.
     const origin = await cdp.evaluate(shell, `${element('.wb-world')}.style.transform`);
     const viewport = await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect(); return {x:r.x+40,y:r.y+100};})()`);
     await cdp.send('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',clickCount:1,...viewport}, shell);
     await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',button:'left',buttons:1,x:viewport.x+30,y:viewport.y+20}, shell);
     await cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',clickCount:1,x:viewport.x+30,y:viewport.y+20}, shell);
-    assert.notEqual(await cdp.evaluate(shell, `${element('.wb-world')}.style.transform`), origin);
+    assert.equal(await cdp.evaluate(shell, `${element('.wb-world')}.style.transform`), origin);
     await click('[aria-label="Reset view"]');
   });
   await check('card body drags until Markdown is focused, top margin always drags, blur restores dragging', async () => {
     const selector = `[data-card-id="${markdownId}"]`;
     const card = async () => (await board()).cards.find(card => card.id === markdownId);
-    await click('.wb-toolbar');
+    await cdp.evaluate(shell, `${element('.wb-viewport')}.focus()`);
     const before = await card();
     await drag(selector + ' .wb-rich-host', 25, 15);
     await until('body drag persisted', async () => (await card()).x === before.x + 25);
@@ -247,7 +247,7 @@ try {
     await drag(selector + ' .wb-card-top', 15, 10);
     await until('top margin drag while editing', async () => (await card()).x === focused.x + 15);
     await click(selector + ' .wb-rich-editor p');
-    await click('.wb-toolbar');
+    await cdp.evaluate(shell, `${element('.wb-viewport')}.focus()`);
     assert.equal(await cdp.evaluate(shell, `${element(selector)}.classList.contains('wb-text-active')`), false);
     const blurred = await card();
     await drag(selector + ' .wb-rich-host', -40, -25);
@@ -258,7 +258,7 @@ try {
     const selector = `[data-card-id="${markdownId}"]`;
     const empty = await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect();return {x:r.x+30,y:r.y+100};})()`);
     await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',...empty},shell);
-    await click('.wb-toolbar');
+    await cdp.evaluate(shell, `${element('.wb-viewport')}.focus()`);
     assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element(selector + ' .wb-card-controls')}).opacity`), '0');
     assert.equal(await cdp.evaluate(shell, `${element('.wb-card-header,.wb-logo,.wb-eyebrow')} === null`), true);
     assert.ok(await cdp.evaluate(shell, `${element('.wb-toolbar')}.getBoundingClientRect().height <= 48`));
@@ -280,12 +280,14 @@ try {
     await click('[aria-label="Reset view"]');
   });
   await check('floating bars receive input and grid tracks pan and zoom', async () => {
+    await cdp.evaluate(shell, `${element('.wb-viewport')}.focus()`);
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27}, shell);
     assert.equal(await cdp.evaluate(shell, `${element('.wb-status')} === null`), true);
     for (const selector of ['.whiteboard-host','.wb-identity','.wb-toolbar-end','[aria-label="Whiteboard title"]','[aria-label="Zoom in"]']) {
       assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element(selector)}).getPropertyValue('-webkit-app-region')`), 'no-drag');
     }
     assert.notEqual(await cdp.evaluate(shell, `getComputedStyle(${element('.wb-identity')}).backdropFilter`), 'none');
-    await fill('[aria-label="Whiteboard title"]', 'Floating ideas'); await click('.wb-toolbar'); await saved();
+    await fill('[aria-label="Whiteboard title"]', 'Floating ideas'); await cdp.evaluate(shell, `${element('.wb-viewport')}.focus()`); await saved();
     assert.equal((await board()).title, 'Floating ideas');
     await click('[aria-label="Zoom in"]');
     assert.equal(await cdp.evaluate(shell, `${element('.wb-viewport')}.style.backgroundSize`), '26.4px 26.4px');
@@ -306,7 +308,7 @@ try {
     assert.ok(await width() > short + 100, 'title grows while typing before saving');
     await fill('[aria-label="Whiteboard title"]', 'Ideas');
     assert.ok(await width() < short + 40, 'title shrinks while typing');
-    await click('.wb-toolbar'); await saved();
+    await cdp.evaluate(shell, `${element('.wb-viewport')}.focus()`); await saved();
     assert.equal((await board()).title, 'Ideas');
     assert.ok(await cdp.evaluate(shell, `${element('.wb-identity')}.getBoundingClientRect().height <= 32`));
     await screenshot('compact-auto-sized-title');

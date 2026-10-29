@@ -35,12 +35,27 @@ export const agentMutationSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('update'), input: agentUpdateCardSchema}),
   z.object({type: z.literal('delete'), input: agentDeleteCardSchema}),
 ]);
+export const groupSchema = z.object({id: z.uuid(), title: z.string().trim().min(1).max(100),
+  cardIds: z.array(z.uuid()).min(1).max(1000)});
+export type Group = z.infer<typeof groupSchema>;
 export const boardSchema = z.object({version: z.literal(1), id: z.uuid(), title: z.string().trim().min(1).max(100),
+  // Optional to preserve legacy migration fingerprints.
+  groups: z.array(groupSchema).max(1000).optional(),
   cards: z.array(cardSchema).max(1000), assets: z.array(assetSchema).max(1000),
 }).superRefine((board, context) => {
   if (new Set(board.cards.map(card => card.id)).size !== board.cards.length ||
       new Set(board.assets.map(asset => asset.id)).size !== board.assets.length)
     context.addIssue({code: 'custom', message: 'Duplicate card or asset ID'});
+  const members = new Set<string>(), groupIds = new Set<string>();
+  for (const group of board.groups || []) {
+    if (groupIds.has(group.id)) context.addIssue({code: 'custom', message: 'Duplicate group ID'});
+    groupIds.add(group.id);
+    for (const id of group.cardIds) {
+      if (members.has(id) || !board.cards.some(card => card.id === id))
+        context.addIssue({code: 'custom', message: 'Invalid or duplicate group member'});
+      members.add(id);
+    }
+  }
   for (const card of board.cards) if (card.kind === 'image' && !board.assets.some(asset => asset.id === card.assetId))
     context.addIssue({code: 'custom', message: 'Image asset is missing'});
 });

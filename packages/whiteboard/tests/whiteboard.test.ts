@@ -1,3 +1,4 @@
+import {groupBounds, intersects, selectionRect} from '../src/selection';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {cardSchema, resizeCard, emptyBoard, boardIdFromUrl, boardUrl, parseBoard, serializeBoard, previewUrl, type Card} from '../src/model';
@@ -59,4 +60,25 @@ test('browser cards retain URL and geometry in portable boards', () => {
 test('browser cards reject executable and malformed saved URLs', () => {
   for (const content of ['javascript:alert(1)', 'data:text/html,test', 'not a URL'])
     assert.equal(cardSchema.safeParse({...markdown(), kind: 'browser', content}).success, false);
+});
+
+
+test('groups roundtrip, validate membership, and preserve legacy serialization', () => {
+  const board = emptyBoard();
+  board.cards = [0, 1].map(i => ({id: crypto.randomUUID(), kind: 'markdown', x: i * 300, y: 40, width: 200, height: 150, content: ''}));
+  const legacy = JSON.stringify(board);
+  assert.equal(JSON.stringify(parseBoard(legacy)), legacy);
+  board.groups = [{id: crypto.randomUUID(), title: 'Ideas', cardIds: board.cards.map(card => card.id)}];
+  assert.deepEqual(parseBoard(serializeBoard(board)), board);
+  assert.throws(() => parseBoard(JSON.stringify({...board, groups: [...board.groups!, {...board.groups![0], id: crypto.randomUUID()}]})), /group member/);
+  assert.throws(() => parseBoard(JSON.stringify({...board, cards: []})), /group member/);
+});
+
+test('selection handles reversed drags and group frames follow all member edges', () => {
+  const rect = selectionRect({x: 200, y: 250}, {x: -100, y: -50});
+  assert.deepEqual(rect, {x: -100, y: -50, width: 300, height: 300});
+  assert.equal(intersects(rect, {x: 190, y: 240, width: 200, height: 100}), true);
+  assert.equal(intersects(rect, {x: 201, y: 0, width: 200, height: 100}), false);
+  assert.deepEqual(groupBounds([{x: -100, y: 20, width: 200, height: 100}, {x: 300, y: -80, width: 250, height: 200}]),
+    {x: -120, y: -128, width: 690, height: 268});
 });

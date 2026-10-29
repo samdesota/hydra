@@ -1,7 +1,7 @@
 import {hydb, id, text} from '@438d/hydb';
 import {hyapp, createClientCommandFactory, createCommandContract} from '@438d/hyapp';
 import {z} from 'zod';
-import {assetSchema, boardSchema, cardSchema, cardPatchSchema, emptyBoard, type Board} from './model.ts';
+import {assetSchema, groupSchema, boardSchema, cardSchema, cardPatchSchema, emptyBoard, type Board} from './model.ts';
 
 export const boards = hydb.table('whiteboards', {id: id().primaryKey(), document: text().notNull()});
 export const receipts = hydb.table('whiteboardImports', {id: text().primaryKey(), digest: text().notNull()});
@@ -15,6 +15,11 @@ export const changeSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('rename'), id: z.uuid(), title: z.string().trim().min(1).max(100)}),
   z.object({type: z.literal('putCard'), id: z.uuid(), card: cardSchema, asset: assetSchema.optional()}),
   z.object({type: z.literal('patchCard'), id: z.uuid(), cardId: z.uuid(), patch: cardPatchSchema}),
+  z.object({type: z.literal('moveCards'), id: z.uuid(), cardIds: z.array(z.uuid()).min(1).max(1000), dx: z.number().finite(), dy: z.number().finite()}),
+  z.object({type: z.literal('removeCards'), id: z.uuid(), cardIds: z.array(z.uuid()).min(1).max(1000)}),
+  z.object({type: z.literal('putGroup'), id: z.uuid(), group: groupSchema}),
+  z.object({type: z.literal('renameGroup'), id: z.uuid(), groupId: z.uuid(), title: z.string().trim().min(1).max(100)}),
+  z.object({type: z.literal('removeGroup'), id: z.uuid(), groupId: z.uuid()}),
   z.object({type: z.literal('removeCard'), id: z.uuid(), cardId: z.uuid()}),
 ]);
 export type Change = z.infer<typeof changeSchema>;
@@ -39,6 +44,27 @@ export function applyChange(current: Board | undefined, input: Change): Board {
     Object.assign(card, input.patch);
   }
   if (input.type === 'removeCard') board.cards = board.cards.filter(card => card.id !== input.cardId);
+  if (input.type === 'moveCards') {
+    for (const id of new Set(input.cardIds)) {
+      const card = board.cards.find(card => card.id === id);
+      if (!card) throw new Error('Card no longer exists');
+      card.x += input.dx; card.y += input.dy;
+    }
+  }
+  if (input.type === 'removeCards') board.cards = board.cards.filter(card => !input.cardIds.includes(card.id));
+  if (input.type === 'putGroup') {
+    board.groups = [...(board.groups || []).filter(group => group.id !== input.group.id), input.group];
+  }
+  if (input.type === 'renameGroup') {
+    const group = board.groups?.find(group => group.id === input.groupId);
+    if (!group) throw new Error('Group no longer exists');
+    group.title = input.title;
+  }
+  if (input.type === 'removeGroup') board.groups = board.groups?.filter(group => group.id !== input.groupId);
+  if (input.type === 'removeCard' || input.type === 'removeCards') {
+    board.groups = board.groups?.map(group => ({...group, cardIds: group.cardIds.filter(id => board.cards.some(card => card.id === id))}))
+      .filter(group => group.cardIds.length);
+  }
   board.assets = board.assets.filter(asset => board.cards.some(card => card.assetId === asset.id));
   return boardSchema.parse(board);
 }

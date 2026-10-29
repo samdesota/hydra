@@ -6,16 +6,22 @@ set `readonly` to hide editing and disable mutations while retaining widget
 interaction and pan/zoom). Import `src/styles.css` alongside either component.
 
 Boards contain Markdown, raster-image, HTML/CSS/JavaScript agent conversation and browser cards. Hover a card to reveal borderless edit/delete controls in its top margin.
-Drag anywhere to move; click Markdown text to edit and select it until blur.
+Drag a card to move it; click Markdown text to edit and select it until blur.
 The top margin always drags. Click a code preview to interact with its widget.
 Use the corner to resize, or focus the card/resize control and use arrow keys.
 Notes have no minimum size. Click a card’s top margin to select it, then press
-Backspace to delete it. Backspace in a text editor only edits text.
+Delete or Backspace to delete it. These keys in a text editor only edit text.
 Double-click empty canvas to create a Markdown card; right-click for the card menu.
 Markdown cards use ProseMirror for inline rich-text editing and save automatically.
 Heading/list prefixes and bold, italic and code delimiters format as you type;
 Command/Ctrl-B and -I toggle formatting, and Command/Ctrl-Z undoes edits.
-Drag empty canvas or scroll to pan; use the header or Ctrl/Command-scroll to zoom.
+Drag empty canvas to select intersecting cards; Shift extends the selection.
+Drag any selected card to move the selection, or press Delete/Backspace to remove it.
+Choose **Group selection** or press **Command-G** to group two or more ungrouped cards.
+Edit the group's title directly; drag its handle, heading background, or border to move all members.
+Clear selection with Escape before moving an individual member. The frame follows members' positions
+and sizes. **Ungroup** removes the frame while keeping its cards. Groups are non-nested and persisted.
+Scroll to pan; use the header or Ctrl/Command-scroll to zoom.
 Escape cancels an active move or resize, including after interacting with a widget.
 Image cards show only the image, with hover controls and an expand button. The expanded
 viewer fills the board: drag or scroll to pan, pinch or use +/− to zoom, Fit to reset,
@@ -130,6 +136,7 @@ the existing workspace commands.
 - `npm run test --workspace=@hydra/browser`
 - `npm run ui`
 - `npm run test:whiteboard --workspace=@hydra/browser`
+- `npm run test:whiteboard-selection --workspace=@hydra/browser`
 - `npm run test:whiteboard-migration --workspace=@hydra/browser`
 - `npm run test:whiteboard-conversations --workspace=@hydra/browser`
 

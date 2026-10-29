@@ -365,6 +365,12 @@ label {
   padding: 8px 12px;
   vertical-align: top;
 }
+.turn-interrupted {
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 16px 0 0;
+}
 .error, .turn-error {
   color: var(--ds-danger);
   line-height: 1.6;

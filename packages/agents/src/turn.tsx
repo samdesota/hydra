@@ -48,14 +48,17 @@ function ToolGroup(props: {items: Work[]; sessionId: string; running: boolean}) 
   </div>;
 }
 export function TurnView(props: {turn: Turn; sessionId: string; work: Work[]; load: () => Promise<void>; more: boolean; error: string}) {
-  const [expanded, setExpanded] = createSignal(props.turn.status === 'running');
+  const [expanded, setExpanded] = createSignal(['running', 'cancelled'].includes(props.turn.status));
   const [historyOpen, setHistoryOpen] = createSignal(false);
   const decisions = () => props.work.filter(item => item.kind === 'approval' && (item.status !== 'pending' || props.turn.status !== 'running'));
   const waiting = () => props.work.some(item => item.kind === 'approval' && item.status === 'pending') && props.turn.status === 'running';
   let previous = props.turn.status;
   createEffect(() => {
     const status = props.turn.status;
-    if (status !== previous) {setExpanded(status === 'running'); previous = status;}
+    if (status !== previous) {
+      if (status !== 'cancelled') setExpanded(status === 'running');
+      previous = status;
+    }
   });
   createEffect(() => {if (expanded()) void untrack(() => props.load());});
   const groups = createMemo(() => timelineGroups(props.work.filter(item => item.itemId !== props.turn.finalItemId && item.kind !== 'answer')));
@@ -82,10 +85,11 @@ export function TurnView(props: {turn: Turn; sessionId: string; work: Work[]; lo
       <Show when={!props.work.length && !props.error}><p class="muted">{props.turn.status === 'running' ? 'Waiting for the agent…' : 'No additional work recorded.'}</p></Show>
       <Show when={props.error}><p role="alert">{props.error}</p><button onClick={props.load}>Retry loading work</button></Show>
       <Show when={props.more}><button class="subtle" onClick={props.load}>Load more work</button></Show>
-      <Show when={props.turn.status === 'running' && latestSummary()}><div class="work-summary" role="status"><div class="tool-label is-active"><Markdown text={latestSummary()}/></div></div></Show>
+      <Show when={['running', 'cancelled'].includes(props.turn.status) && latestSummary()}><div class="work-summary" role="status"><div class="tool-label" classList={{'is-active': props.turn.status === 'running'}}><Markdown text={latestSummary()}/></div></div></Show>
     </div></Show>
     <Show when={streamingAnswer()}><div class="streaming-response"><Markdown text={streamingAnswer()}/></div></Show>
     <Show when={props.turn.final}><div class="final-response"><AgentResponse text={props.turn.final}/></div></Show>
-    <Show when={props.turn.error}><p class="turn-error" role="status">{props.turn.status}: {props.turn.error}</p></Show>
+    <Show when={props.turn.status === 'cancelled'}><p class="turn-interrupted" role="status">You interrupted the agent</p></Show>
+    <Show when={props.turn.error && props.turn.status !== 'cancelled'}><p class="turn-error" role="status">{props.turn.status}: {props.turn.error}</p></Show>
   </article>;
 }

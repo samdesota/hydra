@@ -52,7 +52,7 @@ function Conversation(props: {id: string; newSession?: () => void; title: (title
         if (event.sequence <= cursor) return;
         if (event.type === 'turn') {
           mergeTurns([event.turn]);
-          if (event.turn.status !== 'running') {
+          if (event.turn.status !== 'running' && event.turn.status !== 'cancelled') {
             setState('work', event.turn.id, []); pages.delete(event.turn.id); setMoreWork(event.turn.id, false);
           }
         }

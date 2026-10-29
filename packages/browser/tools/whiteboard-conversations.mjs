@@ -116,17 +116,15 @@ try {
   await until('turn finished', () => evaluate(`${el('.composer button')}?.textContent.includes('Send')`));
   await click('.wb-conversation-shield');
   await revealLink();
-  await click(link);
-  await until('link creates tab', async () => await tabCount() === tabsBefore + 1);
-  assert.equal(await evaluate(`hydra.database.snapshot().tabs.some(t=>t.url===${JSON.stringify(linkUrl)})`), true);
-  await returnToBoard();
-  const options = '.final-response table .conversation-link-options';
+  const options = link;
   await click(options);
-  await until('link menu', () => evaluate(`${el('.final-response table .conversation-link-menu')}.matches(':popover-open')`));
-  assert.deepEqual(await evaluate(`[...${el('.final-response table .conversation-link-menu')}.querySelectorAll('button')].map(button=>button.textContent.trim())`), ['Open in new tab', 'Place on whiteboard']);
+  await until('link menu', () => evaluate(`${el('.wb-link-menu')}.matches(':popover-open')`));
+  assert.equal(await tabCount(), tabsBefore, 'Link click opens a menu, not a tab');
+  assert.equal(await evaluate(`!!${el('.conversation-link-options')}`), false, 'No caret');
+  assert.deepEqual(await evaluate(`[...${el('.wb-link-menu')}.querySelectorAll('button')].map(button=>button.textContent.trim())`), ['Open in new tab', 'Place on whiteboard']);
   await screenshot('link-options');
-  await click('.final-response table .conversation-link-menu button:first-child');
-  await until('menu creates tab', async () => await tabCount() === tabsBefore + 2);
+  await click('.wb-link-menu button:first-child');
+  await until('menu creates tab', async () => await tabCount() === tabsBefore + 1);
   await returnToBoard();
   await click('[aria-label="Zoom out"]');
   // Include both pan and zoom in the expected drop coordinates.
@@ -134,21 +132,25 @@ try {
   await click('.wb-conversation-shield');
   await revealLink();
   await click(options);
-  const dragOption = '.final-response table .conversation-link-place';
-  const origin = await point(dragOption);
+  const dragOption = '.wb-link-menu button:last-child';
   const destination = {x: bounds.x + 80, y: bounds.y + 60};
-  const expected = await evaluate(`(() => {const r=${el('.wb-viewport')}.getBoundingClientRect();const matrix=new DOMMatrix(getComputedStyle(${el('.wb-world')}).transform);return {x:(${destination.x}-r.left-matrix.e)/matrix.a,y:(${destination.y}-r.top-matrix.f)/matrix.d};})()`);
+  const expected = await evaluate(`(() => {const r=${el('.wb-viewport')}.getBoundingClientRect();const matrix=new DOMMatrix(getComputedStyle(${el('.wb-world')}).transform);return {x:(${destination.x}-r.left-matrix.e)/matrix.a,y:(${destination.y}-r.top-matrix.f)/matrix.d,zoom:matrix.a};})()`);
   const cardsBefore = (await board()).cards.length;
-  await mouse('mousePressed', origin); await mouse('mouseMoved', {...destination, buttons:1});
+  await click(dragOption);
+  assert.equal((await board()).cards.length, cardsBefore, 'Menu click only arms placement');
+  assert.equal(await evaluate(`getComputedStyle(${el('.wb-placement-input')}).cursor`), 'crosshair');
+  await screenshot('link-crosshair');
+  await mouse('mousePressed', destination); await mouse('mouseMoved', {x: destination.x + 360, y: destination.y + 280, buttons:1});
   await screenshot('link-placement-preview');
   await key('Escape', 27); await mouse('mouseReleased', destination);
   assert.equal((await board()).cards.length, cardsBefore, 'Escape cancels link placement');
   await click('.wb-conversation-shield');
-  await click(options); await drag(await point(dragOption), destination.x - (await point(dragOption)).x, destination.y - (await point(dragOption)).y);
+  await click(options); await click(dragOption); await drag(destination, 360, 280);
   await until('browser placed', async () => (await board()).cards.some(c=>c.kind==='browser'));
   await saved();
   const linkedBrowser = (await board()).cards.find(c=>c.kind==='browser');
   assert.equal(linkedBrowser.content, linkUrl);
+  assert.ok(Math.abs(linkedBrowser.width - 360/expected.zoom)<1 && Math.abs(linkedBrowser.height - 280/expected.zoom)<1, 'Drag determines size at current zoom');
   assert.ok(Math.abs(linkedBrowser.x-expected.x)<1 && Math.abs(linkedBrowser.y-expected.y)<1, 'Drop uses canvas coordinates');
   await until('browser surface', () => evaluate(`!!${el(`[data-card-id="${linkedBrowser.id}"] .wb-browser-surface`)}?.firstElementChild`));
   await screenshot('link-browser-placed');
@@ -214,25 +216,65 @@ try {
   await click('.agent-host .final-response table a');
   await until('standalone link creates tab', async () => await tabCount() === standaloneTabs + 1);
   await returnToBoard();
-  // Keyboard users can navigate and dismiss the menu; placement requires dragging.
-  await click(options); await key('Escape', 27);
-  assert.equal(await evaluate(`${el('.final-response table .conversation-link-menu')}.matches(':popover-open')`), false);
+  // Keyboard users can activate placement, cancel it, or accept default size.
+  await click(options);
+  await key('Escape', 27);
+  assert.equal(await evaluate(`${el('.wb-link-menu')}.matches(':popover-open')`), false);
   assert.equal(await evaluate(`${el(options)}.matches(':focus')`), true);
   await key('Enter', 13);
-  await until('keyboard opens menu', () => evaluate(`${el('.final-response table .conversation-link-menu')}.matches(':popover-open')`));
+  await until('keyboard opens menu', () => evaluate(`${el('.wb-link-menu')}.matches(':popover-open')`));
   await key('ArrowDown', 40);
   assert.equal(await evaluate(`${el(dragOption)}.matches(':focus')`), true);
   const keyboardCards = (await board()).cards.length;
   await key('Enter', 13);
   assert.equal((await board()).cards.length, keyboardCards, 'Enter does not place a browser');
-  await key('Escape', 27); // Dismiss the menu.
+  assert.equal(await evaluate(`!!${el('.wb-placing')}`), true, 'Enter arms placement');
+  await key('Escape', 27); // Cancel placement.
   await key('Escape', 27); // Leave the conversation before deleting its card.
+  const emptyPoint = {x: bounds.x + 1100, y: bounds.y + 850};
+  await mouse('mousePressed', emptyPoint, 'right'); await mouse('mouseReleased', emptyPoint, 'right');
+  await until('new pane menu', () => evaluate(`${el('.wb-context-menu')}.matches(':popover-open')`));
+  await evaluate(`[...${el('.wb-context-menu')}.querySelectorAll('button')].find(button=>button.textContent==='New Web Pane').click()`);
+  await key('Enter', 13);
+  await until('blank pane after cancelled link', async () => (await board()).cards.some(c=>c.kind==='browser' && c.content==='about:blank'));
+  const blankPane = (await board()).cards.find(c=>c.kind==='browser' && c.content==='about:blank');
+  await evaluate(`hydra.whiteboards.client.dispatch('change',{type:'removeCard',id:${JSON.stringify(id)},cardId:${JSON.stringify(blankPane.id)}})`);
+  // Editable Markdown links use the same menu as conversation links.
+  const markdownLinkId = await evaluate(`(async () => {const cardId=crypto.randomUUID();await hydra.whiteboards.client.dispatch('change',{type:'putCard',id:${JSON.stringify(id)},card:{id:cardId,kind:'markdown',x:100,y:400,width:340,height:240,content:'[Project reference](https://example.com/markdown)'}});return cardId;})()`);
+  const markdownLink = `[data-card-id="${markdownLinkId}"] a`;
+  await until('Markdown link', () => evaluate(`!!${el(markdownLink)}`));
+  await click(markdownLink);
+  await until('Markdown menu', () => evaluate(`${el('.wb-link-menu')}.matches(':popover-open')`));
+  await screenshot('markdown-link-menu');
+  await key('ArrowDown', 40); await key('Enter', 13); await key('Enter', 13);
+  await until('Markdown URL placed', async () => (await board()).cards.some(c => c.content === 'https://example.com/markdown'));
+  const markdownPane = (await board()).cards.find(c => c.kind === 'browser' && c.content === 'https://example.com/markdown');
+  assert.equal(markdownPane.width, 520); assert.equal(markdownPane.height, 480);
+  for (const cardId of [markdownPane.id, markdownLinkId]) await evaluate(`hydra.whiteboards.client.dispatch('change',{type:'removeCard',id:${JSON.stringify(id)},cardId:${JSON.stringify(cardId)}})`);
+  const htmlLinkId = await evaluate(`(async () => {const cardId=crypto.randomUUID();await hydra.whiteboards.client.dispatch('change',{type:'putCard',id:${JSON.stringify(id)},card:{id:cardId,kind:'code',x:100,y:400,width:340,height:240,content:'<style>body{font:18px system-ui;padding:20px;background:#f5f3ff}</style><h2>HTML reference</h2><a href="https://example.com/html">Read the guide</a>'}});return cardId;})()`);
+  const htmlCard = `[data-card-id="${htmlLinkId}"]`;
+  await until('HTML frame', () => evaluate(`!!${el(htmlCard + ' iframe')}`));
+  await evaluate(`window.dispatchEvent(new MessageEvent('message',{source:window,data:{type:'hydra-whiteboard-link',url:'https://example.com/forged',x:20,y:20}}))`);
+  assert.equal(await evaluate(`${el('.wb-link-menu')}.matches(':popover-open')`), false, 'Unrelated senders cannot open the preview link menu');
+  await click(htmlCard + ' .wb-widget-shield');
+  const previewTarget = await until('HTML link target', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.url.startsWith('chrome-untrusted://hydra-whiteboard-preview/') && decodeURIComponent(t.url).includes('HTML reference')));
+  const preview = await cdp.attach(previewTarget.targetId);
+  const offset = await evaluate(`(() => {const r=${el(htmlCard + ' iframe')}.getBoundingClientRect();return {x:r.left,y:r.top};})()`);
+  const linkPoint = await cdp.evaluate(preview, `(() => {const r=document.querySelector('a').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()`);
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await mouse(type, {x:offset.x+linkPoint.x,y:offset.y+linkPoint.y});
+  await until('HTML menu', () => evaluate(`${el('.wb-link-menu')}.matches(':popover-open')`));
+  await screenshot('html-link-menu');
+  await click(dragOption); await key('Enter', 13);
+  await until('HTML URL placed', async () => (await board()).cards.some(c => c.content === 'https://example.com/html'));
+  const htmlPane = (await board()).cards.find(c => c.kind === 'browser' && c.content === 'https://example.com/html');
+  for (const cardId of [htmlPane.id, htmlLinkId]) await evaluate(`hydra.whiteboards.client.dispatch('change',{type:'removeCard',id:${JSON.stringify(id)},cardId:${JSON.stringify(cardId)}})`);
+
   await saved();
   await click(selector + ' .wb-card-top'); await key('Backspace', 8);
   await until('inactive conversation deleted', async () => !(await board()).cards.some(item => item.id === card.id));
   }
   await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots}, null, 2));
-  if (!process.argv.includes('--approval-preview')) console.log('PASS: conversation links create tabs, link menu and keyboard access, browser drag placement with pan/zoom and cancellation, persistence, and existing conversation checks');
+  if (!process.argv.includes('--approval-preview')) console.log('PASS: conversation links create tabs, link menu and keyboard access, crosshair sizing with pan/zoom and cancellation, Markdown and HTML link menus, persistence, and existing conversation checks');
   console.log(screenshots.join('\n'));
 } catch (error) {await screenshot('failure').catch(() => {}); console.error('Artifacts:', artifacts); throw error;}
 finally {await stop(); await viewer.close(); events.end(); browserLog.end();}

@@ -3,6 +3,8 @@
 #include "chrome/browser/ui/webui_browser/hydra/launcher_handler.h"
 #include "chrome/browser/ui/webui_browser/hydra/agent_worker.h"
 #include "base/memory/weak_ptr.h"
+#include "chrome/browser/ui/webui_browser/hydra/whiteboard_links.h"
+#include "ui/display/screen.h"
 #include "chrome/browser/ui/webui_browser/hydra/dev_resources.h"
 
 #include "base/functional/bind.h"
@@ -52,6 +54,8 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
   explicit WorkspaceHandler(BrowserWindowInterface* browser) : browser_(browser) {}
   void RegisterMessages() override {
     ConfigureDevRequests(web_ui());
+    web_ui()->RegisterMessageCallback("hydraWhiteboardLinks", base::BindRepeating(
+        &WorkspaceHandler::SetWhiteboardLinks, base::Unretained(this)));
     web_ui()->RegisterMessageCallback("hydraAgentRequest", base::BindRepeating(
         &WorkspaceHandler::AgentRequest, base::Unretained(this)));
 #if !defined(OFFICIAL_BUILD)
@@ -68,6 +72,34 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
         &WorkspaceHandler::Activate, base::Unretained(this)));
   }
  private:
+  void SetWhiteboardLinks(const base::ListValue& args) {
+    if (args.size() != 3 || !args[0].is_string() || !args[1].is_string() ||
+        !args[2].is_bool()) return;
+    AllowJavascript();
+    bool found = false;
+    EachTab([&](BrowserWindowInterface* window, TabStripModel* model, int index) {
+      auto* tab = model->GetTabAtIndex(index);
+      if (window != browser_ || TabId(tab) != args[1].GetString()) return;
+      found = true;
+      auto* contents = tab->GetContents();
+      if (!args[2].GetBool()) {contents->RemoveUserData(kWhiteboardLinksKey); return;}
+      contents->SetUserData(kWhiteboardLinksKey, std::make_unique<WhiteboardLinks>(
+          base::BindRepeating([](base::WeakPtr<WorkspaceHandler> self,
+                                std::string id, const GURL& url) {
+            return self && self->ShowWhiteboardLink(id, url);
+          }, weak_factory_.GetWeakPtr(), TabId(tab))));
+    });
+    ResolveJavascriptCallback(args[0], base::Value(found));
+  }
+  bool ShowWhiteboardLink(const std::string& id, const GURL& url) {
+    if (!IsJavascriptAllowed()) return false;
+    const auto cursor = display::Screen::Get()->GetCursorScreenPoint();
+    const auto bounds = web_ui()->GetWebContents()->GetContainerBounds();
+    FireWebUIListener("hydra-whiteboard-link", base::DictValue()
+        .Set("id", id).Set("url", url.spec())
+        .Set("x", cursor.x() - bounds.x()).Set("y", cursor.y() - bounds.y()));
+    return true;
+  }
   void AgentRequest(const base::ListValue& args) {
     if (args.size() != 2 || !args[0].is_string() || !args[1].is_string()) return;
     AllowJavascript();
@@ -131,6 +163,7 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
       rows.Append(base::DictValue()
           .Set("id", EnsureTabIdentity(contents))
           .Set("nativeId", TabId(tab))
+          .Set("whiteboardLinks", true)
           .Set("local", window == browser_)
           .Set("active", model->active_index() == index)
           .Set("url", contents->GetLastCommittedURL().spec())

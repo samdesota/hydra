@@ -111,7 +111,7 @@ try {
     const p = await point('.wb-viewport');
     for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'right', clickCount:1, ...p}, shell);
     await until('menu', () => evaluate(`${element('.wb-context-menu')}.matches(':popover-open')`));
-    await evaluate(`[...${element('.wb-context-menu')}.querySelectorAll('button')].find(button => button.textContent === 'New browser').click()`);
+    await evaluate(`[...${element('.wb-context-menu')}.querySelectorAll('button')].find(button => button.textContent === 'New Web Pane').click()`);
     await key('Enter', 13);
     await until('surface', () => evaluate(`!!${element('.wb-browser-surface cr-tab-webview')}`));
     await saved();
@@ -147,12 +147,36 @@ try {
     const p = await cdp.evaluate(page, `(() => {const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
     for (const type of ['mouseMoved','mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'left', clickCount:1,x:offset.x+p.x*offset.scale,y:offset.y+p.y*offset.scale}, shell);
   }
-  await check('page input and back/forward navigation', async () => {
+  await check('web-pane link menu, placement, and toolbar history', async () => {
     await click('.wb-browser-shield'); await pageClick('input');
     await cdp.send('Input.insertText', {text:'Persistent page state'}, shell);
     await until('page input', () => cdp.evaluate(page, `document.querySelector('input').value === 'Persistent page state'`));
+    const supportsLinks = await evaluate(`(async () => {const {sendWithPromise}=await import('chrome://resources/js/cr.js');return (await sendWithPromise('hydraNativeTabs')).every(tab=>tab.whiteboardLinks);})()`);
+    assert.equal(supportsLinks, true, 'Native link routing requires a Hydra binary rebuilt with patch 0019');
+    const browserId = (await board()).cards[0].id;
     await pageClick('a');
-    await until('link navigation', async () => (await board()).cards[0].content === origin + '/second');
+    await until('native link menu', () => evaluate(`${element('.wb-link-menu')}.matches(':popover-open')`));
+    assert.equal((await board()).cards[0].content, origin + '/first', 'Click does not navigate the existing pane');
+    await screenshot('native-link-menu');
+    await click('.wb-link-menu button:last-child'); await key('Escape', 27);
+    assert.equal((await board()).cards.length, 1, 'Escape cancels native-link placement');
+    if (await evaluate(`!!${element('.wb-browser-shield')}`)) await click('.wb-browser-shield');
+    await cdp.evaluate(page, `document.querySelector('a').target = '_blank'`);
+    const tabsBeforeLink = await evaluate('hydra.database.snapshot().tabs.length');
+    await pageClick('a');
+    await until('new-window link menu', () => evaluate(`${element('.wb-link-menu')}.matches(':popover-open')`));
+    assert.equal(await evaluate('hydra.database.snapshot().tabs.length'), tabsBeforeLink, 'target=_blank opens the menu without creating a tab');
+    await click('.wb-link-menu button:last-child'); await key('Enter', 13);
+    await until('linked pane', async () => (await board()).cards.length === 2);
+    const placed = (await board()).cards.find(card => card.id !== browserId);
+    assert.equal(placed.content, origin + '/second');
+    await until('linked surface mounted', () => evaluate(`!!${element(`[data-card-id="${placed.id}"] .wb-browser-surface cr-tab-webview`)}`));
+    await until('linked page loaded', () => evaluate(`${element(`[data-card-id="${placed.id}"] [aria-label="Browser address"]`)}.value === 'Browser fixture'`));
+    await saved();
+    await screenshot('native-link-placed');
+    await evaluate(`hydra.whiteboards.client.dispatch('change',{type:'removeCard',id:${JSON.stringify(fixtureBoardId)},cardId:${JSON.stringify(placed.id)}})`);
+    await fill('[aria-label="Browser address"]', origin + '/second'); await key('Enter', 13);
+    await until('address navigation', async () => (await board()).cards[0].content === origin + '/second');
     await click('.wb-browser-navigation [aria-label="Back"]');
     await until('back', async () => (await board()).cards[0].content === origin + '/first');
     await click('.wb-browser-navigation [aria-label="Forward"]');

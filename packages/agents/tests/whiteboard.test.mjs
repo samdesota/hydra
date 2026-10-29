@@ -143,3 +143,18 @@ test('published create schema covers exactly every non-conversation card kind', 
   assert.deepEqual([...schema.properties.kind.enum].sort(),
     cardSchema.shape.kind.options.filter(kind => kind !== 'conversation').sort());
 });
+
+test('direct card reads resolve only the target and conversation binding, and revoke immediately', async () => {
+  const f = fixture(); let boardReads = 0, cardReads = 0;
+  const context = await whiteboardContext(async id => {boardReads++; return f.read(id);}, f.binding, f.sessionId, undefined, {
+    async readCards(ids) {cardReads++; return ids.map(id => f.board.cards.find(card => card.id === id));},
+  });
+  assert.equal(boardReads, 1, 'Overview reads the board once');
+  f.note.content = 'Fresh content';
+  assert.equal(parse(await context.call('read_whiteboard_card', {id: f.note.id})).content, 'Fresh content');
+  assert.equal(boardReads, 1, 'Reading one card never fetches the full board');
+  assert.equal(cardReads, 1);
+  await assert.rejects(context.call('read_whiteboard_card', {id: randomUUID()}), /not found/);
+  f.self.sessionId = randomUUID();
+  await assert.rejects(context.call('read_whiteboard_card', {id: f.note.id}), /no longer attached/);
+});

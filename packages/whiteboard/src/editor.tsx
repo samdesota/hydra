@@ -24,8 +24,10 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
   const [deleteGroup, setDeleteGroup] = createSignal<string>();
   const [cardMenu, setCardMenu] = createSignal<{id: string; x: number; y: number}>();
   const [selected, setSelected] = createSignal<string[]>([]);
+  const [selectedGroup, setSelectedGroup] = createSignal<string>();
   const [marquee, setMarquee] = createSignal<Rect>();
   const [moving, setMoving] = createSignal<{ids: string[]; dx: number; dy: number}>();
+  const [dropGroups, setDropGroups] = createSignal<string[]>([]);
   const [bounds, setBounds] = createSignal<Record<string, Rect>>({});
   const selectedIds = () => selected().filter(id => props.board.cards.some(card => card.id === id));
   const canGroup = () => !!props.onChange && selectedIds().length > 1 && !props.board.groups?.some(group => group.cardIds.some(id => selectedIds().includes(id)));
@@ -33,7 +35,9 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
   const change = (input: Change) => props.onChange?.(input).catch(error => props.report?.(error));
   function makeGroup() {
     if (props.readonly || !canGroup()) return;
-    void change({type: 'putGroup', id: props.board.id, group: {id: crypto.randomUUID(), title: 'Untitled group', cardIds: selectedIds()}});
+    const id = crypto.randomUUID();
+    setSelectedGroup(id);
+    void change({type: 'putGroup', id: props.board.id, group: {id, title: 'Untitled group', cardIds: selectedIds()}});
   }
   function removeSelection(fallback?: string) {
     if (props.readonly) return;
@@ -52,14 +56,25 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
     setSelected(ids);
     const startCards = props.board.cards.filter(card => ids.includes(card.id)).map(card => ({...card, ...bounds()[card.id]}));
     const targets = (props.board.groups || []).filter(group => !group.cardIds.every(id => ids.includes(id))).map(group => ({id: group.id, ...groupBounds(group.cardIds.flatMap(id => {const card = props.board.cards.find(card => card.id === id); return card ? [bounds()[id] || card] : [];}))}));
-    const move = (next: PointerEvent) => setMoving({ids, dx: (next.clientX - origin.x) / zoom(), dy: (next.clientY - origin.y) / zoom()});
+    const hoverTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    const memberships = (dx: number, dy: number) => wholeGroup ? [] : dropMemberships(startCards.map(card => ({...card, x: card.x + dx, y: card.y + dy})), targets);
+    const move = (next: PointerEvent) => {
+      const dx = (next.clientX - origin.x) / zoom(), dy = (next.clientY - origin.y) / zoom();
+      setMoving({ids, dx, dy});
+      const candidates = new Set(memberships(dx, dy).filter(member => !props.board.groups?.find(group => group.id === member.groupId)?.cardIds.includes(member.cardId)).map(member => member.groupId));
+      for (const [id, timer] of hoverTimers) if (!candidates.has(id)) {clearTimeout(timer); hoverTimers.delete(id);}
+      setDropGroups(previous => previous.filter(id => candidates.has(id)));
+      for (const id of candidates) if (!hoverTimers.has(id)) hoverTimers.set(id, setTimeout(() => setDropGroups(previous => [...previous, id]), 300));
+    };
     move(event);
     cancelPan = pointerDrag(event, {target: viewport, cursor: 'grabbing', move, finish: async commit => {
       const delta = moving();
+      for (const timer of hoverTimers.values()) clearTimeout(timer);
+      setDropGroups([]);
       // The repository supplies the optimistic preview after dispatch.
       setMoving(undefined);
       if (!commit || !delta || (!delta.dx && !delta.dy)) return;
-      if (props.onChange) await change({type: 'moveCards', id: props.board.id, cardIds: ids, dx: delta.dx, dy: delta.dy, memberships: wholeGroup ? undefined : dropMemberships(startCards.map(card => ({...card, x: card.x + delta.dx, y: card.y + delta.dy})), targets)});
+      if (props.onChange) await change({type: 'moveCards', id: props.board.id, cardIds: ids, dx: delta.dx, dy: delta.dy, memberships: wholeGroup ? undefined : memberships(delta.dx, delta.dy)});
       else try {
         await Promise.all(props.board.cards.filter(card => ids.includes(card.id)).map(card => props.onPatch?.(card.id, {x: card.x + delta.dx, y: card.y + delta.dy})));
       } catch (error) {props.report?.(error);}
@@ -68,7 +83,7 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
   function shortcuts(event: KeyboardEvent) {
     if (props.readonly || deleteGroup() || cardMenu() || expanded() || placing() || (event.target as HTMLElement).closest('input,textarea,select,[contenteditable],iframe,.wb-conversation-content,.wb-browser-content')) return;
     if (event.metaKey && event.key.toLowerCase() === 'g') {event.preventDefault(); if (event.shiftKey) {for (const group of selectedGroups()) void change({type: 'removeGroup', id: props.board.id, groupId: group.id});} else makeGroup();}
-    if (event.key === 'Escape' && !placing()) setSelected([]);
+    if (event.key === 'Escape' && !placing()) {setSelected([]); setSelectedGroup(undefined);}
     if ((event.key === 'Delete' || event.key === 'Backspace') && selectedIds().length) {event.preventDefault(); removeSelection();}
   }
   const [placing, setPlacing] = createSignal<'conversation' | 'browser'>();
@@ -116,7 +131,8 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
     }
     if (props.readonly || (event.target as HTMLElement).closest('.wb-card,.wb-group')) return;
     event.preventDefault(); cancelPan?.(); viewport.focus({preventScroll: true});
-    const previous = selected(), base = event.shiftKey ? previous : [];
+    const previous = selected(), previousGroup = selectedGroup(), base = event.shiftKey ? previous : [];
+    setSelectedGroup(undefined);
     const start = worldPoint(event);
     setSelected(base);
     const update = (next: PointerEvent) => {
@@ -132,7 +148,7 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
       if (Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) < 4) return;
       clear(); update(next);
       cancelPan = pointerDrag(next, {target: viewport, cursor: 'crosshair', move: update,
-        finish: commit => {setMarquee(undefined); if (!commit) setSelected(previous);}});
+        finish: commit => {setMarquee(undefined); if (!commit) {setSelected(previous); setSelectedGroup(previousGroup);}}});
     };
     viewport.setPointerCapture(event.pointerId);
     viewport.addEventListener('pointermove', begin); window.addEventListener('pointerup', clear); window.addEventListener('pointercancel', clear);
@@ -203,16 +219,20 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
       <div class="wb-world" style={{transform: `translate(${pan().x}px, ${pan().y}px) scale(${zoom()})`}}>
         <For each={props.board.groups || []}>{group => {
           const rect = () => groupBounds(group.cardIds.flatMap(id => {const card = props.board.cards.find(card => card.id === id); return card ? [bounds()[id] || displayedCard(card)] : [];}));
-          return <div class="wb-group" data-group-id={group.id} style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}
-            on:pointerdown={event => {if (event.button === 0 && !(event.target as HTMLElement).closest('input,button')) moveCards(event, group.cardIds, undefined, true);}}>
+          return <div class="wb-group" classList={{'wb-group-selected': selectedGroup() === group.id && selectedGroups().includes(group), 'wb-group-drop-target': dropGroups().includes(group.id)}} data-group-id={group.id} style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}
+            on:pointerdown={event => {if (event.button === 0 && !(event.target as HTMLElement).closest('input,button')) {moveCards(event, group.cardIds, undefined, true); setSelectedGroup(group.id);}}}>
             <div class="wb-group-heading"><span class="wb-group-handle" title="Drag group" aria-label="Drag group">⠿</span><Show when={!props.readonly} fallback={<strong>{group.title}</strong>}><input aria-label="Group title" value={group.title} maxLength={100} onChange={event => {
               const title = event.currentTarget.value.trim();
               if (title) void change({type: 'renameGroup', id: props.board.id, groupId: group.id, title}); else event.currentTarget.value = group.title;
-            }}/></Show><Show when={!props.readonly}><button class="wb-group-delete" aria-label="Delete group" title="Delete group" onClick={() => setDeleteGroup(group.id)}>×</button></Show></div>
+            }}/></Show><Show when={!props.readonly}><button class="wb-group-delete" aria-label="Delete group" title="Delete group" onClick={() => setDeleteGroup(group.id)}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6"/></svg></button></Show></div>
           </div>;
         }}</For>
-        <For each={props.board.cards.map(card => card.id)}>{id => <BoardCard card={displayedCard(props.board.cards.find(card => card.id === id)!)} selected={selectedIds().includes(id)}
-          onSelect={extend => setSelected(previous => extend ? previous.includes(id) ? previous.filter(value => value !== id) : [...previous, id] : previous.includes(id) ? previous : [id])}
+        <For each={props.board.cards.map(card => card.id)}>{id => <BoardCard card={displayedCard(props.board.cards.find(card => card.id === id)!)} selected={selectedIds().includes(id) && !selectedGroups().some(group => group.id === selectedGroup() && group.cardIds.includes(id))}
+          onSelect={extend => {
+            const fromGroup = !!selectedGroup();
+            setSelectedGroup(undefined);
+            setSelected(previous => extend ? previous.includes(id) ? previous.filter(value => value !== id) : [...previous, id] : !fromGroup && previous.includes(id) ? previous : [id]);
+          }}
           onMove={(event, origin) => moveCards(event, selectedIds().includes(id) ? selectedIds() : [id], origin)}
           onBounds={rect => setBounds(previous => {const old = previous[id]; return old && old.x === rect.x && old.y === rect.y && old.width === rect.width && old.height === rect.height ? previous : {...previous, [id]: rect};})} board={props.board} zoom={zoom()} readonly={props.readonly} conversation={props.conversation} browser={props.browser} previewSource={props.previewSource}
           onExpand={() => {imageTrigger = viewport.querySelector(`[data-card-id="${id}"] [aria-label="Expand image"]`); setExpanded(id);}} onPatch={patch => props.onPatch!(id, patch)} onDelete={() => props.onChange ? removeSelection(id) : props.onDelete?.(id)} report={props.report}/>}</For>

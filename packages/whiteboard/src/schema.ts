@@ -1,15 +1,31 @@
-import {hydb, id, text} from '@438d/hydb';
+import {hydb, id, text, json} from '@438d/hydb';
 import {hyapp, createClientCommandFactory, createCommandContract} from '@438d/hyapp';
 import {z} from 'zod';
 import {emojiSchema, assetSchema, groupSchema, boardSchema, cardSchema, cardPatchSchema, emptyBoard, type Board} from './model.ts';
 
-export const boards = hydb.table('whiteboards', {id: id().primaryKey(), document: text().notNull()});
+// Membership arrays preserve the existing paint order and let a transaction resolve
+// its children by primary key (HyDB transactions do not expose query/scan).
+export const boards = hydb.table('whiteboards', {
+  id: id().primaryKey(), whiteboardId: id().notNull(), title: text().notNull(), emoji: text(),
+  cardIds: json<string[]>().notNull(), assetIds: json<string[]>().notNull(), groupIds: json<string[]>(),
+});
+export const placements = hydb.table('whiteboardPlacements', {
+  whiteboardId: id().primaryKey().references(() => boards.id), id: id().primaryKey(), data: json<Board['cards'][number]>().notNull(),
+});
+export const assets = hydb.table('whiteboardAssets', {
+  whiteboardId: id().primaryKey().references(() => boards.id), id: id().primaryKey(), data: json<Board['assets'][number]>().notNull(),
+});
+export const groups = hydb.table('whiteboardGroups', {
+  whiteboardId: id().primaryKey().references(() => boards.id), id: id().primaryKey(), data: json<NonNullable<Board['groups']>[number]>().notNull(),
+});
+// Profile-level migration bookkeeping, never editable whiteboard content.
 export const receipts = hydb.table('whiteboardImports', {id: text().primaryKey(), digest: text().notNull()});
-export const schema = hydb.schema({boards, receipts});
+export const contentTables = {boards, placements, assets, groups};
+export const schema = hydb.schema({...contentTables, receipts});
 export const boardQuery = hydb.query(boards).many();
 export const principal = z.object({scope: z.literal('profile')});
-export const writePolicies = [boards, receipts].map(table => hydb.writePolicy(principal).allowAll(table));
-export const readPolicies = [boards, receipts].map(table => hydb.readPolicy(principal).allowAll(table));
+export const writePolicies = [...Object.values(contentTables), receipts].map(table => hydb.writePolicy(principal).allowAll(table));
+export const readPolicies = [...Object.values(contentTables), receipts].map(table => hydb.readPolicy(principal).allowAll(table));
 export const changeSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('create'), id: z.uuid()}),
   z.object({type: z.literal('setEmoji'), id: z.uuid(), emoji: emojiSchema}),

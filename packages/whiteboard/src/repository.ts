@@ -1,16 +1,15 @@
 import {hydb, memoryStorage} from '@438d/hydb';
 import {hyapp, type GatewayClientTransport, type GatewayCommandRequest} from '@438d/hyapp';
-import {applyChange, boards, boardQuery, schema, principal, writePolicies, clientCommands, snapshotSchema, type Change, type Snapshot} from './schema';
-import {parseBoard, type Asset, type Board} from './model';
+import {applyChange, contentTables, schema, principal, writePolicies, clientCommands, snapshotSchema, type Change, type Snapshot} from './schema';
+import {type Asset, type Board} from './model';
 import {boardRpc, type BoardTransport} from './bridge';
+import {assembleBoard, boardRecords, recordKey, saveBoard, type ContentRecord, type RecordSync, type SyncCursor} from './records';
 export {snapshotSchema, type Snapshot, type Change} from './schema';
 export interface LegacyPersistence {
   read(): Promise<Snapshot | undefined>;
   lock<T>(operation: () => Promise<T>): Promise<T>;
   close?(): void;
 }
-type Row = {id: string; document: string; hash: string};
-type Sync = {changed: Row[]; removed: string[]};
 const emptySnapshot = (): Snapshot => ({version: 1, revision: 0, boards: []});
 
 // One long-lived frontend HyDB replica. Confirmed rows are overlaid with pending
@@ -18,9 +17,11 @@ const emptySnapshot = (): Snapshot => ({version: 1, revision: 0, boards: []});
 export async function openRepository(transport: BoardTransport, legacy: LegacyPersistence, pollMs = 500) {
   const rpc = boardRpc(transport);
   const database = await hydb.database({schema, storage: await memoryStorage({schema})});
-  const confirmed = new Map<string, Row>(), pending = new Map<string, Change>();
+  const confirmed = new Map<string, ContentRecord>(), confirmedBoards = new Map<string, Board>(), pending = new Map<string, Change>();
   const listeners = new Set<() => void>();
-  let current = new Map<string, Board>(), rendered = new Map<string, string>();
+  let current = new Map<string, Board>();
+  let cursor: SyncCursor | undefined;
+  const dirty = new Set<string>();
   let failure = '', initialized = false, closed = false;
   let localTail = Promise.resolve(), commandTail = Promise.resolve();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -30,38 +31,65 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
   const notify = () => {for (const listener of listeners) listener();};
   const setError = (error: unknown) => {failure = error instanceof Error ? error.message : String(error); notify();};
   async function publish() {
-    const projected = new Map([...confirmed].map(([id, row]) => [id, parseBoard(row.document)]));
+    const affected = new Set([...dirty, ...[...pending.values()].map(input => input.id)]);
+    const projected = new Map(current);
+    for (const id of affected) {
+      const board = confirmedBoards.get(id);
+      if (board) projected.set(id, board); else projected.delete(id);
+    }
     for (const input of pending.values()) {
-      // A concurrent deletion can invalidate a pending edit. The server will
-      // reject it; it must not prevent other boards from synchronizing.
+      // The backend rejects edits invalidated by a concurrent deletion.
       try {projected.set(input.id, applyChange(projected.get(input.id), input));} catch {}
     }
-    const next = new Map([...projected].map(([id, board]) => [id, JSON.stringify(board)]));
-    const changed = [...next].filter(([id, document]) => rendered.get(id) !== document);
-    const removed = [...rendered.keys()].filter(id => !next.has(id));
-    if (changed.length || removed.length) {
+    const changed = [...affected].filter(id => JSON.stringify(current.get(id)) !== JSON.stringify(projected.get(id)));
+    if (changed.length) {
       await database.transact({principalSchema: principal, principal: {scope: 'profile'}, defaultPolicy: writePolicies}, async transaction => {
-        for (const id of removed) await transaction.delete(boards, [id]);
-        for (const [id, document] of changed) {
-          if (rendered.has(id)) await transaction.update(boards, [id], {document});
-          else await transaction.insert(boards, {id, document});
+        for (const id of changed) {
+          const before = current.get(id), after = projected.get(id);
+          if (after) await saveBoard(transaction, before, after);
+          else if (before) for (const record of boardRecords(before).reverse()) {
+            await transaction.delete(contentTables[record.table], record.table === 'boards' ? [id] : [id, record.row.id]);
+          }
         }
       });
-      rendered = next;
-      current = new Map((await database.fetch(boardQuery)).map(row => [row.id, parseBoard(row.document)]));
+      current = projected;
       notify();
     }
+    dirty.clear();
   }
   async function sync() {
-    const result = await rpc<Sync>({type: 'sync', input: Object.fromEntries([...confirmed].map(([id, row]) => [id, row.hash]))});
+    const result = await rpc<RecordSync>({type: 'sync', input: cursor});
+    const updates = new Map(result.changed.map(record => [recordKey(record), record]));
+    const removed = new Set(result.removed);
+    const getRecord = (key: string) => removed.has(key) ? undefined : updates.get(key) || (result.reset ? undefined : confirmed.get(key));
+    const affected = new Set<string>(result.reset ? confirmedBoards.keys() : []);
     for (const row of result.changed) {
-      const board = parseBoard(row.document);
-      if (board.id !== row.id) throw new Error('Invalid whiteboard synchronization response.');
-      confirmed.set(row.id, row);
+      affected.add(row.row.whiteboardId);
     }
-    for (const id of result.removed) confirmed.delete(id);
+    for (const key of result.removed) {
+      const old = confirmed.get(key);
+      if (old) affected.add(old.row.whiteboardId);
+    }
+    // Validate complete committed boards before advancing the cursor. A malformed
+    // or incomplete response can be retried without poisoning the local replica.
+    const assembled = new Map<string, Board>();
+    for (const id of affected) {
+      const record = getRecord(`boards/${id}/${id}`);
+      if (record?.table === 'boards') assembled.set(id, assembleBoard(record.row, (table, childId) => {
+        const child = getRecord(`${table}/${id}/${childId}`);
+        return child && child.table !== 'boards' ? child.row.data : undefined;
+      }));
+    }
+    if (result.reset) confirmed.clear();
+    for (const [key, row] of updates) confirmed.set(key, row);
+    for (const key of removed) confirmed.delete(key);
+    for (const id of affected) {
+      if (assembled.has(id)) confirmedBoards.set(id, assembled.get(id)!); else confirmedBoards.delete(id);
+      dirty.add(id);
+    }
+    cursor = result.cursor;
     if (failure) {failure = ''; notify();}
-    return result.changed.length > 0 || result.removed.length > 0;
+    return affected.size > 0;
   }
   async function initialize() {
     await legacy.lock(async () => {
@@ -97,11 +125,11 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
         try {
           const response = await rpc<{result: unknown}>({type: 'dispatch', input: request});
           await serial(async () => {
-            await sync(); pending.delete(request.invocationId); await publish();
+            await sync(); pending.delete(request.invocationId); dirty.add(input.id); await publish();
           });
           return response;
         } catch (error) {
-          await serial(async () => {pending.delete(request.invocationId); await publish(); setError(error);});
+          await serial(async () => {pending.delete(request.invocationId); dirty.add(input.id); await publish(); setError(error);});
           throw error;
         }
       };
@@ -129,6 +157,11 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
     },
     error: () => failure,
     title: (id: string) => current.get(id)?.title,
+    summary(id: string) {
+      const board = current.get(id);
+      return board && {id, title: board.title, emoji: board.emoji};
+    },
+    browserCardIds: () => [...current.values()].flatMap(board => board.cards.filter(card => card.kind === 'browser').map(card => card.id)),
     get: (id: string): Board | undefined => structuredClone(current.get(id)),
     snapshot: () => structuredClone([...current.values()]),
     subscribe(listener: () => void) {listeners.add(listener); return () => {listeners.delete(listener);};},

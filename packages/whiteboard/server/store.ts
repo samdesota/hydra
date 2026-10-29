@@ -6,8 +6,12 @@ import {hydb} from '@438d/hydb';
 import {openNodeStorage} from '@438d/hydb/node';
 import {hyapp} from '@438d/hyapp';
 import {z} from 'zod';
-import {boards, receipts, schema, boardQuery, principal, writePolicies, readPolicies, changeSchema, applyChange, snapshotSchema} from '../src/schema.ts';
-import {agentMutationSchema, cardSchema, boardSchema, parseBoard} from '../src/model.ts';
+import {loadBoard, saveBoard} from '../src/records.ts';
+import {migrations} from './migrations.ts';
+import {openLiveRecords} from './live-records.ts';
+import {changeBoard} from './change.ts';
+import {boards, placements, receipts, schema, principal, writePolicies, readPolicies, changeSchema, applyChange, snapshotSchema} from '../src/schema.ts';
+import {agentMutationSchema, cardSchema, boardSchema} from '../src/model.ts';
 
 async function digest(value: string) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
@@ -18,26 +22,30 @@ const factory = hyapp.commandFactory({principal, defaultPolicy: writePolicies});
 const registry = hyapp.commandRegistry({
   change: factory.define({input: changeSchema, async server({transaction}, input) {
     if (!await transaction.get(receipts, [source])) throw new Error('Whiteboard migration has not completed.');
-    const row = await transaction.get(boards, [input.id]);
-    const document = JSON.stringify(applyChange(row ? parseBoard(row.document) : undefined, input));
-    if (row) await transaction.update(boards, [input.id], {document});
-    else await transaction.insert(boards, {id: input.id, document});
+    await changeBoard(transaction, input);
   }}),
   restore: factory.define({input: boardSchema, async server({transaction}, board) {
     if (!await transaction.get(receipts, [source])) throw new Error('Whiteboard migration has not completed.');
     if (await transaction.get(boards, [board.id])) throw new Error('Board already exists');
-    await transaction.insert(boards, {id: board.id, document: JSON.stringify(board)});
+    await saveBoard(transaction, undefined, board);
   }}),
   agentChange: factory.define({
     output: z.object({id: z.uuid(), deleted: z.boolean().optional(), card: cardSchema.optional()}),
     input: z.object({boardId: z.uuid(), cardId: z.uuid(), sessionId: z.uuid(), mutation: agentMutationSchema}).strict(),
     async server({transaction}, {boardId, cardId, sessionId, mutation}) {
       if (!await transaction.get(receipts, [source])) throw new Error('Whiteboard migration has not completed.');
-      const row = await transaction.get(boards, [boardId]);
-      const board = row ? parseBoard(row.document) : undefined;
-      const self = board?.cards.find(card => card.id === cardId);
-      if (!board || self?.kind !== 'conversation' || self.sessionId !== sessionId)
+      const self = (await transaction.get(placements, [boardId, cardId]))?.data;
+      if (self?.kind !== 'conversation' || self.sessionId !== sessionId)
         throw new Error('This conversation is no longer attached to its whiteboard.');
+      if (mutation.type === 'update' && !mutation.input.asset && !mutation.input.assetId && mutation.input.patch.files === undefined) {
+        const card = (await transaction.get(placements, [boardId, mutation.input.id]))?.data;
+        if (!card) throw new Error('Card not found on this whiteboard.');
+        if (card.kind === 'conversation') throw new Error('Conversation cards cannot be edited by whiteboard tools.');
+        const saved = await changeBoard(transaction, {type: 'patchCard', id: boardId, cardId: card.id, patch: mutation.input.patch});
+        return {id: card.id, card: saved};
+      }
+      const board = await loadBoard(transaction, boardId);
+      if (!board) throw new Error('Whiteboard not found');
       let change;
       let resultId: string;
       if (mutation.type === 'putFile') {
@@ -67,7 +75,7 @@ const registry = hyapp.commandRegistry({
         } else change = {type: 'patchCard' as const, id: boardId, cardId: resultId, patch: mutation.input.patch};
       }
       const next = applyChange(board, change);
-      await transaction.update(boards, [boardId], {document: JSON.stringify(next)});
+      await saveBoard(transaction, board, next);
       return {id: resultId, ...(mutation.type === 'delete' ? {deleted: true} : {card: next.cards.find(card => card.id === resultId)})};
     },
   }),
@@ -79,44 +87,42 @@ const registry = hyapp.commandRegistry({
       return {digest: fingerprint, count: snapshot.boards.length};
     }
     for (const board of snapshot.boards) {
-      const document = JSON.stringify(board), existing = await transaction.get(boards, [board.id]);
-      if (existing && existing.document !== document) throw new Error('A backend whiteboard conflicts with the legacy copy. Neither copy was overwritten.');
-      if (!existing) await transaction.insert(boards, {id: board.id, document});
-      // Read back the imported values in the same transaction as the receipt.
-      if ((await transaction.get(boards, [board.id]))?.document !== document) throw new Error('Whiteboard import verification failed.');
+      const document = JSON.stringify(board), existing = await loadBoard(transaction, board.id);
+      if (existing && JSON.stringify(existing) !== document) throw new Error('A backend whiteboard conflicts with the legacy copy. Neither copy was overwritten.');
+      if (!existing) await saveBoard(transaction, undefined, board);
+      if (JSON.stringify(await loadBoard(transaction, board.id)) !== document) throw new Error('Whiteboard import verification failed.');
     }
     await transaction.insert(receipts, {id: source, digest: fingerprint});
     return {digest: fingerprint, count: snapshot.boards.length};
   }}),
 });
-const syncInput = z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/));
+const syncInput = z.object({epoch: z.uuid(), sequence: z.number().int().nonnegative()}).optional();
 
 export async function openBoardStore(directory: string) {
   const files = fileStore(path.join(directory, 'files'));
-  const database = await hydb.database({schema, storage: await openNodeStorage({schema, directory})});
+  const storage = await openNodeStorage({schema, directory, migrations});
+  const database = await hydb.database({schema, storage});
   const session = hyapp.gateway({database, principal, registry, readPolicies}).forPrincipal({scope: 'profile'});
-  type Row = {id: string; document: string; hash: string};
-  let current = new Map<string, Row>(), generation = 0;
-  const update = async (rows: {id: string; document: string}[]) => {
-    const token = ++generation;
-    const next = await Promise.all(rows.map(async row => current.get(row.id)?.document === row.document ? current.get(row.id)! : {...row, hash: await digest(row.document)}));
-    if (token === generation) current = new Map(next.map(row => [row.id, row]));
-  };
-  let updating = update(await session.fetch(boardQuery)); await updating;
-  await files.prune(new Map([...current.values()].map(row => [row.id, new Set(parseBoard(row.document).assets.flatMap(asset => 'sha256' in asset ? [asset.sha256] : []))])));
-  const unsubscribe = session.subscribe(boardQuery, rows => {updating = update(rows);});
+  const live = await openLiveRecords(storage);
+  await files.prune(new Map(live.summaries().map(row => [row.id,
+    new Set(live.readBoard(row.id)!.assets.flatMap(asset => 'sha256' in asset ? [asset.sha256] : []))])));
   async function readBoard(id: string) {
-    const row = await database.fetch(hydb.query(boards).where(row => row.id.eq(z.uuid().parse(id))).one());
-    return row ? parseBoard(row.document) : undefined;
+    await live.ready();
+    return structuredClone(live.readBoard(z.uuid().parse(id)));
+  }
+  async function readCard(boardId: string, cardId: string) {
+    await live.ready();
+    return structuredClone(live.readCard(z.uuid().parse(boardId), z.uuid().parse(cardId)));
   }
   async function readFile(boardId: string, assetId: string) {
-    const asset = (await readBoard(boardId))?.assets.find(asset => asset.id === assetId);
+    await live.ready();
+    const asset = live.readAsset(z.uuid().parse(boardId), z.uuid().parse(assetId));
     if (!asset) throw new Error('File not found on this whiteboard');
     return asset.data || files.read(boardId, storedFileSchema.parse(asset));
   }
   async function mutateCard(binding: {boardId: string; cardId: string}, sessionId: string, mutation: unknown) {
     const result = await session.dispatch('agentChange', {boardId: binding.boardId, cardId: binding.cardId, sessionId, mutation: agentMutationSchema.parse(mutation)});
-    await update(await session.fetch(boardQuery));
+    await live.ready();
     return result;
   }
   // Serialize file lifecycle operations so deletion cannot race with a new import
@@ -126,7 +132,11 @@ export async function openBoardStore(directory: string) {
     const result = fileTail.then(operation); fileTail = result.then(() => {}, () => {}); return result;
   }
   return {
-    database, session, readFile,
+    database, session, readFile, readCard,
+    async readCards(boardId: string, cardIds: string[]) {
+      await live.ready(); z.uuid().parse(boardId);
+      return cardIds.map(id => structuredClone(live.readCard(boardId, z.uuid().parse(id))));
+    },
     async importFile(binding: {boardId: string; cardId: string}, sessionId: string, input: unknown, folders: string[], signal?: AbortSignal) {
       if (activeImports >= 4) throw new Error('Too many file imports; retry when an import finishes');
       activeImports++;
@@ -153,7 +163,7 @@ export async function openBoardStore(directory: string) {
     },
     readBoard, mutateCard,
     async request(value: unknown) {
-      const input = z.object({type: z.enum(['sync', 'dispatch', 'import', 'migration', 'file', 'uploadFile', 'importBoard']), input: z.unknown()}).parse(value);
+      const input = z.object({type: z.enum(['sync', 'dispatch', 'import', 'migration', 'file', 'uploadFile', 'importBoard']), input: z.unknown().optional()}).parse(value);
       if (input.type === 'file') {
         const {boardId, assetId} = z.object({boardId: z.uuid(), assetId: z.uuid()}).parse(input.input);
         return readFile(boardId, assetId);
@@ -170,7 +180,7 @@ export async function openBoardStore(directory: string) {
           if (!(await readBoard(board.id))?.assets.some(value => 'sha256' in value && value.sha256 === asset.sha256)) await files.remove(board.id, asset.sha256);
           throw error;
         }
-        await update(await session.fetch(boardQuery)); return asset;
+        await live.ready(); return asset;
       });
       if (input.type === 'importBoard') return serializeFile(async () => {
         const board = boardSchema.parse(input.input); board.id = crypto.randomUUID();
@@ -188,7 +198,7 @@ export async function openBoardStore(directory: string) {
             if (match[1] !== saved.mimeType || 'sha256' in asset && (asset.sha256 !== saved.sha256 || asset.byteSize !== saved.byteSize)) throw new Error('Portable file failed integrity check');
             board.assets[index] = {...saved, id: asset.id};
           }
-          await session.dispatch('restore', board); await update(await session.fetch(boardQuery)); return board.id;
+          await session.dispatch('restore', board); await live.ready(); return board.id;
         } catch (error) {if (!await readBoard(board.id)) await files.discardBoard(board.id); throw error;}
       });
       if (input.type === 'migration') {
@@ -196,14 +206,14 @@ export async function openBoardStore(directory: string) {
         return receipt ? {digest: receipt.digest} : null;
       }
       if (input.type === 'sync') {
-        const known = syncInput.parse(input.input);
-        await updating;
-        return {changed: [...current.values()].filter(row => known[row.id] !== row.hash), removed: Object.keys(known).filter(id => !current.has(id))};
+        const cursor = syncInput.parse(input.input);
+        await live.ready();
+        return live.sync(cursor);
       }
       if (input.type === 'import') {
         const snapshot = snapshotSchema.parse(input.input);
         const result = await session.dispatch('importLegacy', snapshot);
-        await update(await session.fetch(boardQuery));
+        await live.ready();
         return result;
       }
       const request = z.object({invocationId: z.uuid(), command: z.literal('change'), input: changeSchema}).parse(input.input);
@@ -214,9 +224,9 @@ export async function openBoardStore(directory: string) {
       }
       // Caller IDs preserve board identity; patches change only the supplied fields.
       await session.dispatch('change', request.input);
-      await update(await session.fetch(boardQuery));
+      await live.ready();
       return {result: undefined};
     },
-    async close() {await fileTail; unsubscribe(); await database.close();},
+    async close() {await fileTail; await live.close(); await database.close();},
   };
 }

@@ -145,13 +145,47 @@ requests; no local HTTP server or new native message handler is required.
 `repository.ts` maintains a long-lived in-memory HyDB replica in each frontend.
 It uses a HyApp gateway client for commands and local queries. Pending edits are
 layered over confirmed rows and reconciled after acknowledgement; failures roll
-back the local layer and remain visible. The backend uses a live HyApp query
-subscription. The private pipe is request/response, so each frontend polls its
-changed-board feed every 500 ms. Unchanged documents are not retransmitted.
-There is no full-database rebuild or profile-snapshot write for each edit.
-This is a local profile feature, not cross-device or offline synchronization.
+back the local layer and remain visible. Storage is normalized into `whiteboards`
+(metadata and ordered child IDs), `whiteboardPlacements` (one typed JSON payload
+per card), `whiteboardGroups`, and `whiteboardAssets`. Every content row has a
+required `whiteboardId`; child primary keys are `(whiteboardId, id)`, so imported
+IDs can be reused across boards. The profile-wide `whiteboardImports` receipt is
+migration bookkeeping, not editable board content. Files remain outside the DB.
+
+Common card patches and moves use direct primary-key reads and only write the
+affected placements. Relationship changes validate a transaction-local board and
+persist its row diff atomically. Ordered ID lists on the metadata row preserve
+paint order and allow transactional child reads: HyDB transactions currently
+expose `get`, but no query/scan method.
+
+A backend cache starts from one storage snapshot and follows HyDB's commit
+stream. It applies every commit atomically. Agent reads wait for the durable
+head; full boards are assembled only after a change, and single-card reads fetch
+only that card and the conversation binding. Sidebar summaries and native-browser
+ownership checks avoid cloning board contents.
+
+The private pipe remains request/response, so frontends poll every 500 ms with a
+constant-size cursor. Responses contain only changed rows and deletion keys;
+there is no whole-board hashing or retransmission on a card edit. A bounded
+256-commit key journal falls back to a full snapshot for old cursors or worker
+restarts. Initial frontend replication still includes all boards so the shell
+can track embedded browser ownership across hidden boards. This is local profile
+synchronization, not cross-device or offline synchronization.
+
+HyDB retains before/after rows in its durable commit history, including deleted
+rows' `whiteboardId`. Future board-history filtering can match that column on
+either side of each change. Undo/redo and a history query API are not implemented;
+pre-migration document commits retain their original schema.
 
 ### Upgrading existing personal boards
+
+Existing backend document rows are upgraded by the ordered migration in
+`server/migrations.ts`. Nullable metadata columns and child tables are created,
+then all documents are validated and converted in one data step. Required-column
+constraints and removal of the old document column follow only after that step
+commits. HyDB records each step durably and resumes interrupted migrations;
+IDs, array order, optional fields, file references, and import receipts survive.
+The old documents remain in retained history.
 
 On first launch, the shell takes the legacy writer lock and reads the existing
 `hydra-whiteboards` IndexedDB `state/profile` snapshot. The backend validates and

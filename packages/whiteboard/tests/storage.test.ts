@@ -6,7 +6,8 @@ import {createBoardBridge} from '../server/bridge';
 import {openRepository, type LegacyPersistence, type Snapshot} from '../src/repository';
 import {boardRpc, type BoardTransport} from '../src/bridge';
 import {emptyBoard, type Card} from '../src/model';
-import {boards, principal, writePolicies} from '../src/schema';
+import {principal, writePolicies} from '../src/schema';
+import {saveBoard} from '../src/records';
 
 const card = (): Card => ({id: crypto.randomUUID(), kind: 'markdown', content: '# Hello', x: 10, y: 20, width: 340, height: 300});
 const snapshot = (): Snapshot => ({version: 1, revision: 7, boards: [{...emptyBoard(), cards: [card()]}]});
@@ -72,8 +73,8 @@ test('two frontend replicas preserve unrelated edits and consume backend changes
   await Promise.all([first.refresh(), second.refresh()]);
   assert.deepEqual(first.get(board.id), second.get(board.id));
   assert.equal(first.get(board.id)?.cards[0].x, 90); assert.equal(first.get(board.id)?.cards[0].content, 'New text');
-  const delta = await f.rpc<any>({type: 'sync', input: {}});
-  assert.equal((await f.rpc<any>({type: 'sync', input: Object.fromEntries(delta.changed.map((row: any) => [row.id, row.hash]))})).changed.length, 0);
+  const delta = await f.rpc<any>({type: 'sync', input: undefined});
+  assert.equal((await f.rpc<any>({type: 'sync', input: delta.cursor})).changed.length, 0);
 });
 
 test('failed commands roll back optimistic edits and reconnect restores synchronization', async t => {
@@ -99,12 +100,12 @@ test('invalid migration is atomic and interrupted uploads have no effect', async
   const f = await fixture(t), invalid = structuredClone(f.source);
   invalid.boards.push({...emptyBoard(), cards: [{...card(), kind: 'image', assetId: crypto.randomUUID()}]});
   await assert.rejects(f.rpc({type: 'import', input: invalid}), /Image asset/);
-  assert.deepEqual((await f.rpc<any>({type: 'sync', input: {}})).changed, []);
+  assert.deepEqual((await f.rpc<any>({type: 'sync', input: undefined})).changed, []);
   const id = crypto.randomUUID();
   await f.transport.request('/whiteboards/upload', {id, offset: 0, data: '{"type":"import"'});
   await assert.rejects(f.transport.request('/whiteboards/upload', {id, offset: 99, data: '}'}), /offset/);
   await f.transport.request('/whiteboards/release', {id});
-  assert.deepEqual((await f.rpc<any>({type: 'sync', input: {}})).changed, []);
+  assert.deepEqual((await f.rpc<any>({type: 'sync', input: undefined})).changed, []);
   assert.deepEqual((await f.open()).snapshot(), f.source.boards);
 });
 
@@ -121,12 +122,13 @@ test('conflicting backend data rolls back the entire import, including earlier b
   const source = {version: 1 as const, revision: 9, boards: [emptyBoard(), existing]};
   const conflicting = {...existing, title: 'Already in backend'};
   await f.backend().database.transact({principalSchema: principal, principal: {scope: 'profile'}, defaultPolicy: writePolicies}, async tx => {
-    await tx.insert(boards, {id: existing.id, document: JSON.stringify(conflicting)});
+    await saveBoard(tx, undefined, conflicting);
   });
   await assert.rejects(f.rpc({type: 'import', input: source}), /conflicts/);
   assert.equal(await f.rpc({type: 'migration', input: null}), null);
-  const result = await f.rpc<any>({type: 'sync', input: {}});
-  assert.deepEqual(result.changed.map((row: any) => JSON.parse(row.document)), [conflicting]);
+  const result = await f.rpc<any>({type: 'sync', input: undefined});
+  assert.deepEqual(result.changed.filter((record: any) => record.table === 'boards').map((record: any) => record.row.id), [conflicting.id]);
+  assert.deepEqual(await f.backend().readBoard(conflicting.id), conflicting);
 });
 
 test('queued optimistic edits survive earlier acknowledgement and reach the backend in order', async t => {

@@ -69,7 +69,7 @@ async function start() {
   const report = (cause: unknown) => { setError(String(cause)); diagnostic('workspace-error', {message: String(cause)}); };
   // Retain ownership after deletion until native closure has completed, so a
   // delayed close/beforeunload cannot promote a card into a sidebar tab.
-  const browserCards = new Set(whiteboards.snapshot().flatMap(board => board.cards.filter(card => card.kind === 'browser').map(card => card.id)));
+  const browserCards = new Set(whiteboards.browserCardIds());
   const controller = await createController(repository, api, {
     snapshot: () => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>,
     bind: (nativeId, id) => sendWithPromise('hydraBindTab', nativeId, id),
@@ -77,7 +77,7 @@ async function start() {
   }, report, id => browserCards.has(id));
   let previousBrowserCards = new Set(browserCards);
   whiteboards.subscribe(() => {
-    const current = new Set(whiteboards.snapshot().flatMap(board => board.cards.filter(card => card.kind === 'browser').map(card => card.id)));
+    const current = new Set(whiteboards.browserCardIds());
     for (const id of current) browserCards.add(id);
     for (const id of previousBrowserCards) if (!current.has(id)) void controller.closeEmbeddedTab(id).catch(report);
     previousBrowserCards = current;
@@ -111,7 +111,7 @@ async function start() {
     }
     const [settingsOpen, setSettingsOpen] = createSignal(false);
     const [newTabOpen, setNewTabOpen] = createSignal(false);
-    const boardEmoji = (url: string) => {boardRevision(); const id = boardIdFromUrl(url); return id ? whiteboards.get(id)?.emoji : undefined;};
+    const boardEmoji = (url: string) => {boardRevision(); const id = boardIdFromUrl(url); return id ? whiteboards.summary(id)?.emoji : undefined;};
     const boardTitle = (url: string) => { boardRevision(); const id = boardIdFromUrl(url); return id ? whiteboards.title(id) : undefined; };
     const selectedBoard = () => boardIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
     async function createWhiteboard() {

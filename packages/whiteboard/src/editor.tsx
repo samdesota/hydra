@@ -4,6 +4,7 @@ import {GroupDeleteDialog, CardMenu} from './group-controls';
 import {WhiteboardLinks} from './link-menu';
 import {ImageViewer} from './image-viewer';
 import {pointerDrag} from './pointer-drag';
+import {commandShield} from './command-shield';
 import {For, Show, batch, createEffect, createMemo, createSignal, onCleanup, type Accessor, type JSX} from 'solid-js';
 import {BoardCard, type CardPatch} from './card';
 import {sampleCode, serializeBoard, type Board, type Card} from './model';
@@ -19,6 +20,7 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
   onPatch?: (id: string, patch: CardPatch) => Promise<void>; onDelete?: (id: string) => void;
   report?: (error: unknown) => void; onAdd?: (kind: Card['kind'], position: Placement, url?: string) => void;
   openLink?: (url: string) => void; onImage?: (file: File, position: Placement) => void; onRename?: (title: string) => void; status?: string}) {
+  const commandHeld = commandShield();
   const [deleteGroup, setDeleteGroup] = createSignal<string>();
   const [cardMenu, setCardMenu] = createSignal<{id: string; x: number; y: number}>();
   const [selected, setSelected] = createSignal<string[]>([]);
@@ -177,12 +179,14 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
         menu.querySelector('button')?.focus();
       }}
       on:wheel={event => {
-        const conversation = (event.target as HTMLElement).closest('.wb-conversation-card');
-        if (!event.ctrlKey && !event.metaKey && conversation?.getAttribute('data-active') === 'true' && (event.target as HTMLElement).closest('.wb-conversation-content')) return;
-        const content = !conversation && (event.target as HTMLElement).closest('.wb-card-content');
-        if (!event.ctrlKey && !event.metaKey && content && content.scrollHeight > content.clientHeight) return;
+        if (!event.metaKey && !commandHeld()) {
+          // Native browser panes own their pinch. In this document, prevent
+          // Chromium from zooming the entire shell on an unclaimed pinch.
+          if (event.ctrlKey) event.preventDefault();
+          return;
+        }
         event.preventDefault(); const rect = viewport.getBoundingClientRect();
-        if (event.ctrlKey || event.metaKey) zoomTo(zoom() * Math.exp(-event.deltaY * .01), event.clientX - rect.left, event.clientY - rect.top);
+        if (event.ctrlKey) zoomTo(zoom() * Math.exp(-event.deltaY * .01), event.clientX - rect.left, event.clientY - rect.top);
         else setPan({x: pan().x - event.deltaX, y: pan().y - event.deltaY});
       }} onDragOver={event => {if (!props.readonly && event.dataTransfer?.types.includes('Files')) event.preventDefault();}}
       onDrop={event => {
@@ -215,6 +219,8 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; conversatio
         <Show when={marquee()}>{rect => <div class="wb-marquee" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
         <Show when={placement()}>{rect => <div class="wb-placement" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
       </div>
+      <Show when={commandHeld()}><div class="wb-command-shield" aria-hidden="true"
+        on:pointerdown={event => {event.preventDefault(); event.stopPropagation();}}/></Show>
     </div>
     <Show when={!props.readonly}><div ref={menu} popover="auto" class="wb-context-menu" role="menu" aria-label="Add a card" onKeyDown={event => {
       if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;

@@ -34,8 +34,8 @@ export async function checkResponses(context) {
   await evaluate("root.querySelector('.final-response table').scrollIntoView({block: 'center'});");
   await screenshot('markdown-table');
   await checkSelection(context, '.user-message', 'user-selection');
-  await checkSelection(context, '.thinking .markdown p', 'thinking-selection');
-  await checkSelection(context, '.work-timeline .agent-response .markdown p', 'commentary-selection');
+  assert.equal(await evaluate("return root.querySelectorAll('.thinking, .work-summary').length;"), 0);
+  await checkSelection(context, '.work-timeline .agent-commentary .markdown p', 'commentary-selection');
   await checkSelection(context, '.tool-output pre', 'tool-selection');
   await click('.work-heading');
   await checkSelection(context, '.final-response pre code', 'code-selection');
@@ -78,15 +78,12 @@ export async function checkResponses(context) {
     await until('copy retry', () => evaluate("return root.querySelector('.final-response [role=status]').textContent==='Copied';"));
     assert.equal(await evaluate('return window.copyCalls.length;'), 2);
     await click('.work-heading');
-    await click('.work-timeline .response-copy');
-    await until('commentary copied', () => evaluate('return window.copyCalls.length===3;'));
-    assert.equal(await evaluate('return window.copyCalls.at(-1);'), 'Checking the conversation API and its pagination.');
-    assert.equal(await evaluate("return root.querySelectorAll('.thinking .response-copy, .tool .response-copy, .user-message .response-copy').length;"), 0);
+    assert.equal(await evaluate("return root.querySelectorAll('.work-timeline .response-copy, .work-timeline .response-actions').length;"), 0);
     await click('.work-heading');
   } finally {
     await evaluate('navigator.clipboard.writeText=window.originalWriteText;');
   }
-  console.log('PASS: drag selection, hover/focus toolbar, Markdown copy, feedback/retry, links, and commentary actions');
+  console.log('PASS: drag selection, hover/focus toolbar, Markdown copy, feedback/retry, links, and final-only copy controls');
 }
 
 export async function checkMarkdownTable(evaluate) {

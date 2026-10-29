@@ -68,6 +68,7 @@ export async function fixtureServer() {
       child.stdin.end(request.params.input[0].text);
       createInterface({input: child.stdout}).on('line', line => {
         const event = JSON.parse(line);
+        if (event.method) {emit({method:event.method, params:{threadId,turnId,...event.params}}); return;}
         if (event.item) {
           const item = {...event.item, type: {agent_message: 'agentMessage', command_execution: 'commandExecution', mcp_tool_call: 'mcpToolCall', file_change: 'fileChange'}[event.item.type] || event.item.type};
           if (item.type === 'reasoning') item.summary = [item.text];

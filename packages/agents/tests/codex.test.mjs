@@ -19,6 +19,7 @@ test('Codex app-server starts/resumes with interactive approvals and preserves i
     notification('turn/completed', {turn: {id: 'turn', status: 'completed'}})];
   const f = fixture(messages), ctx = context(); ctx.session.resumeId = 'thread'; ctx.session.folders = ['/tmp', '/other'];
   const events = await Array.fromAsync(f.adapter.run(ctx));
+  assert.equal(f.requests.find(r => r.method === 'turn/start').params.summary, 'auto');
   assert.equal(f.requests[1].method, 'thread/resume');
   assert.equal(f.requests[1].params.approvalPolicy, 'on-request');
   assert.equal(f.requests[1].params.approvalsReviewer, 'user');
@@ -82,4 +83,44 @@ test('whiteboard previews use the scoped current card and preserve exact approva
   assert.equal(payload.details, approval.details);
   assert.equal(await approvalPreview(approval, {call: async () => {throw Error('detached');}}), approval);
   assert.equal((await approvalPreview(approval, undefined)).display.before, undefined);
+});
+
+test('command summaries remain identifiable without loading their full payload', async () => {
+  const item = {id: 'command', type: 'commandExecution', command: 'ls src', status: 'inProgress'};
+  const f = fixture([notification('item/started', {item})]);
+  const events = await Array.fromAsync(f.adapter.run(context()));
+  assert.equal(events[1].text, 'Command · ls src');
+  assert.deepEqual(events[1].payload, item);
+});
+
+test('reasoning summaries accumulate by item and section with authoritative completion', async () => {
+  const f = fixture([
+    notification('item/started', {item:{id:'r',type:'reasoning',summary:[]}}),
+    notification('item/reasoning/summaryTextDelta', {itemId:'r',summaryIndex:0,delta:'Checking '}),
+    notification('item/reasoning/summaryTextDelta', {itemId:'r',summaryIndex:0,delta:'the code.'}),
+    notification('item/reasoning/summaryPartAdded', {itemId:'r',summaryIndex:1}),
+    notification('item/reasoning/summaryTextDelta', {itemId:'r',summaryIndex:1,delta:'Found the cause.'}),
+    notification('item/reasoning/summaryTextDelta', {threadId:'other',itemId:'r',summaryIndex:0,delta:'Ignored'}),
+    notification('item/completed', {item:{id:'r',type:'reasoning',summary:['Final summary.']}}),
+    notification('item/reasoning/summaryTextDelta', {itemId:'next',summaryIndex:0,delta:'Checking the fix.'}),
+  ]);
+  const output = (await Array.fromAsync(f.adapter.run(context()))).filter(e=>e.kind==='thinking');
+  assert.deepEqual(output.map(e=>e.text), ['', 'Checking ', 'Checking the code.', 'Checking the code.', 'Checking the code.\n\nFound the cause.', 'Final summary.', 'Checking the fix.']);
+  assert.equal(output.at(-1).id, 'next');
+});
+
+test('agent message deltas stream and final-answer completion replaces the accumulated text', async () => {
+  const f = fixture([
+    notification('item/started', {item:{id:'a',type:'agentMessage',phase:'final_answer',text:''}}),
+    notification('item/agentMessage/delta', {itemId:'a',delta:'Hello '}),
+    notification('item/agentMessage/delta', {itemId:'a',delta:'world'}),
+    notification('item/agentMessage/delta', {turnId:'other',itemId:'a',delta:'ignored'}),
+    notification('item/completed', {item:{id:'a',type:'agentMessage',phase:'final_answer',text:'Hello world!'}}),
+    notification('turn/completed', {turn:{id:'turn',status:'completed'}}),
+  ]);
+  const output = await Array.fromAsync(f.adapter.run(context()));
+  assert.deepEqual(output.filter(e=>e.kind==='answer').map(e=>e.text), ['', 'Hello ', 'Hello world', 'Hello world!']);
+  assert.deepEqual(output.at(-1), {type:'final',text:'Hello world!',itemId:'a'});
+  const legacy = fixture([notification('item/agentMessage/delta', {itemId:'c',delta:'Working…'})]);
+  assert.equal((await Array.fromAsync(legacy.adapter.run(context())))[1].kind,'commentary');
 });

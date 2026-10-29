@@ -15,10 +15,11 @@ export const changeSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('rename'), id: z.uuid(), title: z.string().trim().min(1).max(100)}),
   z.object({type: z.literal('putCard'), id: z.uuid(), card: cardSchema, asset: assetSchema.optional()}),
   z.object({type: z.literal('patchCard'), id: z.uuid(), cardId: z.uuid(), patch: cardPatchSchema}),
-  z.object({type: z.literal('moveCards'), id: z.uuid(), cardIds: z.array(z.uuid()).min(1).max(1000), dx: z.number().finite(), dy: z.number().finite()}),
+  z.object({type: z.literal('moveCards'), id: z.uuid(), cardIds: z.array(z.uuid()).min(1).max(1000), dx: z.number().finite(), dy: z.number().finite(), memberships: z.array(z.object({cardId: z.uuid(), groupId: z.uuid()})).max(1000).optional()}),
   z.object({type: z.literal('removeCards'), id: z.uuid(), cardIds: z.array(z.uuid()).min(1).max(1000)}),
   z.object({type: z.literal('putGroup'), id: z.uuid(), group: groupSchema}),
   z.object({type: z.literal('renameGroup'), id: z.uuid(), groupId: z.uuid(), title: z.string().trim().min(1).max(100)}),
+  z.object({type: z.literal('removeFromGroup'), id: z.uuid(), cardId: z.uuid()}),
   z.object({type: z.literal('removeGroup'), id: z.uuid(), groupId: z.uuid()}),
   z.object({type: z.literal('removeCard'), id: z.uuid(), cardId: z.uuid()}),
 ]);
@@ -51,6 +52,17 @@ export function applyChange(current: Board | undefined, input: Change): Board {
       card.x += input.dx; card.y += input.dy;
     }
   }
+  if (input.type === 'moveCards' && input.memberships) {
+    for (const {cardId, groupId} of input.memberships) {
+      if (!input.cardIds.includes(cardId)) throw new Error('Membership requires a moved card');
+      const target = board.groups?.find(group => group.id === groupId);
+      if (!target) throw new Error('Group no longer exists');
+      for (const group of board.groups || []) group.cardIds = group.cardIds.filter(id => id !== cardId);
+      target.cardIds.push(cardId);
+    }
+    board.groups = board.groups?.filter(group => group.cardIds.length);
+  }
+  if (input.type === 'removeFromGroup') board.groups = board.groups?.map(group => ({...group, cardIds: group.cardIds.filter(id => id !== input.cardId)})).filter(group => group.cardIds.length);
   if (input.type === 'removeCards') board.cards = board.cards.filter(card => !input.cardIds.includes(card.id));
   if (input.type === 'putGroup') {
     board.groups = [...(board.groups || []).filter(group => group.id !== input.group.id), input.group];

@@ -2,7 +2,8 @@ import {dropMemberships, groupBounds, intersects, selectionRect, type Rect} from
 import type {Change} from './schema';
 import {GroupDeleteDialog, CardMenu} from './group-controls';
 import {WhiteboardLinks} from './link-menu';
-import {ImageViewer} from './image-viewer';
+import {FileImage} from './file-image';
+import {MAX_FILE_BYTES, type FileResolver} from './files';
 import {pointerDrag} from './pointer-drag';
 import {nativeTrackpad} from './trackpad';
 import {commandShield} from './command-shield';
@@ -10,18 +11,26 @@ import {For, Show, batch, createEffect, createMemo, createSignal, onCleanup, typ
 import {BoardCard, type CardPatch} from './card';
 import {sampleCode, serializeBoard, type Board, type Card} from './model';
 import type {Repository} from './repository';
-import {defaultViewport, transformViewport, viewportStore, type Viewport} from './viewport';
+import {defaultViewport, fitViewport, transformViewport, viewportStore, type Viewport} from './viewport';
 
 export type IconRenderer = (props: {value: Accessor<string>; onChange: (emoji: string) => void}) => JSX.Element;
 export type ConversationRenderer = (card: Card, boardId: string) => JSX.Element;
 export type BrowserRenderer = (props: {card: Accessor<Card>; active: Accessor<boolean>; onNavigate: (url: string) => void}) => JSX.Element;
 type Placement = {x: number; y: number; width?: number; height?: number};
-export function Whiteboard(props: {board: Board; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string;
+export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string;
   initialViewport?: Viewport; onViewportChange?: (viewport: Viewport) => void;
   onChange?: (change: Change) => Promise<void>;
   onPatch?: (id: string, patch: CardPatch) => Promise<void>; onDelete?: (id: string) => void;
   report?: (error: unknown) => void; onAdd?: (kind: Card['kind'], position: Placement, url?: string) => void;
   openLink?: (url: string) => void; onImage?: (file: File, position: Placement) => void; onRename?: (title: string) => void; status?: string}) {
+  const [fullscreen, setFullscreen] = createSignal<string>();
+  createEffect(() => {if (!props.board.cards.some(card => card.id === fullscreen())) setFullscreen(undefined);});
+  function centerCard(rect: Rect) {
+    if (fullscreen()) return;
+    cancelPan?.();
+    const view = fitViewport(rect, viewport.clientWidth, viewport.clientHeight);
+    batch(() => {setZoom(view.zoom); setPan(view.pan);});
+  }
   const commandHeld = commandShield();
   const [deleteGroup, setDeleteGroup] = createSignal<string>();
   const [cardMenu, setCardMenu] = createSignal<{id: string; x: number; y: number}>();
@@ -82,8 +91,24 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; icon?: Icon
       } catch (error) {props.report?.(error);}
     }});
   }
+  function groupDragStart(event: PointerEvent, ids: string[], groupId: string) {
+    if (props.readonly || fullscreen() || event.button !== 0 || (event.target as HTMLElement).closest('input,button')) return;
+    event.preventDefault(); event.stopPropagation(); cancelPan?.(); viewport.focus({preventScroll: true}); setSelected(ids); setSelectedGroup(groupId);
+    const target = event.currentTarget as HTMLElement, origin = {x: event.clientX, y: event.clientY};
+    const clear = () => {
+      target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', clear); target.removeEventListener('pointercancel', clear);
+      if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+    };
+    const move = (next: PointerEvent) => {
+      if (Math.hypot(next.clientX - origin.x, next.clientY - origin.y) < 4) return;
+      clear(); moveCards(next, ids, origin, true);
+    };
+    target.setPointerCapture(event.pointerId);
+    target.addEventListener('pointermove', move); target.addEventListener('pointerup', clear); target.addEventListener('pointercancel', clear);
+    cancelPan = clear;
+  }
   function shortcuts(event: KeyboardEvent) {
-    if (props.readonly || deleteGroup() || cardMenu() || expanded() || placing() || (event.target as HTMLElement).closest('input,textarea,select,[contenteditable],iframe,.wb-conversation-content,.wb-browser-content')) return;
+    if (fullscreen() || props.readonly || deleteGroup() || cardMenu() || expanded() || placing() || (event.target as HTMLElement).closest('input,textarea,select,[contenteditable],iframe,.wb-conversation-content,.wb-browser-content')) return;
     if (event.metaKey && event.key.toLowerCase() === 'g') {event.preventDefault(); if (event.shiftKey) {for (const group of selectedGroups()) void change({type: 'removeGroup', id: props.board.id, groupId: group.id});} else makeGroup();}
     if (event.key === 'Escape' && !placing()) {setSelected([]); setSelectedGroup(undefined);}
     if ((event.key === 'Delete' || event.key === 'Backspace') && selectedIds().length) {event.preventDefault(); removeSelection();}
@@ -111,12 +136,12 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; icon?: Icon
   const worldPoint = (event: MouseEvent) => {const r = viewport.getBoundingClientRect(); return {x: (event.clientX - r.left - pan().x) / zoom(), y: (event.clientY - r.top - pan().y) / zoom()};};
   const center = () => ({x: (viewport.clientWidth / 2 - pan().x) / zoom() - 170, y: (viewport.clientHeight / 2 - pan().y) / zoom() - 140});
   const applyViewport = (view: Viewport) => batch(() => {setPan(view.pan); setZoom(view.zoom);});
-  const ownsTrackpad = nativeTrackpad(() => viewport, () => !expandedAsset(), () => ({pan: pan(), zoom: zoom()}), applyViewport);
+  const ownsTrackpad = nativeTrackpad(() => viewport, () => !expandedAsset() && !fullscreen(), () => ({pan: pan(), zoom: zoom()}), applyViewport);
   function zoomTo(next: number, x = viewport.clientWidth / 2, y = viewport.clientHeight / 2) {
     applyViewport(transformViewport({pan: pan(), zoom: zoom()}, next / zoom(), {x, y}));
   }
   function panStart(event: PointerEvent) {
-    if (event.button !== 0) return;
+    if (fullscreen() || event.button !== 0) return;
     if (placing()) {
       event.preventDefault();
       const start = worldPoint(event);
@@ -161,15 +186,18 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; icon?: Icon
     cancelPan?.(); resetPlacement(); placementUrl = url; setPlacing(kind); viewport.focus({preventScroll: true});
   }
 
-  function exportBoard() {
-    const url = URL.createObjectURL(new Blob([serializeBoard(props.board)], {type: 'application/json'}));
-    const link = document.createElement('a'); link.href = url; link.download = 'whiteboard.json'; link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  async function exportBoard() {
+    try {
+      const portable = {...props.board, assets: await Promise.all(props.board.assets.map(async asset => {const data = asset.data || await props.resolveFile?.(asset.id); if (!data) throw new Error('Cannot export missing file: ' + asset.name); return {...asset, data};}))};
+      const url = URL.createObjectURL(new Blob([serializeBoard(portable)], {type: 'application/json'}));
+      const link = document.createElement('a'); link.href = url; link.download = 'whiteboard.json'; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {props.report?.(error);}
   }
   return <WhiteboardLinks openTab={props.openLink} place={!props.readonly && props.browser ? (url, point) => {
     setMenuPosition(worldPoint({clientX: point.x, clientY: point.y} as MouseEvent)); beginPlacement('browser', url);
   } : undefined}><section class="wb" onKeyDown={shortcuts} aria-label="Whiteboard" data-save-state={props.status}>
-    <header class="wb-toolbar" inert={!!expandedAsset()}>
+    <header class="wb-toolbar" inert={!!expandedAsset() || !!fullscreen()}>
       <div class="wb-identity">
         <Show when={!props.readonly && props.icon} fallback={<Show when={props.board.emoji}><span class="wb-emoji">{props.board.emoji}</span></Show>}>{render => render()({value: () => props.board.emoji || '', onChange: emoji => {void change({type: 'setEmoji', id: props.board.id, emoji});}})}</Show>
         <Show when={!props.readonly} fallback={<strong>{props.board.title}</strong>}><input aria-label="Whiteboard title" value={props.board.title} maxLength={100}
@@ -186,7 +214,7 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; icon?: Icon
       }} inert={!!expandedAsset()} style={{"--wb-dot-radius": `${zoom()}px`, "background-position": `${pan().x}px ${pan().y}px`, "background-size": `${22 * zoom()}px ${22 * zoom()}px`}} on:pointerdown={panStart}
       onDblClick={event => {if (!props.readonly && !placing() && !(event.target as HTMLElement).closest('.wb-card,.wb-group')) props.onAdd?.('markdown', worldPoint(event));}}
       onContextMenu={event => {
-        if (props.readonly) return;
+        if (fullscreen() || props.readonly) return;
         const card = (event.target as HTMLElement).closest<HTMLElement>('.wb-card');
         if (card) {event.preventDefault(); event.stopPropagation(); setCardMenu({id: card.dataset.cardId!, x: event.clientX, y: event.clientY}); return;}
         if ((event.target as HTMLElement).closest('.wb-group')) return;
@@ -198,6 +226,7 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; icon?: Icon
         menu.querySelector('button')?.focus();
       }}
       on:wheel={event => {
+        if (fullscreen()) return;
         if (ownsTrackpad(event)) {event.preventDefault(); return;}
         if (!event.metaKey && !commandHeld()) {
           // Native browser panes own their pinch. In this document, prevent
@@ -224,7 +253,8 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; icon?: Icon
         <For each={props.board.groups || []}>{group => {
           const rect = () => groupBounds(group.cardIds.flatMap(id => {const card = props.board.cards.find(card => card.id === id); return card ? [bounds()[id] || displayedCard(card)] : [];}));
           return <div class="wb-group" classList={{'wb-group-selected': selectedGroup() === group.id && selectedGroups().includes(group), 'wb-group-drop-target': dropGroups().includes(group.id)}} data-group-id={group.id} style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}
-            on:pointerdown={event => {if (event.button === 0 && !(event.target as HTMLElement).closest('input,button')) {moveCards(event, group.cardIds, undefined, true); setSelectedGroup(group.id);}}}>
+            onDblClick={event => {if (!(event.target as HTMLElement).closest('input,button')) {event.stopPropagation(); centerCard(rect());}}}
+            on:pointerdown={event => groupDragStart(event, group.cardIds, group.id)}>
             <div class="wb-group-heading"><span class="wb-group-handle" title="Drag group" aria-label="Drag group">⠿</span><Show when={!props.readonly} fallback={<strong>{group.title}</strong>}><input aria-label="Group title" value={group.title} maxLength={100} onChange={event => {
               const title = event.currentTarget.value.trim();
               if (title) void change({type: 'renameGroup', id: props.board.id, groupId: group.id, title}); else event.currentTarget.value = group.title;
@@ -232,13 +262,15 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; icon?: Icon
           </div>;
         }}</For>
         <For each={props.board.cards.map(card => card.id)}>{id => <BoardCard card={displayedCard(props.board.cards.find(card => card.id === id)!)} selected={selectedIds().includes(id) && !selectedGroups().some(group => group.id === selectedGroup() && group.cardIds.includes(id))}
+          fullscreen={fullscreen() === id} obscured={!!fullscreen() && fullscreen() !== id}
+          onFullscreen={() => setFullscreen(id)} onExitFullscreen={() => setFullscreen(undefined)} onCenter={() => centerCard(bounds()[id] || displayedCard(props.board.cards.find(card => card.id === id)!))}
           onSelect={extend => {
             const fromGroup = !!selectedGroup();
             setSelectedGroup(undefined);
             setSelected(previous => extend ? previous.includes(id) ? previous.filter(value => value !== id) : [...previous, id] : !fromGroup && previous.includes(id) ? previous : [id]);
           }}
           onMove={(event, origin) => moveCards(event, selectedIds().includes(id) ? selectedIds() : [id], origin)}
-          onBounds={rect => setBounds(previous => {const old = previous[id]; return old && old.x === rect.x && old.y === rect.y && old.width === rect.width && old.height === rect.height ? previous : {...previous, [id]: rect};})} board={props.board} zoom={zoom()} readonly={props.readonly} conversation={props.conversation} browser={props.browser} previewSource={props.previewSource}
+          onBounds={rect => setBounds(previous => {const old = previous[id]; return old && old.x === rect.x && old.y === rect.y && old.width === rect.width && old.height === rect.height ? previous : {...previous, [id]: rect};})} board={props.board} resolveFile={props.resolveFile} zoom={zoom()} readonly={props.readonly} conversation={props.conversation} browser={props.browser} previewSource={props.previewSource}
           onExpand={() => {imageTrigger = viewport.querySelector(`[data-card-id="${id}"] [aria-label="Expand image"]`); setExpanded(id);}} onPatch={patch => props.onPatch!(id, patch)} onDelete={() => props.onChange ? removeSelection(id) : props.onDelete?.(id)} report={props.report}/>}</For>
         <Show when={marquee()}>{rect => <div class="wb-marquee" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
         <Show when={placement()}>{rect => <div class="wb-placement" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
@@ -265,7 +297,7 @@ export function Whiteboard(props: {board: Board; readonly?: boolean; icon?: Icon
     <Show when={cardMenu()}>{target => <CardMenu target={target()} grouped={!!props.board.groups?.some(group => group.cardIds.includes(target().id))} onClose={() => {setCardMenu(undefined); viewport.focus({preventScroll: true});}} onAction={remove => {
       void change(remove ? {type: 'removeFromGroup', id: props.board.id, cardId: target().id} : {type: 'removeCard', id: props.board.id, cardId: target().id});
     }}/>}</Show>
-    <Show when={expandedAsset()}>{asset => <ImageViewer src={asset().data} alt={expandedCard()?.content || asset().name} onClose={() => {setExpanded(undefined); queueMicrotask(() => imageTrigger?.focus({preventScroll: true}));}}/>}</Show>
+    <Show when={expandedAsset()}>{asset => <FileImage expanded asset={asset()} resolveFile={props.resolveFile} alt={expandedCard()?.content || asset().name} onClose={() => {setExpanded(undefined); queueMicrotask(() => imageTrigger?.focus({preventScroll: true}));}}/>}</Show>
   </section></WhiteboardLinks>;
 }
 
@@ -290,14 +322,14 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; ico
   }
   async function image(file: File, position: {x: number; y: number}) {
     try {
-      if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type) || file.size > 5_000_000) throw new Error('Choose a PNG, JPEG, GIF or WebP image under 5 MB.');
+      if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type) || file.size > MAX_FILE_BYTES) throw new Error('Choose a PNG, JPEG, GIF or WebP image under 20 MiB.');
       const data = await new Promise<string>((resolve, reject) => {const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file);});
-      const asset = {id: crypto.randomUUID(), name: file.name.slice(0, 300), data};
+      const asset = await props.repository.uploadFile(props.id, file.name.slice(0, 300), data.slice(data.indexOf(',') + 1));
       await change({type: 'putCard', id: props.id, asset, card: {id: crypto.randomUUID(), kind: 'image', ...position, width: 340, height: 300, content: file.name, assetId: asset.id}});
     } catch (cause) { report(cause); }
   }
   return <><Show when={board()} fallback={<div class="wb-missing">{storageError() || 'This whiteboard could not be found.'}<Show when={storageError()}><button onClick={() => {void props.repository.refresh().catch(report);}}>Retry storage connection</button></Show></div>}>{value =>
-    <Whiteboard icon={props.icon} openLink={props.openLink} board={value()} conversation={props.conversation} browser={props.browser} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
+    <Whiteboard icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} conversation={props.conversation} browser={props.browser} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
       onChange={change} onRename={title => {void change({type: 'rename', id: props.id, title}).catch(() => {});}}
       onPatch={(cardId, patch) => change({type: 'patchCard', id: props.id, cardId, patch})}
       onDelete={cardId => {void change({type: 'removeCard', id: props.id, cardId}).catch(() => {});}}/>

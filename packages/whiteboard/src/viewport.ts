@@ -1,3 +1,10 @@
+import type {Rect} from './selection';
+
+export function fitViewport(rect: Rect, width: number, height: number): Viewport {
+  const zoom = Math.min(1, Math.max(1, width - 32) / Math.max(1, rect.width), Math.max(1, height - 32) / Math.max(1, rect.height));
+  return {zoom, pan: {x: width / 2 - (rect.x + rect.width / 2) * zoom, y: height / 2 - (rect.y + rect.height / 2) * zoom}};
+}
+
 export type Viewport = {pan: {x: number; y: number}; zoom: number};
 type Point = {x: number; y: number};
 
@@ -17,7 +24,7 @@ export const defaultViewport = (): Viewport => ({pan: {x: 0, y: 0}, zoom: 1});
 function valid(value: unknown): value is Viewport {
   const view = value as Viewport | null;
   return !!view && Number.isFinite(view.pan?.x) && Number.isFinite(view.pan?.y)
-    && Number.isFinite(view.zoom) && view.zoom >= .25 && view.zoom <= 2;
+    && Number.isFinite(view.zoom) && view.zoom > 0 && view.zoom <= 2;
 }
 
 // View preferences belong to this profile, not the portable board document.

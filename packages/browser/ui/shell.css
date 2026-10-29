@@ -159,7 +159,7 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 @media (prefers-reduced-motion: reduce) { .tab-drag-lift { animation: none; transform: none; } }
 
 .wb-browser { height: 100%; display: flex; flex-direction: column; position: relative; }
-.wb-browser-navigation { height: 38px; flex-shrink: 0; display: flex; align-items: center; gap: 2px; padding: 3px 32px 3px 12px; border-bottom: 1px solid var(--wb-border); }
+.wb-browser-navigation { height: 38px; flex-shrink: 0; display: flex; align-items: center; gap: 2px; padding: 3px 60px 3px 12px; border-bottom: 1px solid var(--wb-border); }
 .wb .wb-browser-navigation button { padding: 2px 7px; font-size: 16px; }
 .wb-browser-surface { flex: 1; min-height: 0; position: relative; overflow: hidden; background: white; }
 .wb-browser-error { position: absolute; bottom: 8px; left: 8px; right: 8px; padding: 8px; background: var(--wb-surface); color: var(--ds-danger); z-index: 2; }
@@ -215,6 +215,7 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .sidebar-move-menu { position-anchor: auto; inset: auto; margin: 0; max-height: calc(100vh - 16px); overflow-y: auto; }
 .sidebar-move-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.wb-fullscreen .wb-browser-navigation { padding-right: 85px; }
 .whiteboard-emoji { flex-shrink: 0; font-size: 16px; line-height: 1; }
 .whiteboard-icon-trigger { display: flex; align-items: center; gap: 4px; margin-right: 6px; }
 .whiteboard-icon-panel { position: fixed; margin: 0; padding: 0; width: min(340px, calc(100vw - 16px)); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md); background: var(--ds-surface); color: var(--ds-text); box-shadow: 0 8px 30px #0003; }

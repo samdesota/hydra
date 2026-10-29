@@ -1,0 +1,93 @@
+--- a/chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.mm
++++ b/chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.mm
+@@ -5,6 +5,11 @@
+ #import "chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.h"
+ 
+ #include <cmath>
++
++#include "base/functional/callback_helpers.h"
++#include "base/json/json_writer.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/values.h"
+ 
+ #include "base/strings/sys_string_conversions.h"
+ #include "chrome/browser/actor/ui/actor_overlay_ui.h"
+@@ -134,22 +139,78 @@
+ 
+ // NSWindow events.
+ 
++// Send raw two-finger geometry to the shell. AppKit's recognized scroll and
++// magnify streams cannot describe simultaneous translation and scale. Keep this
++// bridge scoped to trusted Hydra UI; embedded websites retain native gestures.
++- (void)sendHydraTrackpadEvent:(NSEvent*)event cancelled:(BOOL)cancelled {
++  content::WebContents* contents = self.webContents;
++  if (!contents || contents->GetLastCommittedURL() !=
++                       GURL("chrome://webui-browser/")) {
++    return;
++  }
++  NSView* view = self.nsView;
++  if (!view || !view.window.isKeyWindow) {
++    return;
++  }
++  const bool command = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
++  NSPoint anchor = [view convertPoint:event.locationInWindow fromView:nil];
++  base::DictValue detail;
++  detail.Set("command", command);
++  detail.Set("cancelled", static_cast<bool>(cancelled));
++  detail.Set("anchor", base::DictValue()
++                           .Set("x", static_cast<double>(anchor.x))
++                           .Set("y", static_cast<double>(view.isFlipped
++                               ? anchor.y : NSHeight(view.bounds) - anchor.y)));
++  base::ListValue touches;
++  if (command && !cancelled) {
++    // AppKit reports normalized coordinates and device dimensions in points.
++    // Keep logical screen points; never mix pinch's synthetic deltaY
++    // (logarithmic scale) with translation.
++    constexpr double kTrackpadScale = 1.0;
++    for (NSTouch* touch in [event touchesMatchingPhase:NSTouchPhaseTouching
++                                              inView:nil]) {
++      if (touch.type != NSTouchTypeIndirect || touch.isResting) {
++        continue;
++      }
++      touches.Append(base::DictValue()
++          .Set("id", base::SysNSStringToUTF8([NSString stringWithFormat:@"%llu",
++              static_cast<unsigned long long>([touch.identity hash])]))
++          .Set("x", touch.normalizedPosition.x * touch.deviceSize.width *
++                        kTrackpadScale)
++          .Set("y", -touch.normalizedPosition.y * touch.deviceSize.height *
++                        kTrackpadScale));
++    }
++  }
++  detail.Set("touches", std::move(touches));
++  const auto json = base::WriteJson(detail);
++  if (json) {
++    contents->GetPrimaryMainFrame()->ExecuteJavaScript(
++        base::UTF8ToUTF16("window.dispatchEvent(new CustomEvent('hydra-trackpad',"
++                         "{detail:" + *json + "}));"),
++        base::NullCallback());
++  }
++}
++
+ // This is a low level API which provides touches associated with an event.
+ // It is used in conjunction with gestures to determine finger placement
+ // on the trackpad.
+ - (void)touchesMovedWithEvent:(NSEvent*)event {
++  [self sendHydraTrackpadEvent:event cancelled:NO];
+   [_historySwiper touchesMovedWithEvent:event];
+ }
+ 
+ - (void)touchesBeganWithEvent:(NSEvent*)event {
++  [self sendHydraTrackpadEvent:event cancelled:NO];
+   [_historySwiper touchesBeganWithEvent:event];
+ }
+ 
+ - (void)touchesCancelledWithEvent:(NSEvent*)event {
++  [self sendHydraTrackpadEvent:event cancelled:YES];
+   [_historySwiper touchesCancelledWithEvent:event];
+ }
+ 
+ - (void)touchesEndedWithEvent:(NSEvent*)event {
++  [self sendHydraTrackpadEvent:event cancelled:NO];
+   [_historySwiper touchesEndedWithEvent:event];
+ }
+ 

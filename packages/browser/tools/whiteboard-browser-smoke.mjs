@@ -138,7 +138,9 @@ try {
   }
   const wheel = async (modifiers = 0) => {
     if (modifiers & 4) await command(true);
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     const p = await point('.wb-browser-surface');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', modifiers, ...p}, shell);
     await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel', modifiers, ...p, deltaX:0, deltaY:80}, shell);
     if (modifiers & 4) await command(false);
   };
@@ -204,6 +206,19 @@ try {
     await cdp.send('Input.synthesizePinchGesture', {...p, scaleFactor:1.3, relativeSpeed:400, gestureSourceType:'mouse'}, shell);
     await until('Command pinch zoom', async () => (await viewportState()).zoom !== before.zoom);
     await screenshot('browser-command-zoom');
+    const rawAnchor = await point('.wb-browser-surface');
+    const rawFrame = touches => evaluate(`window.dispatchEvent(new CustomEvent('hydra-trackpad', {
+      detail:${JSON.stringify({command:true,cancelled:false,anchor:rawAnchor,touches})}}))`);
+    const beforeCombined = await viewportState();
+    await rawFrame([{x:0,y:0},{x:90,y:0}]);
+    await rawFrame([{x:0,y:0},{x:100,y:0}]);
+    await rawFrame([{x:10,y:25},{x:130,y:25}]);
+    const combined = await viewportState();
+    assert.notEqual(combined.zoom, beforeCombined.zoom, 'raw pinch changes board scale');
+    assert.notEqual(combined.transform, beforeCombined.transform, 'raw translation and scale update the board');
+    assert.equal(await cdp.evaluate(page, "document.activeElement === document.querySelector('input')"), true);
+    await screenshot('browser-combined-trackpad');
+    await rawFrame([]);
     await command(false);
     assert.ok(Math.abs(await cdp.evaluate(page, 'visualViewport.scale') - pageScale) < .00001, 'page scale is unchanged');
     assert.equal(await cdp.evaluate(page, 'scrollY'), scroll);

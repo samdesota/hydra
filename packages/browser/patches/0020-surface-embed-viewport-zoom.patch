@@ -1,0 +1,100 @@
+diff --git a/content/browser/renderer_host/render_widget_host_delegate.h b/content/browser/renderer_host/render_widget_host_delegate.h
+--- a/content/browser/renderer_host/render_widget_host_delegate.h
++++ b/content/browser/renderer_host/render_widget_host_delegate.h
+@@ -334,6 +334,10 @@
+   // RenderWidgetHost on the primary main frame, and false otherwise.
+   virtual bool IsWidgetForPrimaryMainFrame(RenderWidgetHostImpl*);
+ 
++  // A SurfaceEmbed page owns its viewport zoom independently of its embedder.
++  // Returns its main-frame view, or nullptr to use normal root-view routing.
++  virtual RenderWidgetHostViewBase* GetTouchpadZoomTarget();
++
+   // Returns the object that tracks the start of content to visible events for
+   // the WebContents.
+   virtual VisibleTimeRequestTrigger& GetVisibleTimeRequestTrigger() = 0;
+diff --git a/content/browser/renderer_host/render_widget_host_delegate.cc b/content/browser/renderer_host/render_widget_host_delegate.cc
+--- a/content/browser/renderer_host/render_widget_host_delegate.cc
++++ b/content/browser/renderer_host/render_widget_host_delegate.cc
+@@ -175,6 +175,10 @@
+   return nullptr;
+ }
+ 
++RenderWidgetHostViewBase* RenderWidgetHostDelegate::GetTouchpadZoomTarget() {
++  return nullptr;
++}
++
+ bool RenderWidgetHostDelegate::IsWidgetForPrimaryMainFrame(
+     RenderWidgetHostImpl*) {
+   return false;
+diff --git a/content/browser/web_contents/web_contents_impl.h b/content/browser/web_contents/web_contents_impl.h
+--- a/content/browser/web_contents/web_contents_impl.h
++++ b/content/browser/web_contents/web_contents_impl.h
+@@ -1263,6 +1263,7 @@
+   TextInputManager* GetTextInputManager() override;
+   bool IsWidgetForPrimaryMainFrame(
+       RenderWidgetHostImpl* render_widget_host) override;
++  RenderWidgetHostViewBase* GetTouchpadZoomTarget() override;
+   bool IsShowingContextMenuOnPage() const override;
+   void DidChangeScreenOrientation() override;
+   gfx::Rect GetWindowsControlsOverlayRect() const override;
+diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -6750,6 +6750,12 @@
+   return render_widget_host == GetPrimaryMainFrame()->GetRenderWidgetHost();
+ }
+ 
++RenderWidgetHostViewBase* WebContentsImpl::GetTouchpadZoomTarget() {
++  return surface_embed_connector_
++             ? static_cast<RenderWidgetHostViewBase*>(GetRenderWidgetHostView())
++             : nullptr;
++}
++
+ ui::BrowserAccessibilityManager*
+ WebContentsImpl::GetRootBrowserAccessibilityManager() {
+   RenderFrameHostImpl* rfh =
+diff --git a/content/browser/renderer_host/render_widget_host_view_child_frame.cc b/content/browser/renderer_host/render_widget_host_view_child_frame.cc
+--- a/content/browser/renderer_host/render_widget_host_view_child_frame.cc
++++ b/content/browser/renderer_host/render_widget_host_view_child_frame.cc
+@@ -802,6 +802,26 @@
+ #if !BUILDFLAG(IS_ANDROID)
+   HandleSwipeToMoveCursorGestureAck(event);
+ #endif
++  if (event.IsTouchpadZoomEvent() && host()->delegate()) {
++    if (auto* zoom_target = host()->delegate()->GetTouchpadZoomTarget()) {
++      // SurfaceEmbed main frames use child-frame views, but own a separate
++      // visual viewport. Keep their pinch/double-tap ACKs out of the shell's
++      // root view. OOPIFs within the page share this same zoom target.
++      if (zoom_target == this) {
++        RenderWidgetHostViewInput::ForwardTouchpadZoomEventIfNecessary(
++            event, ack_result);
++      } else {
++        gfx::PointF point;
++        if (TransformPointToCoordSpaceForView(event.PositionInWidget(),
++                                            zoom_target, &point)) {
++          blink::WebGestureEvent zoom_event(event);
++          zoom_event.SetPositionInWidget(point);
++          zoom_target->GestureEventAck(zoom_event, ack_source, ack_result);
++        }
++      }
++      return;
++    }
++  }
+   input_helper_->GestureEventAckHelper(event, ack_source, ack_result);
+ }
+ 
+@@ -1170,4 +1190,14 @@
+ RenderWidgetHostViewChildFrame::FilterInputEvent(
+     const blink::WebInputEvent& input_event) {
++  if (blink::WebInputEvent::IsPinchGestureEventType(input_event.GetType()) &&
++      host()->delegate() &&
++      host()->delegate()->GetTouchpadZoomTarget() == this &&
++      static_cast<const blink::WebGestureEvent&>(input_event).SourceDevice() ==
++          blink::WebGestureDevice::kTouchpad) {
++    // A SurfaceEmbed main frame owns a visual viewport even though it uses a
++    // child-frame view. Allow its locally routed touchpad pinch to reach that
++    // viewport. Ordinary OOPIFs still use the child helper's pinch guard.
++    return blink::mojom::InputEventResultState::kNotConsumed;
++  }
+   return input_helper_->FilterInputEvent(input_event);
+ }

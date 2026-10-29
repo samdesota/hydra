@@ -17,3 +17,6 @@
 0016-empty-workspace-lifecycle.patch
 0017-new-tab-popup.patch
 0018-permission-prompt-window-anchor.patch
+0019-surface-embed-transform-sizing.patch
+0020-surface-embed-viewport-zoom.patch
+0021-synthetic-pinch-anchor.patch

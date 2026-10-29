@@ -36,7 +36,7 @@ export function NavigationBar(props: {
       disabled={!props.tab || !history().canGoForward} onClick={() => navigate('forward')}/>
     <IconButton variant="ghost" size="sm" icon="reload" label="Reload"
       disabled={!props.tab} onClick={() => navigate('reload')}/>
-    <AddressBar identity={props.tab?.nativeId} url={props.tab?.url || ''} title={props.tab?.title} label="Address"
+    <AddressBar display="url" identity={props.tab?.nativeId} url={props.tab?.url || ''} title={props.tab?.title} label="Address"
       disabled={!props.tab} search={props.search} navigate={url => props.tab ? props.api.navigate(props.tab.nativeId, url) : Promise.resolve()}/>
 
   </nav>;

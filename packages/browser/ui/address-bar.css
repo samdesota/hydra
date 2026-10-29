@@ -17,3 +17,12 @@
 .address-suggestion small { color: var(--address-menu-muted); font-size: 10px; margin-top: 2px; }
 .address-enter { color: var(--address-menu-muted); font-size: 12px; }
 .address-feedback { margin: 6px 8px; color: var(--address-menu-muted); font-size: 11px; }
+.address-control:not(.address-editing):has(.address-display) .address-input { color: transparent; }
+.address-display { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding: 3px 28px 3px 9px; font: 12px var(--ds-font); pointer-events: none; overflow: hidden; }
+.address-url, .address-page-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.address-url { flex: 1; }
+.address-page-title { flex: 0 1 auto; max-width: 65%; }
+.address-muted, .address-with-title .address-url { opacity: .6; }
+.address-with-title .address-muted { opacity: 1; }
+
+.address-control .address-input[data-card-drag-input="true"] { cursor: grab; touch-action: none; }

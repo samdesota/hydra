@@ -53,3 +53,16 @@ test('fit centers cards at 100% and contains oversized groups below 25%', () => 
     assert.equal(view.pan.y + (rect.y + rect.height / 2) * view.zoom, 400);
   }
 });
+
+test('combined transform follows a moving anchor and pans at both zoom limits', async () => {
+  const {transformViewport} = await import('../src/viewport');
+  const view = {pan: {x: -40, y: 70}, zoom: .8};
+  const anchor = {x: 240, y: 190};
+  const move = {x: 30, y: -20};
+  for (const scale of [1, 1.5, .01, 100]) {
+    const next = transformViewport(view, scale, anchor, move);
+    assert.ok(next.zoom >= .25 && next.zoom <= 2);
+    assert.ok(Math.abs((anchor.x + move.x - next.pan.x) / next.zoom - (anchor.x - view.pan.x) / view.zoom) < 1e-9);
+    assert.ok(Math.abs((anchor.y + move.y - next.pan.y) / next.zoom - (anchor.y - view.pan.y) / view.zoom) < 1e-9);
+  }
+});

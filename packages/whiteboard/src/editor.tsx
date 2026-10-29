@@ -5,12 +5,13 @@ import {WhiteboardLinks} from './link-menu';
 import {FileImage} from './file-image';
 import {MAX_FILE_BYTES, type FileResolver} from './files';
 import {pointerDrag} from './pointer-drag';
+import {nativeTrackpad} from './trackpad';
 import {commandShield} from './command-shield';
 import {For, Show, batch, createEffect, createMemo, createSignal, onCleanup, type Accessor, type JSX} from 'solid-js';
 import {BoardCard, type CardPatch} from './card';
 import {sampleCode, serializeBoard, type Board, type Card} from './model';
 import type {Repository} from './repository';
-import {defaultViewport, fitViewport, viewportStore, type Viewport} from './viewport';
+import {defaultViewport, fitViewport, transformViewport, viewportStore, type Viewport} from './viewport';
 
 export type IconRenderer = (props: {value: Accessor<string>; onChange: (emoji: string) => void}) => JSX.Element;
 export type ConversationRenderer = (card: Card, boardId: string) => JSX.Element;
@@ -134,10 +135,10 @@ export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; rea
   const [menuPosition, setMenuPosition] = createSignal({x: 0, y: 0});
   const worldPoint = (event: MouseEvent) => {const r = viewport.getBoundingClientRect(); return {x: (event.clientX - r.left - pan().x) / zoom(), y: (event.clientY - r.top - pan().y) / zoom()};};
   const center = () => ({x: (viewport.clientWidth / 2 - pan().x) / zoom() - 170, y: (viewport.clientHeight / 2 - pan().y) / zoom() - 140});
+  const applyViewport = (view: Viewport) => batch(() => {setPan(view.pan); setZoom(view.zoom);});
+  const ownsTrackpad = nativeTrackpad(() => viewport, () => !expandedAsset() && !fullscreen(), () => ({pan: pan(), zoom: zoom()}), applyViewport);
   function zoomTo(next: number, x = viewport.clientWidth / 2, y = viewport.clientHeight / 2) {
-    next = Math.max(.25, Math.min(2, next));
-    const factor = next / zoom();
-    batch(() => {setPan({x: x - (x - pan().x) * factor, y: y - (y - pan().y) * factor}); setZoom(next);});
+    applyViewport(transformViewport({pan: pan(), zoom: zoom()}, next / zoom(), {x, y}));
   }
   function panStart(event: PointerEvent) {
     if (fullscreen() || event.button !== 0) return;
@@ -226,6 +227,7 @@ export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; rea
       }}
       on:wheel={event => {
         if (fullscreen()) return;
+        if (ownsTrackpad(event)) {event.preventDefault(); return;}
         if (!event.metaKey && !commandHeld()) {
           // Native browser panes own their pinch. In this document, prevent
           // Chromium from zooming the entire shell on an unclaimed pinch.

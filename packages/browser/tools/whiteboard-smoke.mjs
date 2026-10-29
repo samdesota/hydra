@@ -37,6 +37,7 @@ async function start() {
   const target = await until('Hydra shell', async () => (await cdp.send('Target.getTargets')).targetInfos.find(target => target.type !== 'tab' && target.url.startsWith('chrome://webui-browser')));
   shell = await cdp.attach(target.targetId);
   await until('shell ready', () => cdp.evaluate(shell, "document.documentElement.dataset.hydraReady === 'true' && !!window.hydra"));
+  await cdp.evaluate(shell, "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
 }
 async function stop() {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
@@ -95,7 +96,9 @@ try {
   let boardTab, markdownId, codeId, beforeRestart, viewportBeforeRestart;
   await check('new-tab popup creates a persistent whiteboard without a native tab', async () => {
     const nativeCount = await cdp.evaluate(shell, 'hydra.tabs.list().length');
-    await click('.new-tab'); await screenshot('new-tab-popup');
+    await click('.new-tab');
+    await until('new-tab popup ready', () => cdp.evaluate(shell, `${element('.new-tab-popup')}?.open`));
+    await screenshot('new-tab-popup');
     await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13}, shell);
     await until('whiteboard', () => cdp.evaluate(shell, `!!${element('.wb')}`));
     assert.equal(await cdp.evaluate(shell, 'hydra.tabs.list().length'), nativeCount);
@@ -236,6 +239,52 @@ try {
     await until('Command shield after pinch', () => cdp.evaluate(shell, `!${element('.wb-command-shield')}`));
     await click('[aria-label="Reset view"]');
     await screenshot('all-card-types');
+  });
+  await check('raw trackpad geometry pans and zooms together without duplicate wheel motion', async () => {
+    await click('[aria-label="Reset view"]');
+    const anchor = await point('.wb-viewport');
+    const emit = async (touches, command = true, cancelled = false) => cdp.evaluate(shell,
+      `window.dispatchEvent(new CustomEvent('hydra-trackpad', {detail:${JSON.stringify({anchor, touches, command, cancelled})}}))`);
+    const before = await viewportState();
+    await emit([{x: 0, y: 0}, {x: 100, y: 0}], false);
+    await emit([{x: 0, y: 0}, {x: 150, y: 30}], false);
+    assert.deepEqual(await viewportState(), before, 'unmodified touches belong to page content');
+    await emit([{x:0,y:0},{x:100,y:0}]);
+    await emit([{x:20,y:20},{x:120,y:20}]);
+    const panned = await viewportState();
+    assert.equal(panned.zoom, before.zoom, 'equal finger movement never zooms');
+    assert.notEqual(panned.transform, before.transform, 'raw pan starts immediately');
+    await screenshot('trackpad-pan-only');
+    for (const ctrlKey of [false, true]) await cdp.evaluate(shell,
+      `${element('.wb-viewport')}.dispatchEvent(new WheelEvent('wheel', {bubbles:true,cancelable:true,metaKey:true,ctrlKey:${ctrlKey},deltaX:-80,deltaY:-80}))`);
+    assert.deepEqual(await viewportState(), panned, 'native events never duplicate raw movement');
+    await emit([{x:19,y:20},{x:121,y:20}]);
+    assert.equal((await viewportState()).zoom, '100%', 'small separation changes stay inside the zoom dead zone');
+    await emit([{x:0,y:0},{x:100,y:0}]);
+    assert.deepEqual(await viewportState(), before, 'returning fingers restores the original view');
+    await emit([]);
+    await click('[aria-label="Reset view"]');
+    await emit([{x: 0, y: 0}, {x: 100, y: 0}]);
+    await emit([{x: 5, y: 20}, {x: 155, y: 20}]);
+    const combined = await viewportState();
+    assert.equal(combined.zoom, '136%');
+    const geometry = await cdp.evaluate(shell, `(() => {
+      const r=${element('.wb-viewport')}.getBoundingClientRect();
+      const m=new DOMMatrix(${element('.wb-world')}.style.transform);
+      return {x:m.e,y:m.f,ax:${anchor.x}-r.left,ay:${anchor.y}-r.top};
+    })()`);
+    assert.ok(Math.abs(geometry.x - (120 - geometry.ax * (1.5 / 1.1 - 1))) < .01);
+    assert.ok(Math.abs(geometry.y - (80 - geometry.ay * (1.5 / 1.1 - 1))) < .01);
+    for (const ctrlKey of [false, true]) await cdp.evaluate(shell,
+      `${element('.wb-viewport')}.dispatchEvent(new WheelEvent('wheel', {bubbles:true,cancelable:true,metaKey:true,ctrlKey:${ctrlKey},deltaX:20,deltaY:30}))`);
+    assert.deepEqual(await viewportState(), combined, 'recognized gestures must not duplicate raw motion');
+    await screenshot('combined-trackpad-pan-zoom');
+    await emit([], true, true);
+    await emit([{x: 300, y: 100}, {x: 400, y: 100}]);
+    assert.deepEqual(await viewportState(), combined, 'new contact rebases without jumping');
+    await cdp.evaluate(shell, "window.dispatchEvent(new Event('blur'))");
+    await click('[aria-label="Reset view"]');
+    assert.equal((await viewportState()).zoom, '100%');
   });
   await check('zoomed dragging, cancellation and background selection preserve the viewport', async () => {
     const selector = `[data-card-id="${markdownId}"]`;

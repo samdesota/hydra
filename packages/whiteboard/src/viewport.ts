@@ -6,6 +6,18 @@ export function fitViewport(rect: Rect, width: number, height: number): Viewport
 }
 
 export type Viewport = {pan: {x: number; y: number}; zoom: number};
+type Point = {x: number; y: number};
+
+// Keep the world point beneath the old anchor beneath its translated position.
+export function transformViewport(view: Viewport, scale: number, anchor: Point, translation: Point = {x: 0, y: 0}): Viewport {
+  const zoom = Math.max(.25, Math.min(2, view.zoom * scale));
+  const factor = zoom / view.zoom;
+  return {zoom, pan: {
+    x: anchor.x + translation.x - (anchor.x - view.pan.x) * factor,
+    y: anchor.y + translation.y - (anchor.y - view.pan.y) * factor,
+  }};
+}
+
 type Storage = {getItem(key: string): string | null; setItem(key: string, value: string): void};
 export const defaultViewport = (): Viewport => ({pan: {x: 0, y: 0}, zoom: 1});
 

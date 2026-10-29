@@ -90,10 +90,11 @@ try {
     await until('scoped before preview', () => evaluate(`${el('.approval-before')}?.textContent.includes('Launch on Friday')`));
     assert.equal(await evaluate(`${el('[data-action="approve"]')}.disabled`), false);
     assert.equal(await evaluate(`${el('.approval-group')}.querySelectorAll('input').length`), 0);
-    await until('visible approval action', () => evaluate(`(() => {const button=${el('[data-action="approve"]')}.getBoundingClientRect();const transcript=${el('.transcript')}.getBoundingClientRect();return button.top >= transcript.top && button.bottom <= transcript.bottom;})()`));
+    await until('visible approval action', () => evaluate(`(() => {const button=${el('[data-action="approve"]')}.getBoundingClientRect();const footer=${el('.conversation footer')}.getBoundingClientRect();return button.top >= footer.top && button.bottom <= footer.bottom;})()`));
+    assert.equal(await evaluate(`!!${el('.conversation footer .approval-group')} && !${el('.conversation .composer')}`), true);
     await screenshot('approval-before-after-embedded');
     await click('.wb-conversation-content');
-    await click('.composer button');
+    await click('[data-action="stop"]');
     await until('stopped approval', () => evaluate(`${el('.turn-error')}?.textContent.includes('cancelled')`));
     console.log('PASS: scoped before/after preview and one-click approval layout in embedded whiteboard');
   } else {

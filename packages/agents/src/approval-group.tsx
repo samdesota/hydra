@@ -4,7 +4,7 @@ import {Approval, loadApproval, type ApprovalRequest} from './approval';
 import {api} from './client';
 import type {Work} from './types';
 
-export function ApprovalGroup(props: {items: Work[]; sessionId: string}) {
+export function ApprovalGroup(props: {items: Work[]; sessionId: string; stop: () => void}) {
   const [requests, setRequests] = createStore<Record<string, ApprovalRequest>>({});
   const [errors, setErrors] = createStore<Record<string, string>>({});
   const [selected, setSelected] = createSignal<Set<string>>(new Set<string>());
@@ -71,12 +71,12 @@ export function ApprovalGroup(props: {items: Work[]; sessionId: string}) {
       </Show>
       <For each={rows().filter(item => errors[item.id])}>{item => <p class="approval-row-error" role="alert">{rows().length > 1 ? `${label(requests[item.id])}: ` : ''}{errors[item.id]}</p>}</For>
       <div class="approval-actions"><button class="approval-review" data-action="review" aria-expanded={expanded()} disabled={busy()} onClick={review}><span aria-hidden="true">{expanded() ? '⌄' : '›'}</span> {single() ? 'Details' : expanded() ? 'Hide changes' : 'Review changes'}</button>
-        <div><button class="approval-decline" data-action="decline" disabled={busy() || !ready() || !checked().length} onClick={() => decide('deny')}>{!single() && checked().length < rows().length ? 'Decline selected' : 'Decline'}</button>
+        <div><button type="button" class="approval-stop" data-action="stop" onClick={props.stop}>Stop agent</button><button class="approval-decline" data-action="decline" disabled={busy() || !ready() || !checked().length} onClick={() => decide('deny')}>{!single() && checked().length < rows().length ? 'Decline selected' : 'Decline'}</button>
           <button class="primary" data-action="approve" disabled={busy() || !ready() || !checked().length} onClick={() => decide('approve')}>{busy() ? 'Sending…' : approveLabel()}</button></div>
       </div>
     </section></Show>
-    <For each={pending().filter(item => !requests[item.id])}>{item => <div class="approval-load" role="status">{errors[item.id] || 'Loading request…'}<Show when={errors[item.id]}><button onClick={() => load(item)}>Retry loading request</button></Show></div>}</For>
-    <For each={pending().filter(item => requests[item.id] && !requests[item.id].bulk)}>{item => <Approval item={item} sessionId={props.sessionId} active={true}/>}</For>
+    <For each={pending().filter(item => !requests[item.id])}>{item => <div class="approval-load" role="status">{errors[item.id] || 'Loading request…'} <button type="button" class="approval-stop" data-action="stop" onClick={props.stop}>Stop agent</button><Show when={errors[item.id]}><button onClick={() => load(item)}>Retry loading request</button></Show></div>}</For>
+    <For each={pending().filter(item => requests[item.id] && !requests[item.id].bulk)}>{item => <Approval item={item} sessionId={props.sessionId} active={true} stop={props.stop}/>}</For>
     <Show when={result()}><p class="approval-batch-result" role="status">{result()}</p></Show>
   </>;
 }

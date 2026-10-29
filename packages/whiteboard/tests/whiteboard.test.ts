@@ -83,12 +83,15 @@ test('selection handles reversed drags and group frames follow all member edges'
     {x: -120, y: -128, width: 690, height: 268});
 });
 
-test('drops require full containment and resolve overlapping groups consistently', () => {
+test('drops accept partial overlap and resolve overlapping groups consistently', () => {
   const frame = {id: 'large', x: 0, y: 0, width: 300, height: 300};
   const card = {id: 'card', x: 0, y: 0, width: 100, height: 100};
   assert.deepEqual(dropMemberships([card], [frame]), [{cardId: 'card', groupId: 'large'}]);
-  assert.deepEqual(dropMemberships([{...card, x: 201}], [frame]), []);
-  assert.deepEqual(dropMemberships([{...card, y: -1}], [frame]), []);
+  assert.deepEqual(dropMemberships([{...card, x: 201}], [frame]), [{cardId: 'card', groupId: 'large'}]);
+  assert.deepEqual(dropMemberships([{...card, y: -1}], [frame]), [{cardId: 'card', groupId: 'large'}]);
+  assert.deepEqual(dropMemberships([{...card, x: 300}], [frame]), []);
+  assert.deepEqual(dropMemberships([{...card, y: -100}], [frame]), []);
+  assert.deepEqual(dropMemberships([{...card, x: 301}], [frame]), []);
   assert.deepEqual(dropMemberships([card], [frame, {...frame, id: 'small', width: 100, height: 100}]), [{cardId: 'card', groupId: 'small'}]);
 });
 

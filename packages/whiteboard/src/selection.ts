@@ -15,8 +15,8 @@ export function groupBounds(cards: Rect[]): Rect {
 // Resolve overlapping frames by area, then ID, independent of render order.
 export function dropMemberships(cards: (Rect & {id: string})[], groups: (Rect & {id: string})[]) {
   return cards.flatMap(card => {
-    const target = groups.filter(group => card.x >= group.x && card.y >= group.y &&
-      card.x + card.width <= group.x + group.width && card.y + card.height <= group.y + group.height)
+    const target = groups.filter(group => card.x < group.x + group.width && card.x + card.width > group.x &&
+      card.y < group.y + group.height && card.y + card.height > group.y)
       .sort((a, b) => a.width * a.height - b.width * b.height || a.id.localeCompare(b.id))[0];
     return target ? [{cardId: card.id, groupId: target.id}] : [];
   });

@@ -3,7 +3,7 @@ import {WhiteboardLinkContext} from '../../whiteboard/src/link-menu';
 import {sendWithPromise, addWebUiListener, removeWebUiListener} from 'chrome://resources/js/cr.js';
 import {AddressBar} from './address-bar';
 import type {AddressSearch} from './address-results';
-import {createEffect, createSignal, onCleanup, onMount, Show, useContext} from 'solid-js';
+import {createSignal, onCleanup, onMount, Show, useContext} from 'solid-js';
 import type {BrowserRenderer} from '../../whiteboard/src/editor';
 import {type NavigationApi} from './navigation';
 
@@ -64,15 +64,14 @@ export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
           if (attempt > 300) {report('Browser surface did not become ready'); return;}
           frame = requestAnimationFrame(() => attach(attempt + 1)); return;
         }
-        try {props.api.mount(id, host); setNativeId(id); void refresh();} catch (cause) {report(cause);}
+        try {
+          const surface = props.api.surface(id)!;
+          surface.inert = false; surface.style.pointerEvents = 'auto';
+          props.api.mount(id, host); setNativeId(id); void refresh();
+        } catch (cause) {report(cause);}
       };
       attach();
     }).catch(report);
-  });
-  createEffect(() => {
-    const id = nativeId(), active = props.active();
-    const surface = id && props.api.surface(id);
-    if (surface) {surface.inert = !active; surface.style.pointerEvents = active ? 'auto' : 'none';}
   });
   onCleanup(() => {
     disposed = true; revision++;

@@ -29,3 +29,4 @@
 @media(max-width:760px){.panel-divider{display:none}}
 
 .editor-header{min-height:52px}.editor-footer .button{padding:6px 10px;font-size:11px}
+.editor-footer>div{flex-wrap:wrap;justify-content:flex-end}

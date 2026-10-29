@@ -17,7 +17,7 @@ await runSessionHost(process.argv[2], {startRuntime: async (bin, cwd, notify, re
   let client = await connectSessionHost(folder, {entrypoint});
   t.after(async () => {await client?.shutdown().catch(() => {}); await rm(folder, {recursive: true, force: true});});
   await client.runtime(process.execPath, folder, () => {}, () => {}, () => {});
-  const code = `console.log('READY'); process.stdin.on('data', data => console.log('ECHO:'+data.toString().trim())); setInterval(()=>{},1000);`;
+  const code = `console.log('HISTORY_START' + 'x'.repeat(5 * 1024 * 1024) + 'READY'); process.stdin.on('data', data => console.log('ECHO:'+data.toString().trim())); setInterval(()=>{},1000);`;
   const pty = await client.launch(process.execPath, ['-e', code], {cwd: folder, env: process.env, name:'xterm',cols:80,rows:24});
   pty.onData(() => {}); pty.onExit(() => {});
   async function until(fn) {for(let i=0;i<100;i++){if(await fn())return;await new Promise(r=>setTimeout(r,20));}throw new Error('Host state did not settle');}
@@ -27,7 +27,7 @@ await runSessionHost(process.argv[2], {startRuntime: async (bin, cwd, notify, re
   let activity, completed;
   const runtime = await client.runtime(process.execPath, folder, value => {activity=value;}, () => {}, value => {completed=value;});
   const restored = await client.launch(process.execPath, [], {}, true);
-  assert.match(restored.history, /READY/); assert.equal(activity,'idle'); assert.equal(completed,'saved-thread:turn');
+  assert.match(restored.history, /^HISTORY_START/); assert.ok(restored.history.length > 5 * 1024 * 1024); assert.match(restored.history, /READY/); assert.equal(activity,'idle'); assert.equal(completed,'saved-thread:turn');
   assert.equal((await runtime.planningContext()).threadId,'saved-thread');
   restored.onData(() => {}); restored.onExit(() => {}); restored.write('after restart\r');
   await until(async () => (await client.status()).log.includes('ECHO:after restart'));

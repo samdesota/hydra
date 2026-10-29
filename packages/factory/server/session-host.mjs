@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url';
 import {createAgentRuntime} from './agent-runtime.mjs';
 export async function runSessionHost(address, {launch = spawn, startRuntime = createAgentRuntime} = {}) {
   let runtime, pty, running = false, log = '', cols = 100, rows = 30, activity = 'unknown', threadId, completion, request, exitCode;
-  const clients = new Set(), maxLog = 4 * 1024 * 1024;
+  const clients = new Set();
   let queue = Promise.resolve();
   const send = (socket, message) => {if (!socket.destroyed) {if (socket.writableLength > 8 * 1024 * 1024) socket.destroy(); else socket.write(JSON.stringify(message) + '\n');}};
   const emit = message => {for (const socket of clients) send(socket, message);};
@@ -25,7 +25,7 @@ export async function runSessionHost(address, {launch = spawn, startRuntime = cr
     if (method === 'launch') {
       if (running) throw new Error('Session already has a running terminal.');
       const current = pty = launch(params.executable, params.args, params.options); running = true; exitCode = undefined;
-      current.onData(data => {if (pty !== current) return; log = Buffer.from(log + data).subarray(-maxLog).toString(); emit({event: 'output', data});});
+      current.onData(data => {if (pty !== current) return; log += data; emit({event: 'output', data});});
       current.onExit(result => {if (pty !== current) return; running = false; exitCode = result.exitCode; emit({event: 'exit', ...result});});
       return {};
     }

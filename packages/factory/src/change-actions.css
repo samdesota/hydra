@@ -1,0 +1,30 @@
+.change-actions{position:relative;display:flex;align-items:stretch;font-size:11px;margin-left:auto}
+.action-default,.action-dropdown>summary{display:flex;align-items:center;justify-content:center;gap:6px;min-height:28px;padding:4px 9px;border:1px solid var(--line);background:#282930;color:var(--text);cursor:pointer;font:inherit}
+.action-default{border-radius:5px 0 0 5px;max-width:200px}
+.action-default:disabled{opacity:.55;cursor:wait}
+.action-default .review-spinner{width:10px;height:10px}
+.action-dropdown>summary{border-left:0;border-radius:0 5px 5px 0;list-style:none;min-width:28px;box-sizing:border-box}
+.action-dropdown>summary::-webkit-details-marker{display:none}
+.action-default:hover,.action-dropdown>summary:hover,.action-dropdown[open]>summary{background:#35363f}
+.action-popover{position:absolute;right:0;top:calc(100% + 6px);z-index:30;width:min(340px,calc(100vw - 48px));max-height:65vh;overflow:auto;background:var(--panel,#202126);border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 32px #0006;text-align:left}
+.action-popover header{padding:12px;border-bottom:1px solid var(--line)}
+.action-popover header strong,.action-popover header span{display:block}
+.action-popover header span{color:var(--muted);margin-top:3px}
+.action-item{padding:10px 12px;border-bottom:1px solid var(--line)}
+.action-item:last-child{border:0}
+.action-item-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.action-item-row strong{font-size:12px;font-weight:500}
+.action-state{display:block;color:var(--muted);font-size:10px;margin-top:2px}
+.action-item-row .button{padding:4px 10px;font-size:11px}
+.action-output{margin-top:8px;color:var(--muted)}
+.action-output summary{cursor:pointer;font-size:10px}
+.action-output code{display:block;margin-top:8px;overflow-wrap:anywhere;font-size:10px}
+.action-output pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:#17181c;border-radius:4px;padding:8px;font:10px/1.5 Menlo,monospace}
+.action-error{position:absolute;right:0;top:calc(100% + 6px);z-index:31;width:280px;max-width:70vw;margin:0;padding:10px;background:#39292c;border:1px solid #81515a;border-radius:5px;color:#edb5bf;overflow-wrap:anywhere}
+.session-toolbar{flex-wrap:wrap}
+.session-change-actions{display:flex;align-items:center;gap:8px;margin-left:auto}
+.session-change-actions .change-actions,.session-change-actions .merge-control{margin-left:0}
+.session-change-actions .button{font-size:11px;padding:5px 9px}
+.session-change-actions{position:relative}
+.session-change-actions .change-actions{position:static}
+.session-change-actions button{margin-left:0}

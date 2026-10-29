@@ -12,7 +12,6 @@ import {repoRoot, packageRoot} from './paths.mjs';
 
 const startInput = z.object({id: z.uuid(), taskId: z.uuid(), revision: z.number().int().positive()});
 const active = state => ['starting', 'running'].includes(state);
-const maxLog = 4 * 1024 * 1024;
 export async function createSessionService(store, directory, {launch = spawn, repository = repoRoot, startRuntime = createAgentRuntime, reviewService, persistent = launch === spawn && startRuntime === createAgentRuntime, connectHost = connectSessionHost} = {}) {
   const executable = await codexExecutable();
   const folder = path.join(directory, 'sessions');
@@ -42,14 +41,11 @@ export async function createSessionService(store, directory, {launch = spawn, re
     const launcher = entry.host ? (...values) => entry.host.launch(...values, attach) : launch;
     const pty = entry.pty = await launcher(executable, args, {name: 'xterm-256color', cols: entry.cols, rows: entry.rows, cwd: entry.snapshot.worktree, env: {...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor'}});
     if (pty.cols) entry.cols = pty.cols; if (pty.rows) entry.rows = pty.rows;
-    if (pty.history !== undefined) {entry.log = pty.history; entry.bytes = Buffer.byteLength(entry.log); await writeFile(logFile(id), entry.log);}
+    if (pty.history !== undefined) {entry.log = pty.history; await writeFile(logFile(id), entry.log);}
     entry.pty.onData(data => {
       if (entry.pty !== pty) return;
-      if (entry.bytes < maxLog) {
-        const chunk = Buffer.from(data).subarray(0, maxLog - entry.bytes).toString();
-        entry.bytes += Buffer.byteLength(chunk); entry.log += chunk;
-        entry.writes = entry.writes.then(() => appendFile(logFile(id), chunk)).catch(error => {entry.logError = error.message;});
-      }
+      entry.log += data;
+      entry.writes = entry.writes.then(() => appendFile(logFile(id), data)).catch(error => {entry.logError = error.message;});
       publish(entry, {type: 'output', data});
     });
     pty.onExit(({exitCode}) => {if (entry.pty !== pty) return; void serial(() => finish(id, entry, exitCode, entry.logError || '')).catch(console.error);});
@@ -85,7 +81,6 @@ export async function createSessionService(store, directory, {launch = spawn, re
         if (closing) throw new Error('Factory is shutting down.');
         const existing = (await rows()).find(row => row.id === value.id);
         if (existing) {if (existing.taskId !== value.taskId) throw new Error('Session belongs to another task.'); return existing;}
-        if ([...processes.values()].filter(entry => !entry.finished).length >= 4) throw new Error('Stop a session before starting another (maximum four running).');
         let task;
         await store.transact(async tx => {
           task = await tx.get(tasks, [value.taskId]);
@@ -94,7 +89,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
           const now = new Date().toISOString();
           await tx.insert(sessions, {id: value.id, taskId: task.id, kind: 'plan', state: 'starting', snapshot: {title: task.title, description: task.description, revision: task.revision}, createdAt: now, updatedAt: now, endedAt: '', exitCode: -1, error: ''});
         });
-        const entry = {listeners: new Set(), log: '', bytes: 0, writes: Promise.resolve(), finished: false, stopping: false, cols: 100, rows: 30};
+        const entry = {listeners: new Set(), log: '', writes: Promise.resolve(), finished: false, stopping: false, cols: 100, rows: 30};
         processes.set(value.id, entry);
         try {
           const checkout = await prepareWorktree(repository, directory, value.id, task.number);
@@ -136,10 +131,8 @@ export async function createSessionService(store, directory, {launch = spawn, re
       if (session.state === 'merged') throw new Error('This task has already been merged.');
       let entry = processes.get(id), revived = false;
       if (!entry || entry.finished) {
-        if ([...processes.values()].filter(entry => !entry.finished).length >= 4) throw new Error('Stop a session before resuming another.');
         revived = true;
-        entry = {listeners: entry?.listeners || new Set(), log: await readFile(logFile(id), 'utf8').catch(() => ''), bytes: 0, writes: Promise.resolve(), finished: false, stopping: false, cols: 100, rows: 30, snapshot: {...session.snapshot}};
-        entry.bytes = Buffer.byteLength(entry.log);
+        entry = {listeners: entry?.listeners || new Set(), log: await readFile(logFile(id), 'utf8').catch(() => ''), writes: Promise.resolve(), finished: false, stopping: false, cols: 100, rows: 30, snapshot: {...session.snapshot}};
         processes.set(id, entry);
         entry.runtime = await runtimeFor(id, entry);
       }
@@ -177,9 +170,8 @@ export async function createSessionService(store, directory, {launch = spawn, re
       if (!session?.snapshot.threadId || !session.snapshot.worktree) throw new Error('No saved conversation to resume.');
       if (session.state === 'merged') throw new Error('This task has already been merged.');
       if (processes.get(id) && !processes.get(id).finished) return session;
-      if ([...processes.values()].filter(entry => !entry.finished).length >= 4) throw new Error('Stop a session before resuming another.');
-      const entry = {listeners: processes.get(id)?.listeners || new Set(), log: await readFile(logFile(id), 'utf8').catch(() => ''), bytes: 0, writes: Promise.resolve(), finished: false, stopping: false, cols: 100, rows: 30, snapshot: {...session.snapshot}};
-      entry.bytes = Buffer.byteLength(entry.log); processes.set(id, entry);
+      const entry = {listeners: processes.get(id)?.listeners || new Set(), log: await readFile(logFile(id), 'utf8').catch(() => ''), writes: Promise.resolve(), finished: false, stopping: false, cols: 100, rows: 30, snapshot: {...session.snapshot}};
+      processes.set(id, entry);
       try {
         entry.runtime = await runtimeFor(id, entry);
         const context = await reviewService?.revisionContext(id);
@@ -204,7 +196,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
       if (!(await rows()).some(row => row.id === id)) throw new Error('Session not found.');
       const entry = processes.get(id);
       if (entry) {
-        listener({type: 'history', data: entry.log, cols: entry.cols, rows: entry.rows, truncated: entry.bytes >= maxLog});
+        listener({type: 'history', data: entry.log, cols: entry.cols, rows: entry.rows});
         entry.listeners.add(listener);
         if (entry.finished) listener({type: 'exit'});
         return () => entry.listeners.delete(listener);
@@ -238,7 +230,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
     },
   };
   for (const session of recovering) {
-    const entry = {listeners: new Set(), log: '', bytes: 0, writes: Promise.resolve(), finished: false, stopping: false, cols: 100, rows: 30, snapshot: {...session.snapshot}};
+    const entry = {listeners: new Set(), log: '', writes: Promise.resolve(), finished: false, stopping: false, cols: 100, rows: 30, snapshot: {...session.snapshot}};
     try {
       if (!persistent) throw new Error('Session host unavailable.');
       entry.host = await connectHost(path.join(folder, session.id), {create: false});

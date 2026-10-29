@@ -267,3 +267,17 @@ test('completion detection ignores unfinished, failed and interrupted turns', ()
   assert.equal(completedTurn({id: 'thread', turns: []}), undefined);
   assert.equal(completedTurn({id: 'thread', turns: [{id: 'fast-turn', status: 'completed'}]}), 'thread:fast-turn');
 });
+
+test('retains terminal history beyond four MiB in replay and the session log', async t => {
+  const runtime = fake();
+  const {directory, service, taskId} = await fixture(t, runtime.launch);
+  const session = await service.start({id:crypto.randomUUID(),taskId,revision:1});
+  const output = 'BEGIN\r\n' + 'x'.repeat(5 * 1024 * 1024) + '\r\nEND 🌿';
+  runtime.launches[0].pty.emit(output);
+  const messages = [];
+  const detach = await service.attach(session.id, message => messages.push(message));
+  assert.equal(messages[0].data, output);
+  detach();
+  await service.close();
+  assert.equal(await readFile(path.join(directory,'sessions',session.id+'.log'),'utf8'), output);
+});

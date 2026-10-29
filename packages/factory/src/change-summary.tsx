@@ -1,3 +1,4 @@
+import {ReviewScreenshots} from './review-screenshots';
 import {ChangeActions} from './change-actions';
 import {MergeChanges} from './merge-changes';
 import {patchLines, diffRange} from './diff-ranges';
@@ -76,9 +77,8 @@ export function ChangeSummary(props: {connection: Connection; runs: Implementati
     link.href = url; link.download = `factory-${run()?.id}.patch`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   return <section class="change-summary" aria-label="Change summary">
-    <div class="change-toolbar"><div class="description-tabs"><button type="button" aria-pressed={view() === 'walkthrough'} onClick={() => setView('walkthrough')}>Walkthrough</button><button type="button" aria-pressed={view() === 'diff'} onClick={() => {setShowSaved(false); setView('diff');}}>Diff <Show when={diff()}>{diff()?.files.length}</Show></button></div><select aria-label="Review revision" value={run()?.id || ''} onChange={event => setSelected(event.currentTarget.value)}><For each={props.runs}>{(row, index) => <option value={row.id}>Revision {index() + 1}</option>}</For></select><Show when={review()} keyed>{row => <MergeChanges connection={props.connection} run={run()!} review={row} latest={run()?.id === props.runs.at(-1)?.id}/>}</Show></div>
+    <div class="change-toolbar"><div class="description-tabs"><button type="button" aria-pressed={view() === 'walkthrough'} onClick={() => setView('walkthrough')}>Walkthrough</button><button type="button" aria-pressed={view() === 'diff'} onClick={() => {setShowSaved(false); setView('diff');}}>Diff <Show when={diff()}>{diff()?.files.length}</Show></button></div><select aria-label="Review revision" value={run()?.id || ''} onChange={event => setSelected(event.currentTarget.value)}><For each={props.runs}>{(row, index) => <option value={row.id}>Revision {index() + 1}</option>}</For></select><Show when={props.runs.at(-1)}>{latest => <ChangeActions connection={props.connection} runId={latest().id}/>}</Show><Show when={review()} keyed>{row => <MergeChanges connection={props.connection} run={run()!} review={row} latest={run()?.id === props.runs.at(-1)?.id}/>}</Show></div>
     <div class="change-scroll">
-      <Show when={props.runs.at(-1)}>{latest => <ChangeActions connection={props.connection} runId={latest().id}/>}</Show>
       <Show when={run()} fallback={<p class="muted">Run /implement in a session to create a change summary.</p>}>
         <Show when={(savedDiff() && savedDiff()?.comparison !== 'merge-base' && !run()?.evidence.merge) || (isLive() && liveDiff()?.stale) || review()?.stale || (run() && run()?.id !== props.runs.at(-1)?.id)}><div class="review-notice"><p>Change summary outdated</p><Show when={run()?.id === props.runs.at(-1)?.id && !run()?.evidence.merge}><button type="button" class="button" disabled={busy() || ['queued', 'generating'].includes(review()?.state || '')} onClick={refresh}>{busy() ? 'Updating…' : 'Update summary'}</button></Show></div></Show>
         <Show when={['queued', 'generating'].includes(review()?.state || '')}><p class="review-progress" role="status"><span class="review-spinner"/>Generating independent walkthrough… You can keep working elsewhere.</p></Show>
@@ -86,6 +86,7 @@ export function ChangeSummary(props: {connection: Connection; runs: Implementati
         <Show when={review()?.state === 'failed'}><div class="review-notice" role="alert"><p>{review()?.error}</p><button type="button" class="button" disabled={busy()} onClick={retry}>Retry walkthrough</button></div></Show>
         <Show when={error()}><p role="alert">{error()}</p></Show>
         <Show when={view() === 'walkthrough'}>
+          <Show when={run()?.evidence.screenshots?.length}><ReviewScreenshots runId={run()!.id} screenshots={run()!.evidence.screenshots!}/></Show>
           <Show when={content()}>{value => <>
             <Diagram code={value().diagram}/><div class="review-prose" innerHTML={markdown(value().summary)}/>
             <For each={value().sections}>{section => <section class="walkthrough-section"><h3>{section.title}</h3><div class="review-prose" innerHTML={markdown(section.body)}/><div class="inline-diff-ranges"><For each={section.references}>{ref => {
@@ -96,7 +97,6 @@ export function ChangeSummary(props: {connection: Connection; runs: Implementati
             <Show when={value().gaps.length}><h3>Remaining gaps</h3><ul><For each={value().gaps}>{gap => <li>{gap}</li>}</For></ul></Show>
           </>}</Show>
           <Show when={run()?.evidence.checks}><h3>Recorded checks</h3><Show when={run()?.evidence.checks?.length} fallback={<p class="muted">No checks were recorded.</p>}><For each={run()?.evidence.checks}>{check => <details class="recorded-check"><summary><span classList={{passed: check.exitCode === 0, failed: check.exitCode !== 0}}>{check.exitCode === 0 ? 'Passed' : `Failed (${check.exitCode})`}</span><code>{check.command.join(' ')}</code></summary><pre>{check.output || '(No output)'}{check.truncated ? '\n[Output truncated]' : ''}</pre></details>}</For></Show></Show>
-          <Show when={run()?.evidence.screenshots?.length}><h3>Screenshots</h3><For each={run()?.evidence.screenshots}>{name => <a href={`/api/reviews/${run()!.id}/${name}`} target="_blank" rel="noopener"><img class="review-screenshot" src={`/api/reviews/${run()!.id}/${name}`} alt="Implementation verification screenshot"/></a>}</For></Show>
         </Show>
         <Show when={view() === 'diff'}>
           <Show when={!diffError()} fallback={<p role="alert">Could not load diff. Reopen this tab to retry.</p>}><Show when={diff()} fallback={<p class="muted">Loading diff…</p>}>

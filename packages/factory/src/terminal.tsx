@@ -7,6 +7,7 @@ import {FitAddon} from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import type {Connection} from './client';
 import type {Session, ImplementationRun} from './model';
+import type {JSX} from 'solid-js';
 
 export async function sessionAction(connection: Connection, url: string, body: unknown) {
   const response = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', 'x-factory-token': connection.token}, body: JSON.stringify(body)});
@@ -14,7 +15,7 @@ export async function sessionAction(connection: Connection, url: string, body: u
   if (!response.ok) throw Object.assign(new Error(result.error || 'Session request failed.'), {status: response.status});
   return result;
 }
-export function SessionTerminal(props: {connection: Connection; session: Session; run?: ImplementationRun; onImplement?: () => Promise<void>}) {
+export function SessionTerminal(props: {connection: Connection; session: Session; run?: ImplementationRun; actions?: JSX.Element; onImplement?: () => Promise<void>}) {
   let host!: HTMLDivElement;
   const [rendered, setRendered] = createSignal(0);
   const [connectionState, setConnectionState] = createSignal('Connecting…');
@@ -34,7 +35,8 @@ export function SessionTerminal(props: {connection: Connection; session: Session
   }
   const running = () => ['starting', 'running'].includes(props.session.state);
   onMount(() => {
-    const terminal = new Terminal({cursorBlink: true, fontSize: 12, fontFamily: 'Menlo, monospace', scrollback: 5000, theme: {background: '#18191c', foreground: '#dddde5'}});
+    // Use xterm’s maximum buffer size; Factory does not impose a scrollback cap.
+    const terminal = new Terminal({cursorBlink: true, fontSize: 12, fontFamily: 'Menlo, monospace', scrollback: 0xFFFFFFFF, theme: {background: '#18191c', foreground: '#dddde5'}});
     trackSessionRead(props.connection, () => props.session, terminal, rendered);
     const fit = new FitAddon(); terminal.loadAddon(fit); terminal.open(host);
     let socket: WebSocket, disposed = false, ready = false, reconnect: ReturnType<typeof setTimeout>, frame = 0;
@@ -52,7 +54,7 @@ export function SessionTerminal(props: {connection: Connection; session: Session
         if (message.type === 'history') {
           terminal.reset(); terminal.resize(message.cols, message.rows);
           terminal.write(message.data, () => {if (!disposed) {ready = true; setRendered(value => value + 1); resize();}});
-          setConnectionState(message.truncated ? 'Connected · history limit reached' : 'Connected');
+          setConnectionState('Connected');
         } else if (message.type === 'output') terminal.write(message.data, () => {if (!disposed && ready) setRendered(value => value + 1);});
         else if (message.type === 'exit') setConnectionState('Session ended');
       };
@@ -81,7 +83,7 @@ export function SessionTerminal(props: {connection: Connection; session: Session
     catch (error) {setError(String(error));} finally {setStopping(false);}
   }
   return <section class="session-terminal" aria-label="Codex session" onKeyDown={event => event.stopPropagation()}>
-    <div class="session-toolbar"><span class={`session-state ${sessionActivity(props.session)}`}>{sessionActivity(props.session)}</span><span class="muted">{connectionState()}</span><Show when={props.session.state !== 'merged'}><Show when={!running() && props.session.snapshot.threadId}><button type="button" class="text-button" disabled={implementing()} onClick={resume}>{implementing() ? 'Resuming…' : 'Resume session'}</button></Show><Show when={props.session.kind !== 'implement'}><button type="button" class="text-button implement-button" disabled={!canImplement()} onClick={implement}>{implementing() ? 'Starting…' : '/implement'}</button></Show></Show><Show when={running()}><button type="button" class="text-button" disabled={stopping()} onClick={stop}>{stopping() ? 'Stopping…' : 'Stop session'}</button></Show></div>
+    <div class="session-toolbar"><span class={`session-state ${sessionActivity(props.session)}`}>{sessionActivity(props.session)}</span><span class="muted">{connectionState()}</span><Show when={props.session.state !== 'merged'}><Show when={!running() && props.session.snapshot.threadId}><button type="button" class="text-button" disabled={implementing()} onClick={resume}>{implementing() ? 'Resuming…' : 'Resume session'}</button></Show><Show when={props.session.kind !== 'implement'}><button type="button" class="text-button implement-button" disabled={!canImplement()} onClick={implement}>{implementing() ? 'Starting…' : '/implement'}</button></Show></Show><Show when={running()}><button type="button" class="text-button" disabled={stopping()} onClick={stop}>{stopping() ? 'Stopping…' : 'Stop session'}</button></Show><Show when={props.actions}><div class="session-change-actions">{props.actions}</div></Show></div>
     <Show when={error() || props.session.error}><div role="alert" class="session-error">{error() || props.session.error}</div></Show>
     <Show when={props.session.kind === 'implement' && props.session.state !== 'merged'}><p class="revision-hint">Ask for changes here. The agent explicitly submits each completed revision to refresh the walkthrough. This session stays open until merge.</p></Show>
     <div class="terminal-host" ref={host}/>

@@ -3,7 +3,7 @@ import {Button, Icon, IconButton} from './design-system';
 import type {Workspace} from './model';
 
 export function WorkspaceTab(props: {
-  workspace: Workspace; theme: 'light' | 'dark'; selected: boolean; canRemove: boolean;
+  workspace: Workspace; selected: boolean; canRemove: boolean;
   onSelect: () => void; onRename: () => void; onRemove: () => void;
 }) {
   const id = createUniqueId();
@@ -23,27 +23,26 @@ export function WorkspaceTab(props: {
         : (index + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length;
       buttons[next]?.focus();
     } else if (event.key === 'Tab') menu.hidePopover();
-    else if (event.key === 'Escape') { event.preventDefault(); menu.hidePopover(); trigger.focus(); }
+    else if (event.key === 'Escape' || event.key === 'ArrowLeft') { event.preventDefault(); menu.hidePopover(); trigger.focus(); }
   }
-  return <div class="workspace-tab-group" data-theme={props.theme} style={{'--ds-hue': String(props.workspace.hue)}} classList={{'menu-open': open()}}>
-    <Button class="workspace-tab" variant="ghost" role="tab" aria-selected={props.selected}
-      tabindex={props.selected ? 0 : -1} title={props.workspace.name} data-workspace-id={props.workspace.id}
-      onClick={props.onSelect} onDblClick={props.onRename}>
-      <Show when={props.workspace.emoji} fallback={<Icon name="grid" size={14}/>}><span class="workspace-emoji" aria-hidden="true">{props.workspace.emoji}</span></Show><span>{props.workspace.name}</span>
+  return <div class="workspace-tab-group" classList={{'menu-open': open()}}>
+    <Button class="workspace-tab" variant="ghost" role="menuitemradio" aria-checked={props.selected}
+      tabindex={-1} title={props.workspace.name} data-workspace-id={props.workspace.id}
+      onClick={props.onSelect}>
+      <Show when={props.workspace.emoji} fallback={<span class="workspace-initial" aria-hidden="true">{props.workspace.name.slice(0, 1).toUpperCase()}</span>}><span class="workspace-emoji" aria-hidden="true">{props.workspace.emoji}</span></Show><span class="workspace-row-name">{props.workspace.name}</span>
+      <Show when={props.selected}><span class="workspace-check"><Icon name="check" size={14}/></span></Show>
     </Button>
-    <IconButton ref={trigger} class="workspace-caret" icon="chevron" variant="ghost" size="sm"
-      label={`Actions for ${props.workspace.name}`} aria-haspopup="menu" aria-expanded={open()} popovertarget={id}
+    <IconButton ref={trigger} class="workspace-caret" icon="more" variant="ghost" size="sm"
+      role="menuitem" tabindex={-1} label={`Actions for ${props.workspace.name}`} aria-haspopup="menu" aria-expanded={open()} popovertarget={id}
       onKeyDown={event => {
-        event.stopPropagation();
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault(); menu.showPopover();
-          queueMicrotask(() => (event.key === 'ArrowUp' ? items().at(-1) : items()[0])?.focus());
+        if (event.key === 'ArrowRight') {
+          event.stopPropagation(); event.preventDefault(); menu.showPopover();
+          queueMicrotask(() => items()[0]?.focus());
         }
       }}/>
     <div ref={menu} id={id} class="workspace-menu" popover="auto" role="menu" aria-label={`${props.workspace.name} workspace actions`}
       onKeyDown={menuKey} onToggle={() => { const visible = menu.matches(':popover-open'); setOpen(visible); if (visible && !(menu.contains((menu.getRootNode() as ShadowRoot).activeElement))) items()[0]?.focus(); }}>
       <button type="button" role="menuitem" onClick={() => close(props.onRename)}><Icon name="edit" size={15}/><span>Edit workspace…</span></button>
-      <div class="ds-divider" role="separator"/>
       <button type="button" role="menuitem" class="workspace-remove" disabled={!props.canRemove}
         title={props.canRemove ? 'Move its tabs to another workspace' : 'Keep at least one workspace'} onClick={() => close(props.onRemove)}>
         <Icon name="trash" size={15}/><span>Remove workspace…</span>

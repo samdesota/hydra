@@ -80,8 +80,13 @@ async function key(key, code, modifiers = 0) {
 const folderRow = id => `[data-folder-id="${id}"]`;
 const snapshot = () => cdp.evaluate(shell, 'hydra.database.snapshot()');
 async function dragTo(source, destination) {
-  const p = await point(source), end = await point(destination);
+  const p = await point(source);
   await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, ...p}, shell);
+  if (destination.includes('data-workspace-id')) {
+    await move(await point('.workspace-selector-trigger'));
+    await until('workspace dropdown opens during drag', () => cdp.evaluate(shell, `${element('.workspace-selector-menu')}.matches(':popover-open')`));
+  }
+  const end = await point(destination);
   await move(end); await release(end);
 }
 try {

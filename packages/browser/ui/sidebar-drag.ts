@@ -11,6 +11,7 @@ export function createSidebarDrag(options: {
     offsetX: number; offsetY: number; workspace: string; original: SidebarItem[]; active: boolean; target?: SidebarMove;
     focus: HTMLElement | null; height: number; centers: number[]};
   let drag: Drag | undefined, ghost: HTMLDivElement | undefined, frame = 0, pending = false, suppressClick = false;
+  let workspaceMenu: HTMLElement | undefined;
   const [active, setActive] = createSignal(false);
   const [announcement, setAnnouncement] = createSignal('');
   const root = () => options.list().getRootNode() as ShadowRoot;
@@ -21,7 +22,7 @@ export function createSidebarDrag(options: {
   function cleanup() {
     const previous = drag; drag = undefined; cancelAnimationFrame(frame); clearMarks();
     if (previous && options.shield().hasPointerCapture(previous.pointerId)) options.shield().releasePointerCapture(previous.pointerId);
-    options.shield().hidePopover(); ghost?.remove(); ghost = undefined; setActive(false); options.preview(null);
+    options.shield().hidePopover(); workspaceMenu?.hidePopover(); workspaceMenu = undefined; ghost?.remove(); ghost = undefined; setActive(false); options.preview(null);
     if (previous?.focus?.isConnected) previous.focus.focus({preventScroll: true});
   }
   function cancel() {if (!pending) {cleanup(); setAnnouncement('Reordering cancelled.');}}
@@ -32,6 +33,11 @@ export function createSidebarDrag(options: {
     ghost.style.transform = `translate3d(${state.x - state.offsetX}px, ${state.y + 12}px, 0)`;
     clearMarks(); state.target = undefined;
     const contains = (element: HTMLElement) => {const r = element.getBoundingClientRect(); return state.x >= r.left && state.x <= r.right && state.y >= r.top && state.y <= r.bottom;};
+    const trigger = root().querySelector<HTMLElement>('.workspace-selector-trigger');
+    if (trigger && contains(trigger)) {
+      const menu = root().querySelector<HTMLElement>('.workspace-selector-menu');
+      if (menu && !menu.matches(':popover-open')) {workspaceMenu = menu; menu.showPopover();}
+    }
     const workspace = [...root().querySelectorAll<HTMLElement>('[data-workspace-id]')].find(element => element.dataset.workspaceId !== state.workspace && contains(element));
     if (workspace) {
       workspace.setAttribute('data-tab-drop-target', '');

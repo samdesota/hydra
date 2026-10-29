@@ -26,7 +26,7 @@ import {CaptureWidget} from '../../factory/widget/capture-widget';
 declare const __FACTORY_DEV__: boolean;
 import {EmojiPicker} from './emoji-picker';
 import {DEFAULT_HUE} from './workspace-appearance';
-import {WorkspaceTab} from './workspace-tab';
+import {WorkspaceSelector} from './workspace-selector';
 import {SidebarResizer} from './sidebar-resizer';
 import {SidebarTabs} from './sidebar-tabs';
 import {TabFavicon} from './tab-favicon';
@@ -173,40 +173,17 @@ async function start() {
       setError(''); setRemoving(workspace);
       setDestination((workspaces.data() || []).find(row => row.id !== workspace.id)?.id || '');
     }
-    function restoreWorkspaceFocus(id: string) {
-      queueMicrotask(() => {
-        const button = mount.querySelector<HTMLButtonElement>(`[data-workspace-id="${id}"]`)
-          || mount.querySelector<HTMLButtonElement>(`[data-workspace-id="${selection().workspaceId}"]`);
-        button?.focus();
-      });
-    }
-    function selectWorkspaceWithKey(event: KeyboardEvent) {
-      const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
-      const rows = workspaces.data() || [];
-      if (!keys.includes(event.key) || !rows.length) return;
-      event.preventDefault();
-      const focused = (event.target as HTMLElement).closest<HTMLElement>('[data-workspace-id]');
-      const index = rows.findIndex(row => row.id === focused?.dataset.workspaceId);
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1
-        : (index + (event.key === 'ArrowLeft' ? -1 : 1) + rows.length) % rows.length;
-      const workspace = rows[next]!;
-      mount.querySelector<HTMLButtonElement>(`[data-workspace-id="${workspace.id}"]`)?.focus();
-      act(() => controller.selectWorkspace(workspace.id));
+    function restoreWorkspaceFocus() {
+      queueMicrotask(() => mount.querySelector<HTMLButtonElement>('.workspace-selector-trigger')?.focus());
     }
     return <>
       <div class="shell-titlebar" aria-hidden="true"/>
-      <footer class="workspace-bar" aria-label="Workspaces">
-        <div class="workspace-tabs" role="tablist" aria-label="Workspaces" onKeyDown={selectWorkspaceWithKey}>
-          <For each={workspaces.data()}>{workspace => <WorkspaceTab workspace={workspace} theme={theme.resolved()}
-            selected={workspace.id === selection().workspaceId} canRemove={(workspaces.data()?.length || 0) > 1}
-            onSelect={() => act(() => controller.selectWorkspace(workspace.id))}
-            onRename={() => edit('rename', workspace)} onRemove={() => remove(workspace)}/>}</For>
-        </div>
-        <IconButton variant="ghost" size="sm" label="New workspace" icon="plus" onClick={() => edit('create')}/>
-      </footer>
       <Show when={!selectedAgent()}><NavigationBar search={searchAddresses} api={api.tabs} report={report} run={act}
         tab={selection().native.find(tab => tab.local && tab.active && tab.id === selection().selectedId)}/></Show>
       <aside id="hydra-sidebar" class="sidebar" aria-label="Workspace tabs">
+        <WorkspaceSelector workspaces={workspaces.data() || []} current={current()}
+          onSelect={id => act(() => controller.selectWorkspace(id))} onCreate={() => edit('create')}
+          onRename={workspace => edit('rename', workspace)} onRemove={remove}/>
         <Button class="new-tab" variant="ghost" onClick={() => setNewTabOpen(true)}><Icon name="plus" size={15}/>New tab</Button>
         <SidebarTabs tabs={visibleTabs()} workspaceId={selection().workspaceId} selectedId={selection().selectedId}
           folders={(folders.data() ?? []).filter(folder => folder.workspaceId === selection().workspaceId)} memberships={memberships.data() ?? []}
@@ -242,7 +219,7 @@ async function start() {
           </div>
         </section>
       </Dialog>
-      <Dialog id="hydra-menu" open={editing() !== null} onClose={() => { setEditing(null); restoreWorkspaceFocus(editId()); }}
+      <Dialog id="hydra-menu" open={editing() !== null} onClose={() => { setEditing(null); restoreWorkspaceFocus(); }}
         title={editing() === 'create' ? 'New workspace' : 'Edit workspace'} description="Keep work, life, and curiosity in their own spaces.">
         <form onSubmit={event => {
           event.preventDefault();
@@ -254,7 +231,7 @@ async function start() {
             try {
               if (mode === 'create') await controller.createWorkspace(value, appearance);
               else await controller.updateWorkspace(id, {name: value, ...appearance});
-              setEditing(null); restoreWorkspaceFocus(id || controller.state().workspaceId);
+              setEditing(null); restoreWorkspaceFocus();
             } finally { setSaving(false); }
           });
         }}>
@@ -272,7 +249,7 @@ async function start() {
         </form>
       </Dialog>
       <Dialog id="hydra-remove-workspace" open={removing() !== null}
-        onClose={() => { const id = removing()?.id || ''; setRemoving(null); restoreWorkspaceFocus(id); }}
+        onClose={() => { setRemoving(null); restoreWorkspaceFocus(); }}
         title={`Remove “${removing()?.name || 'workspace'}”?`}
         description={movingTabs() ? 'Move its tabs to another workspace. Your open pages and history will stay intact.' : 'This workspace is empty. Your other workspaces will stay as they are.'}>
         <form onSubmit={event => {

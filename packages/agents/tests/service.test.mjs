@@ -47,15 +47,26 @@ test('summary, work and payload are separate; replay is ordered and retries do n
   assert.ok(!JSON.stringify(events).includes('LARGE'));
   assert.equal((await store.get(sessions, request.sessionId)).resumeId, 'provider-thread');
 });
-test('one active turn, cancellation, and failed streams remain visible without a false final', async t => {
+test('cancellation preserves recorded progress without a false final', async t => {
+  const ready = Promise.withResolvers();
   const {store, service, input} = await fixture(t, async function* ({signal}) {
     yield {type: 'item', id: 'partial', kind: 'commentary', text: 'Still working'};
+    yield {type: 'item', id: 'tool', kind: 'tool', text: 'Read file', payload: {result: 'Recorded output'}};
+    yield {type: 'item', id: 'summary', kind: 'thinking', text: 'Checking the result'};
+    yield {type: 'item', id: 'answer', kind: 'answer', text: 'Partial response'};
+    ready.resolve();
     await new Promise((resolve, reject) => {signal.addEventListener('abort', () => reject(new Error('aborted')), {once: true});});
   });
   const request = input(); await service.create(request);
   await assert.rejects(service.send(request.sessionId, {id: randomUUID(), prompt: 'Second'}), /Wait/);
+  await ready.promise;
+  const before = await store.listWork(request.id);
   service.cancel(request.sessionId);
   const result = await settled(store, request.id); assert.equal(result.status, 'cancelled'); assert.equal(result.final, '');
+  assert.equal(before.length, 4);
+  assert.deepEqual(await store.listWork(request.id), before);
+  const tool = before.find(item => item.kind === 'tool');
+  assert.ok((await store.readPayload(tool.payload)).size > 0);
 });
 test('turn history is cursor paginated and an interrupted host resumes history without rerunning', async t => {
   const {store, service, input} = await fixture(t, async function* () {yield {type: 'final', text: 'Answer'};});

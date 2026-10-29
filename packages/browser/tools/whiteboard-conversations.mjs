@@ -100,8 +100,43 @@ try {
     await screenshot('approval-before-after-embedded');
     await click('.wb-conversation-content');
     await click('[data-action="stop"]');
-    await until('stopped approval', () => evaluate(`${el('.turn-error')}?.textContent.includes('cancelled')`));
+    await until('stopped approval', () => evaluate(`${el('.turn-interrupted')}?.textContent === 'You interrupted the agent'`));
     console.log('PASS: scoped before/after preview and one-click approval layout in embedded whiteboard');
+  } else if (process.argv.includes('--cancel')) {
+    await until('live work', () => evaluate(`!!${el('.tool-group-heading')} && !!${el('.work-summary')}`));
+    await click('.tool-group-heading');
+    await click('.tool-heading');
+    await until('tool output', () => evaluate(`${el('.tool-output pre')}?.textContent.length > 0`));
+    const before = await evaluate(`${el('.tool-output pre')}.textContent`);
+    await screenshot('before-interruption');
+    await click('.composer button');
+    await until('cancelled', () => evaluate(`${el('.turn-interrupted')}?.textContent === 'You interrupted the agent'`));
+    const checkCancelled = async () => {
+      assert.equal(await evaluate(`${el('.work-heading')}.getAttribute('aria-expanded')`), 'true');
+      assert.ok(await evaluate(`${el('.work-timeline')}.textContent.includes('Reading the note')`));
+      assert.equal(await evaluate(`${el('.work-summary')}.textContent`), 'Checking the nearby note and mockup.');
+      assert.equal(await evaluate(`!!${el('.turn-error')} || !!${el('.is-active')}`), false);
+      assert.equal(await evaluate(`${el('.turn-interrupted')}.previousElementSibling.className`), 'work-timeline');
+    };
+    await checkCancelled();
+    assert.equal(await evaluate(`${el('.tool-output pre')}.textContent`), before);
+    await screenshot('after-interruption-expanded-output');
+    await evaluate(`${el('.tool-group-heading')}.scrollIntoView({block: 'center'})`);
+    await click('.tool-group-heading');
+    await until('tool group collapsed', () => evaluate(`!${el('.tool-output')}`));
+    await evaluate(`${el('.work-heading')}.scrollIntoView({block: 'start'})`);
+    await screenshot('after-interruption');
+    await click('.work-heading');
+    assert.equal(await evaluate(`!!${el('.work-timeline')}`), false);
+    await click('.work-heading');
+    await saved();
+    await stop(); await start();
+    await until('restored board', () => evaluate('hydra.whiteboards.snapshot().length > 0'));
+    await evaluate(`hydra.workspaces.selectTab(hydra.database.snapshot().tabs.find(t => t.url === 'hydra-whiteboard://${id}').id)`);
+    await until('reopened cancelled history', () => evaluate(`!!${el('.turn-interrupted')} && !!${el('.work-summary')}`));
+    await checkCancelled();
+    await screenshot('reopened-interruption');
+    console.log('PASS: cancellation retains activity, expanded tool output and summary; reopened history stays visible');
   } else {
   await until('live work', () => evaluate(`${el('.work-timeline')}?.textContent.includes('read_whiteboard_card')`)); await screenshot('03-reading-whiteboard');
   await writeFile(path.join(artifacts, 'release'), 'ready');
@@ -288,7 +323,7 @@ try {
   await until('inactive conversation deleted', async () => !(await board()).cards.some(item => item.id === card.id));
   }
   await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots}, null, 2));
-  if (!process.argv.includes('--approval-preview')) console.log('PASS: conversation links create tabs, link menu and keyboard access, crosshair sizing with pan/zoom and cancellation, Markdown and HTML link menus, persistence, and existing conversation checks');
+  if (!process.argv.includes('--approval-preview') && !process.argv.includes('--cancel')) console.log('PASS: conversation links create tabs, link menu and keyboard access, crosshair sizing with pan/zoom and cancellation, Markdown and HTML link menus, persistence, and existing conversation checks');
   console.log(screenshots.join('\n'));
 } catch (error) {await screenshot('failure').catch(() => {}); console.error('Artifacts:', artifacts); throw error;}
 finally {await stop(); await viewer.close(); events.end(); browserLog.end();}

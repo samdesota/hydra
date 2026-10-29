@@ -1,12 +1,14 @@
 import {folderTree} from './folder-tree';
 import {For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX} from 'solid-js';
-import type {SavedTab} from './model';
+import type {SavedTab, Workspace} from './model';
+import {MoveToMenu} from './move-to-menu';
 import type {Folder, FolderTab, SidebarMove} from './folder-model';
 import {FolderName} from './folder-name';
 import {createSidebarDrag, type SidebarItem} from './sidebar-drag';
 import {Button, Dialog, Icon, IconButton} from './design-system';
 
 export function SidebarTabs(props: {
+  workspaces: Workspace[]; moveToWorkspace: (id: string, workspaceId: string) => Promise<void>;
   tabs: SavedTab[]; folders: Folder[]; memberships: FolderTab[]; workspaceId: string; selectedId: string;
   renderTab: (tab: () => SavedTab) => JSX.Element;
   createFolder: (tabIds: string[], parentId?: string | null) => Promise<string>;
@@ -159,6 +161,13 @@ export function SidebarTabs(props: {
     <div ref={shield} class="tab-drag-shield" popover="manual" aria-hidden="true" onLostPointerCapture={() => {if (drag.active()) drag.cancel();}}/>
     <div ref={menu} class="workspace-menu sidebar-menu" popover="auto" role="menu" aria-label="Sidebar actions" onKeyDown={event => {
       if (event.key === 'Escape' || event.key === 'Tab') {menu.hidePopover(); menuFocus?.focus();}
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+        event.preventDefault();
+        const buttons = [...menu.querySelectorAll<HTMLButtonElement>(':scope > button:not(:disabled), :scope > .sidebar-move > button')];
+        const index = buttons.indexOf((menu.getRootNode() as ShadowRoot).activeElement as HTMLButtonElement);
+        buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+          : (index + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length]?.focus();
+      }
     }}><button type="button" role="menuitem" disabled={busy()} onClick={() => {menu.hidePopover(); void create(false);}}>
       <Icon name="folder" size={15}/>Create new folder</button>
       <Show when={contextItem()?.kind === 'folder'}>
@@ -168,6 +177,13 @@ export function SidebarTabs(props: {
         <button type="button" role="menuitem" class="sidebar-remove-folder" onClick={() => {
           menu.hidePopover(); setRemoveError(''); setRemoving(folderById().get(contextItem()!.id) ?? null);
         }}><Icon name="trash" size={15}/>Remove folder</button>
+      </Show>
+      <Show when={contextItem()}>
+        <MoveToMenu workspaces={props.workspaces} workspaceId={props.workspaceId} onMove={workspaceId => {
+          const id = contextItem()!.id;
+          menu.hidePopover();
+          void props.moveToWorkspace(id, workspaceId).catch(props.report);
+        }}/>
       </Show>
       <Show when={contextItem()?.kind === 'tab'}>
         <button type="button" role="menuitem" class="sidebar-close-tab" onClick={() => {

@@ -330,6 +330,49 @@ try {
     await until('nested rows restored', () => cdp.evaluate(shell, `!!${element(folderRow(deep))}`));
     await screenshot('nested-folders-restored');
   });
+  await check('Move to submenu transfers tabs and nested folders and follows the destination', async () => {
+    const destination = await cdp.evaluate(shell, 'hydra.workspaces.createWorkspace("Move destination")');
+    const existing = await cdp.evaluate(shell, `hydra.workspaces.createTab('hydra-agent://' + crypto.randomUUID(), 'Existing destination tab')`);
+    const source = await cdp.evaluate(shell, 'hydra.workspaces.createWorkspace("Move source")');
+    await click('.new-tab'); await key('Enter', 'Enter');
+    await until('real whiteboard created', () => cdp.evaluate(shell, `!!${element('.wb')}`));
+    const tab = await cdp.evaluate(shell, `hydra.database.snapshot().tabs.find(tab => tab.id === hydra.workspaces.state().selectedId)`);
+    const folder = await cdp.evaluate(shell, `hydra.workspaces.createFolder([${JSON.stringify(tab.id)}])`);
+    await modifiedClick(row(tab.id) + ' .tab-select', 0, 'right');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...await point('.sidebar-move-trigger')}, shell);
+    await until('move submenu opens on hover', () => cdp.evaluate(shell, `${element('.sidebar-move-menu')}.matches(':popover-open')`));
+    assert.equal(await cdp.evaluate(shell, `${element(`[data-move-workspace-id="${source.id}"]`)}.disabled`), true);
+    await screenshot('move-tab-submenu');
+    await click(`[data-move-workspace-id="${destination.id}"]`);
+    await until('moved tab selected', () => cdp.evaluate(shell, `hydra.workspaces.state().workspaceId === ${JSON.stringify(destination.id)} && hydra.workspaces.state().selectedId === ${JSON.stringify(tab.id)}`));
+    assert.deepEqual(await domOrder(), [existing.id, tab.id]);
+    assert.ok(!(await snapshot()).folderTabs.some(row => row.id === tab.id));
+    await screenshot('moved-tab-destination');
+    await cdp.evaluate(shell, `hydra.workspaces.selectWorkspace(${JSON.stringify(source.id)})`);
+    const child = await cdp.evaluate(shell, `hydra.workspaces.createTab('data:text/html,<title>Project notes</title><h1>Project notes</h1>', 'Project notes')`);
+    await cdp.evaluate(shell, `hydra.workspaces.moveSidebarItems({ids:[${JSON.stringify(child.id)}], workspaceId:${JSON.stringify(source.id)}, folderId:${JSON.stringify(folder)}, beforeId:null})`);
+    const nested = await cdp.evaluate(shell, `hydra.workspaces.createFolder([${JSON.stringify(child.id)}], ${JSON.stringify(folder)})`);
+    await cdp.evaluate(shell, `hydra.workspaces.updateFolder(${JSON.stringify(folder)}, {name:'Project folder'});`);
+    await cdp.evaluate(shell, `hydra.workspaces.updateFolder(${JSON.stringify(nested)}, {name:'Nested folder', collapsed:1});`);
+    await modifiedClick(folderRow(folder) + ' .folder-name', 0, 'right');
+    await cdp.evaluate(shell, `${element('.sidebar-move-trigger')}.focus()`);
+    await key('ArrowRight', 'ArrowRight');
+    await until('keyboard submenu focus', () => cdp.evaluate(shell, `${element('.sidebar-move-menu')}.contains(${root}.activeElement)`));
+    await key('ArrowLeft', 'ArrowLeft');
+    assert.equal(await cdp.evaluate(shell, `${root}.activeElement === ${element('.sidebar-move-trigger')}`), true);
+    await key('ArrowRight', 'ArrowRight');
+    await screenshot('move-folder-submenu');
+    await click(`[data-move-workspace-id="${destination.id}"]`);
+    await until('moved folder destination', () => cdp.evaluate(shell, `hydra.workspaces.state().workspaceId === ${JSON.stringify(destination.id)} && hydra.workspaces.state().selectedId === ${JSON.stringify(child.id)}`));
+    assert.equal((await snapshot()).folders.find(row => row.id === nested).collapsed, 1);
+    assert.equal((await snapshot()).folderTabs.find(row => row.id === nested).folderId, folder);
+    assert.equal((await snapshot()).tabs.find(row => row.id === child.id).workspaceId, destination.id);
+    await screenshot('moved-folder-destination');
+    const expected = await snapshot(); await stop(); await start();
+    assert.deepEqual((await snapshot()).folders, expected.folders);
+    assert.deepEqual((await snapshot()).folderTabs, expected.folderTabs);
+  });
+
 } finally {
   await stop(); browserLog.end(); events.end(); console.log('Artifacts:', artifacts);
 }

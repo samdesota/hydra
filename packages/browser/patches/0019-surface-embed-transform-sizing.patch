@@ -1,0 +1,69 @@
+diff --git a/third_party/blink/public/web/web_plugin_container.h b/third_party/blink/public/web/web_plugin_container.h
+--- a/third_party/blink/public/web/web_plugin_container.h
++++ b/third_party/blink/public/web/web_plugin_container.h
+@@ -61,6 +61,10 @@
+ 
+   // Returns the element containing this plugin.
+   virtual WebElement GetElement() = 0;
++
++  // Untransformed content size in the same coordinates as the plugin layer.
++  // Unlike window geometry, this excludes ancestor CSS transforms.
++  virtual gfx::Size GetContentSize() const = 0;
+ 
+   // Returns the owning document for the plugin.
+   virtual WebDocument GetDocument() = 0;
+diff --git a/third_party/blink/renderer/core/exported/web_plugin_container_impl.h b/third_party/blink/renderer/core/exported/web_plugin_container_impl.h
+--- a/third_party/blink/renderer/core/exported/web_plugin_container_impl.h
++++ b/third_party/blink/renderer/core/exported/web_plugin_container_impl.h
+@@ -116,6 +116,7 @@
+ 
+   // WebPluginContainer methods
+   WebElement GetElement() override;
++  gfx::Size GetContentSize() const override { return Size(); }
+   WebDocument GetDocument() override;
+   void DispatchProgressEvent(const WebString& type,
+                              bool length_computable,
+diff --git a/components/surface_embed/renderer/surface_embed_web_plugin.h b/components/surface_embed/renderer/surface_embed_web_plugin.h
+--- a/components/surface_embed/renderer/surface_embed_web_plugin.h
++++ b/components/surface_embed/renderer/surface_embed_web_plugin.h
+@@ -128,6 +128,7 @@
+   std::optional<blink::FrameVisualProperties> sent_visual_properties_;
+   std::optional<bool> sent_last_is_visible_;
+ 
++  gfx::Size last_content_size_;
+   gfx::Rect last_window_rect_;
+   gfx::Rect last_clip_rect_;
+   gfx::Rect last_unobscured_rect_;
+diff --git a/components/surface_embed/renderer/surface_embed_web_plugin.cc b/components/surface_embed/renderer/surface_embed_web_plugin.cc
+--- a/components/surface_embed/renderer/surface_embed_web_plugin.cc
++++ b/components/surface_embed/renderer/surface_embed_web_plugin.cc
+@@ -209,12 +209,15 @@
+   // Note: Layer bounds are set by WebPluginContainerImpl::Paint()
+   // so we don't need to set them here for the time being.
+ 
+-  if (last_window_rect_ == window_rect && last_clip_rect_ == clip_rect &&
++  const gfx::Size content_size = container_->GetContentSize();
++  if (last_content_size_ == content_size &&
++      last_window_rect_ == window_rect && last_clip_rect_ == clip_rect &&
+       last_unobscured_rect_ == unobscured_rect &&
+       last_is_visible_ == is_visible && !frame_sink_id_changed_) {
+     return;
+   }
+ 
++  last_content_size_ = content_size;
+   last_window_rect_ = window_rect;
+   last_clip_rect_ = clip_rect;
+   last_unobscured_rect_ = unobscured_rect;
+@@ -383,8 +386,10 @@
+   pending_visual_properties.root_widget_viewport_segments.assign(
+       viewport_segments.begin(), viewport_segments.end());
+   pending_visual_properties.rect_in_local_root = last_window_rect_;
+-  pending_visual_properties.local_frame_size =
+-      gfx::Size(last_window_rect_.width(), last_window_rect_.height());
++  // The compositor applies ancestor transforms to the plugin layer. Sizing
++  // the guest from the transformed window rect applies that scale a second
++  // time, leaving the guest surface smaller than its layer when zooming out.
++  pending_visual_properties.local_frame_size = last_content_size_;
+   pending_visual_properties.compositor_viewport = last_clip_rect_;
+   pending_visual_properties.compositing_scale_factor = 1.0f;
+   pending_visual_properties.cursor_accessibility_scale_factor = 1.0f;

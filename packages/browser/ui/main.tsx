@@ -187,7 +187,7 @@ async function start() {
           onSelect={id => act(() => controller.selectWorkspace(id))} onCreate={() => edit('create')}
           onRename={workspace => edit('rename', workspace)} onRemove={remove}/>
         <Button class="new-tab" variant="ghost" onClick={() => setNewTabOpen(true)}><Icon name="plus" size={15}/>New tab</Button>
-        <SidebarTabs workspaces={workspaces.data() ?? []} moveToWorkspace={controller.moveItemToWorkspace} tabs={visibleTabs()} workspaceId={selection().workspaceId} selectedId={selection().selectedId}
+        <SidebarTabs workspaces={workspaces.data() ?? []} moveToWorkspace={controller.moveItemsToWorkspace} tabs={visibleTabs()} workspaceId={selection().workspaceId} selectedId={selection().selectedId}
           folders={(folders.data() ?? []).filter(folder => folder.workspaceId === selection().workspaceId)} memberships={memberships.data() ?? []}
           closeTab={controller.closeTab} removeFolder={controller.removeFolder} createFolder={controller.createFolder} updateFolder={controller.updateFolder} moveItems={controller.moveSidebarItems} report={report} renderTab={tab => <>
             <Button variant="ghost" class="tab-select" title={agentIdFromUrl(tab().url) ? tab().title : tab().url} aria-current={selection().selectedId === tab().id ? 'page' : undefined}

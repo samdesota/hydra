@@ -1010,7 +1010,7 @@ test('context moves append native, whiteboard and agent tabs and select them in 
     const folder = await f.controller.createFolder([board.id, agent.id]);
     for (const id of [f.ids[1], board.id, agent.id]) {
       await f.controller.selectWorkspace(f.home);
-      await f.controller.moveItemToWorkspace(id, f.other);
+      await f.controller.moveItemsToWorkspace([id], f.other);
       const state = f.repository.snapshot();
       assert.equal(f.controller.state().workspaceId, f.other);
       assert.equal(f.controller.state().selectedId, id);
@@ -1024,6 +1024,22 @@ test('context moves append native, whiteboard and agent tabs and select them in 
   });
 });
 
+test('context moves transfer all selected tabs in order and retain the context tab after restart', async () => {
+  await withCloseFixture(async f => {
+    const ids = [f.ids[0], f.ids[1]];
+    await f.controller.moveItemsToWorkspace(ids, f.other, ids[0]);
+    const state = f.repository.snapshot();
+    assert.deepEqual(state.tabs.filter(tab => tab.workspaceId === f.other)
+      .sort((a, b) => a.position.localeCompare(b.position)).slice(-2).map(tab => tab.id), ids);
+    assert.equal(state.tabs.find(tab => tab.id === f.ids[2])?.workspaceId, f.home);
+    assert.equal(f.controller.state().workspaceId, f.other);
+    assert.equal(f.controller.state().selectedId, ids[0]);
+    await f.restart();
+    assert.ok(f.repository.snapshot().tabs.filter(tab => ids.includes(tab.id)).every(tab => tab.workspaceId === f.other));
+    assert.equal(f.controller.state().selectedId, ids[0]);
+  });
+});
+
 test('context folder moves retain descendants, collapse state and selection, and append at root', async () => {
   await withCloseFixture(async f => {
     const outer = await f.controller.createFolder([f.ids[0], f.ids[1]]);
@@ -1031,7 +1047,7 @@ test('context folder moves retain descendants, collapse state and selection, and
     await f.controller.updateFolder(inner, {name: 'Nested', collapsed: 1});
     await f.controller.selectTab(f.ids[0]);
     const before = f.repository.snapshot();
-    await f.controller.moveItemToWorkspace(outer, f.other);
+    await f.controller.moveItemsToWorkspace([outer], f.other);
     const state = f.repository.snapshot();
     assert.equal(f.controller.state().workspaceId, f.other);
     assert.equal(f.controller.state().selectedId, f.ids[0]);
@@ -1043,7 +1059,7 @@ test('context folder moves retain descendants, collapse state and selection, and
     assert.ok(state.folders.find(row => row.id === outer)!.position > state.tabs.find(row => row.id === f.foreign)!.position);
     await f.controller.selectWorkspace(f.home);
     const empty = await f.controller.createFolder([]);
-    await f.controller.moveItemToWorkspace(empty, f.other);
+    await f.controller.moveItemsToWorkspace([empty], f.other);
     assert.equal(f.controller.state().selectedId, f.ids[0], 'retain destination selection when moving an unrelated folder');
     await f.restart();
     assert.deepEqual(f.repository.snapshot().folderTabs, before.folderTabs);
@@ -1056,14 +1072,14 @@ test('moving a nested empty folder detaches it and handles an empty destination'
     const inner = await f.controller.createFolder([], outer);
     const destination = await f.controller.createWorkspace('Empty');
     await f.controller.selectWorkspace(f.home);
-    await f.controller.moveItemToWorkspace(inner, destination.id);
+    await f.controller.moveItemsToWorkspace([inner], destination.id);
     assert.equal(f.controller.state().workspaceId, destination.id);
     assert.equal(f.controller.state().selectedId, '');
     const state = f.repository.snapshot();
     assert.equal(state.folders.find(row => row.id === inner)?.workspaceId, destination.id);
     assert.equal(state.folders.find(row => row.id === outer)?.workspaceId, f.home);
     assert.ok(!state.folderTabs.some(row => row.id === inner));
-    await f.controller.moveItemToWorkspace(inner, destination.id);
+    await f.controller.moveItemsToWorkspace([inner], destination.id);
     assert.deepEqual(f.repository.snapshot(), state, 'current workspace is a no-op');
   });
 });

@@ -34,6 +34,7 @@ export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; rea
     batch(() => {setZoom(view.zoom); setPan(view.pan);});
   }
   const commandHeld = commandShield();
+  const [gestureActive, setGestureActive] = createSignal(false);
   const [deleteGroup, setDeleteGroup] = createSignal<string>();
   const markdownEditors = new Map<string, MarkdownControls>();
   const [cardMenu, setCardMenu] = createSignal<{id: string; x: number; y: number; column?: TableContext}>();
@@ -139,7 +140,7 @@ export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; rea
   const worldPoint = (event: MouseEvent) => {const r = viewport.getBoundingClientRect(); return {x: (event.clientX - r.left - pan().x) / zoom(), y: (event.clientY - r.top - pan().y) / zoom()};};
   const center = () => ({x: (viewport.clientWidth / 2 - pan().x) / zoom() - 170, y: (viewport.clientHeight / 2 - pan().y) / zoom() - 140});
   const applyViewport = (view: Viewport) => batch(() => {setPan(view.pan); setZoom(view.zoom);});
-  const ownsTrackpad = nativeTrackpad(() => viewport, () => !expandedAsset() && !fullscreen(), () => ({pan: pan(), zoom: zoom()}), applyViewport);
+  const ownsTrackpad = nativeTrackpad(() => viewport, () => !expandedAsset() && !fullscreen(), () => ({pan: pan(), zoom: zoom()}), applyViewport, setGestureActive);
   function zoomTo(next: number, x = viewport.clientWidth / 2, y = viewport.clientHeight / 2) {
     applyViewport(transformViewport({pan: pan(), zoom: zoom()}, next / zoom(), {x, y}));
   }
@@ -285,7 +286,7 @@ export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; rea
         <Show when={marquee()}>{rect => <div class="wb-marquee" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
         <Show when={placement()}>{rect => <div class="wb-placement" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
       </div>
-      <Show when={commandHeld()}><div class="wb-command-shield" aria-hidden="true"
+      <Show when={commandHeld() || gestureActive()}><div class="wb-command-shield" aria-hidden="true"
         on:pointerdown={event => {event.preventDefault(); event.stopPropagation();}}/></Show>
     </div>
     <Show when={!props.readonly}><div ref={menu} popover="auto" class="wb-context-menu" role="menu" aria-label="Add a card" onKeyDown={event => {

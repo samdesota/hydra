@@ -1,6 +1,6 @@
 --- a/chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.mm
 +++ b/chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.mm
-@@ -5,6 +5,11 @@
+@@ -5,6 +5,12 @@
  #import "chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.h"
  
  #include <cmath>
@@ -9,23 +9,31 @@
 +#include "base/json/json_writer.h"
 +#include "base/strings/utf_string_conversions.h"
 +#include "base/values.h"
++#include "content/public/browser/surface_embed_connector.h"
  
  #include "base/strings/sys_string_conversions.h"
  #include "chrome/browser/actor/ui/actor_overlay_ui.h"
-@@ -134,22 +139,78 @@
+@@ -134,22 +140,86 @@
  
  // NSWindow events.
  
 +// Send raw two-finger geometry to the shell. AppKit's recognized scroll and
 +// magnify streams cannot describe simultaneous translation and scale. Keep this
-+// bridge scoped to trusted Hydra UI; embedded websites retain native gestures.
++// bridge scoped to trusted Hydra UI; embedded websites retain native gestures
++// until the shell activates its navigation shield.
 +- (void)sendHydraTrackpadEvent:(NSEvent*)event cancelled:(BOOL)cancelled {
 +  content::WebContents* contents = self.webContents;
++  // SurfaceEmbed panes have separate WebContents. Resolve only their actual
++  // embedder chain, and dispatch exclusively into the trusted shell.
++  while (contents && contents->GetSurfaceEmbedConnector()) {
++    contents = contents->GetSurfaceEmbedConnector()->GetParentWebContents();
++  }
 +  if (!contents || contents->GetLastCommittedURL() !=
 +                       GURL("chrome://webui-browser/")) {
 +    return;
 +  }
-+  NSView* view = self.nsView;
++  auto* host_view = contents->GetRenderWidgetHostView();
++  NSView* view = host_view ? host_view->GetNativeView().GetNativeNSView() : nil;
 +  if (!view || !view.window.isKeyWindow) {
 +    return;
 +  }
@@ -33,13 +41,14 @@
 +  NSPoint anchor = [view convertPoint:event.locationInWindow fromView:nil];
 +  base::DictValue detail;
 +  detail.Set("command", command);
++  detail.Set("timestamp", event.timestamp * 1000.0);
 +  detail.Set("cancelled", static_cast<bool>(cancelled));
 +  detail.Set("anchor", base::DictValue()
 +                           .Set("x", static_cast<double>(anchor.x))
 +                           .Set("y", static_cast<double>(view.isFlipped
 +                               ? anchor.y : NSHeight(view.bounds) - anchor.y)));
 +  base::ListValue touches;
-+  if (command && !cancelled) {
++  if (!cancelled) {
 +    // AppKit reports normalized coordinates and device dimensions in points.
 +    // Keep logical screen points; never mix pinch's synthetic deltaY
 +    // (logarithmic scale) with translation.
@@ -91,3 +100,38 @@
    [_historySwiper touchesEndedWithEvent:event];
  }
  
+--- a/content/public/browser/surface_embed_connector.h
++++ b/content/public/browser/surface_embed_connector.h
+@@ -84,6 +84,9 @@
+
+   virtual ~SurfaceEmbedConnector() = default;
+
++  // The actual embedding WebContents; valid for the lifetime of the connector.
++  virtual WebContents* GetParentWebContents() const = 0;
++
+   virtual Delegate* GetDelegate() = 0;
+
+   // Called when the visibility of the parent frame changes.
+--- a/content/browser/surface_embed/surface_embed_connector_impl.h
++++ b/content/browser/surface_embed/surface_embed_connector_impl.h
+@@ -74,6 +74,7 @@
+   TextInputManager* GetTextInputManager();
+
+   // SurfaceEmbedConnector:
++  WebContents* GetParentWebContents() const override;
+   SurfaceEmbedConnector::Delegate* GetDelegate() override;
+   void OnSynchronizeVisualProperties(
+       const blink::FrameVisualProperties& visual_properties) override;
+--- a/content/browser/surface_embed/surface_embed_connector_impl.cc
++++ b/content/browser/surface_embed/surface_embed_connector_impl.cc
+@@ -258,6 +258,10 @@
+       view_->UpdateRenderThrottlingStatus();
+     }
+   }
++}
++
++WebContents* SurfaceEmbedConnectorImpl::GetParentWebContents() const {
++  return parent_web_contents();
+ }
+
+ // static

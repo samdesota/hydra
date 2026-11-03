@@ -31,6 +31,7 @@ await writeFile(root+'/sdk-pid',String(process.pid));
 for await (const chunk of process.stdin) {}
 const emit = value => process.stdout.write(JSON.stringify(value)+'\\n');
 emit({type:'thread.started',thread_id:'fixture-thread'});
+if (${process.argv.includes('--recovery')}) emit({method:'error',params:{willRetry:true,error:{message:'WebSocket stream disconnected'}}});
 emit({type:'item.started',item:{id:'thought',type:'reasoning',text:''}});
 emit({method:'item/reasoning/summaryTextDelta',params:{itemId:'thought',summaryIndex:0,delta:'**I’ll check how turn summaries '}});
 emit({method:'item/reasoning/summaryTextDelta',params:{itemId:'thought',summaryIndex:0,delta:'and tool details are loaded.**'}});
@@ -201,6 +202,12 @@ try {
   await click('[aria-label="First prompt"]');await cdp.send('Input.insertText',{text:'Review the agent session design'},shell);
   await click('.agent-app .primary');
   await until('streamed work',()=>evaluate("return root.querySelector('.work-timeline')?.textContent.includes('Running a command');"));
+  if (process.argv.includes('--recovery')) {
+    await until('visible recovery',()=>evaluate("return root.querySelector('.work-timeline')?.textContent.includes('Codex is reconnecting');"));
+    await screenshot('transport-recovery');
+    await writeFile(path.join(artifacts,'results.json'),JSON.stringify({passed:true,screenshots},null,2));
+    console.log(screenshots.join('\n'));
+  } else {
   assert.equal(await requestCount('/payload/'),0);
   assert.equal(await evaluate("return root.querySelectorAll('.work-timeline .response-copy, .work-timeline .response-actions').length;"), 0);
   assert.deepEqual(await evaluate("return [...root.querySelectorAll('.tool-group-heading .tool-label')].map(e=>e.textContent);"), ['Searched the web, edited the board', 'Running a command']);
@@ -275,6 +282,7 @@ try {
   await until('Provider exits with browser',async()=> {try {process.kill(sdkPid,0);return false;} catch {return true;}},15000);
   console.log('PASS: native tab has no URL bar or web page; worker starts on demand; live tab reopen, summary-only loading, tool laziness, and browser shutdown');
   await writeFile(path.join(artifacts,'results.json'),JSON.stringify({passed:true,screenshots},null,2));console.log(screenshots.join('\n'));
+  }
   }
 } finally {
   const kill=setTimeout(()=>child.kill('SIGKILL'),5000);

@@ -15,7 +15,7 @@ import {openAdapter} from '../adapters/open.mjs';
 function fixture() {
   const sessionId = randomUUID(), self = {id: randomUUID(), kind: 'conversation', sessionId, x: 0, y: 500, width: 500, height: 400, content: ''};
   const note = {id: randomUUID(), kind: 'markdown', x: 0, y: 0, width: 300, height: 200, content: 'Launch on Friday'};
-  const asset = {id: randomUUID(), name: 'mockup.png', data: 'data:image/png;base64,aGVsbG8='};
+  const asset = {id: randomUUID(), name: 'mockup.png', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='};
   const image = {...note, id: randomUUID(), kind: 'image', x: 1000, y: 500, content: 'Mockup', assetId: asset.id};
   const board = {id: randomUUID(), title: 'Launch ideas', cards: [self, note, image], assets: [asset]};
   const binding = {boardId: board.id, cardId: self.id};
@@ -33,7 +33,7 @@ test('whiteboard tools read fresh scoped content, spatial references, pagination
   const first = parse(await context.call('read_whiteboard_card', {id: f.note.id}));
   assert.match(first.content, /^Updated/); assert.equal(first.nextOffset, 12000);
   assert.equal(parse(await context.call('read_whiteboard_card', {id: f.note.id, offset: first.nextOffset})).nextOffset, null);
-  assert.equal((await context.call('view_whiteboard_image', {id: f.image.id})).content[1].data, 'aGVsbG8=');
+  assert.equal((await context.call('view_whiteboard_image', {id: f.image.id})).content[1].data, 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=');
   for (let i = 0; i < 90; i++) f.board.cards.push({...f.note, id: randomUUID(), x: 5000 + i, content: `Far away ${i}`});
   const page = parse(await context.call('read_whiteboard', {query: 'Far away'}));
   assert.equal(page.total, 90); assert.equal(page.cards.length, 40); assert.equal(page.nextOffset, 40);
@@ -67,6 +67,14 @@ test('stdio MCP exposes scoped text and image tools and loses access after turn 
     assert.equal(pane.result.isError, undefined);
     assert.equal(parse(pane.result).id, f.note.id);
     assert.deepEqual(mutations[1], [f.binding, f.sessionId, {type: 'create', input: browser}]);
+    bridge.deactivate();
+    assert.equal((await request('tools/call', {name: 'read_whiteboard', arguments: {}})).result.isError, true);
+    assert.equal((await request('tools/call', {name: 'create_whiteboard_card', arguments: browser})).result.isError, true);
+    assert.equal(mutations.length, 2);
+    const refreshed = await whiteboardContext(f.read, f.binding, f.sessionId);
+    f.note.content = 'Fresh turn context';
+    bridge.activate(refreshed);
+    assert.equal(parse((await request('tools/call', {name: 'read_whiteboard_card', arguments: {id: f.note.id}})).result).content, 'Fresh turn context');
   } finally {await bridge.close();}
   assert.equal((await request('tools/call', {name: 'read_whiteboard', arguments: {}})).result.isError, true);
 });
@@ -110,7 +118,7 @@ test('all adapters supply board context and mutation tools with no filesystem fo
     const body = JSON.parse(options.body); assert.equal(body.tools.length, 10);
     if (++count === 1) {assert.match(body.messages.at(-1).content, /Launch ideas/); return new Response(JSON.stringify({message: {tool_calls: [{function: {name: 'view_whiteboard_image', arguments: {id: f.image.id}}}]}, done: true}) + '\n');}
     if (count === 2) {
-      assert.deepEqual(body.messages.at(-1).images, ['aGVsbG8=']);
+      assert.deepEqual(body.messages.at(-1).images, ['iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=']);
       return new Response(JSON.stringify({message: {tool_calls: [{function: {name: 'update_whiteboard_card', arguments: {id: f.note.id, patch: {content: 'Updated'}}}}]}, done: true}) + '\n');
     }
     return new Response(JSON.stringify({message: {content: 'Seen'}, done: true}) + '\n');

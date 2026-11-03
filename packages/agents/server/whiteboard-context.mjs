@@ -1,3 +1,4 @@
+import {imagePreview} from './image-preview.mjs';
 import {z} from 'zod';
 import {fileImportSchema} from '../../whiteboard/src/files.ts';
 import {agentCreateCardSchema, agentUpdateCardSchema, agentDeleteCardSchema} from '../../whiteboard/src/model.ts';
@@ -8,7 +9,7 @@ const imageArgs = z.object({id: z.uuid()}).strict();
 export const whiteboardTools = [
   {name: 'read_whiteboard', description: 'Read or search the current whiteboard index, including offscreen cards. Nearest cards first. Use nextOffset for more.', schema: indexArgs},
   {name: 'read_whiteboard_card', description: 'Read full Markdown, code, image caption, browser URL, or a conversation card title by ID from this whiteboard. Text is paginated; use nextOffset.', schema: cardArgs},
-  {name: 'view_whiteboard_image', description: 'View the actual image on this whiteboard by card ID. Requires a model with image support.', schema: imageArgs},
+  {name: 'view_whiteboard_image', description: 'View a bounded image preview by card ID. Original assets are preserved. Requires a model with image support.', schema: imageArgs},
 ].map(({schema, ...tool}) => ({...tool, inputSchema: z.toJSONSchema(schema), annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false}}));
 const mutationTools = [
   {name: 'create_whiteboard_card', type: 'create', description: 'Create a Markdown note, HTML/code card, image, or browser pane on this board. For browser panes, content is a URL (or about:blank); minimum size is 220 × 160. Supply x/y (top-left), width/height in board coordinates. Import images with import_whiteboard_file, then supply assetId. Code cards accept files: [{path, assetId}] and relative paths in HTML. Legacy inline image assets are also accepted.', schema: agentCreateCardSchema},
@@ -22,7 +23,7 @@ const fileListArgs = z.object({offset: z.number().int().min(0).default(0), query
 const fileTools = [
   {name: 'import_whiteboard_file', schema: fileImportSchema, description: 'Import a public HTTP(S) URL directly (no local download needed), or an absolute path within the writable session workspace or an attached folder. Preserves original bytes; returns assetId, MIME type, size and image dimensions. Supports PNG/JPEG/GIF/WebP/CSS/JS/JSON, up to 20 MiB/file and 100 MiB/board. Use the returned assetId for image cards or widget files; do not embed base64 in HTML.'},
   {name: 'list_whiteboard_files', schema: fileListArgs, description: 'List reusable files on this board, including metadata and referencing cards; never returns file bytes.'},
-  {name: 'view_whiteboard_file', schema: fileIdArgs, description: 'Inspect an imported image by assetId before placing or attaching it. Requires image support.'},
+  {name: 'view_whiteboard_file', schema: fileIdArgs, description: 'Inspect a bounded preview of an imported image by assetId before placing it. Original assets are preserved. Requires image support.'},
   {name: 'remove_whiteboard_file', schema: fileIdArgs, description: 'Remove an unused file from this board. Refuses while any card references it; detach or replace references first.'},
 ];
 whiteboardTools.push(...fileTools.map(({schema, ...tool}) => ({...tool, inputSchema: z.toJSONSchema(schema), annotations: {
@@ -86,9 +87,8 @@ export async function whiteboardContext(readBoard, binding, sessionId, mutateCar
         const {assetId} = fileIdArgs.parse(args), asset = board.assets.find(asset => asset.id === assetId);
         if (!asset) throw new Error('File not found on this whiteboard');
         const value = asset.data || await fileApi?.read(assetId);
-        const match = /^data:(image\/(?:png|jpeg|gif|webp));base64,(.+)$/.exec(value || '');
-        if (!match) throw new Error('This file is not an image');
-        return {content: [{type: 'text', text: asset.name}, {type: 'image', mimeType: match[1], data: match[2]}]};
+        const preview = await imagePreview(value);
+        return {content: [{type: 'text', text: `${asset.name}\n${preview.description}`}, {...preview.image}]};
       }
       const mutation = mutationTools.find(tool => tool.name === name);
       if (mutation) {
@@ -103,8 +103,8 @@ export async function whiteboardContext(readBoard, binding, sessionId, mutateCar
       if (name === 'view_whiteboard_image') {
         const asset = card.kind === 'image' && board.assets.find(asset => asset.id === card.assetId);
         if (!asset) throw new Error('This card is not an image.');
-        const [, mimeType, data] = /^data:([^;]+);base64,(.+)$/.exec(asset.data || await fileApi?.read(asset.id) || '');
-        return {content: [{type: 'text', text: card.content || asset.name}, {type: 'image', mimeType, data}]};
+        const preview = await imagePreview(asset.data || await fileApi?.read(asset.id));
+        return {content: [{type: 'text', text: `${card.content || asset.name}\n${preview.description}`}, {...preview.image}]};
       }
       const offset = input.offset, end = offset + 12000;
       return textResult({id: card.id, kind: card.kind, x: card.x, y: card.y, width: card.width, height: card.height,

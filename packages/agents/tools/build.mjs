@@ -46,7 +46,7 @@ async function copyDependencies(destination) {
     for (const dependency of Object.keys(pkg.optionalDependencies || {})) await copy(dependency, manifest, true);
     for (const dependency of Object.keys(pkg.peerDependencies || {})) await copy(dependency, manifest, true);
   }
-  for (const name of ['@438d/hydb', '@438d/hyapp', 'zod', '@openai/codex-sdk', '@anthropic-ai/claude-agent-sdk']) {
+  for (const name of ['@438d/hydb', '@438d/hyapp', 'zod', 'sharp', '@openai/codex-sdk', '@anthropic-ai/claude-agent-sdk']) {
     await copy(name, path.join(root, 'packages/agents/package.json'));
   }
 }

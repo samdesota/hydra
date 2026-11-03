@@ -1,7 +1,7 @@
 import {transformViewport, type Viewport} from './viewport';
 
 type Point = {x: number; y: number};
-export type TrackpadFrame = {command: boolean; cancelled: boolean; anchor: Point; touches: (Point & {id?: string})[]};
+export type TrackpadFrame = {timestamp?: number; command: boolean; cancelled: boolean; anchor: Point; touches: (Point & {id?: string})[]};
 
 // Device points are physical trackpad movement, not accelerated wheel deltas.
 // Keep this gain constant throughout and between gestures; never infer it from

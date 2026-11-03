@@ -1,28 +1,39 @@
-import {onCleanup, onMount} from 'solid-js';
+import {createEffect, onCleanup, onMount} from 'solid-js';
+import {doubleTapGesture} from './double-tap';
 import type {Viewport} from './viewport';
 import {trackpadGesture, type TrackpadFrame} from './trackpad-gesture';
 
 export function nativeTrackpad(viewport: () => HTMLElement, enabled: () => boolean,
-  read: () => Viewport, write: (view: Viewport) => void) {
+  read: () => Viewport, write: (view: Viewport) => void, setActive: (active: boolean) => void) {
   const gesture = trackpadGesture();
+  const doubleTap = doubleTapGesture();
   let suppressUntil = 0;
-  const reset = () => gesture.reset();
+  let activated = false;
+  const activate = (value: boolean) => {activated = value; setActive(value);};
+  const reset = () => {gesture.reset(); doubleTap.reset(); activate(false);};
+  createEffect(() => {if (!enabled()) reset();});
   onMount(() => {
     const listener = (event: Event) => {
       const frame = (event as CustomEvent<TrackpadFrame>).detail;
       const rect = viewport().getBoundingClientRect();
-      if (!enabled() || document.hidden || !frame.command || frame.cancelled || frame.touches.length !== 2) {
+      if (!enabled() || document.hidden) {
         if (gesture.tracking) {suppressUntil = performance.now() + 200;}
         reset(); return;
       }
-      if (!gesture.tracking && (frame.anchor.x < rect.left || frame.anchor.x > rect.right || frame.anchor.y < rect.top || frame.anchor.y > rect.bottom)) return;
-      const next = gesture.update({...frame, anchor: {x: frame.anchor.x - rect.left, y: frame.anchor.y - rect.top}}, read());
+      if (!gesture.tracking && (frame.anchor.x < rect.left || frame.anchor.x > rect.right || frame.anchor.y < rect.top || frame.anchor.y > rect.bottom)) {reset(); return;}
+      const active = doubleTap.update(frame);
+      activate(active);
+      if ((!frame.command && !active) || frame.cancelled || frame.touches.length !== 2) {
+        if (gesture.tracking) suppressUntil = performance.now() + 200;
+        gesture.reset(); return;
+      }
+      const next = gesture.update({...frame, command: frame.command || active, anchor: {x: frame.anchor.x - rect.left, y: frame.anchor.y - rect.top}}, read());
       if (!next) {reset(); return;}
       write(next);
     };
     const abort = () => {reset(); suppressUntil = 0;};
-    const release = (event: KeyboardEvent) => {if (event.key === 'Meta') abort();};
-    const nativeRelease = (event: Event) => {if ((event as CustomEvent).detail === false) abort();};
+    const release = (event: KeyboardEvent) => {if (event.key === 'Meta' && !activated) abort();};
+    const nativeRelease = (event: Event) => {if ((event as CustomEvent).detail === false && !activated) abort();};
     const visibility = () => {if (document.hidden) abort();};
     window.addEventListener('hydra-trackpad', listener);
     window.addEventListener('hydra-command-state', nativeRelease);

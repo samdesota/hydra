@@ -8,7 +8,7 @@ import {createSidebarDrag, type SidebarItem} from './sidebar-drag';
 import {Button, Dialog, Icon, IconButton} from './design-system';
 
 export function SidebarTabs(props: {
-  workspaces: Workspace[]; moveToWorkspace: (id: string, workspaceId: string) => Promise<void>;
+  workspaces: Workspace[]; moveToWorkspace: (ids: string[], workspaceId: string, contextId: string) => Promise<void>;
   tabs: SavedTab[]; folders: Folder[]; memberships: FolderTab[]; workspaceId: string; selectedId: string;
   renderTab: (tab: () => SavedTab) => JSX.Element;
   createFolder: (tabIds: string[], parentId?: string | null) => Promise<string>;
@@ -181,8 +181,9 @@ export function SidebarTabs(props: {
       <Show when={contextItem()}>
         <MoveToMenu workspaces={props.workspaces} workspaceId={props.workspaceId} onMove={workspaceId => {
           const id = contextItem()!.id;
+          const ids = selected().includes(id) ? selection() : [id];
           menu.hidePopover();
-          void props.moveToWorkspace(id, workspaceId).catch(props.report);
+          void props.moveToWorkspace(ids, workspaceId, id).catch(props.report);
         }}/>
       </Show>
       <Show when={contextItem()?.kind === 'tab'}>

@@ -330,6 +330,38 @@ try {
     await until('nested rows restored', () => cdp.evaluate(shell, `!!${element(folderRow(deep))}`));
     await screenshot('nested-folders-restored');
   });
+  await check('Move to transfers the selection and only the context tab when it is unselected', async () => {
+    const destination = await cdp.evaluate(shell, 'hydra.workspaces.createWorkspace("Multi move destination")');
+    const source = await cdp.evaluate(shell, 'hydra.workspaces.createWorkspace("Multi move source")');
+    const tabs = [];
+    for (const title of ['First selected', 'Second selected', 'Unselected']) {
+      tabs.push(await cdp.evaluate(shell, `hydra.workspaces.createTab('hydra-agent://' + crypto.randomUUID(), ${JSON.stringify(title)})`));
+    }
+    async function chooseDestination(id) {
+      await modifiedClick(row(id) + ' .tab-select', 0, 'right');
+      await click('.sidebar-move-trigger');
+      await until('multi move submenu open', () => cdp.evaluate(shell, `${element('.sidebar-move-menu')}.matches(':popover-open')`));
+    }
+    await click(row(tabs[0].id) + ' .tab-select');
+    await modifiedClick(row(tabs[1].id) + ' .tab-select', 4);
+    await chooseDestination(tabs[0].id);
+    await screenshot('multi-move-selection');
+    await click(`[data-move-workspace-id="${destination.id}"]`);
+    await until('selected tabs moved', async () => {
+      const state = await snapshot();
+      return tabs.slice(0, 2).every(tab => state.tabs.find(row => row.id === tab.id)?.workspaceId === destination.id);
+    });
+    assert.deepEqual(await domOrder(), tabs.slice(0, 2).map(tab => tab.id));
+    assert.equal((await snapshot()).tabs.find(row => row.id === tabs[2].id).workspaceId, source.id);
+    assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().selectedId'), tabs[0].id);
+    await screenshot('multi-move-destination');
+    await modifiedClick(row(tabs[1].id) + ' .tab-select', 4);
+    // Keep a different tab selected while opening the unselected tab's menu.
+    await chooseDestination(tabs[0].id);
+    await click(`[data-move-workspace-id="${source.id}"]`);
+    await until('unselected context tab moved alone', async () => (await snapshot()).tabs.find(row => row.id === tabs[0].id)?.workspaceId === source.id);
+    assert.equal((await snapshot()).tabs.find(row => row.id === tabs[1].id).workspaceId, destination.id);
+  });
   await check('Move to submenu transfers tabs and nested folders and follows the destination', async () => {
     const destination = await cdp.evaluate(shell, 'hydra.workspaces.createWorkspace("Move destination")');
     const existing = await cdp.evaluate(shell, `hydra.workspaces.createTab('hydra-agent://' + crypto.randomUUID(), 'Existing destination tab')`);

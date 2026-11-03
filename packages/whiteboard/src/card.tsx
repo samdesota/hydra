@@ -6,6 +6,7 @@ import type {BrowserRenderer, ConversationRenderer} from './editor';
 import type {Rect} from './selection';
 import {pointerDrag} from './pointer-drag';
 import {Show, createEffect, createSignal, onCleanup, onMount, untrack, useContext} from 'solid-js';
+import type {MarkdownControls} from './markdown-insert';
 import {RichMarkdown} from './rich-markdown';
 import {Markdown} from './markdown';
 import {resizeCard, type Board, type Card} from './model';
@@ -13,6 +14,7 @@ import {resizeCard, type Board, type Card} from './model';
 export type CardPatch = Partial<Pick<Card, 'x' | 'y' | 'width' | 'height' | 'content'>>;
 export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileResolver; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string;
   fullscreen?: boolean; obscured?: boolean; onFullscreen?: () => void; onExitFullscreen?: () => void; onCenter?: () => void;
+  onMarkdownReady?: (controls: MarkdownControls | undefined) => void;
   selected?: boolean; onSelect?: (extend: boolean) => void;
   onMove?: (event: PointerEvent, origin: {x: number; y: number}) => void; onBounds?: (rect: Rect) => void;
   onPatch?: (patch: CardPatch) => Promise<void>; onDelete?: () => void; onExpand?: () => void; report?: (error: unknown) => void}) {
@@ -219,7 +221,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
         </Show>
       </Show>
       <Show when={editing()} fallback={<>
-        <Show when={props.card.kind === 'markdown'}><Show when={!props.readonly} fallback={<Markdown text={props.card.content}/>}><RichMarkdown onReady={activate => {activateMarkdown = activate;}} text={props.card.content} onChange={content => {void props.onPatch?.({content}).catch(props.report);}}/></Show></Show>
+        <Show when={props.card.kind === 'markdown'}><Show when={!props.readonly} fallback={<Markdown text={props.card.content}/>}><RichMarkdown onReady={controls => {activateMarkdown = controls?.activate; props.onMarkdownReady?.(controls);}} text={props.card.content} onChange={content => {void props.onPatch?.({content}).catch(props.report);}}/></Show></Show>
         <Show when={props.card.kind === 'image'}><FileImage asset={props.board.assets.find(asset => asset.id === props.card.assetId)} resolveFile={props.resolveFile} alt={props.card.content} onRatio={setImageRatio}/></Show>
         <Show when={props.card.kind === 'code'}><Widget card={props.card} board={props.board} resolveFile={props.resolveFile} previewSource={props.previewSource}/></Show>
       </>}>

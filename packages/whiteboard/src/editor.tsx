@@ -1,3 +1,5 @@
+import type {TableContext} from './markdown-table';
+import type {MarkdownControls} from './markdown-insert';
 import {dropMemberships, groupBounds, intersects, selectionRect, type Rect} from './selection';
 import type {Change} from './schema';
 import {GroupDeleteDialog, CardMenu} from './group-controls';
@@ -34,7 +36,8 @@ export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; rea
   const commandHeld = commandShield();
   const [gestureActive, setGestureActive] = createSignal(false);
   const [deleteGroup, setDeleteGroup] = createSignal<string>();
-  const [cardMenu, setCardMenu] = createSignal<{id: string; x: number; y: number}>();
+  const markdownEditors = new Map<string, MarkdownControls>();
+  const [cardMenu, setCardMenu] = createSignal<{id: string; x: number; y: number; column?: TableContext}>();
   const [selected, setSelected] = createSignal<string[]>([]);
   const [selectedGroup, setSelectedGroup] = createSignal<string>();
   const [marquee, setMarquee] = createSignal<Rect>();
@@ -217,7 +220,13 @@ export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; rea
       onContextMenu={event => {
         if (fullscreen() || props.readonly) return;
         const card = (event.target as HTMLElement).closest<HTMLElement>('.wb-card');
-        if (card) {event.preventDefault(); event.stopPropagation(); setCardMenu({id: card.dataset.cardId!, x: event.clientX, y: event.clientY}); return;}
+        if (card) {
+          event.preventDefault(); event.stopPropagation();
+          const editor = markdownEditors.get(card.dataset.cardId!);
+          editor?.activate(event.clientX, event.clientY);
+          const column = (event.target as HTMLElement).closest('th,td') ? editor?.column() : undefined;
+          setCardMenu({id: card.dataset.cardId!, x: event.clientX, y: event.clientY, column}); return;
+        }
         if ((event.target as HTMLElement).closest('.wb-group')) return;
         event.preventDefault(); setMenuPosition(worldPoint(event));
         menu.showPopover();
@@ -263,6 +272,7 @@ export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; rea
           </div>;
         }}</For>
         <For each={props.board.cards.map(card => card.id)}>{id => <BoardCard card={displayedCard(props.board.cards.find(card => card.id === id)!)} selected={selectedIds().includes(id) && !selectedGroups().some(group => group.id === selectedGroup() && group.cardIds.includes(id))}
+          onMarkdownReady={controls => {if (controls) markdownEditors.set(id, controls); else markdownEditors.delete(id);}}
           fullscreen={fullscreen() === id} obscured={!!fullscreen() && fullscreen() !== id}
           onFullscreen={() => setFullscreen(id)} onExitFullscreen={() => setFullscreen(undefined)} onCenter={() => centerCard(bounds()[id] || displayedCard(props.board.cards.find(card => card.id === id)!))}
           onSelect={extend => {
@@ -295,7 +305,7 @@ export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; rea
       const group = props.board.groups?.find(group => group.id === id());
       if (group) await change(all ? {type: 'removeCards', id: props.board.id, cardIds: group.cardIds} : {type: 'removeGroup', id: props.board.id, groupId: group.id});
     }}/>}</Show>
-    <Show when={cardMenu()}>{target => <CardMenu target={target()} grouped={!!props.board.groups?.some(group => group.cardIds.includes(target().id))} onClose={() => {setCardMenu(undefined); viewport.focus({preventScroll: true});}} onAction={remove => {
+    <Show when={cardMenu()}>{target => <CardMenu target={target()} column={target().column} onRow={action => {const editor = markdownEditors.get(target().id); setCardMenu(undefined); editor?.changeRow(action);}} onColumn={action => {const editor = markdownEditors.get(target().id); setCardMenu(undefined); editor?.changeColumn(action);}} onInsert={markdownEditors.has(target().id) ? value => {const editor = markdownEditors.get(target().id); setCardMenu(undefined); editor?.insert(value);} : undefined} grouped={!!props.board.groups?.some(group => group.cardIds.includes(target().id))} onClose={() => {setCardMenu(undefined); viewport.focus({preventScroll: true});}} onAction={remove => {
       void change(remove ? {type: 'removeFromGroup', id: props.board.id, cardId: target().id} : {type: 'removeCard', id: props.board.id, cardId: target().id});
     }}/>}</Show>
     <Show when={expandedAsset()}>{asset => <FileImage expanded asset={asset()} resolveFile={props.resolveFile} alt={expandedCard()?.content || asset().name} onClose={() => {setExpanded(undefined); queueMicrotask(() => imageTrigger?.focus({preventScroll: true}));}}/>}</Show>

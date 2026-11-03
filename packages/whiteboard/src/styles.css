@@ -28,6 +28,9 @@
 .wb-heading { font-weight: 600; margin: 14px 0 8px; line-height: 1.25; }
 .wb-h1 { font-size: 24px; letter-spacing: -.6px; } .wb-h2 { font-size: 20px; } .wb-h3 { font-size: 16px; }
 .wb-markdown p { margin: 8px 0; } .wb-markdown ul, .wb-markdown ol { padding-left: 22px; }
+.wb-markdown table { width: 100%; border-collapse: collapse; margin: 12px 0; white-space: normal; }
+.wb-markdown th, .wb-markdown td { border: 1px solid var(--wb-border); padding: 8px 10px; text-align: left; vertical-align: top; min-width: 80px; }
+.wb-markdown th { background: var(--wb-bg); font-weight: 600; }
 .wb-markdown a { color: var(--ds-accent, #7659e8); }
 .wb-markdown code { background: var(--wb-bg); border-radius: 4px; font: 12px/1.6 monospace; padding: 2px 4px; }
 .wb-markdown pre { white-space: pre-wrap; background: var(--wb-bg); padding: 10px; border-radius: 6px; }
@@ -146,3 +149,21 @@
 
 /* Capture gestures above native surfaces without stealing page keyboard focus. */
 .wb-command-shield { position: absolute; inset: 0; z-index: 2; background: transparent; touch-action: none; }
+
+.wb-insert-menu { width: 220px; max-height: calc(100vh - 16px); overflow: auto; }
+.wb-menu-label { padding: 8px 10px 5px; color: var(--wb-muted); font-size: 11px; font-weight: 600; }
+.wb-insert-menu hr { border: 0; border-top: 1px solid var(--wb-border); margin: 6px; }
+.wb-table-menu { width: 260px; }
+.wb-table-picker { padding: 4px; }
+.wb-table-size { margin: 12px 6px 0; font-weight: 600; }
+.wb-table-picker p { margin: 4px 6px 12px; font-size: 11px; color: var(--wb-muted); }
+.wb-table-grid { margin: 10px 6px; display: grid; gap: 4px; }
+.wb-table-grid [role="row"] { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+.wb .wb-table-grid button { padding: 0; height: 24px; border: 1px solid var(--wb-border); border-radius: 3px; background: var(--wb-bg); }
+.wb .wb-table-grid button[aria-selected="true"] { background: color-mix(in srgb, var(--ds-accent, #7659e8) 24%, var(--wb-surface)); border-color: var(--ds-accent, #7659e8); }
+
+.wb-rich-host { position: relative; }
+.wb-column-controls { position: absolute; inset: 0; pointer-events: none; }
+.wb .wb-column-add { position: absolute; transform: translate(-50%, -50%); z-index: 2; width: 22px; height: 22px; padding: 0; border: 1px solid var(--wb-border); border-radius: 50%; background: var(--wb-surface); color: var(--wb-text); pointer-events: auto; cursor: pointer; font: 16px/20px system-ui; }
+.wb .wb-column-add::before { content: '+'; }
+.wb .wb-column-add:hover { background: var(--ds-accent, #7659e8); color: white; }

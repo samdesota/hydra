@@ -22,6 +22,10 @@ function tokens(items: Token[]): JSX.Element {
       case 'br': return <br/>;
       case 'hr': return <hr/>;
       case 'space': return null;
+      case 'table': return <table>
+        <thead><tr><For each={token.header}>{(cell, index) => <th scope="col" style={{'text-align': token.align[index()] || undefined}}>{tokens(cell.tokens)}</th>}</For></tr></thead>
+        <tbody><For each={token.rows}>{row => <tr><For each={row}>{(cell, index) => <td style={{'text-align': token.align[index()] || undefined}}>{tokens(cell.tokens)}</td>}</For></tr>}</For></tbody>
+      </table>;
       case 'link': return <a href={safeLink(token.href)} target="_blank" rel="noopener noreferrer">{children()}</a>;
       case 'image': return <span>{token.text || 'Image'} (add an image card to display images)</span>;
       case 'list': {

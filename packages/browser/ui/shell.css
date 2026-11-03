@@ -43,7 +43,7 @@
   position: absolute; left: 0; top: var(--hydra-topbar); bottom: 0; width: var(--hydra-sidebar);
   padding: 4px 12px calc(var(--hydra-tools-bottom) + var(--hydra-tools-height) + 8px); display: flex; flex-direction: column; pointer-events: auto;
 }
-.new-tab { justify-content: flex-start; padding-left: 10px; gap: 10px; color: var(--ds-text-muted); }
+.new-tab { flex-shrink: 0; margin-bottom: 10px; justify-content: flex-start; padding-left: 10px; gap: 10px; color: var(--ds-text-muted); }
 .sidebar-resizer {
   position: absolute; top: 0; bottom: 0; left: calc(var(--hydra-sidebar) - 6px);
   width: 6px; z-index: 11; pointer-events: auto; cursor: col-resize; touch-action: none;
@@ -180,9 +180,10 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .folder-close { margin-right: 3px; opacity: 0; }
 .folder-row:hover .folder-close, .folder-row:focus-within .folder-close { opacity: 1; }
 .folder-remove-actions { display: flex; justify-content: flex-start; gap: 8px; }
-.workspace-selector { anchor-name: --workspace-selector; anchor-scope: --workspace-selector; margin-bottom: 6px; flex-shrink: 0; }
+.workspace-selector { anchor-name: --workspace-selector; anchor-scope: --workspace-selector; margin-bottom: 12px; padding-bottom: 12px; position: relative; flex-shrink: 0; }
+.workspace-selector::after { content: ""; position: absolute; bottom: 0; left: 10px; right: 10px; height: 1px; background: var(--ds-border); opacity: .6; }
 .workspace-selector-trigger { width: 100%; justify-content: flex-start; gap: 8px; padding: 8px 10px; }
-.workspace-selector-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.workspace-selector-name { font-weight: 550; color: var(--ds-text); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .workspace-selector-trigger > .ds-icon:last-child { transform: rotate(90deg); flex-shrink: 0; }
 .workspace-selector-menu {
   --workspace-selection-bg: var(--ds-surface-muted);

@@ -276,16 +276,18 @@ export async function createController(
       await repository.client.dispatch('reorderTab', {workspaceId: sourceWorkspace, id, beforeId});
       emit();
     }),
-    moveItemToWorkspace: (id: string, target: string) => queued(async () => {
+    moveItemsToWorkspace: (ids: string[], target: string, contextId = ids[0]) => queued(async () => {
       await repository.refresh();
       const state = repository.snapshot(), tree = folderTree(state);
-      if (!tree.byId.has(id) || !state.workspaces.some(row => row.id === target)) throw new Error('Missing tab or workspace');
-      const item = tree.byId.get(id)!;
-      if (item.workspaceId === target) return;
+      if (!ids.length) return;
+      if (ids.some(id => !tree.byId.has(id)) || !state.workspaces.some(row => row.id === target)) throw new Error('Missing tab or workspace');
+      const roots = tree.roots(ids).filter(id => tree.byId.get(id)!.workspaceId !== target);
+      if (!roots.length) return;
       const selected = selections[workspaceId];
-      const targetTab = state.tabs.some(row => row.id === id) ? id
-        : tree.subtree(id).has(selected) ? selected : selections[target];
-      await repository.client.dispatch('moveSidebarItems', {ids: [id], workspaceId: target, folderId: null, beforeId: null});
+      const moved = new Set(roots.flatMap(id => [...tree.subtree(id)]));
+      const targetTab = moved.has(contextId) && state.tabs.some(row => row.id === contextId) ? contextId
+        : moved.has(selected) ? selected : selections[target];
+      await repository.client.dispatch('moveSidebarItems', {ids: roots, workspaceId: target, folderId: null, beforeId: null});
       const tabs = repository.snapshot().tabs;
       for (const [workspace, tabId] of Object.entries(selections)) {
         if (!tabs.some(tab => tab.id === tabId && tab.workspaceId === workspace)) delete selections[workspace];

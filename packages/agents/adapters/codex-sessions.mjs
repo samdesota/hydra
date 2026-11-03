@@ -1,0 +1,89 @@
+import {createHash} from 'node:crypto';
+import {openWhiteboardMcp} from '../server/whiteboard-mcp.mjs';
+
+const IDLE_MS = 15 * 60 * 1000, MAX_IDLE = 8;
+export function codexSessions(connect, {idleMs = IDLE_MS, maxIdle = MAX_IDLE} = {}) {
+  const entries = new Map();
+  async function discard(entry) {
+    if (entry.disposal) return entry.disposal;
+    if (entries.get(entry.id) === entry) entries.delete(entry.id);
+    clearTimeout(entry.timer); entry.client?.close();
+    entry.disposal = Promise.resolve(entry.bridge?.close());
+    await entry.disposal;
+  }
+  return {
+    async acquire({session, cwd, signal, whiteboard, checkpoint}) {
+      signal.throwIfAborted();
+      const key = JSON.stringify([cwd, session.model, session.folders, whiteboard?.tools, whiteboard?.mcp]);
+      let entry = entries.get(session.id);
+      if (entry?.active) throw new Error('This Codex conversation already has an active turn.');
+      if (entry && (entry.key !== key || entry.client.healthy === false || entry.restart)) {await discard(entry); entry = undefined;}
+      if (!entry) {
+        entry = {id: session.id, key, active: true};
+        try {
+          let mcp = whiteboard?.mcp;
+          if (whiteboard && !mcp) {entry.bridge = await openWhiteboardMcp(whiteboard); mcp = entry.bridge.config;}
+          const config = {'web_search': 'disabled', 'sandbox_workspace_write.network_access': false,
+            'sandbox_workspace_write.writable_roots': session.folders.slice(1)};
+          if (whiteboard) for (const [name, value] of Object.entries({...mcp, enabled: true, required: true, enabled_tools: whiteboard.tools.map(tool => tool.name)})) {
+            config[`mcp_servers.hydra_whiteboard.${name}`] = value;
+          }
+          if (whiteboard) config['mcp_servers.hydra_whiteboard.tools.import_whiteboard_file.approval_mode'] = 'approve';
+          const lifetime = new AbortController();
+          entry.client = await connect({signal: lifetime.signal, config});
+          const abortSetup = () => entry.client.close();
+          signal.addEventListener('abort', abortSetup, {once: true});
+          try {
+            signal.throwIfAborted();
+            await entry.client.request('initialize', {clientInfo: {name: 'hydra', version: '0.0.0'}, capabilities: {experimentalApi: true}});
+            entry.client.notify('initialized');
+            const effective = (await entry.client.request('config/read', {cwd, includeLayers: false})).config || {};
+            entry.provider = effective.model_provider || 'openai';
+            const providerConfig = effective.model_providers?.[entry.provider];
+            entry.providerKey = createHash('sha256').update(JSON.stringify([entry.provider, providerConfig?.base_url || ''])).digest('hex');
+            const saved = await checkpoint?.();
+            entry.http = saved?.version === 1 && saved.transport === 'http' && saved.providerKey === entry.providerKey;
+            entry.threadOptions = {};
+            if (entry.http) {
+              // Reserved built-in providers cannot be overridden in Codex 0.160.
+              // Use its supported custom-provider equivalent; leave authentication
+              // and endpoint selection to Codex. Never copy credentials to disk.
+              if (entry.provider === 'openai') {
+                entry.threadOptions = {modelProvider: 'hydra_http_openai', config: {
+                  'model_providers.hydra_http_openai': {name: 'OpenAI', wire_api: 'responses', requires_openai_auth: true, supports_websockets: false},
+                }};
+              } else if (providerConfig) {
+                entry.threadOptions = {config: {[`model_providers.${entry.provider}.supports_websockets`]: false}};
+              } else throw new Error('This Codex provider cannot restore HTTP recovery. Update Codex or configure an HTTP-capable provider.');
+            }
+          } finally {signal.removeEventListener('abort', abortSetup);}
+          signal.throwIfAborted();
+          if (session.id) entries.set(session.id, entry);
+        } catch (error) {await discard(entry); throw error;}
+      }
+      clearTimeout(entry.timer); entry.active = true; entry.bridge?.activate(whiteboard);
+      const abort = () => {entry.client.close();};
+      signal.addEventListener('abort', abort, {once: true});
+      if (signal.aborted) abort();
+      return {entry,
+        async preferHttp(error) {
+          // Rate limits, HTTP failures and generic retries are not proof of a
+          // WebSocket problem. Only persist an explicit transport diagnosis.
+          const details = `${error?.message || ''} ${error?.additionalDetails || ''}`;
+          if (!/websocket/i.test(details) || entry.http || entry.restart) return;
+          await checkpoint?.({version: 1, transport: 'http', providerKey: entry.providerKey});
+          entry.restart = true;
+        },
+        async release(keep) {
+          signal.removeEventListener('abort', abort); entry.bridge?.deactivate(); entry.active = false;
+          if (!keep || signal.aborted || !session.id || entry.client.healthy === false) {await discard(entry); return;}
+          // Bound idle processes. Eviction loses socket state, never thread history.
+          entry.timer = setTimeout(() => {void discard(entry);}, idleMs); entry.timer.unref();
+          const idle = [...entries.values()].filter(value => !value.active);
+          while (idle.length > maxIdle) await discard(idle.shift());
+        },
+      };
+    },
+    async close() {await Promise.all([...entries.values()].map(discard));},
+  };
+}

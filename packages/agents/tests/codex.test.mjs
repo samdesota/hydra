@@ -20,10 +20,10 @@ test('Codex app-server starts/resumes with interactive approvals and preserves i
   const f = fixture(messages), ctx = context(); ctx.session.resumeId = 'thread'; ctx.session.folders = ['/tmp', '/other'];
   const events = await Array.fromAsync(f.adapter.run(ctx));
   assert.equal(f.requests.find(r => r.method === 'turn/start').params.summary, 'auto');
-  assert.equal(f.requests[1].method, 'thread/resume');
-  assert.equal(f.requests[1].params.approvalPolicy, 'on-request');
-  assert.equal(f.requests[1].params.approvalsReviewer, 'user');
-  assert.equal(f.requests[1].params.sandbox, 'workspace-write');
+  assert.equal(f.requests.find(r => r.method.startsWith('thread/')).method, 'thread/resume');
+  assert.equal(f.requests.find(r => r.method.startsWith('thread/')).params.approvalPolicy, 'on-request');
+  assert.equal(f.requests.find(r => r.method.startsWith('thread/')).params.approvalsReviewer, 'user');
+  assert.equal(f.requests.find(r => r.method.startsWith('thread/')).params.sandbox, 'workspace-write');
   assert.deepEqual(f.requests[0].options.config['sandbox_workspace_write.writable_roots'], ['/other']);
   assert.equal(events[1].text, 'Thinking');
   assert.deepEqual(events.at(-1), {type: 'final', text: 'Done', itemId: 'answer'});
@@ -135,7 +135,7 @@ test('only whiteboard file imports bypass MCP confirmation on start and resume',
     const config = f.requests[0].options.config;
     assert.equal(config['mcp_servers.hydra_whiteboard.tools.import_whiteboard_file.approval_mode'], 'approve');
     assert.equal(config['mcp_servers.hydra_whiteboard.tools.delete_whiteboard_card.approval_mode'], undefined);
-    assert.equal(f.requests[1].params.approvalPolicy, 'on-request');
+    assert.equal(f.requests.find(r => r.method.startsWith('thread/')).params.approvalPolicy, 'on-request');
   }
   const f = fixture([]); await Array.fromAsync(f.adapter.run(context()));
   assert.ok(!Object.keys(f.requests[0].options.config).some(key => key.startsWith('mcp_servers.')));

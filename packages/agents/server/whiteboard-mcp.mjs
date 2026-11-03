@@ -5,9 +5,11 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
-// Each active turn owns a private, authenticated Unix socket. The stdio MCP
-// child can access only this turn's board, without a TCP listener or file access.
+// A session may retain its private socket, but calls require an active turn.
+// Deactivating revokes access until the next turn supplies a fresh context.
 export async function openWhiteboardMcp(context) {
+  let active = context;
+  const tools = context.tools;
   const directory = await mkdtemp(path.join(tmpdir(), 'hydra-wb-'));
   const socketPath = path.join(directory, 'rpc'), token = randomUUID(), connections = new Set();
   const server = net.createServer(socket => {
@@ -24,7 +26,9 @@ export async function openWhiteboardMcp(context) {
       try {
         const input = JSON.parse(buffer.slice(0, buffer.indexOf('\n')));
         if (input.token !== token) throw new Error('Invalid whiteboard capability.');
-        const result = input.method === 'list' ? context.tools : await context.call(input.name, input.arguments);
+        const current = active;
+        if (input.method !== 'list' && !current) throw new Error('No active whiteboard turn.');
+        const result = input.method === 'list' ? tools : await current.call(input.name, input.arguments);
         socket.end(JSON.stringify({result}) + '\n');
       } catch (error) {socket.end(JSON.stringify({error: error.message}) + '\n');}
     });
@@ -32,5 +36,6 @@ export async function openWhiteboardMcp(context) {
   try {await new Promise((resolve, reject) => {server.once('error', reject); server.listen(socketPath, resolve);});}
   catch (error) {await rm(directory, {recursive: true, force: true}); throw error;}
   return {config: {command: process.execPath, args: [fileURLToPath(new URL('./whiteboard-mcp-bridge.mjs', import.meta.url)), socketPath, token]},
-    async close() {for (const socket of connections) socket.destroy(); await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive: true, force: true});}};
+    activate(value) {active = value;}, deactivate() {active = undefined;},
+    async close() {active = undefined;for (const socket of connections) socket.destroy(); await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive: true, force: true});}};
 }

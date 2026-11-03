@@ -3,7 +3,7 @@ import {createInterface} from 'node:readline';
 import {createRequire} from 'node:module';
 const require = createRequire(import.meta.url);
 
-// One private app-server per active turn. Persisted thread IDs survive its exit.
+// A private app-server can span turns. The session owner controls its lifetime.
 export function codexTransport({signal, config = {}}) {
   const command = process.env.HYDRA_CODEX_BIN || process.execPath;
   const args = process.env.HYDRA_CODEX_BIN ? [] : [require.resolve('@openai/codex/bin/codex.js')];
@@ -33,6 +33,7 @@ export function codexTransport({signal, config = {}}) {
   signal.addEventListener('abort', stop, {once: true});
   if (signal.aborted) stop();
   return {
+    get healthy() {return !closed && !failure;},
     request(method, params) {
       return new Promise((resolve, reject) => {
         const id = ++next;
@@ -51,6 +52,7 @@ export function codexTransport({signal, config = {}}) {
       }
     },
     close() {
+      if (closed) return;
       closed = true; signal.removeEventListener('abort', stop); lines.close();
       fail(new Error('Codex connection closed.')); child.stdin.destroy(); child.kill();
       const timer = setTimeout(() => child.kill('SIGKILL'), 1000); timer.unref();

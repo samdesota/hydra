@@ -60,7 +60,7 @@ export async function createService(store, adapters, readBoard = async () => und
         remove: assetId => boardFiles.removeFile(binding, session.id, assetId),
       }) : undefined;
       if (whiteboard) whiteboard.overview += '\nWritable session workspace (also authorized for local imports): ' + JSON.stringify(await realpath(workspace));
-      if (whiteboard && session.provider !== 'open') {bridge = await openWhiteboardMcp(whiteboard); whiteboard.mcp = bridge.config;}
+      if (whiteboard && session.provider === 'anthropic') {bridge = await openWhiteboardMcp(whiteboard); whiteboard.mcp = bridge.config;}
       const adapter = adapters[session.provider];
       for await (const event of adapter.run({session: runtimeSession, prompt: turn.prompt, whiteboard, cwd, signal: abort.signal,
         checkpoint: value => store.checkpoint(session.id, value)})) {
@@ -163,6 +163,7 @@ export async function createService(store, adapters, readBoard = async () => und
     }),
     cancel(id) {running.get(id)?.abort.abort();},
     async close() {closing = true; for (const entry of running.values()) entry.abort.abort();
-      await Promise.all([...running.values()].map(entry => entry.done)); await tail;},
+      await Promise.all([...running.values()].map(entry => entry.done)); await tail;
+      await Promise.all(Object.values(adapters).map(adapter => adapter.close?.()));},
   };
 }

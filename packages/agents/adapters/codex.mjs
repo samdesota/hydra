@@ -1,26 +1,25 @@
 import {codexTransport} from './codex-transport.mjs';
+import {codexSessions} from './codex-sessions.mjs';
 import {codexApproval} from './codex-approval.mjs';
 
-export function codexAdapter(connect = codexTransport) {
+export function codexAdapter(connect = codexTransport, options) {
+  const pool = codexSessions(connect, options);
   return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'tokens', approvals: true},
-    async *run({session, prompt, cwd, signal, whiteboard}) {
-      const config = {'web_search': 'disabled', 'sandbox_workspace_write.network_access': false,
-        'sandbox_workspace_write.writable_roots': session.folders.slice(1)};
-      if (whiteboard) for (const [key, value] of Object.entries({...whiteboard.mcp, enabled: true, required: true, enabled_tools: whiteboard.tools.map(tool => tool.name)})) {
-        config[`mcp_servers.hydra_whiteboard.${key}`] = value;
-      }
-      // Importing an attachment is already authorized by the board-scoped tool.
-      // Keep confirmation policies for card edits, removals and other servers.
-      if (whiteboard) config['mcp_servers.hydra_whiteboard.tools.import_whiteboard_file.approval_mode'] = 'approve';
-      const client = await connect({signal, config});
+    close: () => pool.close(),
+    async *run({session, prompt, cwd, signal, whiteboard, checkpoint}) {
+      const lease = await pool.acquire({session, cwd, signal, whiteboard, checkpoint});
+      const {entry} = lease, client = entry.client;
+      let completed = false;
       const items = new Map(), approvals = new Map();
       let candidate;
       try {
-        await client.request('initialize', {clientInfo: {name: 'hydra', version: '0.0.0'}, capabilities: {experimentalApi: true}});
-        client.notify('initialized');
         const options = {cwd, model: session.model || null, approvalPolicy: 'on-request', approvalsReviewer: 'user',
           sandbox: session.folders.length ? 'workspace-write' : 'read-only'};
-        const {thread} = await client.request(session.resumeId ? 'thread/resume' : 'thread/start', {...options, ...(session.resumeId ? {threadId: session.resumeId} : {})});
+        if (!entry.thread) {
+          const result = await client.request(session.resumeId ? 'thread/resume' : 'thread/start', {...options, ...entry.threadOptions, ...(session.resumeId ? {threadId: session.resumeId, excludeTurns: true} : {})});
+          entry.thread = result.thread;
+        }
+        const thread = entry.thread;
         yield {type: 'resume', id: thread.id};
         const {turn} = await client.request('turn/start', {threadId: thread.id, summary: 'auto', input: [{type: 'text', text: whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt}]});
         for await (const message of client.messages()) {
@@ -69,10 +68,18 @@ export function codexAdapter(connect = codexTransport) {
               status: item.status || (method === 'item/completed' ? 'completed' : 'running'), ...(kind === 'tool' ? {payload: item} : {})};
           } else if (method === 'turn/completed') {
             if (params.turn.id !== turn.id) continue;
-            if (params.turn.status !== 'completed') throw new Error(params.turn.error?.message || `Codex turn ${params.turn.status}.`);
+            if (params.turn.status !== 'completed') {
+              await lease.preferHttp(params.turn.error);
+              throw new Error(params.turn.error?.message || `Codex turn ${params.turn.status}.`);
+            }
+            completed = true;
             yield {type: 'final', text: candidate?.text || '', itemId: candidate?.id || ''}; return;
-          } else if (method === 'error' && !params.willRetry) throw new Error(params.error?.message || 'Codex failed.');
+          } else if (method === 'error') {
+            await lease.preferHttp(params.error);
+            if (!params.willRetry) throw new Error(params.error?.message || 'Codex failed.');
+            yield {type: 'item', id: 'transport-recovery', kind: 'commentary', status: 'running', text: 'Connection interrupted. Codex is reconnecting; you can stop this turn.'};
+          }
         }
-      } finally {client.close();}
+      } finally {await lease.release(completed);}
     }};
 }

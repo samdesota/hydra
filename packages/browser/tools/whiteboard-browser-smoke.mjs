@@ -236,6 +236,29 @@ try {
     await screenshot('browser-command-gestures');
     await cdp.evaluate(page, 'scrollTo(0, 0)');
   });
+  await check('double-tap shield routes wheel away from a focused embedded page', async () => {
+    await pageClick('input');
+    const anchor = await point('.wb-browser-surface');
+    const pair = [{id:'a',x:0,y:0},{id:'b',x:100,y:0}];
+    const emit = (timestamp, touches) => evaluate(`window.dispatchEvent(new CustomEvent('hydra-trackpad', {
+      detail:${JSON.stringify({anchor,touches,timestamp,command:false,cancelled:false})}}))`);
+    const before = await viewportState();
+    const scroll = await cdp.evaluate(page, 'scrollY');
+    await emit(0, pair); await emit(70, []); await emit(160, pair);
+    assert.equal(await evaluate(`!!${element('.wb-command-shield')}`), true);
+    await emit(180, pair.map(t => ({...t,y:20})));
+    assert.notEqual((await viewportState()).transform, before.transform);
+    await wheel();
+    assert.equal(await cdp.evaluate(page, 'scrollY'), scroll, 'active gesture shields page scrolling');
+    assert.equal(await cdp.evaluate(page, "document.activeElement === document.querySelector('input')"), true);
+    await screenshot('browser-double-tap-pan');
+    await emit(220, []);
+    assert.equal(await evaluate(`!!${element('.wb-command-shield')}`), false);
+    await click('[aria-label="Reset view"]');
+    await wheel();
+    await until('page scroll after fingers lift', () => cdp.evaluate(page, `scrollY > ${scroll}`));
+    await cdp.evaluate(page, 'scrollTo(0, 0)');
+  });
   await check('shield resets on blur and ordinary browser shortcuts retain page input', async () => {
     await pageClick('input');
     await cdp.evaluate(page, "document.querySelector('input').value = 'Command still edits the page'");

@@ -286,6 +286,37 @@ try {
     await click('[aria-label="Reset view"]');
     assert.equal((await viewportState()).zoom, '100%');
   });
+  await check('two-finger double tap holds navigation only for the second contact', async () => {
+    await click('[aria-label="Reset view"]');
+    const anchor = await point('.wb-viewport');
+    const pair = [{id:'a',x:0,y:0},{id:'b',x:100,y:0}];
+    const emit = (timestamp, touches, extra = {}) => cdp.evaluate(shell,
+      `window.dispatchEvent(new CustomEvent('hydra-trackpad', {detail:${JSON.stringify({anchor,touches,timestamp,command:false,cancelled:false,...extra})}}))`);
+    const before = await viewportState();
+    await emit(0, pair); await emit(70, []);
+    assert.deepEqual(await viewportState(), before);
+    await emit(160, pair);
+    assert.equal(await cdp.evaluate(shell, `!!${element('.wb-command-shield')}`), true);
+    await emit(180, pair.map(t => ({...t,x:t.x+20,y:15})));
+    const panned = await viewportState();
+    assert.equal(panned.zoom, before.zoom);
+    assert.notEqual(panned.transform, before.transform);
+    await screenshot('double-tap-pan');
+    await cdp.evaluate(shell, `${element('.wb-viewport')}.dispatchEvent(new WheelEvent('wheel', {bubbles:true,cancelable:true,deltaY:50}))`);
+    assert.deepEqual(await viewportState(), panned, 'wheel must not duplicate touch motion');
+    await emit(200, [pair[0]]);
+    assert.equal(await cdp.evaluate(shell, `!!${element('.wb-command-shield')}`), false);
+    await emit(220, pair.map(t => ({...t,x:t.x+50})));
+    assert.deepEqual(await viewportState(), panned, 'replacement finger cannot resume navigation');
+    await emit(250, []);
+    await emit(400, pair); await emit(450, []); await emit(520, pair);
+    await cdp.evaluate(shell, "window.dispatchEvent(new Event('blur'))");
+    assert.equal(await cdp.evaluate(shell, `!!${element('.wb-command-shield')}`), false);
+    await emit(550, pair.map(t => ({...t,x:t.x+50})));
+    assert.deepEqual(await viewportState(), panned, 'blur aborts navigation');
+    await emit(580, [], {cancelled:true});
+    await click('[aria-label="Reset view"]');
+  });
   await check('zoomed dragging, cancellation and background selection preserve the viewport', async () => {
     const selector = `[data-card-id="${markdownId}"]`;
     const previous = (await board()).cards.find(card => card.id === markdownId);

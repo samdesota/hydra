@@ -1,6 +1,7 @@
 import type {JSX} from 'solid-js';
-export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'more' | 'warning' | 'reload' | 'new-tab';
+export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'more' | 'warning' | 'reload' | 'new-tab' | 'hierarchy';
 const paths: Record<IconName, () => JSX.Element> = {
+  hierarchy: () => <><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/></>,
   'new-tab': () => <><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M12 8v8m-4-4h8"/></>,
   reload: () => <><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5M20 12l-3-5"/></>,
   edit: () => <><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14Z"/></>,

@@ -2,12 +2,14 @@ import {folderTree} from './folder-tree';
 import {For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX} from 'solid-js';
 import type {SavedTab, Workspace} from './model';
 import {MoveToMenu} from './move-to-menu';
-import type {Folder, FolderTab, SidebarMove} from './folder-model';
+import type {Folder, FolderTab} from './folder-model';
 import {FolderName} from './folder-name';
-import {createSidebarDrag, type SidebarItem} from './sidebar-drag';
+import type {ItemDrag} from './item-drag';
+type SidebarItem = {id:string;folderId:string|null;kind:'tab'|'folder';depth:number};
 import {Button, Dialog, Icon, IconButton} from './design-system';
 
 export function SidebarTabs(props: {
+  drag: ItemDrag;
   workspaces: Workspace[]; moveToWorkspace: (ids: string[], workspaceId: string, contextId: string) => Promise<void>;
   tabs: SavedTab[]; folders: Folder[]; memberships: FolderTab[]; workspaceId: string; selectedId: string;
   renderTab: (tab: () => SavedTab) => JSX.Element;
@@ -15,14 +17,16 @@ export function SidebarTabs(props: {
   updateFolder: (id: string, values: {name?: string; collapsed?: number}) => Promise<void>;
   removeFolder: (id: string, closeTabs: boolean) => Promise<void>;
   closeTab: (id: string) => Promise<void>;
-  moveItems: (move: SidebarMove) => Promise<void>; report: (error: unknown) => void;
+  report: (error: unknown) => void;
 }) {
-  let list!: HTMLElement, dropLine!: HTMLDivElement, shield!: HTMLDivElement, menu!: HTMLDivElement;
+  let list!: HTMLElement, menu!: HTMLDivElement;
+  const drag = props.drag;
   let contextFolderId: string | null = null;
   let anchor = '', previousWorkspace = props.workspaceId;
   let menuFocus: HTMLElement | null = null;
   const [selected, setSelected] = createSignal<string[]>([]);
   const [editing, setEditing] = createSignal('');
+  const expandedTabs = drag.expanded;
   const [contextItem, setContextItem] = createSignal<SidebarItem | undefined>();
   const [removing, setRemoving] = createSignal<Folder | null>(null);
   const [removingBusy, setRemovingBusy] = createSignal(false);
@@ -35,7 +39,6 @@ export function SidebarTabs(props: {
     catch (error) {setRemoveError(String(error instanceof Error ? error.message : error));}
     finally {setRemovingBusy(false);}
   }
-  const [preview, setPreview] = createSignal<SidebarItem[] | null>(null);
   const [busy, setBusy] = createSignal(false);
   const tabById = createMemo(() => new Map(props.tabs.map(tab => [tab.id, tab])));
   const folderById = createMemo(() => new Map(props.folders.map(folder => [folder.id, folder])));
@@ -48,32 +51,16 @@ export function SidebarTabs(props: {
         seen.add(row.id);
         const folder = folderById().get(row.id);
         result.push({id: row.id, folderId: parentId, kind: folder ? 'folder' : 'tab', depth});
-        if (folder && !folder.collapsed) visit(row.id, depth + 1);
+        if (drag.expanded().has(row.id) || (folder && !folder.collapsed) || (!folder && expandedTabs().has(row.id))) visit(row.id, depth + 1);
       }
     }
     visit(null, 0); return result;
   });
-  const displayed = () => preview() ?? ordered();
+  const displayed = ordered;
   const items = createMemo(() => new Map(displayed().map(item => [item.id, item])));
   const selection = () => tree().roots(ordered().filter(item => selected().includes(item.id)).map(item => item.id));
-  function animatePreview(next: SidebarItem[] | null) {
-    if (next?.map(item => item.id).join() === preview()?.map(item => item.id).join()) return;
-    const rows = [...list.querySelectorAll<HTMLElement>('[data-item-id]')];
-    const tops = new Map(rows.map(row => [row.dataset.itemId, row.getBoundingClientRect().top]));
-    setPreview(next);
-    queueMicrotask(() => {
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      for (const row of rows) {
-        const delta = (tops.get(row.dataset.itemId) ?? 0) - row.getBoundingClientRect().top;
-        if (Math.abs(delta) > .5) row.animate([{transform: `translateY(${delta}px)`}, {transform: 'translateY(0)'}], {duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)'});
-      }
-    });
-  }
-  const drag = createSidebarDrag({list: () => list, line: () => dropLine, shield: () => shield, items: ordered, workspace: () => props.workspaceId,
-    selected: selection, move: props.moveItems, report: props.report, preview: animatePreview});
   createEffect(() => {
     const rows = ordered();
-    drag.invalidate(props.workspaceId, rows);
     if (props.workspaceId !== previousWorkspace) {previousWorkspace = props.workspaceId; setSelected([]); setEditing(''); anchor = '';}
     else setSelected(current => current.filter(id => rows.some(row => row.id === id)));
   });
@@ -88,7 +75,7 @@ export function SidebarTabs(props: {
     if (drag.suppress()) {event.preventDefault(); event.stopPropagation(); return;}
     const target = event.target as HTMLElement;
     if (target.closest('.tab-close, .folder-close, input')) return;
-    if (target.closest('.folder-toggle')) {setSelected([]); return;}
+    if (target.closest('.folder-toggle, .subtab-toggle')) {setSelected([]); return;}
     const row = target.closest<HTMLElement>('[data-item-id]');
     if (!row) return;
     const id = row.dataset.itemId!;
@@ -138,27 +125,28 @@ export function SidebarTabs(props: {
         const item = () => items().get(id) ?? initial;
         const initialTab = tabById().get(id)!;
         const initialFolder = folderById().get(id)!;
-        const folder = () => folderById().get(id) ?? initialFolder;
-        return <div class={initial.kind === 'tab' ? 'tab-row' : 'folder-row'} data-item-id={id}
+        const folder = () => {const row=folderById().get(id) ?? initialFolder;return row&&drag.expanded().has(id)?{...row,collapsed:0}:row;};
+        return <div class={initial.kind === 'tab' ? 'tab-row' : 'folder-row'} data-item-id={id} data-drag-id={id} data-drag-surface="sidebar" aria-keyshortcuts="Alt+Shift+M" data-container-id={item().folderId || ""}
           data-tab-id={initial.kind === 'tab' ? id : undefined} data-folder-id={initial.kind === 'folder' ? id : undefined}
-          classList={{selected: props.selectedId === id, 'multi-selected': selected().length > 1 && selected().includes(id), 'folder-child': !!item().folderId}}
+          classList={{'item-drag-source': drag.moving().includes(id), 'has-subtabs': props.tabs.some(tab => tab.parentTabId === id), 'subtab-row': !!tabById().get(id)?.parentTabId, selected: props.selectedId === id || props.tabs.some(tab => tab.id === props.selectedId && tab.parentTabId === id), 'multi-selected': selected().length > 1 && selected().includes(id), 'folder-child': !!item().folderId}}
           style={{'margin-left': `${item().depth * 12}px`}}
-          onPointerDown={event => drag.start(event, item())}>
+          onPointerDown={event => drag.start(event,id,selection())}>
+          <Show when={props.tabs.some(tab => tab.parentTabId === id)}>
+            <button type="button" class="subtab-toggle" aria-label={`${expandedTabs().has(id) ? 'Collapse' : 'Expand'} subtabs`} aria-expanded={expandedTabs().has(id)} onClick={event => {event.stopPropagation(); drag.setOpen(id,!expandedTabs().has(id)); if(event.detail > 0) event.currentTarget.blur();}}><Icon name="chevron" size={14}/></button>
+          </Show>
           <Show when={initial.kind === 'folder'} fallback={props.renderTab(() => tabById().get(id) ?? initialTab)}>
             <button type="button" class="folder-toggle" aria-label={`${folder()?.collapsed ? 'Expand' : 'Collapse'} ${folder()?.name}`}
-              aria-expanded={!folder()?.collapsed} onClick={() => void props.updateFolder(id, {collapsed: folder().collapsed ? 0 : 1}).catch(props.report)}>
+              aria-expanded={drag.expanded().has(id)||!folder()?.collapsed} onClick={() => {const open=drag.expanded().has(id)||!folder().collapsed;drag.setOpen(id,false);void props.updateFolder(id,{collapsed:open?1:0}).catch(props.report);}}>
               <Icon name={folder()?.collapsed ? 'folder' : 'folder-open'} size={16}/>
             </button>
             <FolderName folder={folder()} editing={editing() === id} edit={() => setEditing(id)} finish={() => setEditing('')}
-              setCollapsed={collapsed => props.updateFolder(id, {collapsed})} save={name => props.updateFolder(id, {name})} report={props.report}/>
+              setCollapsed={collapsed => {drag.setOpen(id,false);return props.updateFolder(id,{collapsed});}} save={name => props.updateFolder(id, {name})} report={props.report}/>
             <IconButton class="folder-close" variant="ghost" size="sm" icon="close" label={`Remove ${folder()?.name} folder`}
               onClick={() => {setRemoveError(''); setRemoving(folder());}}/>
           </Show>
         </div>;
       }}</For>
-      <div ref={dropLine} class="sidebar-drop-line" aria-hidden="true" hidden/>
     </nav>
-    <div ref={shield} class="tab-drag-shield" popover="manual" aria-hidden="true" onLostPointerCapture={() => {if (drag.active()) drag.cancel();}}/>
     <div ref={menu} class="workspace-menu sidebar-menu" popover="auto" role="menu" aria-label="Sidebar actions" onKeyDown={event => {
       if (event.key === 'Escape' || event.key === 'Tab') {menu.hidePopover(); menuFocus?.focus();}
       if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
@@ -179,6 +167,7 @@ export function SidebarTabs(props: {
         }}><Icon name="trash" size={15}/>Remove folder</button>
       </Show>
       <Show when={contextItem()}>
+        <button type="button" role="menuitem" onClick={()=>{const id=contextItem()!.id;menu.hidePopover();drag.openKeyboard(id,selection());}}>Move…</button>
         <MoveToMenu workspaces={props.workspaces} workspaceId={props.workspaceId} onMove={workspaceId => {
           const id = contextItem()!.id;
           const ids = selected().includes(id) ? selection() : [id];
@@ -201,6 +190,5 @@ export function SidebarTabs(props: {
         <Button variant="ghost" disabled={removingBusy()} onClick={() => setRemoving(null)}>Cancel</Button>
       </div>
     </Dialog>
-    <span class="tab-reorder-announcement" role="status" aria-live="polite">{drag.announcement()}</span>
   </>;
 }

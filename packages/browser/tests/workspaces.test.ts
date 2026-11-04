@@ -95,8 +95,8 @@ test('legacy profiles acquire preferences without losing workspace or tab data',
   assert.deepEqual(repository.snapshot().preferences, []);
   await repository.client.dispatch('setSidebarWidth', 300);
   assert.deepEqual(repository.snapshot().workspaces, [work]);
-  assert.deepEqual(repository.snapshot().tabs, [tab]);
-  assert.equal(repository.snapshot().version, 4);
+  assert.deepEqual(repository.snapshot().tabs, [{...tab, parentTabId: null}]);
+  assert.equal(repository.snapshot().version, 5);
   assert.equal(repository.snapshot().revision, 8);
   await repository.close();
   const reopened = await openRepository(storage);
@@ -149,7 +149,7 @@ test('workspace and duplicate-URL tab identities survive reopen', async () => {
   rows.forEach(row => row.title = 'Updated');
   await repository.close();
   const reopened = await openRepository(storage);
-  assert.deepEqual(reopened.snapshot().tabs, rows);
+  assert.deepEqual(reopened.snapshot().tabs, rows.map(row => ({...row, parentTabId: null})));
   assert.equal(reopened.snapshot().workspaces[0].name, 'Renamed');
   await reopened.close();
 });
@@ -258,7 +258,7 @@ test('legacy workspace appearance preserves the old hue once and defaults invali
     const legacy = {version, revision: 5, workspaces: [row], tabs: [], ...(version === 2 ? {preferences: [{id: 'profile', sidebarWidth: 300}]} : {})};
     const migrated = migrateSnapshot(legacy, '145');
     assert.deepEqual(migrated.workspaces, [{...row, emoji: '', hue: 145}]);
-    assert.equal(migrated.version, 4);
+    assert.equal(migrated.version, 5);
     assert.equal(migrated.revision, 5);
     assert.deepEqual(migrateSnapshot(migrated, 300), migrated, 'legacy global hue no longer controls migrated workspaces');
     assert.equal(migrateSnapshot(legacy, 'bad').workspaces[0].hue, 250);
@@ -729,10 +729,10 @@ test('reordering persists first, middle and last positions without changing tab 
   await move(0, null);
   await move(1, 1);
   assert.deepEqual(order(), expected, 'no-op drops retain order');
-  assert.deepEqual(repository.snapshot().tabs.find(tab => tab.id === unrelated.id), unrelated);
+  assert.deepEqual(repository.snapshot().tabs.find(tab => tab.id === unrelated.id), {...unrelated, parentTabId: null});
   for (const row of rows) {
     const saved = repository.snapshot().tabs.find(tab => tab.id === row.id)!;
-    assert.deepEqual({...saved, position: row.position}, row);
+    assert.deepEqual({...saved, position: row.position}, {...row, parentTabId: null});
   }
   await repository.close();
   repository = await openRepository(disk.storage);
@@ -834,7 +834,7 @@ test('v3 profiles migrate losslessly and folders preserve membership through met
   const disk = persistence(), home = workspace('Folders');
   const rows = ['First', 'Second', 'Third'].map((title, index) => ({id: crypto.randomUUID(), workspaceId: home.id, title, url: 'about:blank', position: String(index)}));
   const migrated = migrateSnapshot({version: 3, revision: 9, workspaces: [home], tabs: rows, preferences: []});
-  assert.equal(migrated.version, 4); assert.deepEqual(migrated.tabs, rows); assert.deepEqual(migrated.folders, []);
+  assert.equal(migrated.version, 5); assert.deepEqual(migrated.tabs, rows); assert.deepEqual(migrated.folders, []);
   await disk.storage.write(migrated);
   const repo = await openRepository(disk.storage), folder = crypto.randomUUID();
   await repo.client.dispatch('createFolder', {id: folder, workspaceId: home.id, tabIds: [rows[0].id, rows[2].id], name: 'Reading'});
@@ -858,7 +858,7 @@ test('folder moves validate destinations, preserve concurrent edits, and move wh
   assert.equal(left.snapshot().tabs[0].title, 'Concurrent update');
   const before = left.snapshot();
   await assert.rejects(left.client.dispatch('moveSidebarItems', {ids: [folder], workspaceId: home.id, folderId: folder, beforeId: null}), /nested/);
-  await assert.rejects(left.client.dispatch('moveSidebarItems', {ids: [rows[0].id], workspaceId: other.id, folderId: folder, beforeId: null}), /folder/);
+  await assert.rejects(left.client.dispatch('moveSidebarItems', {ids: [rows[0].id], workspaceId: other.id, folderId: folder, beforeId: null}), /Destination/);
   assert.deepEqual(left.snapshot(), before);
   await left.client.dispatch('moveSidebarItems', {ids: [rows[2].id], workspaceId: home.id, folderId: null, beforeId: folder});
   assert.equal(left.snapshot().folderTabs.some(row => row.id === rows[2].id), false);
@@ -1082,4 +1082,226 @@ test('moving a nested empty folder detaches it and handles an empty destination'
     await f.controller.moveItemsToWorkspace([inner], destination.id);
     assert.deepEqual(f.repository.snapshot(), state, 'current workspace is a no-op');
   });
+});
+
+test('subtabs persist, reject invalid parents, and move with a parent inside a folder', async () => {
+  const disk = persistence(), repository = await openRepository(disk.storage);
+  const home = workspace('Home'), other = workspace('Other');
+  await repository.client.dispatch('putWorkspace', home);
+  await repository.client.dispatch('putWorkspace', other);
+  const parent = {id: crypto.randomUUID(), workspaceId: home.id, url: `hydra-whiteboard://${crypto.randomUUID()}`, title: 'Board', position: '1'};
+  const child = {id: crypto.randomUUID(), workspaceId: home.id, url: 'https://example.com/', title: 'Research', position: '2', parentTabId: parent.id};
+  await repository.client.dispatch('putTabs', [parent, child]);
+  for (const invalid of [{...child, parentTabId: child.id}, {...child, parentTabId: crypto.randomUUID()}, {...child, workspaceId: other.id}, {...parent, parentTabId: child.id}]) {
+    await assert.rejects(repository.client.dispatch('putTabs', [invalid]), /parent/);
+  }
+  await assert.rejects(repository.client.dispatch('createFolder', {id: crypto.randomUUID(), workspaceId: home.id, tabIds: [child.id], name: 'Invalid'}), /parent/);
+  const folder = crypto.randomUUID();
+  await repository.client.dispatch('createFolder', {id: folder, workspaceId: home.id, tabIds: [parent.id], name: 'Project'});
+  await repository.client.dispatch('moveSidebarItems', {ids: [folder], workspaceId: other.id, folderId: null, beforeId: null});
+  assert.ok(repository.snapshot().tabs.every(tab => tab.workspaceId === other.id));
+  await repository.close();
+  const restored = await openRepository(disk.storage);
+  assert.equal(restored.snapshot().tabs.find(tab => tab.id === child.id)?.parentTabId, parent.id);
+  await restored.client.dispatch('removeTabs', [parent.id]);
+  assert.equal(restored.snapshot().tabs.find(tab => tab.id === child.id)?.parentTabId, null, 'external parent removal preserves live children as top-level tabs');
+  await restored.close();
+});
+
+test('subtab selection survives restart and parent closure respects cancellation', async () => {
+  await withCloseFixture(async fixture => {
+    const {controller, repository, ids} = fixture;
+    const child = repository.snapshot().tabs.find(tab => tab.id === ids[1])!;
+    await repository.client.dispatch('putTabs', [{...child, parentTabId: ids[0]}]);
+    await controller.selectTab(child.id);
+    await fixture.restart();
+    assert.equal(fixture.controller.state().selectedId, child.id);
+    fixture.allowClose(false);
+    await fixture.controller.closeTab(ids[0]);
+    assert.ok(repository.snapshot().tabs.some(tab => tab.id === ids[0]));
+    assert.equal(repository.snapshot().tabs.find(tab => tab.id === child.id)?.parentTabId, ids[0]);
+    fixture.allowClose(true);
+    await fixture.controller.closeTab(child.id);
+    assert.equal(fixture.controller.state().selectedId, ids[0]);
+    const board = await fixture.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Board', ids[0]);
+    const agent = await fixture.controller.createTab(`hydra-agent://${crypto.randomUUID()}`, 'Agent', ids[0]);
+    await fixture.controller.closeTab(ids[0]);
+    assert.ok(repository.snapshot().tabs.every(tab => ![ids[0], board.id, agent.id].includes(tab.id)));
+  });
+});
+
+test('version 4 profiles migrate to subtab-aware storage without losing folder state', () => {
+  const work = workspace('Existing'), id = crypto.randomUUID();
+  const migrated = migrateSnapshot({version: 4, revision: 3, workspaces: [work], preferences: [],
+    tabs: [{id, workspaceId: work.id, title: 'Tab', url: 'about:blank', position: '1'}],
+    folders: [], folderTabs: []});
+  assert.equal(migrated.version, 5);
+  assert.equal(migrated.tabs[0].id, id);
+  assert.equal(migrated.tabs[0].parentTabId ?? null, null);
+});
+
+test('promoting a subtab atomically replaces the parent and retains folder, selection and sibling order', async () => {
+  await withCloseFixture(async f => {
+    const parentId = f.ids[0];
+    const folderId = await f.controller.createFolder([parentId]);
+    const first = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'First', parentId);
+    const second = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Second', parentId);
+    const oldPosition = f.repository.snapshot().tabs.find(tab => tab.id === parentId)!.position;
+    await f.controller.promoteSubtab(second.id, parentId);
+    const state = f.repository.snapshot();
+    assert.equal(state.tabs.find(tab => tab.id === second.id)?.parentTabId, null);
+    assert.equal(state.tabs.find(tab => tab.id === second.id)?.position, oldPosition);
+    assert.deepEqual(state.tabs.filter(tab => tab.parentTabId === second.id).map(tab => tab.id), [parentId, first.id]);
+    assert.deepEqual(state.folderTabs.filter(row => row.folderId === folderId).map(row => row.id), [second.id]);
+    assert.equal(f.controller.state().selectedId, second.id);
+    await assert.rejects(f.repository.client.dispatch('promoteSubtab', {id: first.id, parentId}), /relationship changed/);
+    await assert.rejects(f.repository.client.dispatch('promoteSubtab', {id: f.foreign, parentId: second.id}), /relationship changed/);
+    await f.restart();
+    assert.equal(f.repository.snapshot().tabs.find(tab => tab.id === parentId)?.parentTabId, second.id);
+    assert.equal(f.controller.state().selectedId, second.id);
+    await f.controller.promoteSubtab(parentId, second.id);
+    assert.equal(f.repository.snapshot().tabs.find(tab => tab.id === parentId)?.parentTabId, null);
+    assert.equal(f.repository.snapshot().folderTabs.find(row => row.id === parentId)?.folderId, folderId);
+  });
+});
+
+test('page-opened native tabs join their source group without changing background selection', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  }});
+  const disk = persistence(), repository = await openRepository(disk.storage);
+  const home = workspace('Home'), other = workspace('Other');
+  await repository.client.dispatch('putWorkspace', home);
+  await repository.client.dispatch('putWorkspace', other);
+  const parent = {id: crypto.randomUUID(), workspaceId: home.id, url: 'https://example.com/', title: 'Source', position: '1'};
+  const foreign = {...parent, id: crypto.randomUUID(), workspaceId: other.id, position: '2'};
+  await repository.client.dispatch('putTabs', [parent, foreign]);
+  const native = (id: string, active = false, sourceTabId?: string): NativeTab => ({id, nativeId: id, local: true, active, sourceTabId, url: 'https://example.com/link', title: 'Link'});
+  let rows = [native(parent.id, true), native(foreign.id)];
+  const errors: unknown[] = [];
+  const api: BrowserApi = {changes: new EventTarget(), tabs: {
+    list: () => rows.map(row => ({id: row.nativeId, isActive: row.active})),
+    create: async () => {throw new Error('Unexpected create');},
+    activate: async id => {rows.forEach(row => {row.active = row.id === id;});},
+    close: async () => {}, navigate: async () => {},
+  }};
+  const bridge = {snapshot: async () => structuredClone(rows), bind: async () => true, activate: async () => true};
+  const controller = await createController(repository, api, bridge, error => errors.push(error));
+  try {
+    const child = crypto.randomUUID(), grandchild = crypto.randomUUID(), unrelated = crypto.randomUUID(), foreignChild = crypto.randomUUID();
+    // Reverse source order exercises several page opens within a single native snapshot.
+    rows.push(native(grandchild, false, child), native(child, false, parent.id), native(unrelated), native(foreignChild, false, foreign.id));
+    await controller.reconcile();
+    let state = repository.snapshot();
+    assert.equal(controller.state().selectedId, parent.id, 'background links retain focus');
+    assert.equal(state.tabs.find(tab => tab.id === child)?.parentTabId, parent.id);
+    assert.equal(state.tabs.find(tab => tab.id === grandchild)?.parentTabId, parent.id);
+    assert.equal(state.tabs.find(tab => tab.id === unrelated)?.parentTabId, null, 'tabs without a page source stay top-level');
+    assert.equal(state.tabs.find(tab => tab.id === foreignChild)?.workspaceId, other.id, 'source workspace wins over current selection');
+    assert.equal(state.tabs.find(tab => tab.id === foreignChild)?.parentTabId, foreign.id);
+    rows.forEach(row => {row.active = row.id === child;});
+    await controller.reconcile();
+    assert.equal(controller.state().selectedId, child, 'foreground links select their new subtab');
+    await controller.promoteSubtab(child, parent.id);
+    await controller.reconcile();
+    assert.equal(repository.snapshot().tabs.find(tab => tab.id === child)?.parentTabId, null, 'source metadata never overwrites an existing relationship');
+    const later = crypto.randomUUID(); rows.push(native(later, false, grandchild));
+    await controller.reconcile();
+    state = repository.snapshot();
+    assert.equal(state.tabs.find(tab => tab.id === later)?.parentTabId, child, 'links follow the current parent after promotion');
+    const reopened = await openRepository(disk.storage);
+    assert.equal(reopened.snapshot().tabs.find(tab => tab.id === later)?.parentTabId, child);
+    await reopened.close();
+    assert.deepEqual(errors, []);
+  } finally {
+    controller.dispose(); await repository.close();
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});
+
+test('subtabs can move to sidebar, nested folders and another parent atomically', async () => {
+  await withCloseFixture(async f => {
+    const parent = f.ids[0], target = f.ids[1];
+    const child = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Movable', parent);
+    const outer = await f.controller.createFolder([]);
+    const inner = await f.controller.createFolder([], outer);
+    await f.controller.placeTab({id: child.id, parentTabId: null, folderId: inner, beforeId: null});
+    assert.equal(f.repository.snapshot().tabs.find(t => t.id === child.id)?.parentTabId, null);
+    assert.equal(f.repository.snapshot().folderTabs.find(t => t.id === child.id)?.folderId, inner);
+    assert.equal(f.controller.state().selectedId, child.id);
+    await f.controller.placeTab({id: child.id, parentTabId: target, folderId: null, beforeId: null});
+    assert.equal(f.repository.snapshot().tabs.find(t => t.id === child.id)?.parentTabId, target);
+    assert.ok(!f.repository.snapshot().folderTabs.some(t => t.id === child.id));
+    const before = f.repository.snapshot();
+    for (const input of [
+      {id: child.id, parentTabId: child.id, folderId: null, beforeId: null},
+      {id: child.id, parentTabId: f.foreign, folderId: null, beforeId: null},
+      {id: child.id, parentTabId: null, folderId: crypto.randomUUID(), beforeId: null},
+      {id: child.id, parentTabId: null, folderId: null, beforeId: crypto.randomUUID()},
+    ]) await assert.rejects(f.repository.client.dispatch('placeTab', input));
+    assert.deepEqual(f.repository.snapshot(), before, 'invalid drops leave hierarchy unchanged');
+    await f.controller.placeTab({id: child.id, parentTabId: null, folderId: null, beforeId: parent});
+    const state = f.repository.snapshot();
+    assert.equal(state.tabs.find(t => t.id === child.id)?.parentTabId, null);
+    assert.ok(state.tabs.find(t => t.id === child.id)!.position < state.tabs.find(t => t.id === parent)!.position);
+    await f.restart();
+    assert.equal(f.controller.state().selectedId, child.id);
+    assert.equal(f.repository.snapshot().tabs.find(t => t.id === child.id)?.parentTabId, null);
+  });
+});
+
+test('shared moves reorder children, merge groups flat and preserve folder trees', async () => {
+  await withCloseFixture(async f => {
+    const parent=f.ids[0],target=f.ids[1];
+    const first=await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`,'First',parent);
+    const second=await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`,'Second',parent);
+    const workspaceId=f.repository.snapshot().tabs.find(t=>t.id===parent)!.workspaceId;
+    const move=(ids:string[],containerId:string|null,beforeId:string|null=null)=>f.controller.moveItems({kind:'move',ids,workspaceId,containerId,beforeId});
+    const children=(id:string)=>f.repository.snapshot().tabs.filter(t=>t.parentTabId===id).map(t=>t.id);
+    await move([second.id],parent,first.id);
+    assert.deepEqual(children(parent),[second.id,first.id]);
+    await move([parent],target);
+    assert.deepEqual(children(target),[parent,second.id,first.id]);
+    assert.deepEqual(children(parent),[], 'merging groups never creates nested tab parents');
+    const folder=await f.controller.createFolder([]);
+    await move([target],folder);
+    assert.equal(f.repository.snapshot().folderTabs.find(t=>t.id===target)?.folderId,folder);
+    assert.deepEqual(children(target),[parent,second.id,first.id]);
+    const snapshot=f.repository.snapshot();
+    for(const ids of [[folder],[target]]) await assert.rejects(f.repository.client.dispatch('moveItems',{kind:'move',ids,workspaceId,containerId:parent,beforeId:null}));
+    assert.deepEqual(f.repository.snapshot(),snapshot,'invalid moves are atomic');
+    await f.restart();
+    assert.deepEqual(children(target),[parent,second.id,first.id]);
+  });
+});
+
+test('shared move preview matches persistence without mutating its input', async () => {
+  const {planMove}=await import('../ui/move-plan');
+  await withCloseFixture(async f => {
+    const parent=f.ids[0];
+    const child=await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`,'Child',parent);
+    const before=f.repository.snapshot(),copy=structuredClone(before);
+    const intent={kind:'move' as const,ids:[child.id],workspaceId:before.tabs.find(t=>t.id===parent)!.workspaceId,containerId:null,beforeId:parent};
+    const preview=planMove(before,intent);
+    assert.deepEqual(before,copy);
+    await f.controller.moveItems(intent);
+    const persisted=f.repository.snapshot();
+    assert.deepEqual([...preview.tabs].sort((a,b)=>a.id.localeCompare(b.id)),[...persisted.tabs].sort((a,b)=>a.id.localeCompare(b.id)));
+    assert.deepEqual(preview.folderTabs,persisted.folderTabs);
+  });
+});
+
+test('failed shared moves roll back every membership and position change', async () => {
+  const disk=persistence(),repo=await openRepository(disk.storage),home=workspace('Home');
+  await repo.client.dispatch('putWorkspace',home);
+  const rows=['A','B'].map((title,i)=>({id:crypto.randomUUID(),workspaceId:home.id,title,url:'about:blank',position:String(i)}));
+  await repo.client.dispatch('putTabs',rows);
+  const before=repo.snapshot();disk.fail();
+  await assert.rejects(repo.client.dispatch('moveItems',{kind:'move',ids:[rows[1].id],workspaceId:home.id,containerId:rows[0].id,beforeId:null}),/Disk full/);
+  assert.deepEqual(repo.snapshot(),before);
+  await repo.close();
 });

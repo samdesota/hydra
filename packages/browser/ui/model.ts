@@ -1,8 +1,9 @@
+import {planMove, type MoveIntent} from './move-plan';
 import {folderTree} from './folder-tree';
-import {hydb, id, text, index, integer} from '@438d/hydb';
+import {hydb, id, text, index, integer, type Transaction} from '@438d/hydb';
 import {createClientCommandFactory, createCommandContract, hyapp} from '@438d/hyapp';
 import {z} from 'zod';
-import {folders, folderTabs, folderRow, folderTabRow, folderInputs, positionAt} from './folder-model';
+import {folders, folderTabs, folderRow, folderTabRow, folderInputs, positionAt, tabPlacementInput, moveIntentInput} from './folder-model';
 import {DEFAULT_HUE, isWorkspaceEmoji, normalizeHue} from './workspace-appearance';
 
 export const workspaces = hydb.table('workspaces', {
@@ -12,6 +13,7 @@ export const workspaces = hydb.table('workspaces', {
 export const tabs = hydb.table('tabs', {
   id: id().primaryKey(), workspaceId: id().notNull().references(() => workspaces.id),
   url: text().notNull(), title: text().notNull(), position: text().notNull(),
+  parentTabId: text(),
 }, columns => [index('tabs_workspace').on(columns.workspaceId)]);
 export const DEFAULT_SIDEBAR_WIDTH = 224;
 export const MIN_SIDEBAR_WIDTH = 200;
@@ -26,7 +28,7 @@ export const schema = hydb.schema({workspaces, tabs, preferences, folders, folde
 export const workspaceQuery = hydb.query(workspaces).orderBy(row => row.position.asc()).many();
 export const tabsQuery = hydb.query(tabs).orderBy(row => row.position.asc()).many();
 const legacyWorkspaceRow = z.object({id: z.uuid(), name: z.string().trim().min(1).max(100), position: z.string()});
-export const tabRow = z.object({id: z.uuid(), workspaceId: z.uuid(), url: z.string(), title: z.string(), position: z.string()});
+export const tabRow = z.object({id: z.uuid(), workspaceId: z.uuid(), url: z.string(), title: z.string(), position: z.string(), parentTabId: z.uuid().nullable().optional()});
 export const appearanceInput = z.object({
   emoji: z.string().max(64).refine(isWorkspaceEmoji, 'Choose a single emoji or the default icon'),
   hue: z.number().int().min(0).max(359),
@@ -42,16 +44,18 @@ const legacySnapshots = z.union([
 ]);
 const v3SnapshotSchema = legacySnapshotSchema.extend({version: z.literal(3),
   workspaces: z.array(workspaceRow), preferences: z.array(preferenceRow)});
-const currentSnapshotSchema = v3SnapshotSchema.extend({version: z.literal(4), folders: z.array(folderRow), folderTabs: z.array(folderTabRow)});
+const v4SnapshotSchema = v3SnapshotSchema.extend({version: z.literal(4), folders: z.array(folderRow), folderTabs: z.array(folderTabRow)});
+const currentSnapshotSchema = v4SnapshotSchema.extend({version: z.literal(5)});
 export function migrateSnapshot(value: unknown, legacyHue: unknown = DEFAULT_HUE) {
-  if ((value as {version?: number})?.version === 4) return currentSnapshotSchema.parse(value);
-  if ((value as {version?: number})?.version === 3) return {...v3SnapshotSchema.parse(value), version: 4 as const, folders: [], folderTabs: []};
+  if ((value as {version?: number})?.version === 5) return currentSnapshotSchema.parse(value);
+  if ((value as {version?: number})?.version === 4) return {...v4SnapshotSchema.parse(value), version: 5 as const};
+  if ((value as {version?: number})?.version === 3) return {...v3SnapshotSchema.parse(value), version: 5 as const, folders: [], folderTabs: []};
   const snapshot = legacySnapshots.parse(value);
-  return {...snapshot, version: 4 as const, folders: [], folderTabs: [], workspaces: snapshot.workspaces.map(row => ({
+  return {...snapshot, version: 5 as const, folders: [], folderTabs: [], workspaces: snapshot.workspaces.map(row => ({
     ...row, emoji: '', hue: normalizeHue(legacyHue),
   }))};
 }
-export const snapshotSchema = z.union([currentSnapshotSchema, z.union([v3SnapshotSchema, legacySnapshots]).transform(value => migrateSnapshot(value))]);
+export const snapshotSchema = z.union([currentSnapshotSchema, z.union([v4SnapshotSchema, v3SnapshotSchema, legacySnapshots]).transform(value => migrateSnapshot(value))]);
 export type Workspace = z.infer<typeof workspaceRow>;
 export type SavedTab = z.infer<typeof tabRow>;
 export type Snapshot = z.infer<typeof snapshotSchema>;
@@ -64,10 +68,13 @@ const factory = hyapp.commandFactory({principal, defaultPolicy: [writes.allowAll
 const clientFactory = createClientCommandFactory();
 const inputs = {
   ...folderInputs,
+  moveItems: moveIntentInput,
+  placeTab: tabPlacementInput,
   setSidebarWidth: sidebarWidthInput,
   putWorkspace: workspaceRow,
   ensureWorkspace: workspaceRow,
   putTabs: z.array(tabRow),
+  promoteSubtab: z.object({id: z.uuid(), parentId: z.uuid()}),
   reorderTab: z.object({workspaceId: z.uuid(), id: z.uuid(), beforeId: z.uuid().nullable()}),
   removeTabs: z.array(z.uuid()),
   updateWorkspace: appearanceInput.extend({id: z.uuid(), name: workspaceRow.shape.name}),
@@ -76,6 +83,25 @@ const inputs = {
 };
 // HyDB transactions expose keyed reads. Capture the same locked snapshot used
 // to materialize this command database so enumeration includes concurrent writes.
+async function persistMove(transaction: Transaction, snapshot: Snapshot, intent: MoveIntent) {
+  const next = planMove(snapshot,intent);
+  for (const row of next.tabs) {
+    if (JSON.stringify(row)!==JSON.stringify(snapshot.tabs.find(old=>old.id===row.id))) {
+      const {id,...values}=row; await transaction.update(tabs,[id],values);
+    }
+  }
+  for (const row of next.folders) {
+    if (JSON.stringify(row)!==JSON.stringify(snapshot.folders.find(old=>old.id===row.id))) {
+      const {id,...values}=row; await transaction.update(folders,[id],values);
+    }
+  }
+  for (const row of snapshot.folderTabs) if (!next.folderTabs.some(next=>next.id===row.id)) await transaction.delete(folderTabs,[row.id]);
+  for (const row of next.folderTabs) {
+    const old=snapshot.folderTabs.find(old=>old.id===row.id);
+    if (!old) await transaction.insert(folderTabs,row);
+    else if (old.folderId!==row.folderId) await transaction.update(folderTabs,[row.id],{folderId:row.folderId});
+  }
+}
 export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistry({
   removeFolder: factory.define({input: inputs.removeFolder, async server({transaction}, {id, onlyIfEmpty}) {
     const folder = snapshot.folders.find(row => row.id === id);
@@ -104,6 +130,7 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
     const tree = folderTree(snapshot);
     if (input.tabIds.some(id => tree.byId.get(id)?.workspaceId !== input.workspaceId)) throw new Error('Selected items no longer exist in this workspace');
     const selected = tree.roots(input.tabIds);
+    if (selected.some(id => snapshot.tabs.find(tab => tab.id === id)?.parentTabId)) throw new Error('Group the parent tab together with its subtabs');
     const parentId = selected.length ? tree.commonParent(selected) : input.parentId ?? null;
     if (parentId && !snapshot.folders.some(row => row.id === parentId && row.workspaceId === input.workspaceId)) throw new Error('Parent folder no longer exists');
     const siblings = tree.children(input.workspaceId, parentId);
@@ -132,34 +159,9 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
     if (!await transaction.get(folders, [id])) throw new Error('Folder no longer exists');
     await transaction.update(folders, [id], values);
   }}),
+  moveItems: factory.define({input: inputs.moveItems, async server({transaction}, input) {await persistMove(transaction, snapshot, input);}}),
   moveSidebarItems: factory.define({input: inputs.moveSidebarItems, async server({transaction}, input) {
-    if (!await transaction.get(workspaces, [input.workspaceId])) throw new Error('Workspace no longer exists');
-    const target = input.folderId && snapshot.folders.find(row => row.id === input.folderId);
-    if (input.folderId && (!target || target.workspaceId !== input.workspaceId)) throw new Error('Destination folder no longer exists');
-    const tree = folderTree(snapshot);
-    if (input.ids.some(id => !tree.byId.has(id))) throw new Error('Dragged item no longer exists');
-    const ids = tree.roots(input.ids);
-    if (input.folderId && ids.some(id => tree.subtree(id).has(input.folderId!))) throw new Error('A folder cannot be nested inside itself or its descendants');
-    const destination = tree.children(input.workspaceId, input.folderId).filter(row => !ids.includes(row.id));
-    if (input.beforeId && ids.includes(input.beforeId)) return;
-    const index = input.beforeId === null ? destination.length : destination.findIndex(row => row.id === input.beforeId);
-    if (index < 0) throw new Error('Drop destination no longer exists');
-    destination.splice(index, 0, ...ids.map(id => tree.byId.get(id)!));
-    for (const id of ids) {
-      if (input.folderId) {
-        if (tree.parent(id)) await transaction.update(folderTabs, [id], {folderId: input.folderId});
-        else await transaction.insert(folderTabs, {id, folderId: input.folderId});
-      } else if (tree.parent(id)) await transaction.delete(folderTabs, [id]);
-      // Move every descendant together; folder-local ordering and nesting stay intact.
-      for (const child of tree.subtree(id)) {
-        if (snapshot.folders.some(folder => folder.id === child)) await transaction.update(folders, [child], {workspaceId: input.workspaceId});
-        else await transaction.update(tabs, [child], {workspaceId: input.workspaceId});
-      }
-    }
-    for (const [index, row] of destination.entries()) {
-      if (snapshot.folders.some(folder => folder.id === row.id)) await transaction.update(folders, [row.id], {position: positionAt(index)});
-      else await transaction.update(tabs, [row.id], {position: positionAt(index)});
-    }
+    await persistMove(transaction, snapshot, {kind:'move', ids:input.ids,workspaceId:input.workspaceId,containerId:input.folderId,beforeId:input.beforeId});
   }}),
 
   setSidebarWidth: factory.define({input: inputs.setSidebarWidth, async server({transaction}, sidebarWidth) {
@@ -178,27 +180,33 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
     for (const row of rows) {
       if (!await transaction.get(workspaces, [row.workspaceId])) throw new Error("Workspace does not exist");
       const existing = await transaction.get(tabs, [row.id]);
-      if (existing && existing.workspaceId !== row.workspaceId && await transaction.get(folderTabs, [row.id])) await transaction.delete(folderTabs, [row.id]);
-      const {id: key, ...values} = row;
+      if (row.parentTabId) {
+        const parent = await transaction.get(tabs, [row.parentTabId]);
+        if (!parent || parent.id === row.id || parent.parentTabId || parent.workspaceId !== row.workspaceId) throw new Error('Choose a top-level parent in this workspace');
+        if ([...snapshot.tabs, ...rows].some(tab => tab.parentTabId === row.id)) throw new Error('A parent tab cannot become a subtab');
+      }
+      if (existing && existing.workspaceId !== row.workspaceId) {
+        for (const child of snapshot.tabs.filter(tab => tab.parentTabId === row.id)) await transaction.update(tabs, [child.id], {workspaceId: row.workspaceId});
+      }
+      if ((row.parentTabId || (existing && existing.workspaceId !== row.workspaceId)) && await transaction.get(folderTabs, [row.id])) await transaction.delete(folderTabs, [row.id]);
+      const {id: key, ...values} = {...row, parentTabId: row.parentTabId ?? null};
       if (await transaction.get(tabs, [key])) await transaction.update(tabs, [key], values);
-      else await transaction.insert(tabs, row);
+      else await transaction.insert(tabs, {...row, parentTabId: row.parentTabId ?? null});
     }
   }}),
-  reorderTab: factory.define({input: inputs.reorderTab, async server({transaction}, {workspaceId, id, beforeId}) {
-    // Resolve the destination against the locked, current snapshot, not a drag-time copy.
-    const rows = snapshot.tabs.filter(tab => tab.workspaceId === workspaceId);
-    const moving = rows.find(tab => tab.id === id);
-    if (!moving) throw new Error('Tab no longer exists in this workspace');
-    if (beforeId === id) return;
-    const ordered = rows.filter(tab => tab.id !== id);
-    const index = beforeId === null ? ordered.length : ordered.findIndex(tab => tab.id === beforeId);
-    if (index < 0) throw new Error('Destination tab no longer exists in this workspace');
-    ordered.splice(index, 0, moving);
-    if (ordered.every((tab, i) => tab.id === rows[i]?.id)) return;
-    for (const [index, tab] of ordered.entries()) {
-      const position = String((index + 1) * 1024).padStart(16, '0');
-      if (tab.position !== position) await transaction.update(tabs, [tab.id], {position});
-    }
+  placeTab: factory.define({input: inputs.placeTab, async server({transaction}, input) {
+    const row = snapshot.tabs.find(row => row.id===input.id);
+    if (!row) throw new Error('Dragged tab no longer exists');
+    if (input.parentTabId && input.folderId) throw new Error('Choose a parent or a folder');
+    await persistMove(transaction,snapshot,{kind:'move',ids:[input.id],workspaceId:row.workspaceId,containerId:input.parentTabId || input.folderId,beforeId:input.beforeId});
+  }}),
+  promoteSubtab: factory.define({input: inputs.promoteSubtab, async server({transaction}, input) {
+    await persistMove(transaction,snapshot,{kind:'promote',...input});
+  }}),
+  reorderTab: factory.define({input: inputs.reorderTab, async server({transaction}, input) {
+    const row=snapshot.tabs.find(row=>row.id===input.id && row.workspaceId===input.workspaceId);
+    if (!row) throw new Error('Tab no longer exists in this workspace');
+    await persistMove(transaction,snapshot,{kind:'move',ids:[input.id],workspaceId:input.workspaceId,containerId:folderTree(snapshot).parent(input.id),beforeId:input.beforeId});
   }}),
   updateWorkspace: factory.define({input: inputs.updateWorkspace, async server({transaction}, {id, ...values}) {
     if (!await transaction.get(workspaces, [id])) throw new Error('Workspace no longer exists');
@@ -224,6 +232,9 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
     await transaction.delete(workspaces, [id]);
   }}),
   removeTabs: factory.define({input: inputs.removeTabs, async server({transaction}, ids) {
+    for (const child of snapshot.tabs.filter(tab => tab.parentTabId && ids.includes(tab.parentTabId) && !ids.includes(tab.id))) {
+      await transaction.update(tabs, [child.id], {parentTabId: null});
+    }
     for (const key of ids) {
       if (await transaction.get(folderTabs, [key])) await transaction.delete(folderTabs, [key]);
       if (await transaction.get(tabs, [key])) await transaction.delete(tabs, [key]);
@@ -239,6 +250,9 @@ export const clientCommands = hyapp.commandRegistry({
   setSidebarWidth: clientFactory.define({contract: createCommandContract({input: inputs.setSidebarWidth})}),
   ensureWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.ensureWorkspace})}),
   putWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.putWorkspace})}),
+  moveItems: clientFactory.define({contract: createCommandContract({input: inputs.moveItems})}),
+  placeTab: clientFactory.define({contract: createCommandContract({input: inputs.placeTab})}),
+  promoteSubtab: clientFactory.define({contract: createCommandContract({input: inputs.promoteSubtab})}),
   reorderTab: clientFactory.define({contract: createCommandContract({input: inputs.reorderTab})}),
   putTabs: clientFactory.define({contract: createCommandContract({input: inputs.putTabs})}),
   updateWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.updateWorkspace})}),

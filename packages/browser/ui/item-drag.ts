@@ -1,0 +1,212 @@
+import {createEffect, createSignal, onCleanup, type Accessor} from 'solid-js';
+import {folderTree} from './folder-tree';
+import {planMove, moveDescription, type MoveIntent, type MoveState} from './move-plan';
+
+type Box = {left:number; top:number; right:number; bottom:number; width:number; height:number};
+type Slot = {id:string; surface:'sidebar'|'bar'; box:Box; element:HTMLElement};
+const inside=(b:Box,x:number,y:number)=>x>=b.left && x<=b.right && y>=b.top && y<=b.bottom;
+const structure=(state:MoveState)=>JSON.stringify([state.tabs.map(t=>[t.id,t.workspaceId,t.parentTabId,t.position]),state.folders.map(f=>[f.id,f.workspaceId,f.position]),state.folderTabs]);
+export type ItemDrag = ReturnType<typeof createItemDrag>;
+export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<MoveState>; workspace:Accessor<string>; commit:(intent:MoveIntent)=>Promise<void>; report:(error:unknown)=>void}) {
+  const [preview,setPreview]=createSignal<MoveState|null>(null);
+  const [active,setActive]=createSignal(false), [pending,setPending]=createSignal(false);
+  const [moving,setMoving]=createSignal<string[]>([]), [announcement,setAnnouncement]=createSignal('');
+  const [expanded,setExpanded]=createSignal(new Set<string>());
+  const [keyboard,setKeyboard]=createSignal<{ids:string[]; focusId:string}|null>(null);
+  const [keyboardError,setKeyboardError]=createSignal('');
+  let ids:string[]=[], slots:Slot[]=[], base:MoveState|undefined, signature='', target:MoveIntent|undefined;
+  let pointer:{id:number;x:number;y:number;startX:number;startY:number;offsetX:number;offsetY:number;source:HTMLElement}|undefined;
+  let layer:HTMLDivElement|undefined, ghost:HTMLDivElement|undefined, hint:HTMLDivElement|undefined;
+  let marked:HTMLElement|undefined, frame=0, suppress=false, hoverId='', hoverSince=0, lastTarget='', focusId='';
+  let initialExpanded=new Set<string>(), initialWorkspace='';
+  let workspaceMenu:HTMLElement|undefined;
+  const setOpen=(id:string,open:boolean)=>setExpanded(old=>{const next=new Set(old);open?next.add(id):next.delete(id);return next;});
+  const animations=new Map<HTMLElement,Animation>();
+  const elements=()=>[...options.root().querySelectorAll<HTMLElement>('[data-drag-id][data-drag-surface]')];
+  const visualBox=(element:HTMLElement):Box=>{
+    const r=element.getBoundingClientRect(), t=getComputedStyle(element).transform;
+    const m=t==='none'?null:new DOMMatrixReadOnly(t);
+    return {left:r.left-(m?.m41||0),right:r.right-(m?.m41||0),top:r.top-(m?.m42||0),bottom:r.bottom-(m?.m42||0),width:r.width,height:r.height};
+  };
+  function animate(change:()=>void) {
+    const before=new Map(elements().map(element=>[`${element.dataset.dragSurface}:${element.dataset.dragId}`,element.getBoundingClientRect()]));
+    for(const animation of animations.values()) animation.cancel(); animations.clear();
+    change();
+    if(matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    for(const element of elements()) {
+      const old=before.get(`${element.dataset.dragSurface}:${element.dataset.dragId}`), now=visualBox(element);
+      if(!old) continue;
+      const x=old.left-now.left,y=old.top-now.top;
+      if(Math.abs(x)+Math.abs(y)<.5) continue;
+      const animation=element.animate([{transform:`translate(${x}px,${y}px)`},{transform:'translate(0,0)'}],{duration:180,easing:'cubic-bezier(.2,.8,.2,1)'});
+      animations.set(element,animation); animation.onfinish=()=>animations.delete(element);
+    }
+  }
+  function measure() {
+    // Cache the unprojected layout; animated rows never determine their own targets.
+    const previous=preview(); setPreview(null);
+    slots=elements().map(element=>({id:element.dataset.dragId!,surface:element.dataset.dragSurface as Slot['surface'],box:visualBox(element),element}));
+    setPreview(previous);
+  }
+  function clearMarks(){marked?.removeAttribute('data-item-drop');marked=undefined;if(hint)hint.hidden=true;}
+  function focusMoved(){queueMicrotask(()=>{
+    const row=elements().find(row=>row.dataset.dragId===focusId && row.dataset.dragSurface==='sidebar') || elements().find(row=>row.dataset.dragId===focusId);
+    row?.querySelector<HTMLElement>('.tab-select,.folder-name,[role="tab"]')?.focus({preventScroll:true});
+  });}
+  function cleanup(cancelled=false) {
+    const old=pointer;pointer=undefined;cancelAnimationFrame(frame);clearMarks();
+    if(old && layer?.hasPointerCapture(old.id))layer.releasePointerCapture(old.id);
+    layer?.remove();layer=ghost=hint=undefined;workspaceMenu?.hidePopover();workspaceMenu=undefined;
+    animate(()=>{setPreview(null);setMoving([]);if(cancelled)setExpanded(initialExpanded);});
+    setActive(false);setKeyboard(null);target=undefined;base=undefined;lastTarget='';hoverId='';
+    setTimeout(()=>{suppress=false;},0);focusMoved();
+  }
+  async function settleGhost() {
+    if(!ghost||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    const sourceSurface=pointer?.source.dataset.dragSurface;
+    const rows=elements().filter(row=>row.dataset.dragId===focusId);
+    const destination=rows.find(row=>row.dataset.dragSurface===sourceSurface)||rows[0];
+    if(!destination)return;
+    const r=visualBox(destination);
+    await ghost.animate([{transform:ghost.style.transform,opacity:1},{transform:`translate(${r.left}px,${r.top}px)`,opacity:0}],{duration:130,easing:'ease-out',fill:'forwards'}).finished.catch(()=>{});
+  }
+  async function cancel(){
+    if(pending()||(!active()&&!pointer))return;
+    setPending(true);cancelAnimationFrame(frame);
+    animate(()=>{setPreview(null);setExpanded(initialExpanded);});
+    await settleGhost();cleanup(true);setPending(false);setAnnouncement('Move cancelled.');
+  }
+  function begin(idsToMove:string[], id:string) {
+    base=options.state();initialWorkspace=options.workspace();ids=folderTree(base).roots(idsToMove);signature=structure(base);focusId=id;initialExpanded=new Set(expanded());
+    lastTarget='';setKeyboardError('');
+  }
+  function start(event:PointerEvent,id:string,selected:string[]=[id]) {
+    suppress=false;
+    if(event.button!==0 || !event.isPrimary || pending() || active() || event.metaKey || event.ctrlKey || event.shiftKey || (event.target as Element).closest('input,textarea,.tab-close,.subtab-close,.folder-close,.subtab-toggle'))return;
+    begin(selected.includes(id)?selected:[id],id);
+    const source=event.currentTarget as HTMLElement,r=source.getBoundingClientRect();
+    pointer={id:event.pointerId,x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,offsetX:event.clientX-r.left,offsetY:event.clientY-r.top,source};
+  }
+  function lift(){
+    if(!pointer||!base)return;
+    measure();
+    layer=document.createElement('div');layer.className='item-drag-layer';layer.setAttribute('popover','manual');
+    ghost=document.createElement('div');ghost.className='item-drag-ghost';ghost.style.width=`${pointer.source.getBoundingClientRect().width}px`;
+    const clone=pointer.source.cloneNode(true) as HTMLElement;
+    clone.removeAttribute('data-drag-id');clone.removeAttribute('data-drag-surface');clone.removeAttribute('data-item-id');clone.removeAttribute('data-tab-id');clone.removeAttribute('data-subtab-id');
+    clone.style.cssText='';clone.classList.remove('item-drag-source','subtab-row');
+    clone.querySelectorAll('.tab-close,.subtab-close,.folder-close,.subtab-toggle,[id]').forEach(node=>{if(node.hasAttribute('id'))node.removeAttribute('id');else node.remove();});
+    ghost.append(clone);ghost.setAttribute('aria-hidden','true');ghost.inert=true;
+    if(ids.length>1){const count=document.createElement('span');count.className='folder-drag-count';count.textContent=`${ids.length} items`;ghost.append(count);}
+    hint=document.createElement('div');hint.className='item-drag-hint';hint.setAttribute('role','tooltip');hint.hidden=true;
+    layer.append(ghost,hint);options.root().append(layer);layer.showPopover();layer.setPointerCapture(pointer.id);
+    layer.addEventListener('lostpointercapture',()=>{if(pointer&&!pending())cancel();});
+    setActive(true);setMoving(ids);suppress=true;setAnnouncement(`Moving ${ids.length===1?'item':`${ids.length} items`}. Escape cancels.`);
+    frame=requestAnimationFrame(tick);
+  }
+  function candidate():{intent:MoveIntent;slot?:Slot;center?:boolean;after?:boolean;horizontal?:boolean}|undefined {
+    if(!pointer||!base)return;
+    const {x,y}=pointer,tree=folderTree(base),workspace=options.workspace();
+    const move=(containerId:string|null,beforeId:string|null,workspaceId=workspace):MoveIntent=>({kind:'move',ids,workspaceId,containerId,beforeId});
+    const bar=options.root().querySelector<HTMLElement>('.subtab-bar');
+    if(bar&&inside(bar.getBoundingClientRect(),x,y)){
+      const all=slots.filter(row=>row.surface==='bar'),home=all[0];if(!home)return;
+      if(ids.length===1&&base.tabs.find(t=>t.id===ids[0])?.parentTabId===home.id&&x<home.box.right){return{intent:{kind:'promote',id:ids[0],parentId:home.id},slot:home,horizontal:true};}
+      const children=all.slice(1).filter(row=>!ids.includes(row.id));
+      const before=children.find(row=>x<row.box.left+row.box.width/2);
+      return{intent:move(home.id,before?.id||null),slot:before||children.at(-1)||home,after:!before,horizontal:true};
+    }
+    const trigger=options.root().querySelector<HTMLElement>('.workspace-selector-trigger');
+    if(trigger&&inside(trigger.getBoundingClientRect(),x,y)){
+      workspaceMenu=options.root().querySelector<HTMLElement>('.workspace-selector-menu')||undefined;
+      if(workspaceMenu&&!workspaceMenu.matches(':popover-open')){workspaceMenu.showPopover();layer?.hidePopover();layer?.showPopover();}
+      return;
+    }
+    const ws=[...options.root().querySelectorAll<HTMLElement>('[data-workspace-id]')].find(row=>inside(row.getBoundingClientRect(),x,y));
+    if(ws){marked=ws;ws.setAttribute('data-item-drop','');return{intent:move(null,null,ws.dataset.workspaceId!),center:true};}
+    const list=options.root().querySelector<HTMLElement>('.tab-list');
+    if(!list||!inside(list.getBoundingClientRect(),x,y))return;
+    const sidebar=slots.filter(row=>row.surface==='sidebar');
+    const hit=sidebar.find(row=>inside(row.box,x,y)) || (sidebar.length && y<=sidebar.at(-1)!.box.bottom ? sidebar.reduce((nearest,row)=>Math.abs(y-(row.box.top+row.box.height/2))<Math.abs(y-(nearest.box.top+nearest.box.height/2))?row:nearest) : undefined);
+    if(!hit)return{intent:move(null,null)};
+    const row=tree.byId.get(hit.id);if(!row)return;
+    const isFolder=base.folders.some(f=>f.id===row.id),isParent=base.tabs.some(t=>t.id===row.id&&!t.parentTabId);
+    if((isFolder||isParent)&&y>hit.box.top+hit.box.height*.25&&y<hit.box.bottom-hit.box.height*.25){return{intent:move(hit.id,null),slot:hit,center:true};}
+    // Indentation distinguishes inserting after a container from inserting in it.
+    let container=tree.parent(hit.id),anchor=hit.id;
+    while(container){const ancestor=sidebar.find(row=>row.id===container);if(!ancestor||x>=ancestor.box.left+16)break;anchor=container;container=tree.parent(container);}
+    const siblings=tree.children(workspace,container).filter(row=>!ids.includes(row.id));
+    const index=siblings.findIndex(row=>row.id===anchor),after=y>=hit.box.top+hit.box.height/2;
+    const before=after?siblings[index+1]?.id:anchor;
+    return{intent:move(container,before||null),slot:hit,after};
+  }
+  function project(intent:MoveIntent|undefined) {
+    const key=JSON.stringify(intent);
+    if(key===lastTarget)return;
+    lastTarget=key;target=undefined;
+    if(!intent){animate(()=>setPreview(null));return;}
+    try{
+      const next=planMove(options.state(),intent);target=intent;
+      animate(()=>setPreview(next));setAnnouncement(moveDescription(options.state(),intent));
+    }catch{animate(()=>setPreview(null));}
+  }
+  function update(){
+    if(!pointer||!ghost||!base)return;
+    if(structure(options.state())!==signature){cancel();return;}
+    ghost.style.transform=`translate(${pointer.x-pointer.offsetX}px,${pointer.y-pointer.offsetY}px)`;
+    clearMarks();const next=candidate();project(next?.intent);
+    if(!target||!next)return;
+    if(next.center&&next.slot){marked=elements().find(row=>row.dataset.dragSurface===next.slot!.surface&&row.dataset.dragId===next.slot!.id);marked?.setAttribute('data-item-drop','');}
+    if(target.kind==='promote'&&hint){hint.textContent='Make parent';hint.style.cssText=`left:${Math.max(8,pointer.x-pointer.offsetX)}px;top:${pointer.y+28}px`;hint.hidden=false;}
+    const hover=next.center&&next.slot?next.slot.id:'';
+    if(hover!==hoverId){hoverId=hover;hoverSince=performance.now();}
+    if(hover&&!expanded().has(hover)&&performance.now()-hoverSince>650){
+      setExpanded(old=>new Set([...old,hover]));measure();hoverSince=Infinity;
+    }
+  }
+  function scroll(){
+    if(!pointer)return;
+    const list=options.root().querySelector<HTMLElement>('.tab-list'),bar=options.root().querySelector<HTMLElement>('.subtab-list');
+    for(const [element,horizontal] of [[list,false],[bar,true]] as const){
+      if(!element)continue;const b=element.getBoundingClientRect();if(!inside(b,pointer.x,pointer.y))continue;
+      const position=horizontal?pointer.x:pointer.y,start=horizontal?b.left:b.top,end=horizontal?b.right:b.bottom;
+      const delta=position<start+28?-8:position>end-28?8:0;if(!delta)continue;
+      const old=horizontal?element.scrollLeft:element.scrollTop;
+      if(horizontal)element.scrollLeft+=delta;else element.scrollTop+=delta;
+      if(old!==(horizontal?element.scrollLeft:element.scrollTop))measure();
+    }
+  }
+  function tick(){if(pointer&&active()&&!pending()){scroll();update();frame=requestAnimationFrame(tick);}}
+  function move(event:PointerEvent){if(!pointer||event.pointerId!==pointer.id||pending())return;pointer.x=event.clientX;pointer.y=event.clientY;if(!active()){if(Math.hypot(pointer.x-pointer.startX,pointer.y-pointer.startY)<5)return;lift();}event.preventDefault();update();}
+  async function commit(){
+    if(!target||pending())return;
+    const intent=target;
+    const bar=options.root().querySelector<HTMLElement>('.subtab-bar');
+    const reorderInBar=!!(pointer&&bar&&pointer.source.dataset.dragSurface==='bar'&&inside(bar.getBoundingClientRect(),pointer.x,pointer.y));
+    setPending(true);cancelAnimationFrame(frame);
+    try{
+      await options.commit(intent);
+      if(!reorderInBar){
+        const tree=folderTree(options.state());setExpanded(old=>new Set([...old,...tree.ancestors(focusId).filter((id):id is string=>!!id)]));
+      }
+      await settleGhost();cleanup();setAnnouncement('Move complete.');
+    }catch(error){options.report(error);setKeyboardError(String(error instanceof Error?error.message:error));cleanup(true);setAnnouncement('Move failed. Original order restored.');}
+    finally{setPending(false);}
+  }
+  async function finish(event:PointerEvent){if(!pointer||pointer.id!==event.pointerId||pending())return;if(!active()){pointer=undefined;return;}pointer.x=event.clientX;pointer.y=event.clientY;update();if(target)await commit();else cancel();}
+  function openKeyboard(id:string,selected:string[]=[id]){if(pending())return;if(active())return;begin(selected.includes(id)?selected:[id],id);setActive(true);setKeyboard({ids,focusId:id});setAnnouncement('Choose a destination and position. Enter moves; Escape cancels.');}
+  function keyboardPreview(intent:MoveIntent){try{planMove(options.state(),intent);setKeyboardError('');project(intent);}catch(error){setKeyboardError(String(error instanceof Error?error.message:error));project(undefined);}}
+  const key=(event:KeyboardEvent)=>{
+    if(event.key==='Escape'&&active()){event.preventDefault();event.stopPropagation();cancel();return;}
+    if(event.altKey&&event.shiftKey&&event.code==='KeyM'&&!active()){
+      const row=event.composedPath().find(node=>node instanceof HTMLElement&&node.hasAttribute('data-drag-id')) as HTMLElement|undefined;
+      if(row){event.preventDefault();event.stopPropagation();openKeyboard(row.dataset.dragId!);}
+    }
+  };
+  createEffect(()=>{if(active()&&!pending()&&base&&(structure(options.state())!==signature||options.workspace()!==initialWorkspace))cancel();});
+  const blur=()=>{if(pointer)cancel();};
+  const resize=()=>{if(active()&&!pending())cancel();};
+  window.addEventListener('pointermove',move,{passive:false});window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',cancel);window.addEventListener('keydown',key,true);window.addEventListener('blur',blur);window.addEventListener('resize',resize);
+  onCleanup(()=>{cleanup();for(const animation of animations.values())animation.cancel();window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',finish);window.removeEventListener('pointercancel',cancel);window.removeEventListener('keydown',key,true);window.removeEventListener('blur',blur);window.removeEventListener('resize',resize);});
+  return {start,preview,active,pending,moving,expanded,setOpen,announcement,keyboard,keyboardError,openKeyboard,keyboardPreview,commit,cancel,suppress:()=>suppress};
+}

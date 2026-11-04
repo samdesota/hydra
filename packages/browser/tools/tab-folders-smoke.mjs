@@ -67,7 +67,7 @@ async function move(p) {
 }
 async function release(p) {
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', button: 'left', clickCount: 1, ...p}, shell);
-  await until('drag settled', () => cdp.evaluate(shell, `!${element('.tab-drag-shield')}.matches(':popover-open')`));
+  await until('drag settled', () => cdp.evaluate(shell, `!${element('.item-drag-layer')}`));
 }
 async function modifiedClick(selector, modifiers = 0, button = 'left') {
   const p = await point(selector);
@@ -304,14 +304,14 @@ try {
     await click(folderRow(outer) + ' .folder-toggle');
     await until('descendants shown', () => cdp.evaluate(shell, `!!${element(folderRow(deep))}`));
   });
-  await check('nested insertion uses a straight independent line and preserves sibling order', async () => {
+  await check('nested insertion uses the ghost preview and preserves sibling order', async () => {
     const p = await point(row(nestedTabs[3]) + ' .tab-select');
     const end = await cdp.evaluate(shell, `(() => {const r = ${element(folderRow(deep))}.getBoundingClientRect(); return {x:r.left+80,y:r.top-1};})()`);
     await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, ...p}, shell);
     await move(end);
-    assert.equal(await cdp.evaluate(shell, `${element('.sidebar-drop-line')}.hidden`), false);
-    assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element('.sidebar-drop-line')}).borderRadius`), '0px');
-    await screenshot('straight-nested-insertion-line');
+    assert.equal(await cdp.evaluate(shell, `!!${element('.item-drag-ghost')}`), true);
+    assert.equal(await cdp.evaluate(shell, `!!${element('.item-drag-line')}`), false);
+    await screenshot('nested-insertion-preview');
     await release(end);
     await until('nested tab inserted', async () => (await snapshot()).folderTabs.find(row => row.id === nestedTabs[3])?.folderId === inner);
     const state = await snapshot();

@@ -1,5 +1,6 @@
+import type {MoveIntent} from './move-plan';
 import {folderTree} from './folder-tree';
-import type {SidebarMove} from './folder-model';
+import type {SidebarMove, TabPlacement} from './folder-model';
 import {boardIdFromUrl} from '../../whiteboard/src/model';
 import {agentIdFromUrl} from '../../agents/src/tabs';
 import {DEFAULT_HUE} from './workspace-appearance';
@@ -11,6 +12,7 @@ const isInternalTab = (url: string) => !!(boardIdFromUrl(url) || agentIdFromUrl(
 
 export interface NativeTab {
   id: string; nativeId: string; local: boolean; active: boolean; url: string; title: string;
+  sourceTabId?: string;
   backgroundColor?: string;
   faviconUrl?: string;
   faviconValid?: boolean;
@@ -87,19 +89,35 @@ export async function createController(
     const known = new Map(state.tabs.map(row => [row.id, row]));
     let position = nextPosition([...state.tabs, ...state.folders]);
     const updates: SavedTab[] = [];
-    for (const tab of native) {
-      const saved = known.get(tab.id);
-      if (!saved && !tab.local) continue;
-      const row = saved ? {...saved, url: tab.url || saved.url, title: tab.title || saved.title} : {
-        id: tab.id, workspaceId, url: tab.url || 'about:blank', title: tab.title || 'New tab', position,
-      };
+    // Resolve new opener chains before writing, even if the native snapshot
+    // lists a newly opened child before its source page.
+    const pending = new Map(native.filter(tab => tab.local && !known.has(tab.id)).map(tab => [tab.id, tab]));
+    const resolving = new Set<string>();
+    const resolve = (id: string): SavedTab | undefined => {
+      if (known.has(id)) return known.get(id);
+      const tab = pending.get(id);
+      if (!tab || resolving.has(id)) return undefined;
+      resolving.add(id);
+      const source = tab.sourceTabId ? resolve(tab.sourceTabId) : undefined;
+      const parent = source ? known.get(source.parentTabId || source.id) : undefined;
+      const row: SavedTab = {id, workspaceId: source?.workspaceId || workspaceId,
+        url: tab.url || 'about:blank', title: tab.title || 'New tab', position,
+        parentTabId: parent && parent.id !== id ? parent.id : null};
       position = nextPosition([{position}]);
+      resolving.delete(id); known.set(id, row); updates.push(row);
+      return row;
+    };
+    for (const tab of native) {
+      const saved = state.tabs.find(row => row.id === tab.id);
+      if (!saved) {if (tab.local) resolve(tab.id); continue;}
+      const row = {...saved, url: tab.url || saved.url, title: tab.title || saved.title};
       if (JSON.stringify(row) !== JSON.stringify(saved)) updates.push(row);
     }
     if (updates.length) await repository.client.dispatch('putTabs', updates);
     // Absence at startup is not closure: native session restore can still be
     // running, or the saved tab may simply have no local instance yet.
     const selectedBefore = selections[workspaceId];
+    const parentBefore = state.tabs.find(tab => tab.id === selectedBefore)?.parentTabId;
     const removed = [...new Set([...closed, ...[...previous].filter(id => !native.some(row => row.id === id))])];
     if (removed.length) await repository.client.dispatch('removeTabs', removed);
     const savedTabs = repository.snapshot().tabs;
@@ -115,7 +133,7 @@ export async function createController(
       lastActive = active?.id || '';
       const remaining = savedTabs.filter(tab => tab.workspaceId === workspaceId);
       const target = remaining.find(tab => tab.id === selectedBefore) || (removed.includes(selectedBefore)
-        ? (history[workspaceId] || []).map(id => remaining.find(tab => tab.id === id)).find(Boolean) || remaining[0]
+        ? remaining.find(tab => tab.id === parentBefore) || (history[workspaceId] || []).map(id => remaining.find(tab => tab.id === id)).find(Boolean) || remaining[0]
         : undefined);
       if (target) await select(target.id);
       else remember();
@@ -157,6 +175,13 @@ export async function createController(
     remember();
   }
   async function closeTab(id: string) {
+    const children = repository.snapshot().tabs.filter(tab => tab.parentTabId === id);
+    const instances = await bridge.snapshot();
+    if ([id, ...children.map(tab => tab.id)].some(key => instances.some(tab => tab.id === key && !tab.local))) throw new Error('Close these tabs in their owning window');
+    for (const child of children) {
+      await closeTab(child.id);
+      if (repository.snapshot().tabs.some(tab => tab.id === child.id)) return;
+    }
     native = (await bridge.snapshot()).filter(tab => !isEmbedded(tab.id));
     const tab = native.find(row => row.id === id);
     if (tab && !tab.local) throw new Error('Close this tab in its owning window');
@@ -229,8 +254,8 @@ export async function createController(
       const existing = (await bridge.snapshot()).find(tab => tab.id === id && tab.local);
       if (existing) await api.tabs.close(existing.nativeId);
     }),
-    createTab: (url = 'chrome://newtab/', title = 'New tab') => queued(async () => {
-      const row: SavedTab = {id: crypto.randomUUID(), workspaceId, url, title, position: nextPosition([...repository.snapshot().tabs, ...repository.snapshot().folders])};
+    createTab: (url = 'chrome://newtab/', title = 'New tab', parentTabId: string | null = null) => queued(async () => {
+      const row: SavedTab = {id: crypto.randomUUID(), workspaceId, url, title, parentTabId, position: nextPosition([...repository.snapshot().tabs, ...repository.snapshot().folders])};
       await repository.client.dispatch('putTabs', [row]);
       await select(row.id);
       return row;
@@ -269,8 +294,22 @@ export async function createController(
     updateFolder: (id: string, values: {name?: string; collapsed?: number}) => queued(async () => {
       await repository.client.dispatch('updateFolder', {id, ...values}); emit();
     }),
+    moveItems: (input: MoveIntent) => queued(async () => {
+      const selected=selections[workspaceId];
+      await repository.client.dispatch('moveItems', input);
+      const moved=repository.snapshot().tabs.find(row=>row.id===selected);
+      if(moved&&moved.workspaceId!==workspaceId){workspaceId=moved.workspaceId;selections[workspaceId]=selected;}
+      remember();
+    }),
     moveSidebarItems: (input: SidebarMove) => queued(async () => {
       await repository.client.dispatch('moveSidebarItems', input); remember();
+    }),
+    placeTab: (input: TabPlacement) => queued(async () => {
+      await repository.client.dispatch('placeTab', input); remember();
+    }),
+    promoteSubtab: (id: string, parentId: string) => queued(async () => {
+      await repository.client.dispatch('promoteSubtab', {id, parentId});
+      remember();
     }),
     reorderTab: (id: string, beforeId: string | null, sourceWorkspace = workspaceId) => queued(async () => {
       await repository.client.dispatch('reorderTab', {workspaceId: sourceWorkspace, id, beforeId});

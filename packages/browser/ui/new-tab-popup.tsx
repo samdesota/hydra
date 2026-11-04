@@ -3,6 +3,7 @@ import {api} from '../../agents/src/client';
 import {FolderControls} from '../../agents/src/folder-controls';
 import {FolderPicker} from '../../agents/src/folder-picker';
 import type {Session} from '../../agents/src/types';
+import {ParentTabControl, type ParentTabChoice} from './parent-tab-control';
 import {MenuSelect} from './design-system/menu-select';
 import {Icon, IconButton} from './design-system';
 import {address, agentIntent, folderMention, latestFolders, launcherResults, type LauncherResult, type Suggestion} from './new-tab-model';
@@ -10,6 +11,8 @@ import {address, agentIntent, folderMention, latestFolders, launcherResults, typ
 type Provider = {id: string; name: string; models: {id: string; name: string; default?: boolean}[]};
 const basename = (path: string) => path.split('/').filter(Boolean).at(-1) || path;
 export function NewTabPopup(props: {
+  chooseCurrentParent: () => void;
+  parents: ParentTabChoice[]; parent: string | null; setParent: (id: string | null) => void;
   search: (query: string) => Promise<Suggestion[]>;
   navigate: (url: string) => Promise<unknown>;
   whiteboard: () => Promise<unknown>;
@@ -60,7 +63,28 @@ export function NewTabPopup(props: {
     } else setError(String(sessionResult.reason));
     setLoading(false);
   }
-  onMount(() => {dialog.showModal(); input.focus(); void load();});
+  onMount(() => {
+    // Commit on release so Option used in another shortcut or typed character
+    // never changes the parent. Releasing the opening shortcut is ignored.
+    let optionAlone = false;
+    const down = (event: KeyboardEvent) => {
+      if (event.key === 'Alt' && !event.repeat) optionAlone = !event.metaKey && !event.ctrlKey && !event.shiftKey;
+      else if (event.key !== 'Alt') optionAlone = false;
+    };
+    const cancelOption = () => {optionAlone = false;};
+    const up = (event: KeyboardEvent) => {
+      if (event.key !== 'Alt') return;
+      if (optionAlone && !event.metaKey && !event.ctrlKey && !event.shiftKey && !busy()) props.chooseCurrentParent();
+      optionAlone = false;
+    };
+    window.addEventListener('keydown', down, true); window.addEventListener('keyup', up, true);
+    window.addEventListener('blur', cancelOption); window.addEventListener('pointerdown', cancelOption, true);
+    onCleanup(() => {
+      window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up, true);
+      window.removeEventListener('blur', cancelOption); window.removeEventListener('pointerdown', cancelOption, true);
+    });
+    dialog.showModal(); input.focus(); void load();
+  });
   onCleanup(() => {disposed = true; generation++; dialog.close();});
   function addFolder(folder: string) {
     foldersTouched = true;
@@ -135,7 +159,7 @@ export function NewTabPopup(props: {
     </div>
     <Show when={error() || searchError()}><p class="launcher-error" role="alert">{error() || searchError()}</p></Show>
     <Show when={!loading() && !providers().length}><p class="launcher-error">To use agents, sign in with <code>codex login</code> or <code>claude auth login</code>, or start Ollama, then refresh models.</p></Show>
-    <div class="launcher-footer"><span>↑ ↓ to select · Enter to open</span><span>{busy() ? 'Opening…' : searching() && !mention() ? 'Searching…' : 'Esc to close'}</span></div>
+    <div class="launcher-footer"><div class="launcher-hints"><span>↑ ↓ to select · Enter to open</span><span>{busy() ? 'Opening…' : searching() && !mention() ? 'Searching…' : 'Esc to close'}</span></div><div class="launcher-parent"><Show when={props.parent}><span class="launcher-parent-label">Parent</span></Show><ParentTabControl parents={props.parents} parent={props.parent} setParent={props.setParent} disabled={busy()}/></div></div>
     <Show when={browse()}><FolderPicker choose={addFolder} close={() => {setBrowse(false); input.focus();}}/></Show>
   </dialog>;
 }

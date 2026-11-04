@@ -6,6 +6,7 @@ export function folderTree(state: TreeState) {
   const all = [...state.tabs, ...state.folders];
   const byId = new Map(all.map(row => [row.id, row]));
   const parents = new Map(state.folderTabs.map(row => [row.id, row.folderId]));
+  for (const tab of state.tabs) if (tab.parentTabId) parents.set(tab.id, tab.parentTabId);
   const parent = (id: string) => parents.get(id) ?? null;
   function ancestors(id: string): (string | null)[] {
     const result: (string | null)[] = [], seen = new Set<string>([id]);
@@ -18,7 +19,7 @@ export function folderTree(state: TreeState) {
     .sort((a, b) => a.position.localeCompare(b.position));
   function subtree(id: string) {
     const result = new Set([id]);
-    for (const current of result) for (const row of state.folderTabs) if (row.folderId === current) result.add(row.id);
+    for (const current of result) for (const [id, parentId] of parents) if (parentId === current) result.add(id);
     return result;
   }
   const roots = (ids: string[]) => [...new Set(ids)].filter(id => !ancestors(id).some(ancestor => ancestor && ids.includes(ancestor)));

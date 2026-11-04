@@ -3,7 +3,7 @@ import {Icon, type IconName} from './icons';
 export type SelectOption = {value: string; label: string; description?: string; group?: string; icon?: IconName};
 export function MenuSelect(props: {
   label: string; value?: string; values?: string[]; options: SelectOption[];
-  onChange: (value: string) => void; placeholder?: string; caption?: string; icon?: IconName;
+  onChange: (value: string) => void; placeholder?: string; caption?: string; icon?: IconName; leading?: JSX.Element;
   iconOnly?: boolean; hideCaret?: boolean; align?: 'start' | 'end'; disabled?: boolean; searchPlaceholder?: string;
   action?: {label: string; icon?: IconName; onSelect: () => void};
 }) {
@@ -46,9 +46,9 @@ export function MenuSelect(props: {
   window.addEventListener('scroll', reposition, true);
   onCleanup(() => {window.removeEventListener('resize', reposition); window.removeEventListener('scroll', reposition, true);});
   return <span class="ds-menu-select">
-    <button ref={trigger} type="button" class={`ds-menu-select-trigger ${props.iconOnly ? 'ds-menu-select-icon' : ''}`} data-select-trigger aria-label={props.label} aria-haspopup="listbox" aria-expanded={open()} aria-controls={`${id}-list`} disabled={props.disabled}
+    <button ref={trigger} type="button" class={`ds-menu-select-trigger ${props.iconOnly ? 'ds-menu-select-icon' : ''}`} data-select-trigger title={props.label} aria-label={props.label} aria-haspopup="listbox" aria-expanded={open()} aria-controls={`${id}-list`} disabled={props.disabled}
       onClick={() => open() ? close() : show()} onKeyDown={event => {if (['ArrowDown','ArrowUp'].includes(event.key)) {event.preventDefault(); show();}}}>
-      <Show when={props.icon}><Icon name={props.icon!} size={14}/></Show><Show when={!props.iconOnly}><span>{caption()}</span><Show when={!props.hideCaret}><Icon name="chevron" class="ds-select-chevron" size={12}/></Show></Show>
+      {props.leading}<Show when={props.icon}><Icon name={props.icon!} size={14}/></Show><Show when={!props.iconOnly}><span>{caption()}</span><Show when={!props.hideCaret}><Icon name="chevron" class="ds-select-chevron" size={12}/></Show></Show>
     </button>
     <div ref={panel} popover="auto" class="ds-menu-select-panel" style={position()} onToggle={event => {setOpen(event.newState === 'open');}}>
       <div class="ds-menu-select-search"><Icon name="search" size={14}/><input ref={search} role="combobox" aria-label={`Search ${props.label.toLowerCase()}`} aria-autocomplete="list" aria-expanded={open()} aria-controls={`${id}-list`} aria-activedescendant={options()[active()] ? `${id}-option-${active()}` : undefined}

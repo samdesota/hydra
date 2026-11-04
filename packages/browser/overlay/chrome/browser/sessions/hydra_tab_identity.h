@@ -16,6 +16,16 @@ class TabIdentity final : public base::SupportsUserData::Data {
   explicit TabIdentity(std::string value) : id(std::move(value)) {}
   std::string id;
 };
+// Capture the opening page before Chromium applies noopener or changes focus.
+// This is routing metadata, not a JavaScript opener or a restored session link.
+inline constexpr char kTabSourceKey[] = "hydra.sourceTabId";
+inline void SetTabSource(content::WebContents* contents, std::string id) {
+  contents->SetUserData(kTabSourceKey, std::make_unique<TabIdentity>(std::move(id)));
+}
+inline std::string GetTabSource(content::WebContents* contents) {
+  auto* data = static_cast<TabIdentity*>(contents->GetUserData(kTabSourceKey));
+  return data ? data->id : std::string();
+}
 inline std::string GetTabIdentity(content::WebContents* contents) {
   auto* data = static_cast<TabIdentity*>(contents->GetUserData(kTabIdentityKey));
   return data ? data->id : std::string();

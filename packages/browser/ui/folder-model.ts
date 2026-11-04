@@ -23,3 +23,11 @@ export const folderInputs = {
 };
 export type SidebarMove = z.infer<typeof folderInputs.moveSidebarItems>;
 export const positionAt = (index: number) => String((index + 1) * 1024).padStart(16, '0');
+
+export const tabPlacementInput = z.object({id: z.uuid(), parentTabId: z.uuid().nullable(), folderId: z.uuid().nullable(), beforeId: z.uuid().nullable()});
+export type TabPlacement = z.infer<typeof tabPlacementInput>;
+
+export const moveIntentInput = z.discriminatedUnion('kind', [
+  z.object({kind: z.literal('move'), ids: z.array(z.uuid()).min(1), workspaceId: z.uuid(), containerId: z.uuid().nullable(), beforeId: z.uuid().nullable()}),
+  z.object({kind: z.literal('promote'), id: z.uuid(), parentId: z.uuid()}),
+]);

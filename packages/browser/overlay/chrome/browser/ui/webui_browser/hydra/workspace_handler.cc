@@ -163,6 +163,7 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
       rows.Append(base::DictValue()
           .Set("id", EnsureTabIdentity(contents))
           .Set("nativeId", TabId(tab))
+          .Set("sourceTabId", GetTabSource(contents))
           .Set("whiteboardLinks", true)
           .Set("local", window == browser_)
           .Set("active", model->active_index() == index)

@@ -79,14 +79,16 @@ async function move(p) {
 }
 async function release(p) {
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', button: 'left', clickCount: 1, ...p}, shell);
-  await until('drag settled', () => cdp.evaluate(shell, `!${element('.tab-drag-shield')}.matches(':popover-open')`));
+  await until('drag settled', () => cdp.evaluate(shell, `!${element('.item-drag-layer')}`));
 }
 async function expectOrder(expected, workspace) {
   await until('saved and rendered order', async () => JSON.stringify(await domOrder()) === JSON.stringify(expected)
     && JSON.stringify(await savedOrder(workspace)) === JSON.stringify(expected));
 }
 async function reorder(id, target) {
+  const order=await domOrder(),before=order.indexOf(id)>order.indexOf(target);
   const p = await point(row(target));
+  p.y=await cdp.evaluate(shell,`(() => {const r=${element(row(target))}.getBoundingClientRect();return ${before?'r.top+2':'r.bottom-2'};})()`);
   await press(id); await move(p); await release(p);
 }
 try {
@@ -118,12 +120,13 @@ try {
   });
   await check('pointer drag animates neighbors live without writing or selecting', async () => {
     const end = await point(row(board));
+    end.y=await cdp.evaluate(shell,`${element(row(board))}.getBoundingClientRect().bottom-2`);
     await press(agent.id); await move(end);
     assert.deepEqual(await domOrder(), [web.id, board, agent.id]);
     assert.deepEqual(await savedOrder(home), original);
     assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().selectedId'), board);
     assert.ok(await cdp.evaluate(shell, `${root}.querySelectorAll('.tab-row').length > 0 && Array.from(${root}.querySelectorAll('.tab-list > .tab-row')).some(row => row.getAnimations().length > 0)`), 'neighbors have live transform animations');
-    assert.equal(await cdp.evaluate(shell, `${element('.tab-drag-shield')}.matches(':popover-open')`), true);
+    assert.equal(await cdp.evaluate(shell, `!!${element('.item-drag-layer')}`), true);
     await screenshot('dragging-to-last');
     await release(end);
     await expectOrder([web.id, board, agent.id], home);
@@ -181,7 +184,7 @@ try {
     await until('workspace dropdown opens during drag', () => cdp.evaluate(shell, `${element('.workspace-selector-menu')}.matches(':popover-open')`));
     const end = await point(`[data-workspace-id="${other.id}"]`);
     await move(end);
-    assert.equal(await cdp.evaluate(shell, `${element(`[data-workspace-id="${other.id}"]`)}.hasAttribute('data-tab-drop-target')`), true);
+    assert.equal(await cdp.evaluate(shell, `${element(`[data-workspace-id="${other.id}"]`)}.hasAttribute('data-item-drop')`), true);
     await screenshot('workspace-drop-target');
     await release(end);
     await until('tab transferred', () => cdp.evaluate(shell, `hydra.database.snapshot().tabs.some(tab => tab.id === ${JSON.stringify(agent.id)} && tab.workspaceId === ${JSON.stringify(other.id)})`));
@@ -189,7 +192,7 @@ try {
     await expectOrder([board, web.id, agent.id], home);
     await press(agent.id); await move(await point(row(board)));
     await cdp.evaluate(shell, `hydra.workspaces.selectWorkspace(${JSON.stringify(other.id)})`);
-    await until('workspace switch cancels drag', () => cdp.evaluate(shell, `!${element('.tab-drag-shield')}.matches(':popover-open')`));
+    await until('workspace switch cancels drag', () => cdp.evaluate(shell, `!${element('.item-drag-layer')}`));
     await release(end);
     await cdp.evaluate(shell, `hydra.workspaces.selectWorkspace(${JSON.stringify(home)})`);
     await expectOrder([board, web.id, agent.id], home);

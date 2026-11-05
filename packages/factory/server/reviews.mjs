@@ -27,7 +27,7 @@ export async function createReviewService(store, directory, {executable, generat
       if (!run || !review) throw new Error('Change summary not found.');
       const sessions = await store.database.fetch(sessionQuery), session = sessions.find(row => row.id === run.sessionId);
       const task = (await store.database.fetch(taskQuery)).find(row => row.id === run.taskId);
-      return {cwd: run.context.worktree, tree: review.sourceTree, baseline: run.baseline, source: path.join(folder(id), 'source'), title: run.context.title,
+      return {provider: run.context.provider || session?.snapshot.provider || 'codex', cwd: run.context.worktree, tree: review.sourceTree, baseline: run.baseline, source: path.join(folder(id), 'source'), title: run.context.title,
         stale: review.stale || review.state !== 'ready', commitMessage: review.content?.commitMessage, branch: session?.snapshot.branch, merge: run.evidence.merge,
         ready: !closed && ['ready', 'failed'].includes(review.state) && all.filter(row => row.taskId === run.taskId).at(-1)?.id === id && !!task && !task.archived,
         active: refreshing || sessions.some(row => row.taskId === run.taskId && row.state === 'running' && row.activity !== 'idle')};
@@ -113,7 +113,8 @@ export async function createReviewService(store, directory, {executable, generat
     try {
       await patch(reviews, review.id, {state: 'generating', error: ''});
       const destination = folder(review.id), diff = JSON.parse(await readFile(path.join(destination, 'diff.json'), 'utf8'));
-      const result = await generate({executable, directory: destination, source: diff.source, signal: controller.signal,
+      const session = (await store.database.fetch(sessionQuery)).find(row => row.id === review.sessionId);
+      const result = await generate({provider: session?.snapshot.provider || 'codex', executable, directory: destination, source: diff.source, signal: controller.signal,
         onThread: threadId => patch(reviews, review.id, {threadId})});
       const content = validateWalkthrough(result, diff.files);
       const run = (await runRows()).find(row => row.id === review.id);
@@ -206,7 +207,7 @@ export async function createReviewService(store, directory, {executable, generat
         const task = await tx.get(tasks, [session.taskId]);
         if (!task || task.archived || task.status === 'done') throw new Error('Open an unmerged active task to implement.');
         run = {id, taskId: task.id, sessionId: session.id, state: 'implementing', baseline,
-          context: {title: task.title, description: task.description, planning: planning.text, threadId: planning.threadId, worktree: session.snapshot.worktree, requestId}, evidence: {}, error: '', createdAt: now(), updatedAt: now()};
+          context: {provider: session.snapshot.provider || 'codex', title: task.title, description: task.description, planning: planning.text, threadId: planning.threadId, worktree: session.snapshot.worktree, requestId}, evidence: {}, error: '', createdAt: now(), updatedAt: now()};
         for (const previous of all) if (previous.taskId === task.id && previous.state === 'interrupted') await tx.update(runs, [previous.id], {state: 'superseded', updatedAt: now()});
         await tx.insert(runs, run);
         await tx.update(tasks, [task.id], {status: 'ready_to_build', revision: task.revision + 1, updatedAt: now()});

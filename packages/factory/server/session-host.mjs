@@ -4,7 +4,7 @@ import net from 'node:net';
 import {chmod, unlink} from 'node:fs/promises';
 import {spawn} from 'node-pty';
 import {pathToFileURL} from 'node:url';
-import {createAgentRuntime} from './agent-runtime.mjs';
+import {createAgentRuntime} from './provider-runtime.mjs';
 export async function runSessionHost(address, {launch = spawn, startRuntime = createAgentRuntime} = {}) {
   let runtime, pty, running = false, log = '', cols = 100, rows = 30, activity = 'unknown', threadId, completion, request, exitCode;
   const clients = new Set();
@@ -19,7 +19,7 @@ export async function runSessionHost(address, {launch = spawn, startRuntime = cr
       if (!runtime) runtime = await startRuntime(params.executable, params.cwd,
         (value, id) => {activity = value; if (id) threadId = id; emit({event: 'activity', activity, threadId});},
         value => {request = value; emit({event: 'request', request});},
-        value => {completion = value; emit({event: 'completion', completion});});
+        value => {completion = value; emit({event: 'completion', completion});}, params.options);
       return {args: runtime.args};
     }
     if (method === 'planning') return runtime.planningContext(params.threadId);

@@ -18,7 +18,7 @@ export const tasks = hydb.table('tasks', {
 export const counters = hydb.table('counters', {id: id().primaryKey(), value: integer().notNull()});
 export const sessions = hydb.table('sessions', {
   id: id().primaryKey(), taskId: text().notNull(), kind: text().notNull(),
-  state: text().notNull(), snapshot: json<{title: string; description: string; revision: number; worktree?: string; branch?: string; baseCommit?: string; baselineTree?: string; threadId?: string}>().notNull(),
+  state: text().notNull(), snapshot: json<{provider?: 'codex' | 'claude'; title: string; description: string; revision: number; worktree?: string; branch?: string; baseCommit?: string; baselineTree?: string; threadId?: string}>().notNull(),
   createdAt: text().notNull(), updatedAt: text().notNull(), endedAt: text().notNull(),
   exitCode: integer().notNull(), error: text().notNull(), activity: text(), completedTurn: text(), readTurn: text(),
 });
@@ -35,7 +35,7 @@ export type Evidence = {summary?: string; checks?: Check[]; screenshots?: string
 export type Walkthrough = {commitMessage?: string; diagram: string; summary: string; sections: {title: string; body: string; references: {path: string; line: number; endLine?: number | null; side: 'old' | 'new'}[]}[]; verification: string; gaps: string[]; fileOrder: string[]};
 export const implementationRuns = hydb.table('implementationRuns', {
   id: id().primaryKey(), taskId: text().notNull(), sessionId: text().notNull(), state: text().notNull(),
-  baseline: text().notNull(), context: json<{title: string; description: string; planning: string; worktree: string; threadId: string; requestId: string; rootRunId?: string}>().notNull(),
+  baseline: text().notNull(), context: json<{provider?: 'codex' | 'claude'; title: string; description: string; planning: string; worktree: string; threadId: string; requestId: string; rootRunId?: string}>().notNull(),
   evidence: json<Evidence>().notNull(), error: text().notNull(), createdAt: text().notNull(), updatedAt: text().notNull(),
 });
 export const reviews = hydb.table('reviews', {

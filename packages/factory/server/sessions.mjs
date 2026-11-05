@@ -1,8 +1,8 @@
 import {outputChunk} from './terminal-stream.mjs';
 import {connectSessionHost} from './session-host-client.mjs';
-import {codexExecutable} from './codex-executable.mjs';
+import {providerExecutable, providerName, sessionArgs} from './providers.mjs';
 import {captureTree, pinTree} from './change-snapshot.mjs';
-import {createAgentRuntime} from './agent-runtime.mjs';
+import {createAgentRuntime} from './provider-runtime.mjs';
 import {spawn} from 'node-pty';
 import {mkdir, readFile, appendFile, writeFile, stat} from 'node:fs/promises';
 import path from 'node:path';
@@ -11,10 +11,9 @@ import {sessions, sessionQuery, runQuery, tasks} from '../src/model.ts';
 import {prepareWorktree} from './worktrees.mjs';
 import {repoRoot, packageRoot} from './paths.mjs';
 
-const startInput = z.object({id: z.uuid(), taskId: z.uuid(), revision: z.number().int().positive()});
+const startInput = z.object({id: z.uuid(), taskId: z.uuid(), revision: z.number().int().positive(), provider: z.enum(['codex', 'claude']).default('codex')});
 const active = state => ['starting', 'running'].includes(state);
 export async function createSessionService(store, directory, {launch = spawn, repository = repoRoot, startRuntime = createAgentRuntime, reviewService, persistent = launch === spawn && startRuntime === createAgentRuntime, connectHost = connectSessionHost} = {}) {
-  const executable = await codexExecutable();
   const folder = path.join(directory, 'sessions');
   await mkdir(folder, {recursive: true});
   const processes = new Map(), terminalListeners = new Map();
@@ -47,7 +46,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
   }
   async function launchTerminal(id, entry, args, attach = false) {
     const launcher = entry.host ? (...values) => entry.host.launch(...values, attach) : launch;
-    const pty = entry.pty = await launcher(executable, args, {name: 'xterm-256color', cols: entry.cols, rows: entry.rows, cwd: entry.snapshot.worktree, env: {...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor'}});
+    const pty = entry.pty = await launcher(await providerExecutable(entry.snapshot.provider), args, {name: 'xterm-256color', cols: entry.cols, rows: entry.rows, cwd: entry.snapshot.worktree, env: {...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor'}});
     if (pty.cols) entry.cols = pty.cols; if (pty.rows) entry.rows = pty.rows;
     if (pty.history !== undefined) {entry.log = pty.history; await writeFile(logFile(id), entry.log);}
     entry.pty.onData(data => {
@@ -59,7 +58,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
   async function runtimeFor(id, entry) {
     if (persistent && !entry.host) entry.host = await connectHost(path.join(folder, id));
     const runtime = entry.host ? entry.host.runtime : startRuntime;
-    return runtime(executable, entry.snapshot.worktree, (activity, threadId) => {
+    return runtime(await providerExecutable(entry.snapshot.provider), entry.snapshot.worktree, (activity, threadId) => {
       void serial(async () => {
         if (entry.finished || (entry.activity === activity && (!threadId || entry.snapshot.threadId === threadId))) return;
         entry.activity = activity;
@@ -79,7 +78,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
         const session = (await rows()).find(row => row.id === id);
         if (session && session.completedTurn !== turnId) await patch(id, {completedTurn: turnId});
       }).catch(console.error);
-    });
+    }, {provider: entry.snapshot.provider || 'codex', directory: path.join(folder, id + '.claude'), threadId: entry.snapshot.threadId || id});
   }
   const service = {
     start(input) {
@@ -87,14 +86,14 @@ export async function createSessionService(store, directory, {launch = spawn, re
       return serial(async () => {
         if (closing) throw new Error('Factory is shutting down.');
         const existing = (await rows()).find(row => row.id === value.id);
-        if (existing) {if (existing.taskId !== value.taskId) throw new Error('Session belongs to another task.'); return existing;}
+        if (existing) {if (existing.taskId !== value.taskId) throw new Error('Session belongs to another task.'); if ((existing.snapshot.provider || 'codex') !== value.provider) throw new Error('Session belongs to another provider.'); return existing;}
         let task;
         await store.transact(async tx => {
           task = await tx.get(tasks, [value.taskId]);
           if (!task || task.archived) throw new Error('Open an active task to start a session.');
           if (task.revision !== value.revision) throw new Error('Task changed. Reopen it before starting a session.');
           const now = new Date().toISOString();
-          await tx.insert(sessions, {id: value.id, taskId: task.id, kind: 'plan', state: 'starting', snapshot: {title: task.title, description: task.description, revision: task.revision}, createdAt: now, updatedAt: now, endedAt: '', exitCode: -1, error: ''});
+          await tx.insert(sessions, {id: value.id, taskId: task.id, kind: 'plan', state: 'starting', snapshot: {provider: value.provider, title: task.title, description: task.description, revision: task.revision}, createdAt: now, updatedAt: now, endedAt: '', exitCode: -1, error: ''});
         });
         const entry = {listeners: new Set(), log: '', writes: Promise.resolve(), finished: false, stopping: false, cols: 100, rows: 30};
         processes.set(value.id, entry);
@@ -102,18 +101,18 @@ export async function createSessionService(store, directory, {launch = spawn, re
           const checkout = await prepareWorktree(repository, directory, value.id, task.number);
           const baselineTree = await captureTree(checkout.worktree);
           await pinTree(checkout.worktree, baselineTree, `refs/factory/baselines/${value.id}`);
-          entry.snapshot = {title: task.title, description: task.description, revision: task.revision, ...checkout, baselineTree};
+          entry.snapshot = {provider: value.provider, title: task.title, description: task.description, revision: task.revision, ...checkout, baselineTree};
           await patch(value.id, {snapshot: entry.snapshot});
           const skill = path.join(packageRoot, 'skills/factory-plan/SKILL.md');
           const prompt = `Use the factory-plan skill at ${skill}. Read it first. Investigate this task and immediately produce a succinct plan, then wait for feedback. Do not implement.\n\nTask FAC-${task.number}: ${task.title}\n\n${task.description}`;
           const images = [...new Set([...task.description.matchAll(/\/api\/screenshots\/([0-9a-f-]{36})/g)].map(match => match[1]))];
           entry.runtime = await runtimeFor(value.id, entry);
-          const args = [...entry.runtime.args, '--cd', checkout.worktree, '--sandbox', 'read-only', '--ask-for-approval', 'never', '--no-alt-screen'];
+          const attachments = [];
           for (const id of images) {
             const file = path.join(directory, 'screenshots', z.uuid().parse(id) + '.png');
-            if (await stat(file).catch(() => null)) args.push('--image', file);
+            if (await stat(file).catch(() => null)) attachments.push(file);
           }
-          args.push('--', prompt);
+          const args = sessionArgs({provider: value.provider, runtimeArgs: entry.runtime.args, cwd: checkout.worktree, sessionId: value.id, images: attachments, prompt});
           await launchTerminal(value.id, entry, args);
           await store.transact(async tx => {
             await tx.update(sessions, [value.id], {state: 'running', updatedAt: new Date().toISOString()});
@@ -122,7 +121,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
           });
         } catch (error) {
           entry.pty?.kill();
-          await finish(value.id, entry, -1, `Could not start Codex: ${error.message}`);
+          await finish(value.id, entry, -1, `Could not start ${providerName(value.provider)}: ${error.message}`);
         }
         return (await rows()).find(row => row.id === value.id);
       });
@@ -160,7 +159,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
         entry.activity = 'starting';
         await patch(id, {kind: 'implement', state: 'starting', activity: 'starting', endedAt: '', error: '', snapshot: entry.snapshot});
         publish(id, entry, {type: 'output', data: '\r\nStarting implementation in the task worktree…\r\n'});
-        const args = ['resume', ...entry.runtime.args, '--cd', entry.snapshot.worktree, '--sandbox', 'workspace-write', '--ask-for-approval', 'on-request', '--add-dir', result.inbox, '--no-alt-screen', planning.threadId, result.prompt];
+        const args = sessionArgs({provider: entry.snapshot.provider, runtimeArgs: entry.runtime.args, cwd: entry.snapshot.worktree, kind: 'implement', inbox: result.inbox, threadId: planning.threadId, prompt: result.prompt});
         await launchTerminal(id, entry, args);
         await patch(id, {state: 'running'});
         return result.run;
@@ -182,10 +181,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
       try {
         entry.runtime = await runtimeFor(id, entry);
         const context = await reviewService?.revisionContext(id);
-        const args = ['resume', ...entry.runtime.args, '--cd', entry.snapshot.worktree, '--sandbox', session.kind === 'implement' ? 'workspace-write' : 'read-only', '--ask-for-approval', session.kind === 'implement' ? 'on-request' : 'never', '--no-alt-screen'];
-        if (context) args.push('--add-dir', context.inbox);
-        args.push(entry.snapshot.threadId);
-        if (context) args.push(context.prompt);
+        const args = sessionArgs({provider: entry.snapshot.provider, runtimeArgs: entry.runtime.args, cwd: entry.snapshot.worktree, kind: session.kind, inbox: context?.inbox, threadId: entry.snapshot.threadId, prompt: context?.prompt});
         await launchTerminal(id, entry, args);
         await patch(id, {state: 'running', activity: 'unknown', endedAt: '', error: ''});
       } catch (error) {await finish(id, entry, -1, error.message); throw error;}

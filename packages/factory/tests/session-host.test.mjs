@@ -41,7 +41,7 @@ await runSessionHost(process.argv[2], {startRuntime: async (bin, cwd, notify, re
   await next.kill('SIGTERM');
 });
 
-test('Factory service and database restart reconnect to the same live agent process; merging closes it', async t => {
+for (const provider of ['codex', 'claude']) test(`${provider}: Factory restart reconnects to the same live agent process; merging closes it`, async t => {
   const {openStore} = await import('../server/store.mjs');
   const {createSessionService} = await import('../server/sessions.mjs');
   const {git} = await import('../server/change-snapshot.mjs');
@@ -66,7 +66,7 @@ await runSessionHost(process.argv[2], {
   let id;
   t.after(async () => {if(id) await service.stop(id).catch(()=>{}); await service.close(); await store.close(); await rm(folder,{recursive:true,force:true});});
   const taskId=crypto.randomUUID(); await store.session.dispatch('createTask',{id:taskId,title:'Keep session',description:'',criteria:'',verification:'',repository:repo,status:'todo',priority:'none',labels:[]});
-  id=crypto.randomUUID(); await service.start({id,taskId,revision:1});
+  id=crypto.randomUUID(); await service.start({id,taskId,revision:1,provider});
   let text=''; let detach=await service.attach(id,message=>{if(message.type==='history')text=message.data;else if(message.type==='output')text+=message.data;});
   async function until(fn){for(let i=0;i<100;i++){if(await fn())return;await new Promise(r=>setTimeout(r,20));}throw new Error('Service did not settle');}
   await until(()=>text.includes('HOST_PID:'));
@@ -74,6 +74,7 @@ await runSessionHost(process.argv[2], {
   await service.close(); await store.close();
   store=await openStore(db); service=await createSessionService(store,db,options);
   assert.equal((await store.session.fetch(sessionQuery))[0].state,'running');
+  assert.equal((await store.session.fetch(sessionQuery))[0].snapshot.provider,provider);
   assert.equal((await store.session.fetch(sessionQuery))[0].snapshot.threadId,'retained-thread');
   detach=await service.attach(id,message=>{if(message.type==='history')text=message.data;else if(message.type==='output')text+=message.data;});
   assert.ok(text.includes(before)); assert.equal(text.match(/HOST_PID:/g).length,1);

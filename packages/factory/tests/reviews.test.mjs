@@ -28,7 +28,7 @@ async function repository(directory) {
   return repo;
 }
 function answer(files) {return {commitMessage: 'Add reviewed greeting', diagram: 'flowchart LR\n A[Input] --> B[Greeting]', summary: 'Adds a greeting.', sections: [{title: 'Greeting', body: 'The greeting changes.', references: files.length ? [{path: files[0].path, line: 1, side: files[0].newLines ? 'new' : 'old'}] : []}], verification: 'See recorded checks.', gaps: [], fileOrder: files.map(file => file.path).reverse()};}
-async function fixture(t, generate) {
+async function fixture(t, generate, provider = 'codex') {
   const directory = await mkdtemp(path.join(tmpdir(), 'factory-review-')), repo = await repository(directory), store = await openStore(path.join(directory, 'db'));
   const calls = [], launches = [], requests = [];
   const reviewService = await createReviewService(store, directory, {interval: 100000, onMerged: taskId => sessionService.merged(taskId), generateMessage: async () => 'Add greeting', generate: generate || (async input => {
@@ -49,7 +49,7 @@ async function fixture(t, generate) {
   });
   t.after(async () => {await sessionService.close(); await reviewService.close(); await store.close(); await rm(directory, {recursive: true, force: true});});
   const taskId = crypto.randomUUID(); await store.session.dispatch('createTask', {...fields, id: taskId});
-  const session = await sessionService.start({id: crypto.randomUUID(), taskId, revision: 1});
+  const session = await sessionService.start({id: crypto.randomUUID(), taskId, revision: 1, provider});
   await eventually(async () => (await store.session.fetch(sessionQuery))[0].activity === 'idle');
   return {directory, repo, store, reviewService, sessionService, session, taskId, calls, launches, requests};
 }
@@ -453,4 +453,24 @@ test('live diff follows edits and newly added files without regenerating the wal
   await f.store.transact(tx => tx.update(reviews, [run.id], {stale: true}));
   const draft = await f.reviewService.prepareMerge(run.id);
   assert.equal(draft.summaryOutdated, true); assert.match(draft.patch, /current/);
+});
+
+
+test('Claude implements in the same conversation and routes its completed review to Claude', async t => {
+  const f = await fixture(t, undefined, 'claude');
+  const run = await f.sessionService.implement(f.session.id, crypto.randomUUID());
+  assert.equal(run.context.provider, 'claude');
+  const resumed = f.launches.at(-1);
+  assert.equal(resumed.bin, process.env.FACTORY_CLAUDE_BIN || 'claude');
+  assert.ok(resumed.args.includes('--resume')); assert.ok(resumed.args.includes(run.context.threadId));
+  assert.ok(resumed.args.includes('acceptEdits')); assert.ok(!resumed.args.includes('--sandbox'));
+  await writeFile(path.join(f.session.snapshot.worktree, 'source.txt'), 'Claude implementation\n');
+  await complete(f, run);
+  await eventually(async () => (await f.store.session.fetch(reviewQuery))[0]?.state === 'ready');
+  assert.equal(f.calls[0].provider, 'claude');
+  await f.sessionService.stop(f.session.id);
+  await eventually(async () => (await f.store.session.fetch(sessionQuery))[0].state === 'stopped');
+  await f.sessionService.resume(f.session.id);
+  assert.ok(f.launches.at(-1).args.includes(run.context.threadId));
+  assert.equal((await f.store.session.fetch(runQuery)).length, 1);
 });

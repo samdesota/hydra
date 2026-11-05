@@ -285,3 +285,28 @@ test('retains terminal history beyond twenty MiB in replay and the session log',
   await service.close();
   assert.equal(await readFile(path.join(directory,'sessions',session.id+'.log'),'utf8'), output);
 });
+
+test('Claude selection is persisted, validated, and reused on stop/resume', async t => {
+  const runtime = fake(); let notify;
+  const threadId = crypto.randomUUID();
+  const {store, service, taskId} = await fixture(t, runtime.launch, async (bin, cwd, activity, request, completed, options) => {
+    assert.equal(options.provider, 'claude'); notify = activity;
+    return {args: ['--settings', '/settings.json'], close: async () => {}};
+  });
+  const id = crypto.randomUUID();
+  assert.throws(() => service.start({id, taskId, revision: 1, provider: 'other'}));
+  const row = await service.start({id, taskId, revision: 1, provider: 'claude'});
+  assert.equal(row.snapshot.provider, 'claude');
+  assert.equal(runtime.launches[0].bin, process.env.FACTORY_CLAUDE_BIN || 'claude');
+  assert.ok(runtime.launches[0].args.includes('--session-id'));
+  await assert.rejects(service.start({id, taskId, revision: 1, provider: 'codex'}), /provider/);
+  notify('idle', threadId);
+  await eventually(async () => (await store.session.fetch(sessionQuery))[0].snapshot.threadId === threadId);
+  await service.stop(id);
+  await eventually(async () => (await store.session.fetch(sessionQuery))[0].state === 'stopped');
+  await service.resume(id);
+  assert.equal(runtime.launches.length, 2);
+  assert.ok(runtime.launches[1].args.includes('--resume'));
+  assert.ok(runtime.launches[1].args.includes(threadId));
+  assert.equal((await store.session.fetch(sessionQuery))[0].snapshot.provider, 'claude');
+});

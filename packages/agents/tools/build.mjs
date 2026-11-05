@@ -1,12 +1,19 @@
 import {build} from 'esbuild';
+import {execFileSync} from 'node:child_process';
 import {mkdir, rm, symlink, cp, chmod, readFile, access} from 'node:fs/promises';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 export async function prepareWorker(destination = path.join(root, '.local/agents-worker'), packageRuntime = false) {
+  // Reference the ignored file in the main checkout, including from linked worktrees.
+  // Only its path enters the bundle; credentials stay on the local machine.
+  let checkout = root;
+  try {checkout = path.dirname(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim());} catch {}
+  const localClient = path.join(checkout, '.local/connectors/google-client.json');
   await mkdir(destination, {recursive: true});
   await build({entryPoints: [path.join(root, 'packages/agents/server/worker.mjs')], outfile: path.join(destination, 'worker.mjs'),
+    define: {HYDRA_LOCAL_GOOGLE_CLIENT_FILE: JSON.stringify(localClient)},
     bundle: true, platform: 'node', format: 'esm', target: 'node24', packages: 'external'});
   await cp(path.join(root, 'packages/agents/server/whiteboard-mcp-bridge.mjs'), path.join(destination, 'whiteboard-mcp-bridge.mjs'));
   for (const name of ['node', 'node_modules']) await rm(path.join(destination, name), {recursive: true, force: true});

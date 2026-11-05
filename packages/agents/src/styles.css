@@ -1,3 +1,4 @@
+@import "./accounts.css";
 @scope (.agent-app) {
 :scope {
   color-scheme: inherit;

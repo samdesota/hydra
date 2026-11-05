@@ -33,6 +33,29 @@ Uploaded PNG/JPEG/GIF/WebP files retain their original bytes, up to 20 MiB/file,
 classic JavaScript and JSON files are supported. External network requests,
 frames, forms and popups remain blocked.
 
+## Mindmaps
+
+Right-click the canvas and choose **New mindmap**. Edit the central idea, then
+press Tab to add a child or Enter to add a sibling (Enter at the root adds a branch).
+Hover a node to reveal add-child, add-sibling, and delete-branch buttons.
+Click its outer padding to select the node without editing text; Delete or
+Backspace removes the selected node and its descendants. Backspace in an empty
+text field removes that node. Removing the root deletes the entire mindmap.
+Deleting a branch removes its descendants. Escape leaves text editing; Shift-Tab
+retains normal keyboard navigation. Drag the map's top margin to move the whole
+map, or double-click it to fit the map in view. Canvas zoom handles larger trees.
+
+Colored, curved branches fan out on both sides of a compact central topic.
+Open text labels replace node boxes; descendants inherit their main branch’s color.
+Layout expands automatically
+and keeps the center anchored during UI edits. Labels grow with their text. Trees support up to 200 nodes with labels up to 120 characters.
+Mindmaps save, export/import, and render in read-only boards like other cards.
+Agents use `kind: "mindmap"` with `content` containing JSON
+`{"nodes":[{"id":"root","label":"Central idea","parent":null}]}`.
+Exactly one root has a null parent; every other node references a parent ID.
+Array order determines branch order. The renderer derives map dimensions from
+the tree, so card width/height do not resize it.
+
 ## Image imports and widget attachments
 
 Agents use `import_whiteboard_file` with exactly one `{url}` or `{path}` and an

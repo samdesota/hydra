@@ -17,6 +17,7 @@ export function createRequests(store, service) {
       if (!Number.isSafeInteger(value) || value < 0) throw new Error('Invalid cursor.');
       return value;
     };
+    if (parts[0] === 'accounts' && service.connectors) return service.connectors.request(parts.slice(1), body);
     if (url.pathname === '/providers' && body === undefined) return discoverProviders();
     if (url.pathname === '/config' && body === undefined) return {hostId: 'local', providers: Object.entries(service.adapters).map(([id, adapter]) => ({id, capabilities: adapter.capabilities}))};
     if (url.pathname === '/folders' && body === undefined) {
@@ -33,6 +34,10 @@ export function createRequests(store, service) {
     if (!session) throw new Error('Session not found.');
     if (parts.length === 2 && body === undefined) return {session: await publicSession(session), turns: await store.listTurns(session.id, number('before') || undefined)};
     if (parts[2] === 'approval-mode' && parts.length === 3 && body !== undefined) return service.configureApprovals(session.id, body);
+    if (parts[2] === 'accounts' && service.connectors) {
+      if (body === undefined) return service.connectors.getGrants(session.id);
+      await service.connectors.saveGrants(session.id, body.connectionIds); return {ok: true};
+    }
     if (parts[2] === 'turns' && body !== undefined) return service.send(session.id, body);
     if (parts[2] === 'approvals' && parts.length === 4 && body !== undefined) return service.approve(session.id, parts[3], body);
     if (parts[2] === 'cancel' && body !== undefined) {service.cancel(session.id); return {ok: true};}

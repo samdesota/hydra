@@ -86,6 +86,32 @@ try {
   await until('ready', () => evaluate("document.documentElement.dataset.hydraReady === 'true'"));
   const board = await evaluate(`(async () => {const id=crypto.randomUUID(); await hydra.whiteboards.client.dispatch('change', {type:'create',id}); return hydra.workspaces.createTab('hydra-whiteboard://'+id, 'Project board');})()`);
   await until('board visible', () => evaluate(`!!${root}.querySelector('.whiteboard-host')`));
+  // Exercise the real whiteboard link menu for both roots and child boards.
+  const linkBoardId = board.url.slice('hydra-whiteboard://'.length);
+  await evaluate(`hydra.whiteboards.client.dispatch('change',{type:'putCard',id:${JSON.stringify(linkBoardId)},card:{id:crypto.randomUUID(),kind:'markdown',x:100,y:100,width:340,height:200,content:${JSON.stringify('[Research notes](' + fixtureUrl + ')')}}})`);
+  const menuLink = `${root}.querySelector('.wb-markdown a')`;
+  const openedLinks = [];
+  for (const scenario of ['ungrouped', 'group-root', 'group-child']) {
+    let source = board;
+    if (scenario === 'group-child') {
+      source = await evaluate(`hydra.workspaces.createTab(${JSON.stringify(board.url)}, 'Child board', ${JSON.stringify(board.id)})`);
+    } else await evaluate(`hydra.workspaces.selectTab(${JSON.stringify(board.id)})`);
+    await until('whiteboard link visible', () => evaluate(`!!${menuLink}`));
+    await click(menuLink);
+    await until('whiteboard link menu', () => evaluate(`${root}.querySelector('.wb-link-menu')?.matches(':popover-open')`));
+    const before = await evaluate('hydra.database.snapshot().tabs.map(t=>t.id)');
+    await click(`${root}.querySelector('.wb-link-menu button:first-child')`);
+    const opened = await until('menu link becomes a subtab', () => evaluate(`hydra.database.snapshot().tabs.find(t=>!${JSON.stringify(before)}.includes(t.id) && t.url===${JSON.stringify(fixtureUrl)})`));
+    assert.equal(opened.parentTabId, board.id, scenario + ' uses the board group');
+    assert.equal(await evaluate('hydra.workspaces.state().selectedId'), opened.id, 'menu link remains foreground');
+    await evaluate(`hydra.workspaces.selectTab(${JSON.stringify(source.id)})`);
+    await until('subtab bar visible', () => evaluate(`${root}.querySelectorAll('.subtab [role="tab"]').length===${scenario === 'group-child' ? 5 : openedLinks.length + 2}`));
+    await screenshot('whiteboard-link-' + scenario);
+    openedLinks.push(opened.id);
+    if (source.id !== board.id) await evaluate(`hydra.workspaces.closeTab(${JSON.stringify(source.id)})`);
+  }
+  for (const id of openedLinks) await evaluate(`hydra.workspaces.closeTab(${JSON.stringify(id)})`);
+  await evaluate(`hydra.workspaces.selectTab(${JSON.stringify(board.id)})`);
   // UI shortcut path; the native accelerator must also be tested with a rebuilt binary.
   assert.equal(await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', {key:'T',code:'KeyT',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}))`), true, 'Cmd+Shift+T is not consumed by the launcher');
   assert.equal(await evaluate(`!!${popup}`), false);

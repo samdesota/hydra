@@ -8,6 +8,7 @@ import {CDP, until} from '../../browser/tools/cdp.mjs';
 import {browserBinary, displayArgs} from '../../browser/tools/test-browser.mjs';
 import {checkBatchApprovals} from './batch-approval-browser.mjs';
 import {checkAutoApprovals} from './auto-approval-browser.mjs';
+import {checkAccounts} from './accounts-browser.mjs';
 import {checkApprovals} from './approval-browser.mjs';
 import {checkSelection, checkResponses, finalResponse} from './conversation-browser.mjs';
 import '../../browser/tools/ui.mjs';
@@ -190,6 +191,9 @@ try {
     await until('light theme',()=>cdp.evaluate(shell,"document.querySelector('webui-browser-app').dataset.theme==='light'")); await screenshot('setup-light');
     console.log('PASS: disconnected/connected models, connect panel, recent folders, folder browser, and reactive workspace hue');
     await writeFile(path.join(artifacts,'results.json'),JSON.stringify({passed:true,screenshots},null,2));console.log(screenshots.join('\n'));
+  } else if (process.argv.includes('--accounts')) {
+    await checkAccounts({cdp, shell, evaluate, click, screenshot});
+    await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots}, null, 2)); console.log(screenshots.join('\n'));
   } else if (process.argv.includes('--auto-approvals') || process.argv.includes('--approvals') || process.argv.includes('--batch-approvals')) {
     await (process.argv.includes('--auto-approvals') ? checkAutoApprovals : process.argv.includes('--batch-approvals') ? checkBatchApprovals : checkApprovals)({cdp, shell, evaluate, click, screenshot, artifacts});
     await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots}, null, 2));
@@ -243,6 +247,10 @@ try {
   assert.equal(await evaluate("return root.querySelectorAll('.final-response .response-copy').length;"), 1);
   assert.equal(await evaluate("return root.querySelectorAll('.work-summary, .thinking, .streaming-response').length;"), 0);
   await screenshot('03-collapsed-turn');
+  await click('.accounts-control > button');
+  await until('conversation integrations',()=>evaluate("return !!root.querySelector('.accounts-panel');"));
+  await screenshot('conversation-accounts');
+  await click('.accounts-control [aria-label="Close dialog"]');
   await checkSelection({cdp, shell, evaluate, screenshot}, '.final-response .markdown p', 'response-selection');
   // Switching away and back mounts a fresh view, loading only summaries.
   const agentId=await cdp.evaluate(shell,'hydra.workspaces.state().selectedId');

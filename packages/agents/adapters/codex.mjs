@@ -7,8 +7,8 @@ export function codexAdapter(connect = codexTransport, options) {
   const pool = codexSessions(connect, options);
   return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'tokens', approvals: true},
     close: () => pool.close(),
-    async *run({session, prompt, cwd, signal, whiteboard, checkpoint}) {
-      const lease = await pool.acquire({session, cwd, signal, whiteboard, checkpoint});
+    async *run({session, prompt, cwd, signal, whiteboard, integrations, checkpoint}) {
+      const lease = await pool.acquire({session, cwd, signal, whiteboard, integrations, checkpoint});
       const {entry} = lease, client = entry.client;
       let completed = false;
       const items = new Map(), approvals = new Map();

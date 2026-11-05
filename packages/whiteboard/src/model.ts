@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {validMindmap} from './mindmap.ts';
 import {fileManifest, storedFileSchema} from './files.ts';
 
 const emojiSegmenter = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
@@ -9,7 +10,7 @@ export function isBoardEmoji(value: string) {
 export const emojiSchema = z.string().refine(isBoardEmoji, 'Choose a single emoji');
 
 const cardFields = z.object({
-  id: z.uuid(), kind: z.enum(['markdown', 'image', 'code', 'conversation', 'browser']),
+  id: z.uuid(), kind: z.enum(['markdown', 'image', 'code', 'conversation', 'browser', 'mindmap']),
   x: z.number().finite(), y: z.number().finite(),
   width: z.number().nonnegative().max(2400), height: z.number().nonnegative().max(2400),
   sessionId: z.uuid().optional(),
@@ -17,11 +18,11 @@ const cardFields = z.object({
 });
 export const cardPatchSchema = cardFields.omit({id: true, kind: true, assetId: true, sessionId: true}).partial();
 export const cardSchema = cardFields.refine(card => card.kind === 'markdown' || (card.width >= 220 && card.height >= 160),
-  'Image, code, conversation and browser cards must be at least 220 × 160').refine(card => {
+  'Image, code, conversation, browser and mindmap cards must be at least 220 × 160').refine(card => {
   if (card.kind !== 'browser') return true;
   try {return ['http:', 'https:', 'about:', 'chrome:', 'chrome-extension:'].includes(new URL(card.content).protocol);}
   catch {return false;}
-}, 'Browser cards require a supported URL');
+}, 'Browser cards require a supported URL').refine(card => card.kind !== 'mindmap' || validMindmap(card.content), 'Mindmap content must be a valid JSON tree');
 export function resizeCard(kind: Card['kind'], width: number, height: number) {
   return {width: Math.max(kind === 'markdown' ? 0 : 220, Math.min(2400, width)),
     height: Math.max(kind === 'markdown' ? 0 : 160, Math.min(2400, height))};
@@ -32,7 +33,7 @@ export const inlineAssetSchema = z.object({id: z.uuid(), name: z.string().max(30
 export const assetSchema = z.union([storedFileSchema, inlineAssetSchema]);
 // Shared agent inputs: conversation/session lifecycle is intentionally separate.
 export const agentCreateCardSchema = cardFields.omit({id: true, sessionId: true}).extend({
-  kind: z.enum(['markdown', 'code', 'image', 'browser']), asset: inlineAssetSchema.optional(),
+  kind: z.enum(['markdown', 'code', 'image', 'browser', 'mindmap']), asset: inlineAssetSchema.optional(),
 }).strict().refine(value => (value.kind === 'image') === Boolean(value.asset || value.assetId) && !(value.asset && value.assetId), 'Image cards require exactly one asset or assetId');
 // Every non-conversation card must be exposed to agents. Check both directions so
 // adding a saved card kind or narrowing the tool schema cannot silently drift.

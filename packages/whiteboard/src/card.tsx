@@ -1,3 +1,5 @@
+import {MindmapGraphic} from './mindmap-graphic';
+import {layoutMindmap, parseMindmap} from './mindmap';
 import {WhiteboardLinkContext} from './link-menu';
 import {Widget} from './widget';
 import {FileImage} from './file-image';
@@ -5,7 +7,7 @@ import type {FileResolver} from './files';
 import type {BrowserRenderer, ConversationRenderer} from './editor';
 import type {Rect} from './selection';
 import {pointerDrag} from './pointer-drag';
-import {Show, createEffect, createSignal, onCleanup, onMount, untrack, useContext} from 'solid-js';
+import {Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, useContext} from 'solid-js';
 import type {MarkdownControls} from './markdown-insert';
 import {RichMarkdown} from './rich-markdown';
 import {Markdown} from './markdown';
@@ -90,12 +92,13 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
   onMount(() => document.addEventListener('pointerdown', deactivateOutside, true));
   onCleanup(() => document.removeEventListener('pointerdown', deactivateOutside, true));
   const card = () => ({...props.card, ...geometry()});
-  const displaySize = () => {
+  const displaySize = createMemo(() => {
     const current = card();
+    if (current.kind === 'mindmap') return layoutMindmap(parseMindmap(current.content));
     if (props.card.kind !== 'image' || editing()) return {width: current.width, height: current.height};
     const width = Math.min(current.width, current.height * imageRatio());
     return {width, height: width / imageRatio()};
-  };
+  });
   createEffect(() => props.onBounds?.({...card(), ...displaySize()}));
   function gesture(event: PointerEvent, resize = false, origin = {x: event.clientX, y: event.clientY}) {
     if (props.fullscreen || props.readonly || (event.type === 'pointerdown' ? event.button !== 0 : !(event.buttons & 1))) return;
@@ -172,7 +175,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
     catch (error) { props.report?.(error); }
     finally { setSaving(false); }
   }
-  return <article ref={article} popover={props.fullscreen ? "manual" : undefined} inert={props.obscured} class="wb-card" classList={{'wb-fullscreen': !!props.fullscreen, 'wb-selected': !!props.selected, 'wb-browser-card': props.card.kind === 'browser', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
+  return <article ref={article} popover={props.fullscreen ? "manual" : undefined} inert={props.obscured} class="wb-card" classList={{'wb-fullscreen': !!props.fullscreen, 'wb-mindmap-card': props.card.kind === 'mindmap', 'wb-selected': !!props.selected, 'wb-browser-card': props.card.kind === 'browser', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
     data-active={conversationActive() || browserActive()} on:pointerdown={startDrag}
     onDblClick={event => {
       const target = (article.getRootNode() as Document | ShadowRoot).elementFromPoint(event.clientX, event.clientY);
@@ -221,6 +224,10 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
         </Show>
       </Show>
       <Show when={editing()} fallback={<>
+        <Show when={props.card.kind === 'mindmap'}><MindmapGraphic content={props.card.content} readonly={props.readonly} onDeleteRoot={props.onDelete} onChange={async tree => {
+          const before = layoutMindmap(parseMindmap(props.card.content)), after = layoutMindmap(tree);
+          await props.onPatch?.({content: JSON.stringify(tree), x: props.card.x + (before.width - after.width) / 2, y: props.card.y + (before.height - after.height) / 2}).catch(props.report);
+        }}/></Show>
         <Show when={props.card.kind === 'markdown'}><Show when={!props.readonly} fallback={<Markdown text={props.card.content}/>}><RichMarkdown onReady={controls => {activateMarkdown = controls?.activate; props.onMarkdownReady?.(controls);}} text={props.card.content} onChange={content => {void props.onPatch?.({content}).catch(props.report);}}/></Show></Show>
         <Show when={props.card.kind === 'image'}><FileImage asset={props.board.assets.find(asset => asset.id === props.card.assetId)} resolveFile={props.resolveFile} alt={props.card.content} onRatio={setImageRatio}/></Show>
         <Show when={props.card.kind === 'code'}><Widget card={props.card} board={props.board} resolveFile={props.resolveFile} previewSource={props.previewSource}/></Show>
@@ -233,7 +240,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
         </form>
       </Show>
     </div>
-    <Show when={!props.readonly && !props.fullscreen}><button class="wb-resize" aria-label="Resize card" on:pointerdown={event => gesture(event, true)}
+    <Show when={!props.readonly && !props.fullscreen && props.card.kind !== 'mindmap'}><button class="wb-resize" aria-label="Resize card" on:pointerdown={event => gesture(event, true)}
       onKeyDown={event => {
         if (!['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
         event.preventDefault(); props.onPatch?.(resizeCard(props.card.kind, props.card.width + (event.key === 'ArrowRight' ? 20 : event.key === 'ArrowLeft' ? -20 : 0),

@@ -166,3 +166,15 @@ test('direct card reads resolve only the target and conversation binding, and re
   f.self.sessionId = randomUUID();
   await assert.rejects(context.call('read_whiteboard_card', {id: f.note.id}), /no longer attached/);
 });
+
+test('mindmap agent reads report automatic bounds and the editable tree', async () => {
+  const f = fixture();
+  f.note.kind = 'mindmap';
+  f.note.content = JSON.stringify({nodes: [{id: 'root', label: 'Plan', parent: null}, {id: 'child', label: 'Research', parent: 'root'}]});
+  const context = await whiteboardContext(f.read, f.binding, f.sessionId);
+  const card = parse(await context.call('read_whiteboard_card', {id: f.note.id}));
+  const index = parse(await context.call('read_whiteboard'));
+  assert.equal(card.width, 700); assert.equal(card.height, 300);
+  assert.equal(index.cards.find(c => c.id === f.note.id).width, 700);
+  assert.equal(card.content, f.note.content);
+});

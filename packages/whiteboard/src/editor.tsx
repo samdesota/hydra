@@ -1,3 +1,4 @@
+import {newMindmap} from './mindmap';
 import type {TableContext} from './markdown-table';
 import type {MarkdownControls} from './markdown-insert';
 import {dropMemberships, groupBounds, intersects, selectionRect, type Rect} from './selection';
@@ -297,6 +298,7 @@ export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; rea
     }}>
       <button role="menuitem" onClick={() => {menu.hidePopover(); props.onAdd?.('markdown', menuPosition());}}>Markdown card</button>
       <button role="menuitem" onClick={() => {menu.hidePopover(); imagePosition = menuPosition(); upload.click();}}>Image card</button>
+      <button role="menuitem" onClick={() => {menu.hidePopover(); props.onAdd?.('mindmap', menuPosition());}}>New mindmap</button>
       <button role="menuitem" onClick={() => {menu.hidePopover(); props.onAdd?.('code', menuPosition());}}>Code card</button>
       <Show when={props.browser}><button role="menuitem" onClick={() => {menu.hidePopover(); beginPlacement('browser');}}>New Web Pane</button></Show>
       <Show when={props.conversation}><button role="menuitem" onClick={() => {menu.hidePopover(); beginPlacement('conversation');}}>New conversation</button></Show>
@@ -329,7 +331,7 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; ico
   }
   function add(kind: Card['kind'], position: Placement, url?: string) {
     void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), kind, width: 340, height: 300, ...position, ...(kind === 'conversation' ? {sessionId: crypto.randomUUID()} : {}),
-      content: kind === 'code' ? sampleCode : kind === 'browser' ? url || 'about:blank' : ''}}).catch(() => {});
+      content: kind === 'mindmap' ? JSON.stringify(newMindmap()) : kind === 'code' ? sampleCode : kind === 'browser' ? url || 'about:blank' : ''}}).catch(() => {});
   }
   async function image(file: File, position: {x: number; y: number}) {
     try {

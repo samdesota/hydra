@@ -3,10 +3,15 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 export const THEME_KEY = 'hydra.design.theme';
 import {DEFAULT_HUE, HUE_KEY} from '../workspace-appearance';
 export {DEFAULT_HUE, HUE_KEY} from '../workspace-appearance';
+export function readThemeMode(): ThemeMode {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {}
+  return 'system';
+}
 export function createTheme(target: HTMLElement = document.documentElement, workspaceHue?: () => number) {
   const media = matchMedia('(prefers-color-scheme: dark)');
-  let saved: string | null = null;
-  try { saved = localStorage.getItem(THEME_KEY); } catch {}
   let savedHue = DEFAULT_HUE;
   try {
     const stored = localStorage.getItem(HUE_KEY);
@@ -14,7 +19,7 @@ export function createTheme(target: HTMLElement = document.documentElement, work
     if (Number.isFinite(value) && value >= 0 && value <= 359) savedHue = Math.round(value);
   } catch {}
   const [hue, setHue] = createSignal(savedHue);
-  const [mode, setMode] = createSignal<ThemeMode>(saved === 'light' || saved === 'dark' ? saved : 'system');
+  const [mode, setMode] = createSignal<ThemeMode>(readThemeMode());
   const [resolved, setResolved] = createSignal<'light' | 'dark'>('light');
   const apply = () => {
     const value = mode() === 'system' ? (media.matches ? 'dark' : 'light') : mode() as 'light' | 'dark';

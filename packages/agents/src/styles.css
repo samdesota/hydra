@@ -624,3 +624,10 @@ kbd { font: inherit; font-size: 10px; border: 1px solid var(--ds-border); border
 .work-summary .markdown { color: inherit; font-size: inherit; }
 .work-summary .markdown p { margin: 0; }
 .work-summary .markdown strong, .work-summary .markdown em { font-weight: inherit; font-style: normal; }
+
+.agent-text-menu { width: 220px; max-height: calc(100vh - 16px); overflow: auto; padding: 5px; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface); color: var(--ds-text); box-shadow: var(--ds-shadow-lg); }
+.agent-text-menu button { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.agent-text-menu button:hover { background: var(--ds-surface-hover); }
+.agent-text-menu-label { padding: 8px 10px; color: var(--ds-text-secondary); font-size: 11px; line-height: 1.5; }
+.agent-text-menu hr { border: 0; border-top: 1px solid var(--ds-border); margin: 6px; }
+.composer > .agent-text-menu { display: block; padding: 5px; }

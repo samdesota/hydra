@@ -1,5 +1,8 @@
+import {ContextMenu} from '../../agents/src/context-menu';
+import {SpellingMenu} from '../../agents/src/spelling-menu';
+import type {SpellingCheck, SpellingTarget} from './spelling';
 import type {ColumnAction, RowAction, TableContext} from './markdown-table';
-import {For, Show, createSignal, onCleanup, onMount} from 'solid-js';
+import {For, Show, createSignal, onMount} from 'solid-js';
 import type {MarkdownElement, MarkdownInsertion} from './markdown-insert';
 import {TablePicker} from './table-picker';
 
@@ -24,33 +27,19 @@ export function GroupDeleteDialog(props: {title: string; onClose(): void; onRemo
   </dialog>;
 }
 
-export function CardMenu(props: {target: {id: string; x: number; y: number}; grouped: boolean; column?: TableContext; onColumn?: (action: ColumnAction) => void; onRow?: (action: RowAction) => void; onInsert?: (value: MarkdownInsertion) => void; onClose(): void; onAction(remove: boolean): void}) {
+export function CardMenu(props: {spelling?: SpellingTarget; checkSpelling?: SpellingCheck; onCorrect?: (value: string) => void; target: {id: string; x: number; y: number}; grouped: boolean; column?: TableContext; onColumn?: (action: ColumnAction) => void; onRow?: (action: RowAction) => void; onInsert?: (value: MarkdownInsertion) => void; onClose(): void; onAction(remove: boolean): void}) {
   let menu!: HTMLDivElement;
   const [table, setTable] = createSignal(false);
   const elements: [MarkdownElement, string][] = [['paragraph', 'Paragraph'], ['heading', 'Heading 1'], ['subheading', 'Heading 2'], ['bullet_list', 'Bulleted list'], ['ordered_list', 'Numbered list'], ['blockquote', 'Quote'], ['code_block', 'Code block'], ['horizontal_rule', 'Divider']];
-  onMount(() => {
-    menu.showPopover();
-    const position = () => {
-      const rect = menu.getBoundingClientRect();
-      menu.style.left = `${Math.max(8, Math.min(props.target.x, window.innerWidth - rect.width - 8))}px`;
-      menu.style.top = `${Math.max(8, Math.min(props.target.y, window.innerHeight - rect.height - 8))}px`;
-    };
-    position();
-    const observer = new ResizeObserver(position); observer.observe(menu);
-    onCleanup(() => observer.disconnect());
-    menu.querySelector('button')?.focus();
-  });
   const action = (remove: boolean) => {props.onAction(remove); props.onClose();};
-  return <div ref={menu} popover="auto" class="wb-context-menu" classList={{'wb-insert-menu': !!props.onInsert, 'wb-table-menu': table()}} role={table() ? 'dialog' : 'menu'} aria-label={table() ? 'Insert table' : 'Card options'} on:toggle={event => {if (event.newState === 'closed' && menu.isConnected) props.onClose();}} onKeyDown={event => {
-    event.stopPropagation();
-    if (event.key === 'Escape') {event.preventDefault(); props.onClose();}
-    if (!table() && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-      event.preventDefault(); const items = [...menu.querySelectorAll('button')].filter(button => !button.disabled);
-      const index = items.findIndex(item => item.matches(':focus'));
-      items[(index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
-    }
-  }}>
+  return <ContextMenu ref={element => {menu = element;}} x={props.target.x} y={props.target.y} close={props.onClose}
+    class="wb-context-menu" classList={{'wb-insert-menu': !!props.onInsert, 'wb-table-menu': table()}}
+    dialog={table()} label={table() ? 'Insert table' : 'Card options'}>
     <Show when={table()} fallback={<>
+    <Show when={props.spelling && props.checkSpelling}>
+      <SpellingMenu selection={{word: props.spelling!.word, context: props.spelling!.context, replace: value => props.onCorrect?.(value)}}
+        check={props.checkSpelling!} labelClass="wb-menu-label"/>
+    </Show>
     <Show when={props.column}>{column => <>
       <div class="wb-menu-label">Column {column().column + 1}</div>
       <button role="menuitem" onClick={() => props.onColumn?.('before')}>Add column before</button>
@@ -71,5 +60,5 @@ export function CardMenu(props: {target: {id: string; x: number; y: number}; gro
     <button role="menuitem" onClick={() => action(false)}>Delete card</button>
     <Show when={props.grouped}><button role="menuitem" onClick={() => action(true)}>Remove from group</button></Show>
     </>}><TablePicker onInsert={(columns, rows) => props.onInsert?.({element: 'table', columns, rows})} onBack={() => {setTable(false); menu.querySelector<HTMLButtonElement>('[aria-haspopup]')?.focus();}}/></Show>
-  </div>;
+  </ContextMenu>;
 }

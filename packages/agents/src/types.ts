@@ -1,4 +1,4 @@
-export type Session = {id: string; hostId: string; provider: string; model: string; title: string; folders: string[]; cursor: number; activeTurn: string};
+export type Session = {approvalsReviewer?: 'user' | 'auto_review'; id: string; hostId: string; provider: string; model: string; title: string; folders: string[]; cursor: number; activeTurn: string};
 export type Turn = {id: string; number: number; prompt: string; final: string; status: string; error: string; startedAt: number; endedAt: number; toolCount: number; finalItemId: string};
 export type Work = {id: string; itemId: string; turnId: string; position: number; kind: string; text: string; status: string; payload: string};
 export type AgentEvent = {sequence: number} & ({type: 'turn'; turn: Turn} | {type: 'work'; item: Work});

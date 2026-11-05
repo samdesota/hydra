@@ -14,7 +14,7 @@ export function codexSessions(connect, {idleMs = IDLE_MS, maxIdle = MAX_IDLE} = 
   return {
     async acquire({session, cwd, signal, whiteboard, checkpoint}) {
       signal.throwIfAborted();
-      const key = JSON.stringify([cwd, session.model, session.folders, whiteboard?.tools, whiteboard?.mcp]);
+      const key = JSON.stringify([cwd, session.model, session.folders, session.approvalsReviewer || 'user', whiteboard?.tools, whiteboard?.mcp]);
       let entry = entries.get(session.id);
       if (entry?.active) throw new Error('This Codex conversation already has an active turn.');
       if (entry && (entry.key !== key || entry.client.healthy === false || entry.restart)) {await discard(entry); entry = undefined;}
@@ -35,9 +35,13 @@ export function codexSessions(connect, {idleMs = IDLE_MS, maxIdle = MAX_IDLE} = 
           signal.addEventListener('abort', abortSetup, {once: true});
           try {
             signal.throwIfAborted();
-            await entry.client.request('initialize', {clientInfo: {name: 'hydra', version: '0.0.0'}, capabilities: {experimentalApi: true}});
+            const initialized = await entry.client.request('initialize', {clientInfo: {name: 'hydra', version: '0.0.0'}, capabilities: {experimentalApi: true}});
             entry.client.notify('initialized');
             const effective = (await entry.client.request('config/read', {cwd, includeLayers: false})).config || {};
+            // The notification contract below was verified against Codex 0.160.1.
+            const version = initialized.userAgent?.match(/\b(\d+)\.(\d+)\.(\d+)\b/);
+            entry.autoReview = !!version && (+version[1] > 0 || +version[2] > 160 || (+version[2] === 160 && +version[3] >= 1))
+              && effective.features?.guardian_approval !== false;
             entry.provider = effective.model_provider || 'openai';
             const providerConfig = effective.model_providers?.[entry.provider];
             entry.providerKey = createHash('sha256').update(JSON.stringify([entry.provider, providerConfig?.base_url || ''])).digest('hex');

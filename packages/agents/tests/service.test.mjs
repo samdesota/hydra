@@ -148,11 +148,49 @@ test('worker startup expires persisted approvals and marks their turn interrupte
     await tx.insert(sessions, {id, hostId: 'local', provider: 'codex', model: '', folders: [], title: 'Test', createdAt: 0, turnCount: 1, cursor: 0, activeTurn: turnId, resumeId: 'saved-thread'});
     await tx.insert(turns, {id: turnId, sessionId: id, number: 1, prompt: 'Edit', final: '', status: 'running', error: '', startedAt: 0, endedAt: 0, toolCount: 0, finalItemId: ''});
     await tx.insert(work, {id: key, sessionId: id, turnId, itemId: 'approval', position: 1, kind: 'approval', text: 'Allow?', status: 'pending', payload: ''});
+    await tx.insert(work, {id: key + '-review', sessionId: id, turnId, itemId: 'review', position: 2, kind: 'auto-review', text: 'Automatic review · Reviewing', status: 'inProgress', payload: ''});
   });
   const service = await createService(store, {});
   t.after(async () => {await service.close(); await store.close(); await rm(directory, {recursive: true, force: true});});
   assert.equal((await store.get(turns, turnId)).status, 'interrupted');
   assert.equal((await store.get(work, key)).status, 'expired');
+  assert.equal((await store.get(work, key + '-review')).status, 'aborted');
   assert.equal((await store.get(sessions, id)).resumeId, 'saved-thread');
   await assert.rejects(service.approve(id, key, {answers: {decision: 'Approve'}}), /no longer active/);
+});
+
+test('approval mode persists, reaches the adapter and changes only between turns', async t => {
+  const seen = [], ready = Promise.withResolvers();
+  const {store, service, input} = await fixture(t, async function* ({session, signal}) {
+    seen.push(session.approvalsReviewer);
+    if (seen.length === 2) {ready.resolve(); await new Promise(resolve => signal.addEventListener('abort', resolve, {once: true})); signal.throwIfAborted();}
+    yield {type: 'final', text: 'Done'};
+  });
+  const request = input(), api = createRequests(store, service);
+  await service.create({...request, approvalsReviewer: 'auto_review'}); await settled(store, request.id);
+  assert.deepEqual(seen, ['auto_review']);
+  assert.equal((await api({path: `/sessions/${request.sessionId}`})).session.approvalsReviewer, 'auto_review');
+  await api({path: `/sessions/${request.sessionId}/approval-mode`, body: {approvalsReviewer: 'user'}});
+  assert.equal((await api({path: '/sessions'}))[0].approvalsReviewer, 'user');
+  await assert.rejects(service.configureApprovals(request.sessionId, {approvalsReviewer: 'never'}));
+  const next = {id: randomUUID(), prompt: 'Again'}; await service.send(request.sessionId, next); await ready.promise;
+  assert.deepEqual(seen, ['auto_review', 'user']);
+  await assert.rejects(service.configureApprovals(request.sessionId, {approvalsReviewer: 'auto_review'}), /Wait/);
+  service.cancel(request.sessionId); await settled(store, next.id);
+});
+test('automatic review history persists terminal outcomes and aborts unfinished reviews on stop', async t => {
+  const ready = Promise.withResolvers();
+  const {store, service, input} = await fixture(t, async function* ({signal}) {
+    for (const status of ['approved', 'denied', 'timedOut', 'inProgress']) yield {type: 'item', id: status, kind: 'auto-review', status,
+      text: `Automatic review · ${status}`, payload: {action: {command: 'example'}, review: {status, rationale: 'Saved policy rationale'}}};
+    ready.resolve(); await new Promise(resolve => signal.addEventListener('abort', resolve, {once: true})); signal.throwIfAborted();
+  });
+  const request = input(); await service.create(request); await ready.promise;
+  const pending = (await store.listWork(request.id)).find(item => item.status === 'inProgress');
+  await assert.rejects(service.approve(request.sessionId, pending.id, {answers: {decision: 'Approve'}}), /no longer active/);
+  service.cancel(request.sessionId); await settled(store, request.id);
+  const items = await store.listWork(request.id);
+  assert.deepEqual(items.map(i => i.status), ['approved', 'denied', 'timedOut', 'aborted']);
+  const payload = await store.readPayload(items[1].payload);
+  assert.equal(JSON.parse(Buffer.from(payload.base64, 'base64')).review.rationale, 'Saved policy rationale');
 });

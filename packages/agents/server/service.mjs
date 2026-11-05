@@ -8,11 +8,12 @@ import path from 'node:path';
 import {EventEmitter} from 'node:events';
 import {z} from 'zod';
 import {hydb} from '@438d/hydb';
-import {sessions, turns, work, events, sessionBoards} from './store.mjs';
+import {sessions, turns, work, events, sessionBoards, sessionApprovals} from './store.mjs';
 
+const reviewerInput = z.object({approvalsReviewer: z.enum(['user', 'auto_review'])}).strict();
 const promptInput = z.object({id: z.uuid(), prompt: z.string().trim().min(1).max(100000)});
 const sessionInput = promptInput.extend({sessionId: z.uuid(), provider: z.enum(['codex', 'anthropic', 'open']),
-  model: z.string().trim().max(200), folders: z.array(z.string().min(1).max(4096)).max(16), whiteboard: z.object({boardId: z.uuid(), cardId: z.uuid()}).strict().optional()});
+  approvalsReviewer: z.enum(['user', 'auto_review']).default('user'), model: z.string().trim().max(200), folders: z.array(z.string().min(1).max(4096)).max(16), whiteboard: z.object({boardId: z.uuid(), cardId: z.uuid()}).strict().optional()});
 export async function createService(store, adapters, readBoard = async () => undefined, mutateCard, boardFiles) {
   const notifications = new EventEmitter(); notifications.setMaxListeners(0);
   const running = new Map();
@@ -52,7 +53,7 @@ export async function createService(store, adapters, readBoard = async () => und
       if (binding || !session.folders.length) await mkdir(workspace, {recursive: true, mode: 0o700});
       const folders = binding ? [...new Set([...session.folders, await realpath(workspace)])] : session.folders;
       const cwd = folders[0] || workspace;
-      const runtimeSession = {...session, folders};
+      const runtimeSession = {...session, folders, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user'};
       const whiteboard = binding ? await whiteboardContext(readBoard, binding, session.id, mutateCard, boardFiles && {
         import: input => boardFiles.importFile(binding, session.id, input, folders, abort.signal),
         read: assetId => boardFiles.readFile(binding.boardId, assetId),
@@ -125,10 +126,21 @@ export async function createService(store, adapters, readBoard = async () => und
   }
   return {
     notifications, adapters,
+    configureApprovals: (id, value) => serial(async () => {
+      if (closing) throw new Error('Agent host is stopping.');
+      const {approvalsReviewer} = reviewerInput.parse(value);
+      const session = await store.get(sessions, id);
+      if (!session || session.provider !== 'codex') throw new Error('Automatic review is available for Codex sessions only.');
+      if (session.activeTurn || running.has(id)) throw new Error('Wait for this turn or stop it first.');
+      const existing = await store.get(sessionApprovals, id);
+      await store.transact(tx => existing ? tx.update(sessionApprovals, [id], {reviewer: approvalsReviewer}) : tx.insert(sessionApprovals, {id, reviewer: approvalsReviewer}));
+      return {approvalsReviewer};
+    }),
     approve: (sessionId, key, value) => serial(() => approvals.answer(sessionId, key, value)),
     create: value => serial(async () => {
       if (closing) throw new Error('Agent host is stopping.');
       const input = sessionInput.parse(value);
+      if (input.provider !== 'codex' && input.approvalsReviewer !== 'user') throw new Error('Automatic review is available for Codex sessions only.');
       if (!adapters[input.provider]) throw new Error('Provider unavailable.');
       let session = await store.get(sessions, input.sessionId);
       if (input.whiteboard) await whiteboardContext(readBoard, input.whiteboard, input.sessionId, mutateCard);
@@ -149,6 +161,7 @@ export async function createService(store, adapters, readBoard = async () => und
           title: input.prompt.slice(0, 80), createdAt: Date.now(), cursor: 0, turnCount: 0, activeTurn: '', resumeId: ''};
         await store.transact(async tx => {
           await tx.insert(sessions, session);
+          await tx.insert(sessionApprovals, {id: session.id, reviewer: input.approvalsReviewer});
           if (input.whiteboard) await tx.insert(sessionBoards, {id: session.id, ...input.whiteboard});
         });
       }

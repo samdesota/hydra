@@ -1,3 +1,5 @@
+import {readApprovalPreference, writeApprovalPreference} from './approval-preference';
+import {ApprovalMode, type ApprovalModeValue} from './approval-mode';
 import {Show, createSignal, onMount} from 'solid-js';
 import {api} from './client';
 import {FolderControls} from './folder-controls';
@@ -6,6 +8,7 @@ import {MenuSelect} from '../../browser/ui/design-system/menu-select';
 import type {Session, WhiteboardContext} from './types';
 type Provider = {id: string; name: string; models: {id: string; name: string; default?: boolean}[]};
 export function Setup(props: {id: string; open: (id: string) => void; created: (session: Session) => void; whiteboard?: WhiteboardContext; beforeSend?: () => Promise<void>}) {
+  const [approvalMode, setApprovalMode] = createSignal<ApprovalModeValue>(readApprovalPreference());
   const [providers, setProviders] = createSignal<Provider[]>([]), [selection, setSelection] = createSignal('');
   const [loading, setLoading] = createSignal(true), [connections, setConnections] = createSignal(false);
   const [folders, setFolders] = createSignal<string[]>([]), [prompt, setPrompt] = createSignal('');
@@ -23,7 +26,7 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
   async function submit(event: Event) {
     event.preventDefault(); const choice = selected(); if (busy() || !prompt().trim() || !choice) return;
     setBusy(true); setError('');
-    const values = {provider: choice.provider, model: choice.id, folders: folders(), prompt: prompt()};
+    const values = {approvalsReviewer: choice.provider === 'codex' ? approvalMode() : 'user', provider: choice.provider, model: choice.id, folders: folders(), prompt: prompt()};
     const signature = JSON.stringify(values);
     if (previousAttempt && previousAttempt !== signature) requestId = crypto.randomUUID();
     previousAttempt = signature;
@@ -45,6 +48,7 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
         <div class="setup-composer-actions">
       <FolderControls folders={folders()} recent={recent().flatMap(session => session.folders)} disabled={busy()} onChange={setFolders}/>
 <div class="model-actions">
+          <Show when={selected()?.provider === 'codex'}><ApprovalMode value={approvalMode()} disabled={busy()} onChange={value => {setApprovalMode(value); writeApprovalPreference(value);}}/></Show>
           <MenuSelect label="Model" align="end" value={selection()} disabled={loading()} placeholder={loading() ? 'Checking connections…' : 'No models connected'}
             options={providers().flatMap(provider => provider.models.map(model => ({value: JSON.stringify([provider.id, model.id]), label: model.name, group: provider.name})))} onChange={setSelection}
             action={{label: 'Connect providers', icon: 'plus', onSelect: () => setConnections(true)}}/>

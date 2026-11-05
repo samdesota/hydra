@@ -1,13 +1,13 @@
 import {readdir, realpath} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
-import {sessions, turns, work} from './store.mjs';
+import {sessions, turns, work, sessionApprovals} from './store.mjs';
 import {discoverProviders} from './providers.mjs';
 
-const publicSession = ({resumeId, ...session}) => session;
 // Host-neutral request contract. Local transport is a private browser-owned pipe;
 // a future authenticated remote transport can implement the same requests.
 export function createRequests(store, service) {
+  const publicSession = async ({resumeId, ...session}) => ({...session, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user'});
   return async function request({path: route, body}) {
     if (typeof route !== 'string' || route.length > 8192 || !route.startsWith('/')) throw new Error('Invalid agent request.');
     const url = new URL(route, 'https://agent.invalid');
@@ -27,11 +27,12 @@ export function createRequests(store, service) {
         .map(e => e.name).sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
       return {path: folder, parent: path.dirname(folder), home: homedir(), children: matches.slice(0, 200), total: matches.length};
     }
-    if (url.pathname === '/sessions') return body === undefined ? (await store.listSessions()).map(publicSession) : publicSession(await service.create(body));
+    if (url.pathname === '/sessions') return body === undefined ? await Promise.all((await store.listSessions()).map(publicSession)) : publicSession(await service.create(body));
     if (parts[0] !== 'sessions' || !parts[1]) throw new Error('Unknown agent request.');
     const session = await store.get(sessions, parts[1]);
     if (!session) throw new Error('Session not found.');
-    if (parts.length === 2 && body === undefined) return {session: publicSession(session), turns: await store.listTurns(session.id, number('before') || undefined)};
+    if (parts.length === 2 && body === undefined) return {session: await publicSession(session), turns: await store.listTurns(session.id, number('before') || undefined)};
+    if (parts[2] === 'approval-mode' && parts.length === 3 && body !== undefined) return service.configureApprovals(session.id, body);
     if (parts[2] === 'turns' && body !== undefined) return service.send(session.id, body);
     if (parts[2] === 'approvals' && parts.length === 4 && body !== undefined) return service.approve(session.id, parts[3], body);
     if (parts[2] === 'cancel' && body !== undefined) {service.cancel(session.id); return {ok: true};}

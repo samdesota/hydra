@@ -7,7 +7,7 @@ export type TrackpadFrame = {timestamp?: number; command: boolean; cancelled: bo
 // Keep this gain constant throughout and between gestures; never infer it from
 // separately delivered wheel callbacks. Positive gain follows the fingers.
 const panGain = 4;
-const zoomDeadZone = .1;
+const zoomDeadZone = .3;
 
 export function trackpadGesture() {
   let initial: {center: Point; distance: number; anchor: Point; view: Viewport; ids: string} | undefined;
@@ -36,7 +36,7 @@ export function trackpadGesture() {
       const translation = {x: (center.x - initial.center.x) * panGain, y: (center.y - initial.center.y) * panGain};
       const ratio = distance / initial.distance;
       // A continuous dead zone, not a latched mode switch: only separation
-      // beyond +/-10% contributes zoom. Returning inside restores initial zoom.
+      // beyond +/-30% contributes zoom. Returning inside restores initial zoom.
       const scale = ratio > 1 + zoomDeadZone ? ratio / (1 + zoomDeadZone)
         : ratio < 1 - zoomDeadZone ? ratio / (1 - zoomDeadZone) : 1;
       return transformViewport(initial.view, scale, initial.anchor, translation);

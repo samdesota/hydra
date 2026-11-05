@@ -46,6 +46,9 @@ async function stop() {
   finally {clearTimeout(kill); cdp?.socket.close();}
 }
 async function check(name, action) {
+  if (process.argv.includes('--trackpad-only') && !/^(new-tab popup|Markdown edits|raw trackpad|two-finger double tap)/.test(name)) {
+    console.log('SKIP', name); return;
+  }
   try {await action(); results.push({name, passed: true}); console.log('PASS', name);}
   catch (error) {results.push({name, passed: false, error: String(error.stack)}); throw error;}
   finally {await writeFile(path.join(artifacts, 'results.json'), JSON.stringify(results, null, 2));}
@@ -244,7 +247,7 @@ try {
     await click('[aria-label="Reset view"]');
     const anchor = await point('.wb-viewport');
     const emit = async (touches, command = true, cancelled = false) => cdp.evaluate(shell,
-      `window.dispatchEvent(new CustomEvent('hydra-trackpad', {detail:${JSON.stringify({anchor, touches, command, cancelled})}}))`);
+      `window.dispatchEvent(new CustomEvent('hydra-trackpad', {detail:${JSON.stringify({anchor, touches, command, cancelled})}})); new Promise(requestAnimationFrame)`);
     const before = await viewportState();
     await emit([{x: 0, y: 0}, {x: 100, y: 0}], false);
     await emit([{x: 0, y: 0}, {x: 150, y: 30}], false);
@@ -267,14 +270,14 @@ try {
     await emit([{x: 0, y: 0}, {x: 100, y: 0}]);
     await emit([{x: 5, y: 20}, {x: 155, y: 20}]);
     const combined = await viewportState();
-    assert.equal(combined.zoom, '136%');
+    assert.equal(combined.zoom, '115%');
     const geometry = await cdp.evaluate(shell, `(() => {
       const r=${element('.wb-viewport')}.getBoundingClientRect();
       const m=new DOMMatrix(${element('.wb-world')}.style.transform);
       return {x:m.e,y:m.f,ax:${anchor.x}-r.left,ay:${anchor.y}-r.top};
     })()`);
-    assert.ok(Math.abs(geometry.x - (120 - geometry.ax * (1.5 / 1.1 - 1))) < .01);
-    assert.ok(Math.abs(geometry.y - (80 - geometry.ay * (1.5 / 1.1 - 1))) < .01);
+    assert.ok(Math.abs(geometry.x - (120 - geometry.ax * (1.5 / 1.3 - 1))) < .01);
+    assert.ok(Math.abs(geometry.y - (80 - geometry.ay * (1.5 / 1.3 - 1))) < .01);
     for (const ctrlKey of [false, true]) await cdp.evaluate(shell,
       `${element('.wb-viewport')}.dispatchEvent(new WheelEvent('wheel', {bubbles:true,cancelable:true,metaKey:true,ctrlKey:${ctrlKey},deltaX:20,deltaY:30}))`);
     assert.deepEqual(await viewportState(), combined, 'recognized gestures must not duplicate raw motion');
@@ -286,12 +289,49 @@ try {
     await click('[aria-label="Reset view"]');
     assert.equal((await viewportState()).zoom, '100%');
   });
+  await check('raw trackpad bursts coalesce and interruptions discard pending movement', async () => {
+    await click('[aria-label="Reset view"]');
+    const result = await cdp.evaluate(shell, `(() => {
+      const world = ${element('.wb-world')}, viewport = ${element('.wb-viewport')};
+      const rect = viewport.getBoundingClientRect(), anchor = {x:rect.left+200,y:rect.top+150};
+      const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+      const callbacks = new Map(); let id = 0;
+      window.requestAnimationFrame = callback => {callbacks.set(++id, callback); return id;};
+      window.cancelAnimationFrame = key => callbacks.delete(key);
+      const emit = (x, extra = {}, second = 'b') => window.dispatchEvent(new CustomEvent('hydra-trackpad', {detail:{
+        anchor, command:true, cancelled:false, touches:[{id:'a',x,y:0},{id:second,x:x+100,y:0}], ...extra}}));
+      const paint = () => {const batch=[...callbacks.values()]; callbacks.clear(); batch.forEach(callback=>callback(performance.now()));};
+      const pan = () => new DOMMatrix(world.style.transform).e;
+      try {
+        window.dispatchEvent(new Event('blur'));
+        emit(0); emit(10); emit(20);
+        const before = pan(), scheduled = callbacks.size;
+        paint(); const latest = pan();
+        emit(30); emit(200, {}, 'c'); emit(210, {}, 'c');
+        paint(); const replacement = pan();
+        emit(220, {}, 'c'); emit(0, {touches:[]});
+        const lifted = pan(), afterLift = callbacks.size;
+        emit(0); emit(50); emit(0, {cancelled:true,touches:[]});
+        paint(); const cancelled = pan();
+        emit(0); emit(50); window.dispatchEvent(new Event('blur'));
+        paint(); const blurred = pan();
+        emit(0); emit(50); window.dispatchEvent(new CustomEvent('hydra-command-state', {detail:false}));
+        paint(); const released = pan();
+        return {before,scheduled,latest,replacement,lifted,afterLift,cancelled,blurred,released};
+      } finally {
+        window.dispatchEvent(new Event('blur'));
+        window.requestAnimationFrame = request; window.cancelAnimationFrame = cancel;
+      }
+    })()`);
+    assert.deepEqual(result, {before:0,scheduled:1,latest:80,replacement:160,lifted:200,afterLift:0,cancelled:200,blurred:200,released:200});
+    await click('[aria-label="Reset view"]');
+  });
   await check('two-finger double tap holds navigation only for the second contact', async () => {
     await click('[aria-label="Reset view"]');
     const anchor = await point('.wb-viewport');
     const pair = [{id:'a',x:0,y:0},{id:'b',x:100,y:0}];
     const emit = (timestamp, touches, extra = {}) => cdp.evaluate(shell,
-      `window.dispatchEvent(new CustomEvent('hydra-trackpad', {detail:${JSON.stringify({anchor,touches,timestamp,command:false,cancelled:false,...extra})}}))`);
+      `window.dispatchEvent(new CustomEvent('hydra-trackpad', {detail:${JSON.stringify({anchor,touches,timestamp,command:false,cancelled:false,...extra})}})); new Promise(requestAnimationFrame)`);
     const before = await viewportState();
     await emit(0, pair); await emit(70, []);
     assert.deepEqual(await viewportState(), before);

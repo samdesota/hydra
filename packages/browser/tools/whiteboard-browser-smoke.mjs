@@ -216,7 +216,7 @@ try {
     await screenshot('browser-command-zoom');
     const rawAnchor = await point('.wb-browser-surface');
     const rawFrame = touches => evaluate(`window.dispatchEvent(new CustomEvent('hydra-trackpad', {
-      detail:${JSON.stringify({command:true,cancelled:false,anchor:rawAnchor,touches})}}))`);
+      detail:${JSON.stringify({command:true,cancelled:false,anchor:rawAnchor,touches})}})); new Promise(requestAnimationFrame)`);
     const beforeCombined = await viewportState();
     await rawFrame([{x:0,y:0},{x:90,y:0}]);
     await rawFrame([{x:0,y:0},{x:100,y:0}]);
@@ -241,7 +241,7 @@ try {
     const anchor = await point('.wb-browser-surface');
     const pair = [{id:'a',x:0,y:0},{id:'b',x:100,y:0}];
     const emit = (timestamp, touches) => evaluate(`window.dispatchEvent(new CustomEvent('hydra-trackpad', {
-      detail:${JSON.stringify({anchor,touches,timestamp,command:false,cancelled:false})}}))`);
+      detail:${JSON.stringify({anchor,touches,timestamp,command:false,cancelled:false})}})); new Promise(requestAnimationFrame)`);
     const before = await viewportState();
     const scroll = await cdp.evaluate(page, 'scrollY');
     await emit(0, pair); await emit(70, []); await emit(160, pair);

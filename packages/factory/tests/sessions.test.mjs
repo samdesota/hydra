@@ -117,7 +117,7 @@ test('terminal sockets require both local origin and token, reconnect to the sam
   const url=base.replace('http:','ws:')+`/api/sessions/${row.id}/terminal`;
   await new Promise(resolve=>{const ws=new WebSocket(url,{origin:'https://evil.example'});ws.on('unexpected-response',(_,res)=>{assert.equal(res.statusCode,403);ws.terminate();resolve();});ws.on('error',()=>{});});
   await new Promise(resolve=>{const ws=new WebSocket(url,{origin:base});ws.on('open',()=>ws.send(JSON.stringify({type:'auth',token:'bad'})));ws.on('close',code=>{assert.equal(code,1008);resolve();});});
-  for(let i=0;i<2;i++) await new Promise((resolve,reject)=>{const ws=new WebSocket(url,{origin:base}); ws.on('error',reject);ws.on('open',()=>ws.send(JSON.stringify({type:'auth',token})));ws.once('message',bytes=>{assert.equal(JSON.parse(bytes).data,'Ready');ws.close();});ws.on('close',resolve);});
+  for(let i=0;i<2;i++) await new Promise((resolve,reject)=>{const ws=new WebSocket(url,{origin:base}); ws.on('error',reject);ws.on('open',()=>ws.send(JSON.stringify({type:'auth',token})));ws.on('message',bytes=>{const message=JSON.parse(bytes);if(message.type==='output'){assert.equal(message.data,'Ready');ws.close();}});ws.on('close',resolve);});
   assert.equal(runtime.launches.length,1);
 });
 
@@ -268,16 +268,20 @@ test('completion detection ignores unfinished, failed and interrupted turns', ()
   assert.equal(completedTurn({id: 'thread', turns: [{id: 'fast-turn', status: 'completed'}]}), 'thread:fast-turn');
 });
 
-test('retains terminal history beyond four MiB in replay and the session log', async t => {
+test('retains terminal history beyond twenty MiB in replay and the session log', async t => {
   const runtime = fake();
   const {directory, service, taskId} = await fixture(t, runtime.launch);
   const session = await service.start({id:crypto.randomUUID(),taskId,revision:1});
-  const output = 'BEGIN\r\n' + 'x'.repeat(5 * 1024 * 1024) + '\r\nEND 🌿';
+  const output = 'BEGIN\r\n' + 'x'.repeat(21 * 1024 * 1024) + '\r\nEND 🌿';
   runtime.launches[0].pty.emit(output);
   const messages = [];
   const detach = await service.attach(session.id, message => messages.push(message));
   assert.equal(messages[0].data, output);
   detach();
+  const source = await service.openTerminal(session.id, () => {});
+  let replay = '', offset = 0;
+  while (offset < source.state().length) {const chunk = source.read(offset); replay += chunk.data; offset = chunk.next;}
+  assert.equal(replay, output); source.close();
   await service.close();
   assert.equal(await readFile(path.join(directory,'sessions',session.id+'.log'),'utf8'), output);
 });

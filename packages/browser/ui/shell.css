@@ -1,3 +1,4 @@
+@import '../../epub/src/styles.css';
 @import "./address-bar.css";
 @import "./new-tab-popup.css";
 @import '../../whiteboard/src/styles.css';

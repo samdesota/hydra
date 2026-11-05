@@ -7,6 +7,7 @@ import {createService} from './service.mjs';
 import {createRequests} from './requests.mjs';
 import {createConnectors} from './connectors/service.mjs';
 import {adapters} from '../adapters/index.mjs';
+import {openAgentEpubLibrary} from '../../epub/server/library.mjs';
 
 // Only the browser owns stdin/stdout. There is no listening socket, port or daemon.
 process.umask(0o077);
@@ -17,8 +18,9 @@ const store = await openStore(directory);
 const boardStore = await openBoardStore(path.join(directory, 'whiteboards'));
 const boardRequest = createBoardBridge(value => boardStore.request(value));
 const connectors = await createConnectors(store);
-const service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard, boardStore, connectors);
-const request = createRequests(store, service);
+const epubLibrary = await openAgentEpubLibrary(path.join(directory, 'epubs'));
+const service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard, boardStore, connectors, [epubLibrary]);
+const request = createRequests(store, service, epubLibrary);
 let closing = false;
 async function close() {
   if (closing) return;

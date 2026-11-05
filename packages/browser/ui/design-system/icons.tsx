@@ -1,6 +1,8 @@
 import type {JSX} from 'solid-js';
-export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'more' | 'warning' | 'reload' | 'new-tab' | 'hierarchy';
+export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'book' | 'more' | 'warning' | 'reload' | 'new-tab' | 'hierarchy' | 'board-add' | 'import';
 const paths: Record<IconName, () => JSX.Element> = {
+  import: () => <><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 17v4h16v-4"/></>,
+  'board-add': () => <><path d="M9 18H3V3h18v7"/><rect x="12" y="13" width="9" height="8" rx="1.5"/><path d="M8 7h5m-2-2 2 2-2 2M7 12h2"/></>,
   hierarchy: () => <><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/></>,
   'new-tab': () => <><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M12 8v8m-4-4h8"/></>,
   reload: () => <><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5M20 12l-3-5"/></>,
@@ -23,6 +25,7 @@ const paths: Record<IconName, () => JSX.Element> = {
   'folder-open': () => <><path d="M3 19V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v2"/><path d="M3 19l3-8h17l-3 8Z"/></>,
   folder: () => <path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10H3Z"/>,
   globe: () => <><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></>,
+  book: () => <><path d="M4 4.5A3.5 3.5 0 0 1 7.5 3H12v17H7.5A3.5 3.5 0 0 0 4 21.5Z"/><path d="M20 4.5A3.5 3.5 0 0 0 16.5 3H12v17h4.5a3.5 3.5 0 0 1 3.5 1.5Z"/></>,
   more: () => <><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></>,
   warning: () => <><path d="m12 3 10 18H2Z M12 9v5m0 3v.1"/></>,
 };

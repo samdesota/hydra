@@ -1,3 +1,5 @@
+import type {IntegrationCardFrame, IntegrationCardRenderer} from '../../integrations/src/ui';
+import {CardFrame} from './card-frame';
 import {MindmapGraphic} from './mindmap-graphic';
 import {layoutMindmap, parseMindmap} from './mindmap';
 import {WhiteboardLinkContext} from './link-menu';
@@ -14,7 +16,7 @@ import {Markdown} from './markdown';
 import {resizeCard, type Board, type Card} from './model';
 
 export type CardPatch = Partial<Pick<Card, 'x' | 'y' | 'width' | 'height' | 'content'>>;
-export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileResolver; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string;
+export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileResolver; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; previewSource?: (code: string) => string;
   fullscreen?: boolean; obscured?: boolean; onFullscreen?: () => void; onExitFullscreen?: () => void; onCenter?: () => void;
   onMarkdownReady?: (controls: MarkdownControls | undefined) => void;
   selected?: boolean; onSelect?: (extend: boolean) => void;
@@ -85,6 +87,8 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
   const [draft, setDraft] = createSignal('');
   const [saving, setSaving] = createSignal(false);
   const [geometry, setGeometry] = createSignal<CardPatch>();
+  const IntegrationFrame: IntegrationCardFrame = frameProps => <CardFrame {...frameProps} readonly={props.readonly} fullscreen={props.fullscreen}
+    onFullscreen={props.onFullscreen} onExitFullscreen={props.onExitFullscreen} onDelete={props.onDelete}/>;
   let cancelDrag: (() => void) | undefined;
   onCleanup(() => cancelDrag?.());
   const ownsLinkMenu = (target: EventTarget | null) => target instanceof HTMLElement && target.closest<HTMLElement>('.wb-link-menu')?.dataset.sourceCard === props.card.id;
@@ -124,12 +128,13 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
     const target = event.target as HTMLElement;
     // Idle browser addresses share the card's click-versus-drag threshold.
     const dragInput = target.closest<HTMLInputElement>('input[data-card-drag-input="true"]');
+    const integrationDrag = target.closest('.wb-card-frame-drag');
     if (props.fullscreen || props.readonly || event.button !== 0 || (!dragInput && target.closest('a,button,textarea,input')) ||
-      (!dragInput && target.closest('.wb-browser-content')) || target.closest('.wb-conversation-content') || (textActive() && target.closest('.wb-rich-host')) || target.closest('.wb-card-editor')) return;
+      (!dragInput && target.closest('.wb-browser-content')) || target.closest('.wb-conversation-content') || (!integrationDrag && target.closest('.wb-integration-content')) || (textActive() && target.closest('.wb-rich-host')) || target.closest('.wb-card-editor')) return;
     event.preventDefault(); event.stopPropagation(); cancelDrag?.();
     props.onSelect?.(event.shiftKey);
     const origin = {x: event.clientX, y: event.clientY};
-    if (dragInput || target.closest('.wb-browser-drag')) {
+    if (dragInput || target.closest('.wb-browser-drag') || integrationDrag) {
       // Shield immediately: native browser surfaces can otherwise swallow the
       // first move before the pointer has crossed the drag threshold.
       cancelDrag = pointerDrag(event, {target: article, cursor: 'grabbing', move: next => {
@@ -175,11 +180,11 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
     catch (error) { props.report?.(error); }
     finally { setSaving(false); }
   }
-  return <article ref={article} popover={props.fullscreen ? "manual" : undefined} inert={props.obscured} class="wb-card" classList={{'wb-fullscreen': !!props.fullscreen, 'wb-mindmap-card': props.card.kind === 'mindmap', 'wb-selected': !!props.selected, 'wb-browser-card': props.card.kind === 'browser', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
+  return <article ref={article} popover={props.fullscreen ? "manual" : undefined} inert={props.obscured} class="wb-card" classList={{'wb-fullscreen': !!props.fullscreen, 'wb-integration-card': props.card.kind === 'integration', 'wb-mindmap-card': props.card.kind === 'mindmap', 'wb-selected': !!props.selected, 'wb-browser-card': props.card.kind === 'browser', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
     data-active={conversationActive() || browserActive()} on:pointerdown={startDrag}
     onDblClick={event => {
       const target = (article.getRootNode() as Document | ShadowRoot).elementFromPoint(event.clientX, event.clientY);
-      if (target?.closest('.wb-card-top') && !target.closest('button,input')) {event.stopPropagation(); props.onCenter?.();}
+      if (target?.closest('.wb-card-top,.wb-card-frame-drag') && !target.closest('button,input')) {event.stopPropagation(); props.onCenter?.();}
     }}
     on:focusin={event => {if ((event.target as HTMLElement).closest('.wb-conversation-content')) setConversationActive(true); if ((event.target as HTMLElement).closest('.wb-rich-host')) setTextActive(true);}}
     on:focusout={event => {if (ownsLinkMenu(event.relatedTarget)) return; if (!article.contains(event.relatedTarget as Node | null)) setConversationActive(false); if (!article.contains(event.relatedTarget as Node | null) || !(event.relatedTarget as HTMLElement | null)?.closest('.wb-rich-host')) setTextActive(false);}}
@@ -200,11 +205,11 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
       event.preventDefault(); const step = event.shiftKey ? 50 : 10;
       props.onPatch?.({x: props.card.x + direction[0] * step, y: props.card.y + direction[1] * step}).catch(props.report);
     }} data-card-id={props.card.id} style={{left: `${card().x}px`, top: `${card().y}px`, width: `${displaySize().width}px`, height: `${displaySize().height}px`}}>
-    <Show when={!props.readonly || props.card.kind === 'image'}><div class="wb-card-top" aria-label="Drag card">
+    <Show when={props.card.kind !== 'integration' && (!props.readonly || props.card.kind === 'image')}><div class="wb-card-top" aria-label="Drag card">
       <Show when={props.card.kind === 'browser'}><span class="wb-browser-drag" title="Drag browser"/></Show>
       <div class="wb-card-controls" role="group" aria-label="Card controls">
         <Show when={props.fullscreen}><button aria-label="Close fullscreen" onClick={props.onExitFullscreen}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg><span>Close</span></button></Show>
-        <Show when={!props.fullscreen && !props.readonly && (props.card.kind === 'conversation' || props.card.kind === 'browser')}><button aria-label="Fullscreen pane" title="Fullscreen pane" onClick={props.onFullscreen}>⛶</button></Show>
+        <Show when={!props.fullscreen && !props.readonly && (props.card.kind === 'conversation' || props.card.kind === 'browser' || props.card.kind === 'integration')}><button aria-label="Fullscreen pane" title="Fullscreen pane" onClick={props.onFullscreen}>⛶</button></Show>
         <Show when={props.card.kind === 'image'}><button aria-label="Expand image" onClick={props.onExpand}>⛶</button></Show>
         <Show when={!props.readonly && !props.fullscreen}><Show when={props.card.kind === 'code'}><button aria-label={`Edit ${props.card.kind} card`} onClick={() => {setDraft(props.card.content); setEditing(true);}}>Edit</button></Show>
         <button aria-label="Delete card" onClick={props.onDelete}>×</button></Show>
@@ -212,6 +217,9 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
     </div></Show>
     <Show when={props.card.kind === 'conversation'}><span class="wb-conversation-label">Conversation<Show when={!props.readonly && props.conversation && props.card.sessionId}> · Hold ⌘ to pan or zoom the board</Show></span></Show>
     <div class="wb-card-content">
+      <Show when={props.card.kind === 'integration'}><div class="wb-integration-content">
+        <Show when={props.integration} fallback={<p>Open this board in Hydra to view this integration.</p>}>{untrack(() => props.integration?.({card: () => props.card, readonly: props.readonly, save: content => props.onPatch?.({content}) || Promise.resolve(), Frame: IntegrationFrame}))}</Show>
+      </div></Show>
       <Show when={props.card.kind === 'browser'}>
         <Show when={!props.readonly && props.browser} fallback={<div class="wb-conversation-placeholder"><strong>Browser</strong><p>{props.card.content}</p><p>Open this board in Hydra to browse.</p></div>}>
           <div class="wb-browser-content">{untrack(() => props.browser?.({card: () => props.card, active: browserActive,

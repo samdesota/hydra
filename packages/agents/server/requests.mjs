@@ -6,7 +6,7 @@ import {discoverProviders} from './providers.mjs';
 
 // Host-neutral request contract. Local transport is a private browser-owned pipe;
 // a future authenticated remote transport can implement the same requests.
-export function createRequests(store, service) {
+export function createRequests(store, service, epubLibrary) {
   const publicSession = async ({resumeId, ...session}) => ({...session, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user'});
   return async function request({path: route, body}) {
     if (typeof route !== 'string' || route.length > 8192 || !route.startsWith('/')) throw new Error('Invalid agent request.');
@@ -18,6 +18,7 @@ export function createRequests(store, service) {
       return value;
     };
     if (parts[0] === 'accounts' && service.connectors) return service.connectors.request(parts.slice(1), body);
+    if (parts[0] === 'epubs' && epubLibrary) return epubLibrary.request(parts.slice(1), body, url);
     if (url.pathname === '/providers' && body === undefined) return discoverProviders();
     if (url.pathname === '/config' && body === undefined) return {hostId: 'local', providers: Object.entries(service.adapters).map(([id, adapter]) => ({id, capabilities: adapter.capabilities}))};
     if (url.pathname === '/folders' && body === undefined) {

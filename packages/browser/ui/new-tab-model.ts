@@ -1,8 +1,9 @@
+import type {IntegrationLauncherIcon, IntegrationLauncherResult} from '../../integrations/src/registry';
 import {navigationUrl} from './navigation';
 import type {Session} from '../../agents/src/types';
 
 export type Suggestion = {kind: 'bookmark' | 'history' | 'search'; title: string; url: string};
-export type LauncherResult = {id: string; kind: Suggestion['kind'] | 'url' | 'agent' | 'whiteboard'; title: string; detail: string; url?: string};
+export type LauncherResult = {id: string; kind: Suggestion['kind'] | 'url' | 'agent' | 'whiteboard' | 'integration'; title: string; detail: string; url?: string; icon?: IntegrationLauncherIcon; thumbnail?: string};
 
 // A single word is a search, unless it has the shape of an address. Do not
 // treat navigationUrl's permissive single-label hostname parsing as detection.
@@ -20,13 +21,14 @@ export function latestFolders(sessions: Session[]) {
   // The sessions endpoint orders by creation time, newest first.
   return [...(sessions[0]?.folders || [])];
 }
-export function launcherResults(input: string, suggestions: Suggestion[]): LauncherResult[] {
+export function launcherResults(input: string, suggestions: Suggestion[], integrations: IntegrationLauncherResult[] = []): LauncherResult[] {
   const query = input.trim(), url = address(query);
   const result: LauncherResult[] = [];
   if (url) result.push({id: 'url', kind: 'url', title: query, detail: 'Open website', url});
   const agent: LauncherResult = {id: 'agent', kind: 'agent', title: query ? `Ask agent: ${query}` : 'New agent', detail: 'Start an agent session'};
   if (query && agentIntent(query)) result.push(agent);
   if (!query || 'new whiteboard'.includes(query.toLowerCase())) result.push({id: 'whiteboard', kind: 'whiteboard', title: 'New whiteboard', detail: 'Create a blank canvas'});
+  result.push(...integrations.map(item => ({...item, kind: 'integration' as const})));
   const seen = new Set(url ? [url] : []);
   for (const row of suggestions) {
     if (seen.has(row.url)) continue;

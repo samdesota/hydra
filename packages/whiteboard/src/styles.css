@@ -105,6 +105,15 @@
 .wb-browser-card > .wb-card-top { height: 38px; pointer-events: none; }
 .wb-browser-drag { display: block; width: 12px; height: 38px; pointer-events: auto; cursor: grab; }
 .wb-browser-card .wb-card-controls { top: 7px; }
+.wb-card-frame { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: inherit; }
+.wb-card-frame-toolbar { flex: 0 0 28px; height: 28px; display: flex; align-items: center; gap: 0; padding: 0 5px 0 8px; color: var(--wb-muted); opacity: 0; pointer-events: none; transition: opacity 180ms; }
+.wb-card-frame-visible .wb-card-frame-toolbar { opacity: 1; pointer-events: auto; }
+.wb-card-frame-leading, .wb-card-frame-actions, .wb-card-frame-default { display: flex; align-items: center; flex: 0 0 auto; }
+.wb-card-frame-title { flex: 1; min-width: 0; color: var(--wb-muted); text-align: center; cursor: grab; }
+.wb-card-frame-default button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: 27px; height: 27px; padding: 0; border: 0; border-radius: 4px; color: inherit; line-height: 1; }
+.wb-card-frame-default button[aria-label="Close fullscreen"] { width: auto; padding: 0 6px; }
+.wb-card-frame-body { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+@media (prefers-reduced-motion: reduce) { .wb-card-frame-toolbar { transition: none; } }
 
 .wb-selected { outline: 2px solid var(--ds-accent, #7659e8); outline-offset: 3px; }
 .wb-marquee { position: absolute; pointer-events: none; border: 1px solid var(--ds-accent, #7659e8); background: color-mix(in srgb, var(--ds-accent, #7659e8) 12%, transparent); z-index: 3; }

@@ -1,14 +1,13 @@
 import type {MoveIntent} from './move-plan';
 import {folderTree} from './folder-tree';
 import type {SidebarMove, TabPlacement} from './folder-model';
-import {boardIdFromUrl} from '../../whiteboard/src/model';
-import {agentIdFromUrl} from '../../agents/src/tabs';
+import {matchIntegrationTab} from '../../integrations/src/bundled';
 import {DEFAULT_HUE} from './workspace-appearance';
 import {nextPosition, type SavedTab, type Workspace} from './model';
 import type {openRepository} from './repository';
 import {createTabFaviconCache} from './tab-favicon-state';
 
-const isInternalTab = (url: string) => !!(boardIdFromUrl(url) || agentIdFromUrl(url));
+const isInternalTab = (url: string) => !!matchIntegrationTab(url);
 
 export interface NativeTab {
   id: string; nativeId: string; local: boolean; active: boolean; url: string; title: string;

@@ -1,3 +1,4 @@
+import {createIntegrationRegistry, integrationToolContext} from '../../integrations/src/registry.ts';
 import {approvalPreview} from './approval-preview.mjs';
 import {approvalRegistry} from './approvals.mjs';
 import {whiteboardContext} from './whiteboard-context.mjs';
@@ -14,7 +15,8 @@ const reviewerInput = z.object({approvalsReviewer: z.enum(['user', 'auto_review'
 const promptInput = z.object({id: z.uuid(), prompt: z.string().trim().min(1).max(100000)});
 const sessionInput = promptInput.extend({sessionId: z.uuid(), provider: z.enum(['codex', 'anthropic', 'open']),
   approvalsReviewer: z.enum(['user', 'auto_review']).default('user'), model: z.string().trim().max(200), connectionIds: z.array(z.uuid()).max(16).default([]), folders: z.array(z.string().min(1).max(4096)).max(16), whiteboard: z.object({boardId: z.uuid(), cardId: z.uuid()}).strict().optional()});
-export async function createService(store, adapters, readBoard = async () => undefined, mutateCard, boardFiles, connectors) {
+export async function createService(store, adapters, readBoard = async () => undefined, mutateCard, boardFiles, connectors, localIntegrations = []) {
+  const integrationRegistry = createIntegrationRegistry([...(connectors ? [connectors] : []), ...localIntegrations]);
   const notifications = new EventEmitter(); notifications.setMaxListeners(0);
   const running = new Map();
   let tail = Promise.resolve(), closing = false;
@@ -62,7 +64,8 @@ export async function createService(store, adapters, readBoard = async () => und
       }) : undefined;
       if (whiteboard) whiteboard.overview += '\nWritable session workspace (also authorized for local imports): ' + JSON.stringify(await realpath(workspace));
       if (whiteboard && session.provider === 'anthropic') {bridge = await openWhiteboardMcp(whiteboard); whiteboard.mcp = bridge.config;}
-      const integrations = connectors?.context(session.id, abort.signal);
+      const contexts = integrationRegistry.all().map(integration => integration.context?.(session.id, abort.signal, {folders: [...new Set([...folders, cwd])]})).filter(Boolean);
+      const integrations = contexts.length ? integrationToolContext(contexts) : undefined;
       if (integrations && session.provider === 'anthropic') {connectorBridge = await openWhiteboardMcp(integrations); integrations.mcp = connectorBridge.config;}
       const adapter = adapters[session.provider];
       for await (const event of adapter.run({session: runtimeSession, prompt: turn.prompt, whiteboard, integrations, cwd, signal: abort.signal,

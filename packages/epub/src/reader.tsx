@@ -1,0 +1,99 @@
+import {For, Show, createResource, createSignal, createUniqueId, onCleanup} from 'solid-js';
+import {Icon, type IconName} from '../../browser/ui/design-system/icons';
+import type {IntegrationCardFrame} from '../../integrations/src/ui';
+import {BookFrame} from './frame';
+import {libraryUrl, type Location, type Passage} from './model';
+import {getBook, saveProgress} from './storage';
+
+function Tool(props: {label: string; icon: IconName; onClick: () => void; disabled?: boolean; expanded?: boolean; reverse?: boolean}) {
+  const id = createUniqueId();
+  return <span class="epub-tool"><button aria-label={props.label} aria-describedby={id} aria-expanded={props.expanded} disabled={props.disabled} onClick={props.onClick}>
+    <Icon name={props.icon} size={18} class={props.reverse ? 'epub-reverse' : ''}/>
+  </button><span role="tooltip" id={id}>{props.label}</span></span>;
+}
+export function Reader(props: {bookId: string; initial?: Location; embedded?: boolean; onLocation?: (location: Location) => Promise<unknown>; open?: (url: string, title: string) => void;
+  boards?: () => {id: string; title: string}[]; place?: (passage: Passage, boardId: string) => Promise<void>; Frame?: IntegrationCardFrame}) {
+  const [book] = createResource(() => props.bookId, getBook);
+  const [toc, setToc] = createSignal(false), [placing, setPlacing] = createSignal(false), [error, setError] = createSignal('');
+  const [location, setLocation] = createSignal<Location>(), [placed, setPlaced] = createSignal(false), [hot, setHot] = createSignal(false);
+  const [returnTo, setReturnTo] = createSignal<Location>(), [saving, setSaving] = createSignal(false);
+  const [intro, setIntro] = createSignal(true);
+  let topPointerAt = 0;
+  const hoverTop = () => {topPointerAt = Date.now(); setHot(true);};
+  let introTimer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(introTimer));
+  let send: (message: object) => void = () => {};
+  const navigate = (href: string) => {send({type: 'epub-go', location: {href, element: 0, offset: 0}, preview: !props.embedded}); setToc(false);};
+  const save = (value: Location) => props.embedded ? props.onLocation?.(value) || Promise.resolve() : saveProgress(props.bookId, value);
+  const persist = (value: Location) => {
+    setLocation(value); setPlaced(false);
+    if (!returnTo()) void save(value).catch(cause => setError('Position could not be saved: ' + String(cause)));
+  };
+  const explore = (origin: Location) => {
+    if (props.embedded || returnTo()) return;
+    setReturnTo(origin);
+    // Capture the exact departure position before the page changes. Subsequent exploration never writes progress.
+    void save(origin).catch(cause => setError('Position could not be saved: ' + String(cause)));
+  };
+  async function continueHere() {
+    const current = location(); if (!current) return;
+    setSaving(true);
+    try {await save(current); setReturnTo(undefined); setError('');}
+    catch (cause) {setError('Position could not be saved: ' + String(cause));}
+    finally {setSaving(false);}
+  }
+  function resume() {
+    const origin = returnTo(); if (!origin) return;
+    // Keep exploration active until the restored location arrives: queued
+    // location messages from the preview must not overwrite the saved bookmark.
+    returning = true; send({type: 'epub-go', location: origin});
+  }
+  let returning = false;
+  const displayed = (value: Location) => {
+    if (intro() && introTimer === undefined) introTimer = setTimeout(() => setIntro(false), 2500);
+    setLocation(value); if (returning) {returning = false; setReturnTo(undefined);}};
+  async function place(boardId: string) {
+    try {await props.place?.({bookId: props.bookId, location: location()!}, boardId); setPlacing(false); setPlaced(true);}
+    catch (cause) {setError(String(cause));}
+  }
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || toc() || placing()) return;
+    if (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]')) return;
+    const direction = ['ArrowLeft', 'ArrowUp', 'PageUp'].includes(event.key) ? -1 : ['ArrowRight', 'ArrowDown', 'PageDown'].includes(event.key) ? 1 : 0;
+    if (!direction) return;
+    event.preventDefault(); event.stopPropagation();
+    send({type: 'epub-step', direction});
+  };
+  return <section onKeyDown={onKeyDown} class="epub-reader" onPointerLeave={() => setHot(false)} classList={{'epub-embedded': !!props.embedded, 'epub-controls-visible': !props.embedded && (intro() || hot() || toc() || placing())}}>
+    <Show when={!book.error} fallback={<p role="alert">{String(book.error)}</p>}><Show when={book()} keyed fallback={<p>Opening book…</p>}>{value => {
+      const title = () => <div class="epub-reader-title"><strong>{value.metadata.title}</strong><span>{value.metadata.toc.find(item => item.href.split('#')[0] === location()?.href)?.label || 'Book'}</span></div>;
+      const contents = () => <>
+        <Show when={placing()}><div class="epub-placement"><span>Place passage on</span><For each={props.boards?.()}>{board => <button onClick={() => void place(board.id)}>{board.title}</button>}</For><button onClick={() => void place('')}>+ New whiteboard</button></div></Show>
+        <Show when={error()}><p role="alert">{error()}</p></Show>
+        <div class="epub-reading-area"><Show when={toc()}><aside class="epub-toc" aria-label="Table of contents"><h2>Contents</h2><For each={value.metadata.toc}>{item => <button onClick={() => navigate(item.href)}>{item.label}</button>}</For></aside></Show>
+          <BookFrame book={value} initial={props.initial || (props.embedded ? undefined : value.progress)} previewJumps={!props.embedded} embedded={props.embedded} explore={explore} readingPointer={at => {if (!props.embedded && at > topPointerAt) setHot(false);}}
+            location={persist} displayed={displayed} controls={value => {send = value;}} error={setError}/>
+        </div>
+        <Show when={returnTo()}><div class="epub-resume" role="status"><span>Your reading place is saved</span><button disabled={saving()} onClick={resume}>Return to last location</button><button disabled={saving()} onClick={() => void continueHere()}>{saving() ? 'Saving…' : 'Continue reading here'}</button></div></Show>
+      </>;
+      if (props.embedded && props.Frame) {
+        const Frame = props.Frame;
+        return <Frame title={title()} leading={<Tool label="Table of contents" icon="layers" expanded={toc()} onClick={() => {setToc(!toc()); setPlacing(false);}}/>}
+          actions={<><Tool label="Previous page" icon="chevron" reverse onClick={() => send({type: 'epub-step', direction: -1})}/><Tool label="Next page" icon="chevron" onClick={() => send({type: 'epub-step', direction: 1})}/></>}>
+          {contents()}
+        </Frame>;
+      }
+      return <>
+        <div class="epub-top-edge" onPointerEnter={hoverTop} onPointerMove={hoverTop} onPointerLeave={() => setHot(false)}><header class="epub-reader-controls">
+          <Tool label="Back to library" icon="arrow" reverse onClick={() => props.open?.(libraryUrl, 'Library')}/>
+          <Tool label="Table of contents" icon="layers" expanded={toc()} onClick={() => {setToc(!toc()); setPlacing(false);}}/>
+          {title()}
+          <Tool label="Previous page" icon="chevron" reverse onClick={() => send({type: 'epub-step', direction: -1})}/>
+          <Tool label="Next page" icon="chevron" onClick={() => send({type: 'epub-step', direction: 1})}/>
+          <Show when={props.place}><Tool label={placed() ? 'Placed on whiteboard' : 'Place on whiteboard'} icon={placed() ? 'check' : 'board-add'} disabled={!location()} expanded={placing()} onClick={() => {setPlacing(!placing()); setToc(false);}}/></Show>
+        </header></div>
+        {contents()}
+      </>;
+    }}</Show></Show>
+  </section>;
+}

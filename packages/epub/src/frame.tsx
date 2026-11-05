@@ -1,0 +1,57 @@
+import {createResource, Show, onCleanup, onMount} from 'solid-js';
+import {readArchive} from './archive';
+import {readerSource} from './runtime';
+import {locationSchema, type Book, type Location, type Metadata} from './model';
+
+export async function inspectBook(file: File): Promise<Book> {
+  const files = await readArchive(file);
+  const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  const id = [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  const metadata = await new Promise<Metadata>((resolve, reject) => {
+    const frame = document.createElement('iframe'); frame.hidden = true; frame.setAttribute('sandbox', 'allow-scripts');
+    const finish = (error?: unknown, value?: Metadata) => {clearTimeout(timeout); window.removeEventListener('message', receive); frame.remove(); error ? reject(error) : resolve(value!);};
+    const receive = (event: MessageEvent) => {
+      if (event.source !== frame.contentWindow) return;
+      if (event.data?.type === 'epub-ready') frame.contentWindow!.postMessage({type: 'epub-load', files, inspect: true}, '*');
+      if (event.data?.type === 'epub-metadata') finish(undefined, event.data.value);
+      if (event.data?.type === 'epub-error') finish(new Error(String(event.data.value)));
+    };
+    const timeout = setTimeout(() => finish(new Error('EPUB import timed out.')), 20000);
+    window.addEventListener('message', receive); frame.src = readerSource(); document.body.append(frame);
+  });
+  return {id, metadata, file, added: Date.now()};
+}
+export function BookFrame(props: {book: Book; initial?: Location; previewJumps?: boolean; embedded?: boolean; explore?: (value: Location) => void; readingPointer?: (at: number) => void; location: (value: Location) => void; displayed: (value: Location) => void; controls: (send: (message: object) => void) => void; error: (value: string) => void}) {
+  const [files] = createResource(() => props.book.id, () => readArchive(props.book.file));
+  return <Show when={!files.error} fallback={<p role="alert">{String(files.error)}</p>}><Show when={files()} keyed fallback={<p>Opening book…</p>}>{archive => {
+    let frame!: HTMLIFrameElement;
+    let themeObserver: MutationObserver | undefined;
+    const sendTheme = () => {
+      const root = frame.getRootNode(), host = root instanceof ShadowRoot ? root.host as HTMLElement : undefined;
+      const theme = host?.dataset.theme || document.documentElement.dataset.theme || 'light';
+      const hue = Number.parseFloat(getComputedStyle(frame).getPropertyValue('--ds-hue'));
+      frame.contentWindow?.postMessage({type: 'epub-theme', value: theme === 'dark' ? 'dark' : 'light', hue: Number.isFinite(hue) ? hue : 250}, '*');
+    };
+    const receive = (event: MessageEvent) => {
+      if (event.source !== frame?.contentWindow) return;
+      if (event.data?.type === 'epub-ready') {sendTheme(); frame.contentWindow!.postMessage({type: 'epub-load', files: archive, location: props.initial, previewJumps: props.previewJumps, embedded: props.embedded}, '*');}
+      if (event.data?.type === 'epub-reading-pointer' && typeof event.data.value === 'number') props.readingPointer?.(event.data.value);
+      if (event.data?.type === 'epub-explore') {const value = locationSchema.safeParse(event.data.value); if (value.success && props.book.metadata.spine.includes(value.data.href.split('#')[0])) props.explore?.(value.data);}
+      if (event.data?.type === 'epub-location' || event.data?.type === 'epub-displayed') {
+        const value = locationSchema.safeParse(event.data.value);
+        if (value.success && props.book.metadata.spine.includes(value.data.href.split('#')[0])) {
+          if (event.data.type === 'epub-location') props.location(value.data); else props.displayed(value.data);
+        }
+      }
+      if (event.data?.type === 'epub-error') props.error(String(event.data.value));
+    };
+    onMount(() => {
+      window.addEventListener('message', receive); props.controls(message => frame.contentWindow?.postMessage(message, '*'));
+      const root = frame.getRootNode(), host = root instanceof ShadowRoot ? root.host : undefined;
+      themeObserver = new MutationObserver(sendTheme); themeObserver.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme', 'style']});
+      if (host) themeObserver.observe(host, {attributes: true, attributeFilter: ['data-theme', 'style']});
+    });
+    onCleanup(() => {window.removeEventListener('message', receive); themeObserver?.disconnect();});
+    return <iframe ref={frame} title={props.book.metadata.title} sandbox="allow-scripts" src={readerSource()}/>;
+  }}</Show></Show>;
+}

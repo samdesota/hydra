@@ -4,6 +4,7 @@ Keep each patch limited to one purpose. Implement Hydra behavior in `overlay/` w
 
 | Patch | Purpose |
 | --- | --- |
+| 0026 | Forward shell file inputs to Chromium’s native file chooser (including EPUB imports). |
 | 0001 | Register Hydra JS/CSS and select its shell entry point. |
 | 0002 | Register the development resource loader and call it during WebUI setup. |
 | 0003 | Support the WebView structure and action title of extension side panels. |

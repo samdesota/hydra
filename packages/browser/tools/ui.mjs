@@ -56,6 +56,8 @@ if (process.argv.includes('--watch')) {
   const changed = () => { clearTimeout(timer); timer = setTimeout(() => { pending = pending.then(buildUi).catch(console.error); }, 100); };
   watch(path.join(root, 'ui'), {recursive: true}, changed);
   watch(path.join(root, '../whiteboard/src'), {recursive: true}, changed);
+  watch(path.join(root, '../epub/src'), {recursive: true}, changed);
+  watch(path.join(root, '../integrations/src'), {recursive: true}, changed);
   watch(path.join(root, '../agents/src'), {recursive: true}, changed);
   watch(path.join(root, '../factory/widget'), {recursive: true}, changed);
   watch(source, (_event, name) => { if (name !== 'shell.ts' && name !== 'shell.css') changed(); });

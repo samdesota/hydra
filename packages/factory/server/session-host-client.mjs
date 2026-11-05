@@ -51,9 +51,9 @@ export async function connectSessionHost(key, {create = true, entrypoint = fileU
   function flush(kind) {const ready = buffered.filter(message => message.event === kind); buffered = buffered.filter(message => message.event !== kind); for (const message of ready) event(message);}
   return {
     status: () => call('status'),
-    async runtime(executable, cwd, notify, request, completion) {
+    async runtime(executable, cwd, notify, request, completion, options) {
       activity = notify; implement = request; completed = completion;
-      const result = await call('runtime', {executable, cwd});
+      const result = await call('runtime', {executable, cwd, options});
       return {args: result.args, close: () => call('closeRuntime'), planningContext: threadId => call('planning', {threadId})};
     },
     async launch(executable, args, options, attach = false) {

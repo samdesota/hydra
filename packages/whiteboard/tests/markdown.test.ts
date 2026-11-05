@@ -57,3 +57,28 @@ test('menu elements replace empty paragraphs and serialize as Markdown', () => {
     assert.deepEqual(parser.parse(serializer.serialize(inserted.doc)).toJSON(), inserted.doc.toJSON(), element);
   }
 });
+
+import {spellingTarget, replaceSpelling} from '../src/spelling';
+test('spelling replaces only the clicked occurrence, preserves marks and supports undo', () => {
+  const doc = parser.parse('A **volenteer**, another volenteer.');
+  const state = EditorState.create({doc, plugins: [history()]});
+  const target = spellingTarget(doc, 5)!;
+  assert.equal(target.word, 'volenteer');
+  const edited = state.apply(replaceSpelling(state, target, 'volunteer')!);
+  assert.equal(serializer.serialize(edited.doc), 'A **volunteer**, another volenteer.');
+  assert.equal(replaceSpelling(edited, target, 'volunteer'), undefined);
+  let undone = edited;
+  assert.ok(undo(edited, tr => {undone = edited.apply(tr);}));
+  assert.deepEqual(undone.doc.toJSON(), doc.toJSON());
+  assert.equal(replaceSpelling(state, target, 'two words'), undefined);
+});
+test('spelling skips punctuation and code; supports Unicode and apostrophes', () => {
+  const doc = parser.parse("élève can't, `volenteer`\n\n```\nvolenteer\n```");
+  assert.equal(spellingTarget(doc, 2)?.word, 'élève');
+  assert.equal(spellingTarget(doc, 9)?.word, "can't");
+  assert.equal(spellingTarget(doc, 12), undefined);
+  assert.equal(spellingTarget(doc, 16), undefined);
+  let codePos = 0;
+  doc.descendants((node, pos) => {if (node.type.name === 'code_block') codePos = pos + 2;});
+  assert.equal(spellingTarget(doc, codePos), undefined);
+});

@@ -1,3 +1,5 @@
+import {hasSpellingMarker} from '../../agents/src/spelling-target';
+import {spellingTarget, replaceSpelling} from './spelling';
 import {parseEditorMarkdown, tableParagraphs} from './table-paragraphs';
 import {addTableRow, backspaceTableRow, changeColumn, removeTableRow, tableCell} from './markdown-table';
 import {tableColumnButtons} from './table-column-buttons';
@@ -41,7 +43,7 @@ export function RichMarkdown(props: {text: string; onChange: (text: string) => v
           Enter: chainCommands(addTableRow, splitListItem(schema.nodes.list_item)), Tab: sinkListItem(schema.nodes.list_item), 'Shift-Tab': liftListItem(schema.nodes.list_item)}),
         keymap(baseKeymap), history(), tableParagraphs(),
       ]}),
-      attributes: {class: 'wb-markdown wb-rich-editor', role: 'textbox', 'aria-label': 'Markdown card', 'aria-multiline': 'true', 'data-placeholder': 'Write a thought…'},
+      attributes: {class: 'wb-markdown wb-rich-editor', spellcheck: 'true', role: 'textbox', 'aria-label': 'Markdown card', 'aria-multiline': 'true', 'data-placeholder': 'Write a thought…'},
       dispatchTransaction(transaction) {
         view!.updateState(view!.state.apply(transaction));
         if (transaction.docChanged) {local = serializer.serialize(view!.state.doc); props.onChange(local);}
@@ -57,7 +59,23 @@ export function RichMarkdown(props: {text: string; onChange: (text: string) => v
       handleClick(_view, _pos, event) {if ((event.target as HTMLElement).closest('a')) {event.preventDefault(); return true;} return false;},
     });
     onCleanup(tableColumnButtons(view, host));
-    props.onReady?.({activate(x, y) {
+    props.onReady?.({spelling(x, y) {
+      if (!host.contains(host.getRootNode() instanceof ShadowRoot ? (host.getRootNode() as ShadowRoot).elementFromPoint(x, y) : document.elementFromPoint(x, y))) return;
+      const position = view!.posAtCoords({left: x, top: y});
+      if (!position) return;
+      for (const pos of [position.pos, Math.max(0, position.pos - 1)]) {
+        const target = spellingTarget(view!.state.doc, pos);
+        if (!target) continue;
+        const start = view!.domAtPos(target.from), end = view!.domAtPos(target.to);
+        const range = document.createRange();
+        range.setStart(start.node, start.offset); range.setEnd(end.node, end.offset);
+        if ([...range.getClientRects()].some(rect => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) && hasSpellingMarker(range)) return target;
+      }
+    }, correct(target, value) {
+      const tr = replaceSpelling(view!.state, target, value);
+      if (tr) view!.dispatch(tr);
+      view!.focus();
+    }, activate(x, y) {
       const position = view!.posAtCoords({left: x, top: y});
       if (position) view!.dispatch(view!.state.tr.setSelection(TextSelection.near(view!.state.doc.resolve(position.pos))));
       view!.focus();

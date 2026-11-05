@@ -1,0 +1,5 @@
+// Hydra's trusted shell can inspect existing spelling markers, without a request.
+[ImplementedAs=HydraSpelling] partial interface Document {
+    boolean hydraHasSpellingMarker(Range range);
+    sequence<unsigned long> hydraTextAreaSpellingAtPoint(HTMLTextAreaElement element, double x, double y);
+};

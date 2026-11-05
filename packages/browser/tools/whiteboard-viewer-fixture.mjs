@@ -8,8 +8,8 @@ import {repoRoot} from './paths.mjs';
 
 // Exercise the publication renderer as an ordinary website, without shell APIs,
 // a repository or write callbacks. Only the exported document crosses the boundary.
-export async function viewerFixture() {
-  const result = await build({entryPoints: [path.join(repoRoot, 'packages/whiteboard/tests/viewer.tsx')],
+export async function viewerFixture(entry = 'packages/whiteboard/tests/viewer.tsx') {
+  const result = await build({entryPoints: [path.join(repoRoot, entry)],
     bundle: true, write: false, format: 'esm', platform: 'browser', target: 'chrome140', conditions: ['browser'],
     plugins: [{name: 'solid', setup(builder) {
       builder.onLoad({filter: /\.tsx$/}, async ({path: filename}) => {

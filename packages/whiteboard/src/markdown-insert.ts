@@ -1,3 +1,4 @@
+import type {SpellingTarget} from './spelling';
 import type {ColumnAction, RowAction, TableContext} from './markdown-table';
 import {EditorState, TextSelection} from 'prosemirror-state';
 import {closeHistory} from 'prosemirror-history';
@@ -5,7 +6,7 @@ import {schema} from './markdown-schema';
 
 export type MarkdownElement = 'paragraph' | 'heading' | 'subheading' | 'bullet_list' | 'ordered_list' | 'blockquote' | 'code_block' | 'horizontal_rule' | 'table';
 export type MarkdownInsertion = {element: MarkdownElement; columns?: number; rows?: number};
-export type MarkdownControls = {activate(x: number, y: number): void; insert(value: MarkdownInsertion): void; column(): TableContext | undefined; changeColumn(action: ColumnAction): void; changeRow(action: RowAction): void};
+export type MarkdownControls = {activate(x: number, y: number): void; spelling(x: number, y: number): SpellingTarget | undefined; correct(target: SpellingTarget, value: string): void; insert(value: MarkdownInsertion): void; column(): TableContext | undefined; changeColumn(action: ColumnAction): void; changeRow(action: RowAction): void};
 
 export function insertMarkdown(state: EditorState, value: MarkdownInsertion) {
   const {nodes} = schema;

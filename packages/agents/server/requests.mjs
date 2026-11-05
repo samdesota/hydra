@@ -2,12 +2,17 @@ import {readdir, realpath} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {sessions, turns, work} from './store.mjs';
+import {createModelSettings} from './model-settings.mjs';
+import {configuredSpelling} from './spelling-provider.mjs';
+import {createSpellingJobs} from './spelling.mjs';
 import {discoverProviders} from './providers.mjs';
 
 const publicSession = ({resumeId, ...session}) => session;
 // Host-neutral request contract. Local transport is a private browser-owned pipe;
 // a future authenticated remote transport can implement the same requests.
 export function createRequests(store, service) {
+  const modelSettings = createModelSettings(store.directory);
+  const spelling = createSpellingJobs(configuredSpelling(modelSettings));
   return async function request({path: route, body}) {
     if (typeof route !== 'string' || route.length > 8192 || !route.startsWith('/')) throw new Error('Invalid agent request.');
     const url = new URL(route, 'https://agent.invalid');
@@ -17,6 +22,10 @@ export function createRequests(store, service) {
       if (!Number.isSafeInteger(value) || value < 0) throw new Error('Invalid cursor.');
       return value;
     };
+    if (url.pathname === '/model-settings' && body === undefined) return modelSettings.get();
+    if (url.pathname === '/model-settings/connection') return modelSettings.connection(body);
+    if (url.pathname === '/spelling-settings') return modelSettings.selectSpelling(body);
+    if (url.pathname === '/spelling' || url.pathname.startsWith('/spelling/')) return spelling({path: url.pathname, body});
     if (url.pathname === '/providers' && body === undefined) return discoverProviders();
     if (url.pathname === '/config' && body === undefined) return {hostId: 'local', providers: Object.entries(service.adapters).map(([id, adapter]) => ({id, capabilities: adapter.capabilities}))};
     if (url.pathname === '/folders' && body === undefined) {

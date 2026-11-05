@@ -1,0 +1,35 @@
+--- a/third_party/blink/renderer/core/dom/build.gni
++++ b/third_party/blink/renderer/core/dom/build.gni
+@@ -9,6 +9,8 @@
+   "container_node.h",
+   "document.cc",
+   "document.h",
++  "hydra_spelling.cc",
++  "hydra_spelling.h",
+   "element.cc",
+   "element.h",
+   "element_data_cache.cc",
+--- a/third_party/blink/renderer/bindings/idl_in_core.gni
++++ b/third_party/blink/renderer/bindings/idl_in_core.gni
+@@ -17,6 +17,7 @@
+   "//third_party/blink/renderer/core/animation/css/css_animation.idl",
+   "//third_party/blink/renderer/core/animation/css/css_transition.idl",
+   "//third_party/blink/renderer/core/animation/document_animation.idl",
++  "//third_party/blink/renderer/core/dom/hydra_spelling.idl",
+   "//third_party/blink/renderer/core/animation/document_timeline.idl",
+   "//third_party/blink/renderer/core/animation/document_timeline_options.idl",
+   "//third_party/blink/renderer/core/animation/effect_timing.idl",
+--- a/chrome/browser/spellchecker/spellcheck_service.cc
++++ b/chrome/browser/spellchecker/spellcheck_service.cc
+@@ -500,7 +500,10 @@
+   base::ScopedUmaHistogramTimer timer("SpellCheck.Browser.InitForRendererTime");
+   // Skip initialization of the spellcheck service for top chrome and NTP web UI
+   // pages when Initial WebUI feature is enabled for optimizing browser startup.
+-  if (host->IsForTopChromeWebUI() &&
++  // Hydra's Webium shell contains user-authored editable text. It needs
++  // spelling markers even when other top-chrome pages skip initialization.
++  if (!base::FeatureList::IsEnabled(features::kWebium) &&
++      host->IsForTopChromeWebUI() &&
+       base::FeatureList::IsEnabled(features::kInitialWebUI) &&
+       features::kInitialWebUIWithoutSpellCheck.Get()) {
+     return;

@@ -1,3 +1,4 @@
+import {SpellingTextarea} from './spelling-textarea';
 import {Show, createSignal, onMount} from 'solid-js';
 import {api} from './client';
 import {FolderControls} from './folder-controls';
@@ -40,7 +41,7 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
         <Show when={!loading()}><span class="muted">{providers().length ? providers().map(p => p.name).join(', ') + ' connected' : 'No connected providers found'}</span></Show>
       </section></Show>
       <div class="composer">
-      <textarea aria-label="First prompt" placeholder="Ask anything…" value={prompt()} onInput={e => setPrompt(e.currentTarget.value)} required rows={2}
+      <SpellingTextarea aria-label="First prompt" placeholder="Ask anything…" value={prompt()} onInput={e => setPrompt(e.currentTarget.value)} required rows={2}
         onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit(e);}}/>
         <div class="setup-composer-actions">
       <FolderControls folders={folders()} recent={recent().flatMap(session => session.folders)} disabled={busy()} onChange={setFolders}/>

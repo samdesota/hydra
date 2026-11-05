@@ -1,3 +1,4 @@
+import {SpellingTextarea} from './spelling-textarea';
 import {ConversationLinkContext} from './conversation-link';
 import {For, Show, createSignal, onCleanup, onMount} from 'solid-js';
 import {createStore, reconcile} from 'solid-js/store';
@@ -102,7 +103,7 @@ function Conversation(props: {id: string; newSession?: () => void; title: (title
         load={() => loadWork(turn.id, !!pages.has(turn.id) && !!moreWork[turn.id])} more={!!moreWork[turn.id]} error={workErrors[turn.id] || ''}/>}</For>
       <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
     </div></main>
-    <footer><Show when={pendingApprovals().length} fallback={<form class="composer" onSubmit={send}><textarea aria-label="Message agent" placeholder="Follow up with your agent…" rows={2} value={prompt()} onInput={e => setPrompt(e.currentTarget.value)}
+    <footer><Show when={pendingApprovals().length} fallback={<form class="composer" onSubmit={send}><SpellingTextarea aria-label="Message agent" placeholder="Follow up with your agent…" rows={2} value={prompt()} onInput={e => setPrompt(e.currentTarget.value)}
       onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e);}}/>
       <div><span class="muted">{active() ? 'Agent is working' : '⌘ Enter to send'}</span><Show when={active()} fallback={<button class="primary" disabled={sending() || !prompt().trim()}>Send ↑</button>}><button type="button" onClick={stop}>Stop ■</button></Show></div>
     </form>}>

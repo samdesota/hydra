@@ -71,6 +71,12 @@ binary shows a rebuild message instead of aborting on an unknown WebUI message.
 Run the browser test with `--unsupported-native` against an older binary to
 verify this compatibility path.
 
+Codex conversations offer **Ask me** or **Automatic review**, selectable before
+starting and between turns. Automatic review delegates eligible approvals to
+Codex's separate safety reviewer and records outcomes and rationales in the
+conversation. See [automatic approvals](docs/automatic-approvals.md) for runtime
+requirements, fallback behavior, and decision criteria.
+
 Provider setup:
 
 - **Codex:** installed Codex app-server and existing authentication; `HYDRA_CODEX_BIN`
@@ -78,7 +84,7 @@ Provider setup:
   Selected folders use `workspace-write`; no folder uses an empty working
   directory with read-only tools, except whiteboard sessions, which receive a
   private writable workspace. This is not filesystem read isolation.
-  Network is disabled by default. Requests for extra access or MCP tool approval appear in the conversation; choose an option and submit to continue. Decisions apply only to that request (permission grants last for the turn). Pending requests survive closing/reopening a tab, but expire when the turn stops or the worker restarts.
+  Network is disabled by default. In Ask me mode, requests for extra access or MCP tool approval appear in the conversation; choose an option and submit to continue. Decisions apply only to that request (permission grants last for the turn). Pending requests survive closing/reopening a tab, but expire when the turn stops or the worker restarts.
 - **Claude:** Claude Agent SDK with its existing authentication or
   `ANTHROPIC_API_KEY`. Read/Glob/Grep/Edit/Write are available with folders, and
   tools are disabled without folders. Edits are accepted and additional

@@ -6,7 +6,7 @@ import os from 'node:os';
 import {hydb} from '@438d/hydb';
 import {openNodeStorage, describeSchema, schemaFingerprint} from '@438d/hydb/node';
 import {z} from 'zod';
-import {openStore, sessions, turns, work, events, sessionBoards} from '../server/store.mjs';
+import {openStore, sessions, turns, work, events, sessionBoards, sessionApprovals} from '../server/store.mjs';
 
 test('upgrades the pre-whiteboard database, preserving conversations and payloads across restarts', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'hydra-agent-upgrade-'));
@@ -40,9 +40,13 @@ test('upgrades the pre-whiteboard database, preserving conversations and payload
       assert.equal(await readFile(path.join(directory,'payloads/payload'),'utf8'), 'saved tool payload');
       if (!reopen) {
         assert.equal(await store.get(sessionBoards,session.id), null);
-        await store.transact(tx=>tx.insert(sessionBoards,{id:session.id,boardId:'board',cardId:'card'}));
+        await store.transact(async tx => {
+          await tx.insert(sessionBoards,{id:session.id,boardId:'board',cardId:'card'});
+          await tx.insert(sessionApprovals,{id:session.id,reviewer:'auto_review'});
+        });
       }
       assert.deepEqual(await store.get(sessionBoards,session.id),{id:session.id,boardId:'board',cardId:'card'});
+      assert.deepEqual(await store.get(sessionApprovals,session.id),{id:session.id,reviewer:'auto_review'});
     } finally {await store.close();}
   }
 });

@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {CDP, until} from '../../browser/tools/cdp.mjs';
 import {browserBinary, displayArgs} from '../../browser/tools/test-browser.mjs';
 import {checkBatchApprovals} from './batch-approval-browser.mjs';
+import {checkAutoApprovals} from './auto-approval-browser.mjs';
 import {checkAccounts} from './accounts-browser.mjs';
 import {checkApprovals} from './approval-browser.mjs';
 import {checkSelection, checkResponses, finalResponse} from './conversation-browser.mjs';
@@ -56,7 +57,7 @@ const child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`
   '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
   `--hydra-ui-dir=${path.join(root, '.local/ui-dev')}`, '--no-first-run', '--no-default-browser-check',
   '--use-mock-keychain', '--enable-logging=stderr', '--window-size=1280,1000', 'about:blank'],
-  {env: {...process.env, HYDRA_CODEX_BIN: executable, HYDRA_AGENT_FIXTURE: artifacts, ...((process.argv.includes('--approvals') || process.argv.includes('--batch-approvals')) ? {HYDRA_AGENT_APPROVAL_TEST: process.argv.includes('--batch-approvals') ? 'batch' : '1'} : {})}, stdio: ['ignore','pipe','pipe']});
+  {env: {...process.env, HYDRA_CODEX_BIN: executable, HYDRA_AGENT_FIXTURE: artifacts, ...((process.argv.includes('--auto-approvals') || process.argv.includes('--approvals') || process.argv.includes('--batch-approvals')) ? {HYDRA_AGENT_APPROVAL_TEST: process.argv.includes('--auto-approvals') ? 'auto' : process.argv.includes('--batch-approvals') ? 'batch' : '1'} : {})}, stdio: ['ignore','pipe','pipe']});
 child.stdout.pipe(browserLog); child.stderr.pipe(browserLog);
 const exited = new Promise(resolve => child.once('close', resolve));
 let cdp, shell, launchError; child.on('error', error => {launchError = error;});
@@ -193,8 +194,8 @@ try {
   } else if (process.argv.includes('--accounts')) {
     await checkAccounts({cdp, shell, evaluate, click, screenshot});
     await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots}, null, 2)); console.log(screenshots.join('\n'));
-  } else if (process.argv.includes('--approvals') || process.argv.includes('--batch-approvals')) {
-    await (process.argv.includes('--batch-approvals') ? checkBatchApprovals : checkApprovals)({cdp, shell, evaluate, click, screenshot});
+  } else if (process.argv.includes('--auto-approvals') || process.argv.includes('--approvals') || process.argv.includes('--batch-approvals')) {
+    await (process.argv.includes('--auto-approvals') ? checkAutoApprovals : process.argv.includes('--batch-approvals') ? checkBatchApprovals : checkApprovals)({cdp, shell, evaluate, click, screenshot, artifacts});
     await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots}, null, 2));
     console.log(screenshots.join('\n'));
   } else {

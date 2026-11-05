@@ -13,6 +13,7 @@ function runtime(config = {}, scenario = () => []) {
     const client = {calls, get healthy() {return !closed;}, close() {closed = true;}, notify() {}, respond() {},
       async request(method, params) {
         calls.push({method, params});
+        if (method === 'initialize') return {userAgent: 'codex_cli_rs/0.160.1'};
         if (method === 'config/read') return {config};
         if (method.startsWith('thread/')) return {thread: {id: 'thread'}};
         if (method === 'turn/start') {turnId = `turn-${++number}`; return {turn: {id: turnId}};}
@@ -86,6 +87,21 @@ test('aborted turns discard their process and never issue a second turn/start', 
   await assert.rejects(run(adapter, {...input(), signal: abort.signal}), /Stopped/);
   assert(!f.clients[0].healthy); assert.equal(f.clients[0].calls.filter(x => x.method === 'turn/start').length, 1);
   await adapter.close();
+});
+
+test('changing approval mode replaces the pooled runtime and resumes with the new reviewer', async t => {
+  const f = runtime(), adapter = codexAdapter(f.connect); t.after(() => adapter.close());
+  const ctx = input(); await run(adapter, ctx);
+  ctx.session.resumeId = 'thread'; ctx.session.approvalsReviewer = 'auto_review'; await run(adapter, ctx);
+  assert.equal(f.clients.length, 2); assert.equal(f.clients[0].healthy, false);
+  assert.equal(f.clients[1].calls.find(c => c.method === 'thread/resume').params.approvalsReviewer, 'auto_review');
+  await run(adapter, ctx); assert.equal(f.clients.length, 2);
+});
+test('disabled guardian feature preserves manual review and surfaces the fallback', async t => {
+  const f = runtime({features: {guardian_approval: false}}), adapter = codexAdapter(f.connect); t.after(() => adapter.close());
+  const ctx = input(); ctx.session.approvalsReviewer = 'auto_review'; const events = await run(adapter, ctx);
+  assert.equal(f.clients[0].calls.find(c => c.method === 'thread/start').params.approvalsReviewer, 'user');
+  assert(events.some(e => e.id === 'auto-review-unavailable'));
 });
 
 test('pooled connector bridge rejects idle calls and activates fresh turn context', async t => {

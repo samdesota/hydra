@@ -1,3 +1,4 @@
+import {AutoReview} from './auto-review';
 import {Approval} from './approval';
 import {For, Show, createEffect, createSignal, createMemo, untrack} from 'solid-js';
 import {api} from './client';
@@ -75,9 +76,9 @@ export function TurnView(props: {turn: Turn; sessionId: string; work: Work[]; lo
       <For each={groups().map(group => group.id)}>{id => {
         const items = () => groups().find(group => group.id === id)!.items;
         const item = () => items()[0];
-        return <Show when={item().kind !== 'approval' && item().kind !== 'thinking'}><Show when={item().kind === 'tool'} fallback={<div class="agent-commentary"><Markdown text={item().text}/></div>}>
+        return <Show when={item().kind !== 'approval' && item().kind !== 'thinking'}><Show when={item().kind === 'auto-review'} fallback={<Show when={item().kind === 'tool'} fallback={<div class="agent-commentary"><Markdown text={item().text}/></div>}>
           <ToolGroup items={items()} sessionId={props.sessionId} running={props.turn.status === 'running'}/>
-        </Show></Show>;
+        </Show>}><AutoReview item={item()} sessionId={props.sessionId}/></Show></Show>;
       }}</For>
       <Show when={decisions().length}><details class="approval-history" onToggle={event => setHistoryOpen(event.currentTarget.open)}>
         <summary>Past decisions ({decisions().length})</summary><Show when={historyOpen()}><For each={decisions()}>{item => <Approval item={item} sessionId={props.sessionId} active={false}/>}</For></Show>

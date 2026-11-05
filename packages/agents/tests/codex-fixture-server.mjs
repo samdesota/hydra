@@ -35,6 +35,7 @@ export async function fixtureServer() {
     }
     if (request.id === undefined || !request.method) continue;
     let result = {};
+    if (request.method === 'initialize') result = {userAgent: 'codex_cli_rs/0.160.1'};
     if (request.method === 'account/read') result = {account: {type: 'chatgpt'}};
     if (request.method === 'model/list') result = {data: [{model: 'fixture-model', displayName: 'Test model', isDefault: true}], nextCursor: null};
     if (request.method.startsWith('thread/')) {threadId = request.params.threadId || threadId; result = {thread: {id: threadId}};}
@@ -43,6 +44,24 @@ export async function fixtureServer() {
       if (process.env.HYDRA_AGENT_APPROVAL_TEST) {
         awaiting = turnId;
         emit({id: request.id, result});
+        if (process.env.HYDRA_AGENT_APPROVAL_TEST === 'auto') {
+          const action = {type: 'command', command: 'curl -L --max-time 25 -s https://stores.jcrew.com/us/ny/new-york/91-fifth-avenue -o /tmp/jcrew-nyc.html', cwd: '/tmp', source: 'agent'};
+          const reviewId = `review-${counter}`;
+          emit({method: 'item/autoApprovalReview/started', params: {threadId, turnId, reviewId, action, startedAtMs: 1, review: {status: 'inProgress'}}});
+          const {access} = await import('node:fs/promises');
+          const timer = setInterval(async () => {
+            if (!await access(process.env.HYDRA_AGENT_FIXTURE + '/review-release').then(() => true, () => false)) return;
+            clearInterval(timer);
+            for (const [id, status, rationale, riskLevel] of [
+              [reviewId, 'approved', 'Public store lookup with a bounded local output; consistent with the user’s request.', 'low'],
+              ['denied', 'denied', 'Sending private credentials to an unrelated destination is prohibited.', 'critical'],
+              ['timeout', 'timedOut', 'The reviewer timed out. The action did not run.', null],
+            ]) emit({method: 'item/autoApprovalReview/completed', params: {threadId, turnId, reviewId: id, action: id === reviewId ? action : {type: 'command', command: id === 'denied' ? 'Upload private credentials' : 'Another store lookup', cwd: '/tmp', source: 'agent'}, startedAtMs: 1, completedAtMs: 2, decisionSource: 'agent', review: {status, rationale, riskLevel, userAuthorization: 'high'}}});
+            emit({method: 'item/completed', params: {threadId, turnId, item: {id: 'answer', type: 'agentMessage', phase: 'final_answer', text: 'The public store lookup was approved. The unsafe action was denied, and the timed-out action did not run.'}}});
+            emit({method: 'turn/completed', params: {threadId, turn: {id: turnId, status: 'completed'}}});
+          }, 30);
+          continue;
+        }
         if (process.env.HYDRA_AGENT_APPROVAL_TEST === 'preview') {
           const overview = JSON.parse(request.params.input[0].text.split('\n\nUser message:\n')[0].split('\n').at(-1));
           const note = overview.cards.find(card => card.kind === 'markdown');

@@ -17,22 +17,28 @@ await runSessionHost(process.argv[2], {startRuntime: async (bin, cwd, notify, re
   let client = await connectSessionHost(folder, {entrypoint});
   t.after(async () => {await client?.shutdown().catch(() => {}); await rm(folder, {recursive: true, force: true});});
   await client.runtime(process.execPath, folder, () => {}, () => {}, () => {});
-  const code = `console.log('HISTORY_START' + 'x'.repeat(5 * 1024 * 1024) + 'READY'); process.stdin.on('data', data => console.log('ECHO:'+data.toString().trim())); setInterval(()=>{},1000);`;
+  const code = `console.log('HISTORY_START' + 'x'.repeat(20 * 1024 * 1024) + 'READY'); process.stdin.on('data', data => console.log('ECHO:'+data.toString().trim())); setInterval(()=>{},1000);`;
   const pty = await client.launch(process.execPath, ['-e', code], {cwd: folder, env: process.env, name:'xterm',cols:80,rows:24});
   pty.onData(() => {}); pty.onExit(() => {});
   async function until(fn) {for(let i=0;i<100;i++){if(await fn())return;await new Promise(r=>setTimeout(r,20));}throw new Error('Host state did not settle');}
-  await until(async () => (await client.status()).log.includes('READY'));
+  await until(async () => (await client.status()).length >= 20 * 1024 * 1024 + 20);
   client.detach();
   client = await connectSessionHost(folder, {create:false});
   let activity, completed;
   const runtime = await client.runtime(process.execPath, folder, value => {activity=value;}, () => {}, value => {completed=value;});
   const restored = await client.launch(process.execPath, [], {}, true);
-  assert.match(restored.history, /^HISTORY_START/); assert.ok(restored.history.length > 5 * 1024 * 1024); assert.match(restored.history, /READY/); assert.equal(activity,'idle'); assert.equal(completed,'saved-thread:turn');
+  assert.match(restored.history, /^HISTORY_START/); assert.ok(restored.history.length > 20 * 1024 * 1024); assert.match(restored.history, /READY/); assert.equal(activity,'idle'); assert.equal(completed,'saved-thread:turn');
   assert.equal((await runtime.planningContext()).threadId,'saved-thread');
-  restored.onData(() => {}); restored.onExit(() => {}); restored.write('after restart\r');
-  await until(async () => (await client.status()).log.includes('ECHO:after restart'));
+  let live = ''; restored.onData(data => {live += data;}); restored.onExit(() => {}); restored.write('after restart\r');
+  await until(async () => live.includes('ECHO:after restart'));
   assert.equal((await client.status()).running,true);
   await restored.kill('SIGTERM'); assert.equal((await client.status()).running,false);
+  const next = await client.launch(process.execPath, ['-e', "console.log('NEW_PTY'); setInterval(()=>{},1000);"], {cwd:folder,env:process.env,name:'xterm',cols:80,rows:24});
+  assert.equal(next.history, undefined);
+  let appended = ''; next.onData(data => {appended += data;}); next.onExit(() => {});
+  await until(() => appended.includes('NEW_PTY'));
+  assert.ok(!appended.includes('HISTORY_START'));
+  await next.kill('SIGTERM');
 });
 
 test('Factory service and database restart reconnect to the same live agent process; merging closes it', async t => {
@@ -48,7 +54,7 @@ test('Factory service and database restart reconnect to the same live agent proc
   await git(repo, ['push','origin','HEAD:refs/heads/main']);
   const entrypoint = path.join(folder, 'host.mjs');
   await writeFile(entrypoint, `import {runSessionHost} from ${JSON.stringify(new URL('../server/session-host.mjs', import.meta.url).href)};
-import pty from ${JSON.stringify(new URL('../../../node_modules/node-pty/lib/index.js', import.meta.url).href)};
+import pty from ${JSON.stringify(import.meta.resolve('node-pty'))};
 process.umask(0o077);
 await runSessionHost(process.argv[2], {
  startRuntime: async (bin,cwd,notify) => {notify('idle','retained-thread');return {args:[],close:async()=>{},planningContext:async()=>({threadId:'retained-thread',text:'Plan'})};},

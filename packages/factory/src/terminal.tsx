@@ -45,24 +45,37 @@ export function SessionTerminal(props: {connection: Connection; session: Session
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {if (host.clientWidth && host.clientHeight) {fit.fit(); send({type: 'resize', cols: terminal.cols, rows: terminal.rows});}});
     }
+    let position = 0;
     function connect() {
       ready = false; setRendered(0); setConnectionState('Connecting…');
-      socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/sessions/${props.session.id}/terminal`);
-      socket.onopen = () => socket.send(JSON.stringify({type: 'auth', token: props.connection.token}));
+      const current = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/sessions/${props.session.id}/terminal`);
+      socket.onopen = () => socket.send(JSON.stringify({type: 'auth', token: props.connection.token, offset: position}));
       socket.onmessage = event => {
         const message = JSON.parse(event.data);
+        if (current !== socket || disposed) return;
         if (message.type === 'history') {
-          terminal.reset(); terminal.resize(message.cols, message.rows);
-          terminal.write(message.data, () => {if (!disposed) {ready = true; setRendered(value => value + 1); resize();}});
-          setConnectionState('Connected');
-        } else if (message.type === 'output') terminal.write(message.data, () => {if (!disposed && ready) setRendered(value => value + 1);});
-        else if (message.type === 'exit') setConnectionState('Session ended');
+          if (message.offset !== position || position === 0) {terminal.reset(); terminal.resize(message.cols, message.rows);}
+          position = message.offset;
+        } else if (message.type === 'output') {
+          terminal.write(message.data, () => {
+            if (disposed) return;
+            position = message.next;
+            if (current === socket && current.readyState === WebSocket.OPEN) {
+              current.send(JSON.stringify({type: 'ack', offset: position}));
+              setRendered(value => value + 1);
+            }
+          });
+        } else if (message.type === 'caught-up' || message.type === 'exit') {
+          ready = true; setRendered(value => value + 1); resize();
+          setConnectionState(message.type === 'exit' ? 'Session ended' : 'Connected');
+        }
       };
+
       socket.onclose = event => {
         ready = false; if (!disposed) setRendered(0);
         if (disposed) return;
         if (event.code === 1008) {setConnectionState('Connection rejected. Refresh Factory.'); return;}
-        setConnectionState('Disconnected · reconnecting…'); reconnect = setTimeout(connect, 1500);
+        setConnectionState('Disconnected · reconnecting…'); reconnect = setTimeout(() => terminal.write('', () => {if (!disposed) connect();}), 1500);
       };
       socket.onerror = () => {};
     }

@@ -1,3 +1,4 @@
+import {outputChunk} from './terminal-stream.mjs';
 import {connectSessionHost} from './session-host-client.mjs';
 import {codexExecutable} from './codex-executable.mjs';
 import {captureTree, pinTree} from './change-snapshot.mjs';
@@ -16,7 +17,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
   const executable = await codexExecutable();
   const folder = path.join(directory, 'sessions');
   await mkdir(folder, {recursive: true});
-  const processes = new Map();
+  const processes = new Map(), terminalListeners = new Map();
   let queue = Promise.resolve(), closing = false;
   const serial = operation => {const next = queue.then(operation); queue = next.catch(() => {}); return next;};
   const rows = () => store.database.fetch(sessionQuery);
@@ -25,7 +26,14 @@ export async function createSessionService(store, directory, {launch = spawn, re
     await store.transact(tx => tx.update(sessions, [id], {...values, updatedAt: new Date().toISOString()}));
   }
   const recovering = (await rows()).filter(row => active(row.state));
-  function publish(entry, message) {for (const listener of entry.listeners) listener(message);}
+  function publish(id, entry, message) {
+    if (message.type === 'output') {
+      entry.log += message.data;
+      entry.writes = entry.writes.then(() => appendFile(logFile(id), message.data)).catch(error => {entry.logError = error.message;});
+    }
+    for (const listener of entry.listeners) listener(message);
+    for (const notify of terminalListeners.get(id) || []) notify();
+  }
   async function finish(id, entry, exitCode, error = '') {
     if (entry.finished) return;
     entry.finished = true;
@@ -35,7 +43,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
     await reviewService?.interrupted(id);
     await entry.writes;
     await patch(id, {state: entry.merged ? 'merged' : error || (exitCode !== 0 && !entry.stopping) ? 'failed' : 'stopped', exitCode, endedAt: new Date().toISOString(), error});
-    publish(entry, {type: 'exit', exitCode});
+    publish(id, entry, {type: 'exit', exitCode});
   }
   async function launchTerminal(id, entry, args, attach = false) {
     const launcher = entry.host ? (...values) => entry.host.launch(...values, attach) : launch;
@@ -44,9 +52,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
     if (pty.history !== undefined) {entry.log = pty.history; await writeFile(logFile(id), entry.log);}
     entry.pty.onData(data => {
       if (entry.pty !== pty) return;
-      entry.log += data;
-      entry.writes = entry.writes.then(() => appendFile(logFile(id), data)).catch(error => {entry.logError = error.message;});
-      publish(entry, {type: 'output', data});
+      publish(id, entry, {type: 'output', data});
     });
     pty.onExit(({exitCode}) => {if (entry.pty !== pty) return; void serial(() => finish(id, entry, exitCode, entry.logError || '')).catch(console.error);});
   }
@@ -63,7 +69,8 @@ export async function createSessionService(store, directory, {launch = spawn, re
     }, requestId => {
       if (closing || entry.finished) return;
       void service.implement(id, requestId).catch(error => {
-        publish(entry, {type: 'output', data: `\r\nFactory could not start implementation: ${error.message}\r\n`});
+        const data = `\r\nFactory could not start implementation: ${error.message}\r\n`;
+        publish(id, entry, {type: 'output', data});
         void serial(() => patch(id, {error: error.message})).catch(console.error);
       });
     }, turnId => {
@@ -152,7 +159,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
         entry.snapshot.threadId = planning.threadId;
         entry.activity = 'starting';
         await patch(id, {kind: 'implement', state: 'starting', activity: 'starting', endedAt: '', error: '', snapshot: entry.snapshot});
-        publish(entry, {type: 'output', data: '\r\nStarting implementation in the task worktree…\r\n'});
+        publish(id, entry, {type: 'output', data: '\r\nStarting implementation in the task worktree…\r\n'});
         const args = ['resume', ...entry.runtime.args, '--cd', entry.snapshot.worktree, '--sandbox', 'workspace-write', '--ask-for-approval', 'on-request', '--add-dir', result.inbox, '--no-alt-screen', planning.threadId, result.prompt];
         await launchTerminal(id, entry, args);
         await patch(id, {state: 'running'});
@@ -191,6 +198,20 @@ export async function createSessionService(store, directory, {launch = spawn, re
         else await patch(session.id, {state: 'merged', endedAt: new Date().toISOString(), error: ''});
       }
     });},
+    async openTerminal(id, notify) {
+      z.uuid().parse(id);
+      if (!(await rows()).some(row => row.id === id)) throw new Error('Session not found.');
+      const initial = processes.get(id);
+      const saved = initial ? '' : await readFile(logFile(id), 'utf8').catch(() => '');
+      const current = () => processes.get(id) || {log: saved, cols: 100, rows: 30, finished: true};
+      const listeners = terminalListeners.get(id) || new Set();
+      terminalListeners.set(id, listeners); listeners.add(notify);
+      return {
+        state: () => {const entry = current(); return {length: entry.log.length, cols: entry.cols, rows: entry.rows, finished: entry.finished};},
+        read: offset => outputChunk(current().log, offset),
+        close: () => {listeners.delete(notify); if (!listeners.size) terminalListeners.delete(id);},
+      };
+    },
     async attach(id, listener) {
       z.uuid().parse(id);
       if (!(await rows()).some(row => row.id === id)) throw new Error('Session not found.');

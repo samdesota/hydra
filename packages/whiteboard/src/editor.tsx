@@ -1,3 +1,4 @@
+import type {IntegrationCardRenderer} from '../../integrations/src/ui';
 import type {SpellingCheck, SpellingTarget} from './spelling';
 import {newMindmap} from './mindmap';
 import type {TableContext} from './markdown-table';
@@ -21,7 +22,7 @@ export type IconRenderer = (props: {value: Accessor<string>; onChange: (emoji: s
 export type ConversationRenderer = (card: Card, boardId: string) => JSX.Element;
 export type BrowserRenderer = (props: {card: Accessor<Card>; active: Accessor<boolean>; onNavigate: (url: string) => void}) => JSX.Element;
 type Placement = {x: number; y: number; width?: number; height?: number};
-export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; resolveFile?: FileResolver; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string;
+export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; resolveFile?: FileResolver; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; previewSource?: (code: string) => string;
   initialViewport?: Viewport; onViewportChange?: (viewport: Viewport) => void;
   onChange?: (change: Change) => Promise<void>;
   onPatch?: (id: string, patch: CardPatch) => Promise<void>; onDelete?: (id: string) => void;
@@ -283,7 +284,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
             setSelected(previous => extend ? previous.includes(id) ? previous.filter(value => value !== id) : [...previous, id] : !fromGroup && previous.includes(id) ? previous : [id]);
           }}
           onMove={(event, origin) => moveCards(event, selectedIds().includes(id) ? selectedIds() : [id], origin)}
-          onBounds={rect => setBounds(previous => {const old = previous[id]; return old && old.x === rect.x && old.y === rect.y && old.width === rect.width && old.height === rect.height ? previous : {...previous, [id]: rect};})} board={props.board} resolveFile={props.resolveFile} zoom={zoom()} readonly={props.readonly} conversation={props.conversation} browser={props.browser} previewSource={props.previewSource}
+          onBounds={rect => setBounds(previous => {const old = previous[id]; return old && old.x === rect.x && old.y === rect.y && old.width === rect.width && old.height === rect.height ? previous : {...previous, [id]: rect};})} board={props.board} resolveFile={props.resolveFile} zoom={zoom()} readonly={props.readonly} conversation={props.conversation} browser={props.browser} integration={props.integration} previewSource={props.previewSource}
           onExpand={() => {imageTrigger = viewport.querySelector(`[data-card-id="${id}"] [aria-label="Expand image"]`); setExpanded(id);}} onPatch={patch => props.onPatch!(id, patch)} onDelete={() => props.onChange ? removeSelection(id) : props.onDelete?.(id)} report={props.report}/>}</For>
         <Show when={marquee()}>{rect => <div class="wb-marquee" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
         <Show when={placement()}>{rect => <div class="wb-placement" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
@@ -315,7 +316,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   </section></WhiteboardLinks>;
 }
 
-export function WhiteboardEditor(props: {id: string; repository: Repository; checkSpelling?: SpellingCheck; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; previewSource?: (code: string) => string; openLink?: (url: string) => void}) {
+export function WhiteboardEditor(props: {id: string; repository: Repository; checkSpelling?: SpellingCheck; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; previewSource?: (code: string) => string; openLink?: (url: string) => void}) {
   const [revision, setRevision] = createSignal(0);
   const [pending, setPending] = createSignal(0);
   const [error, setError] = createSignal('');
@@ -343,7 +344,7 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; che
     } catch (cause) { report(cause); }
   }
   return <><Show when={board()} fallback={<div class="wb-missing">{storageError() || 'This whiteboard could not be found.'}<Show when={storageError()}><button onClick={() => {void props.repository.refresh().catch(report);}}>Retry storage connection</button></Show></div>}>{value =>
-    <Whiteboard checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} conversation={props.conversation} browser={props.browser} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
+    <Whiteboard checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} conversation={props.conversation} browser={props.browser} integration={props.integration} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
       onChange={change} onRename={title => {void change({type: 'rename', id: props.id, title}).catch(() => {});}}
       onPatch={(cardId, patch) => change({type: 'patchCard', id: props.id, cardId, patch})}
       onDelete={cardId => {void change({type: 'removeCard', id: props.id, cardId}).catch(() => {});}}/>

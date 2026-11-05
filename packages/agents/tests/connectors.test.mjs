@@ -225,3 +225,20 @@ test('local OAuth client fallback handles missing/invalid files and preserves pr
   assert.equal(auth.status().configured, true);
   assert.equal(auth.status().error, '');
 });
+
+test('local integrations join account tools through the existing service provider boundary', async t => {
+  const f = await fixture(t), finished = Promise.withResolvers(); let seen;
+  const local = {manifest: {id: 'test.local-reader', version: '1.0.0', apiVersion: 1, name: 'Local reader', capabilities: ['Read local documents']},
+    context(sessionId, signal, runtime) {return {tools: [{name: 'test_read_document', description: 'Read a local fixture', inputSchema: {type: 'object'}}],
+      async call(name) {signal.throwIfAborted(); assert.equal(name, 'test_read_document'); return {content: [{type: 'text', text: JSON.stringify({sessionId, folders: runtime.folders})}]};}};}};
+  const service = await createService(f.store, {open: {run: async function* ({integrations}) {
+    seen = {names: integrations.tools.map(tool => tool.name), local: parse(await integrations.call('test_read_document', {})),
+      accounts: parse(await integrations.call('list_integrations', {}))};
+    finished.resolve(); yield {type: 'final', text: 'Done'};
+  }}}, undefined, undefined, undefined, f.manager, [local]);
+  t.after(() => service.close()); const sessionId = randomUUID();
+  await service.create({sessionId, id: randomUUID(), provider: 'open', model: 'fixture', prompt: 'Read', folders: [], connectionIds: []});
+  await finished.promise; await service.close();
+  assert.ok(seen.names.includes('test_read_document')); assert.ok(seen.names.includes('load_integration'));
+  assert.equal(seen.local.sessionId, sessionId); assert.equal(seen.local.folders.length, 1); assert.deepEqual(seen.accounts, []);
+});

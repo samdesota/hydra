@@ -1,0 +1,376 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createWriteStream} from 'node:fs';
+import {mkdir, mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
+import path from 'node:path';
+import {CDP, until} from './cdp.mjs';
+import {repoRoot} from './paths.mjs';
+import {browserBinary, displayArgs} from './test-browser.mjs';
+import './ui.mjs';
+import {fixtureEpub} from '../../epub/tests/fixture.mjs';
+const logRoot = path.join(repoRoot, '.logs');
+await mkdir(logRoot, {recursive: true});
+const artifacts = await mkdtemp(path.join(logRoot, 'epub-'));
+const profile = path.join(artifacts, 'profile');
+await mkdir(profile);
+const browserLog = createWriteStream(path.join(artifacts, 'browser.log'));
+const events = createWriteStream(path.join(artifacts, 'cdp.jsonl'));
+const root = "document.querySelector('webui-browser-app').shadowRoot";
+let child, exited, cdp, shell;
+let launches = 0;
+const results = [];
+async function start() {
+  await rm(path.join(profile, 'DevToolsActivePort'), {force: true});
+  child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
+    '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
+    '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
+    `--hydra-ui-dir=${path.join(repoRoot, '.local/ui-dev')}`, '--restore-last-session',
+    '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--enable-logging=stderr', '--window-size=1440,950', ...(launches++ === 0 ? ['about:blank'] : [])], {stdio: ['ignore', 'pipe', 'pipe']});
+  let launchError;
+  child.on('error', error => {launchError = error;});
+  exited = new Promise(resolve => child.once('close', resolve));
+  child.stdout.pipe(browserLog, {end: false}); child.stderr.pipe(browserLog, {end: false});
+  const active = await until('debugging port', async () => {if (launchError) throw launchError; return readFile(path.join(profile, 'DevToolsActivePort'), 'utf8');}, 30000);
+  const [port, endpoint] = active.trim().split('\n');
+  cdp = await CDP.open(`ws://127.0.0.1:${port}${endpoint}`, events);
+  const target = await until('Hydra shell', async () => (await cdp.send('Target.getTargets')).targetInfos.find(target => target.type !== 'tab' && target.url.startsWith('chrome://webui-browser')));
+  shell = await cdp.attach(target.targetId);
+  await until('shell ready', () => cdp.evaluate(shell, "document.documentElement.dataset.hydraReady === 'true' && !!window.hydra"));
+}
+async function stop() {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const kill = setTimeout(() => child.kill('SIGKILL'), 5000);
+  try {await cdp?.send('Browser.close').catch(() => {}); await exited;}
+  finally {clearTimeout(kill); cdp?.socket.close();}
+}
+async function check(name, action) {
+  try {await action(); results.push({name, passed: true}); console.log('PASS', name);}
+  catch (error) {results.push({name, passed: false, error: String(error.stack)}); throw error;}
+  finally {await writeFile(path.join(artifacts, 'results.json'), JSON.stringify(results, null, 2));}
+}
+async function screenshot(name) {
+  const {data} = await cdp.send('Page.captureScreenshot', {format: 'png'}, shell);
+  const file = path.join(artifacts, name + '.png'); await writeFile(file, Buffer.from(data, 'base64')); console.log(file);
+}
+const element = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
+async function point(selector) {
+  return cdp.evaluate(shell, `(() => {const node = ${element(selector)}; if (!node) throw new Error('Missing control'); const r = node.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+}
+async function revealControls() {
+  const p = await point('.epub-top-edge');
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...p}, shell);
+  await until('controls revealed', () => cdp.evaluate(shell, `getComputedStyle(${element('.epub-reader-controls')}).opacity === '1'`));
+}
+async function click(selector) {
+  if (await cdp.evaluate(shell, `!!${element(selector)}?.closest('.epub-reader-controls')`)) await revealControls();
+  await cdp.evaluate(shell, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+  const p = await point(selector);
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, ...p}, shell);
+}
+async function fill(selector, text) {
+  await click(selector);
+  await cdp.evaluate(shell, `${element(selector)}.select()`);
+  await cdp.send('Input.insertText', {text}, shell);
+}
+async function saved() {await until('saved', () => cdp.evaluate(shell, `${element('.wb')}?.dataset.saveState === 'Saved locally'`));}
+let fixtureBoardId;
+async function board() {
+  // Repository row order can change when the viewport test creates a second board.
+  const value = await cdp.evaluate(shell, fixtureBoardId
+    ? `hydra.whiteboards.snapshot().find(board => board.id === ${JSON.stringify(fixtureBoardId)})` : 'hydra.whiteboards.snapshot()[0]');
+  fixtureBoardId ||= value?.id;
+  return value;
+}
+async function key(key, code, windowsVirtualKeyCode, modifiers = 0) {
+  for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key, code, windowsVirtualKeyCode, modifiers}, shell);
+}
+
+const fixturePath = path.join(artifacts, 'attention.epub');
+await writeFile(fixturePath, fixtureEpub());
+const books = () => cdp.evaluate(shell, `new Promise((resolve,reject) => {const req=indexedDB.open('hydra-books',1);req.onsuccess=()=>{const db=req.result,r=db.transaction('books').objectStore('books').getAll();r.onsuccess=()=>{resolve(r.result.map(({file,...book})=>book));db.close();};r.onerror=()=>reject(r.error);};})`);
+async function upload(file) {
+  const {result} = await cdp.send('Runtime.evaluate', {expression: element('input[aria-label="Import EPUB"]')}, shell);
+  await cdp.send('DOM.setFileInputFiles', {objectId: result.objectId, files: [file]}, shell);
+}
+async function chapter(index) {
+  await click('[aria-label="Table of contents"]');
+  await click(`.epub-toc button:nth-of-type(${index + 1})`);
+}
+async function readerReady() {
+  await until('reader location', () => cdp.evaluate(shell, `${element('.epub-reader-title > span')}?.textContent !== 'Book' && !!${element('.epub-reading-area iframe')}`));
+}
+let bookId, boardId, mainPosition;
+try {
+  await start();
+  await cdp.send('Runtime.enable', {}, shell);
+  await check('launcher opens library and imports a compressed EPUB', async () => {
+    await click('.new-tab');
+    await until('library launcher', () => cdp.evaluate(shell, `Array.from(${root}.querySelectorAll('.launcher-result')).some(b=>b.textContent.includes('Library'))`));
+    await until('launcher settled', () => cdp.evaluate(shell, `!${root}.textContent.includes('Loading models…') && ${element('.launcher-results')}.getAttribute('aria-busy') === 'false'`));
+    await click('#launcher-option-1');
+    await until('library', () => cdp.evaluate(shell, `!!${element('.epub-library')}`));
+    await screenshot('library-empty');
+    const libraryPoint = await point('.epub-library');
+    const dragData = {items: [], files: [fixturePath], dragOperationsMask: 1};
+    await cdp.send('Input.dispatchDragEvent', {type: 'dragEnter', ...libraryPoint, data: dragData}, shell);
+    await until('EPUB drop target', () => cdp.evaluate(shell, `!!${element('.epub-drop')}`));
+    await screenshot('library-drag');
+    await cdp.send('Input.dispatchDragEvent', {type: 'drop', ...libraryPoint, data: dragData}, shell);
+    await until('dragged EPUB imported', () => cdp.evaluate(shell, `!!${element('.epub-book')}`));
+    assert.equal((await books()).length, 1); bookId = (await books())[0].id;
+    await screenshot('library');
+    // Exercise the actual button before supplying the fixture. CDP intercepts
+    // the chooser in headless mode; native dialog forwarding still needs a
+    // rebuilt binary and a desktop check.
+    await cdp.send('Page.enable', {}, shell);
+    await cdp.send('Page.setInterceptFileChooserDialog', {enabled: true}, shell);
+    let chooser;
+    const onChooser = event => {
+      const message = JSON.parse(event.data);
+      if (message.method === 'Page.fileChooserOpened' && message.sessionId === shell) chooser = message.params;
+    };
+    cdp.socket.addEventListener('message', onChooser);
+    try {
+      await click('.epub-import');
+      await until('Import EPUB opens the file chooser', () => chooser);
+      assert.equal(chooser.mode, 'selectMultiple');
+      await cdp.send('DOM.setFileInputFiles', {backendNodeId: chooser.backendNodeId, files: [fixturePath]}, shell);
+    } finally {
+      cdp.socket.removeEventListener('message', onChooser);
+      await cdp.send('Page.setInterceptFileChooserDialog', {enabled: false}, shell);
+    }
+    await until('duplicate finished', () => cdp.evaluate(shell, `!${element('input[aria-label="Import EPUB"]')}.disabled`));
+    assert.equal((await books()).length, 1);
+    await click('.new-tab');
+    await fill('.new-tab-popup textarea', 'Paying Attention');
+    await until('imported EPUB launcher result', () => cdp.evaluate(shell, `${element('#launcher-option-0 strong')}?.textContent === 'The Art of Paying Attention' && ${element('#launcher-option-0 small')}?.textContent.includes('Hydra Test Library')`));
+    assert.equal(await cdp.evaluate(shell, `${element('#launcher-option-0 .launcher-thumbnail')}?.src.startsWith('data:image/svg+xml;base64,')`), true);
+    await screenshot('launcher-book-result');
+    await click('#launcher-option-0'); await readerReady();
+    assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element('.epub-reader-controls')}).opacity`), '1');
+    const opened = Date.now();
+    await until('opening controls stay visible', () => Date.now() - opened >= 1200);
+    assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element('.epub-reader-controls')}).opacity`), '1');
+    await screenshot('reader-opening-controls');
+    await screenshot('reader');
+  });
+  await check('reader follows live light and dark browser themes', async () => {
+    const readerTarget = (await cdp.send('Target.getTargets')).targetInfos.find(target => target.url.startsWith('chrome-untrusted://hydra-whiteboard-preview'));
+    const readerFrame = await cdp.attach(readerTarget.targetId);
+    const setTheme = (value, hue) => cdp.evaluate(shell, `document.documentElement.dataset.theme=${JSON.stringify(value)}; ${root}.host.dataset.theme=${JSON.stringify(value)}; ${root}.host.style.setProperty('--ds-hue', ${JSON.stringify(String(hue))})`);
+    await setTheme('dark', 15);
+    await until('reader dark workspace hue', () => cdp.evaluate(readerFrame, `document.documentElement.dataset.theme === 'dark' && getComputedStyle(document.documentElement).getPropertyValue('--hue') === '15'`));
+    const darkRose = await cdp.evaluate(readerFrame, `getComputedStyle(document.documentElement).backgroundColor`);
+    await screenshot('reader-dark');
+    await setTheme('dark', 145);
+    await until('reader live workspace hue change', () => cdp.evaluate(readerFrame, `getComputedStyle(document.documentElement).getPropertyValue('--hue') === '145'`));
+    assert.notEqual(await cdp.evaluate(readerFrame, `getComputedStyle(document.documentElement).backgroundColor`), darkRose);
+    await setTheme('light', 145);
+    await until('reader light workspace hue', () => cdp.evaluate(readerFrame, `document.documentElement.dataset.theme === 'light' && getComputedStyle(document.documentElement).getPropertyValue('--hue') === '145'`));
+    await screenshot('reader-light');
+  });
+  await check('quiet controls reveal at the top and placement has an icon tooltip', async () => {
+    const readingBounds = await cdp.evaluate(shell, `JSON.stringify(${element('.epub-reading-area')}.getBoundingClientRect())`);
+    await until('controls hidden', () => cdp.evaluate(shell, `getComputedStyle(${element('.epub-reader-controls')}).opacity === '0'`));
+    await screenshot('reader-quiet');
+    const top = await cdp.evaluate(shell, `(() => {const r=${element('.epub-top-edge')}.getBoundingClientRect(); return {x:r.x,y:r.y,width:r.width,height:r.height};})()`);
+    // The full reserved top margin reveals controls, including both outer edges
+    // and the gap below the buttons. Crossing children must not hide them.
+    for (const p of [{x:top.x+5,y:top.y+5}, {x:top.x+top.width-5,y:top.y+top.height-5}, {x:top.x+top.width/2,y:top.y+top.height-5}]) {
+      await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...p}, shell);
+      await until('whole top area reveals controls', () => cdp.evaluate(shell, `getComputedStyle(${element('.epub-reader-controls')}).opacity === '1'`));
+    }
+    const readerTarget = (await cdp.send('Target.getTargets')).targetInfos.find(t => t.url.startsWith('chrome-untrusted://hydra-whiteboard-preview'));
+    const readerFrame = await cdp.attach(readerTarget.targetId);
+    for (const y of [top.y + 2, top.y + top.height - 2]) {
+      await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...(await point('[aria-label="Next page"]'))}, shell);
+      await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:top.x + top.width/2, y}, shell);
+      // A queued message from the iframe must not undo a newer top-area hover.
+      await cdp.evaluate(readerFrame, `parent.postMessage({type:'epub-reading-pointer',value:Date.now()-1000}, '*')`);
+      const settled = Date.now() + 250;
+      await until('hover remains after fade duration', () => Date.now() >= settled);
+      assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element('.epub-reader-controls')}).opacity`), '1');
+    }
+    await screenshot('reader-hover-padding');
+    assert.equal(await cdp.evaluate(shell, `JSON.stringify(${element('.epub-reading-area')}.getBoundingClientRect())`), readingBounds);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:100, y:400}, shell);
+    await until('leaving reader hides controls', () => cdp.evaluate(shell, `getComputedStyle(${element('.epub-reader-controls')}).opacity === '0'`));
+    await revealControls();
+    const p = await point('[aria-label="Place on whiteboard"]');
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...p}, shell);
+    assert.equal(await cdp.evaluate(shell, `${element('[aria-label="Place on whiteboard"]')}.textContent`), '');
+    assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element('[aria-label="Place on whiteboard"]')}.nextElementSibling).visibility`), 'visible');
+    await screenshot('reader-controls-tooltip');
+  });
+  await check('TOC exploration preserves the bookmark through page turns and repeated jumps', async () => {
+    await click('[aria-label="Next page"]');
+    await until('initial bookmark', async () => (await books())[0].progress?.element > 0);
+    mainPosition = (await books())[0].progress;
+    const middle = await point('.epub-reading-area');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...middle}, shell);
+    await until('controls hide after mouse use', () => cdp.evaluate(shell, `getComputedStyle(${element('.epub-reader-controls')}).opacity === '0'`));
+    await cdp.evaluate(shell, `${element('[aria-label="Back to library"]')}.focus()`);
+    await key('Tab', 'Tab', 9);
+    await until('keyboard focus reveals controls', () => cdp.evaluate(shell, `getComputedStyle(${element('.epub-reader-controls')}).opacity === '1'`));
+    await chapter(1);
+    await until('preview chapter', () => cdp.evaluate(shell, `${element('.epub-reader-title > span')}.textContent === 'A map of small things' && !!${element('.epub-resume')}`));
+    assert.deepEqual((await books())[0].progress, mainPosition);
+    await click('[aria-label="Next page"]');
+    await chapter(2);
+    await until('second preview', () => cdp.evaluate(shell, `${element('.epub-reader-title > span')}.textContent === 'Returning home'`));
+    assert.deepEqual((await books())[0].progress, mainPosition);
+    await screenshot('reader-exploring');
+    await click('.epub-resume button:first-of-type');
+    await until('returned to bookmark', () => cdp.evaluate(shell, `!${element('.epub-resume')} && ${element('.epub-reader-title > span')}.textContent === 'The quiet shore'`));
+    assert.deepEqual((await books())[0].progress, mainPosition);
+    await chapter(1);
+    await until('preview ready', () => cdp.evaluate(shell, `${element('.epub-reader-title > span')}.textContent === 'A map of small things' && !!${element('.epub-resume')}`));
+    await click('.epub-resume button:last-of-type');
+    await until('adopted new place', async () => (await books())[0].progress?.href === 'EPUB/chapter1.xhtml');
+    assert.equal(await cdp.evaluate(shell, `!!${element('.epub-resume')}`), false);
+    await click('[aria-label="Next page"]');
+    await until('normal reading resumes saving', async () => (await books())[0].progress?.element > 0);
+    mainPosition = (await books())[0].progress;
+    await click('[aria-label="Table of contents"]'); await screenshot('reader-contents');
+    await click('[aria-label="Table of contents"]');
+  });
+  await check('book scripts and event handlers never execute', async () => {
+    const targets = (await cdp.send('Target.getTargets')).targetInfos;
+    const frameTarget = targets.find(t=>t.url.startsWith('chrome-untrusted://hydra-whiteboard-preview'));
+    assert.ok(frameTarget);
+    const frame = await cdp.attach(frameTarget.targetId);
+    assert.equal(await cdp.evaluate(frame, `document.querySelectorAll('main script,main [onerror],main img[src^="http"]').length`), 0);
+    assert.ok(await cdp.evaluate(frame, `document.querySelector('main h1').textContent.includes('map')`));
+  });
+  await check('whiteboard navigation is isolated from main progress', async () => {
+    await click('[aria-label="Place on whiteboard"]');
+    await click('.epub-placement button:last-child');
+    await until('whiteboard reader', () => cdp.evaluate(shell, `!!${element('.wb-integration-content iframe')}`)); await readerReady();
+    boardId = (await board()).id;
+    assert.equal(JSON.parse((await board()).cards[0].content).data.location.href, 'EPUB/chapter1.xhtml');
+    const beforeDrag = await cdp.evaluate(shell, `Number.parseFloat(${element('.wb-integration-card')}.style.left)`);
+    const handle = await point('.epub-embedded .epub-reader-title');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...handle}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mousePressed', button:'left', clickCount:1, ...handle}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', button:'left', buttons:1, x:handle.x+36, y:handle.y+18}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased', button:'left', clickCount:1, x:handle.x+36, y:handle.y+18}, shell);
+    await until('EPUB card moved from its title bar', () => cdp.evaluate(shell, `Number.parseFloat(${element('.wb-integration-card')}.style.left) > ${beforeDrag + 20}`));
+    await chapter(2);
+    await until('embed saved', async () => JSON.parse((await board()).cards[0].content).data.location.href === 'EPUB/chapter2.xhtml');
+    assert.deepEqual((await books())[0].progress, mainPosition);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:100, y:400}, shell);
+    await until('embedded opening preview elapsed', () => cdp.evaluate(shell, `!${element('.wb-card-frame')}.classList.contains('wb-card-frame-visible')`));
+    await until('embedded controls faded together', () => cdp.evaluate(shell, `getComputedStyle(${element('.wb-card-frame-toolbar')}).opacity === '0'`));
+    assert.equal(await cdp.evaluate(shell, `${element('.epub-reader-title > span')}.textContent`), 'Returning home');
+    const cardMiddle = await point('.epub-reading-area');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...cardMiddle}, shell);
+    await until('whole EPUB card hover reveals unified toolbar', () => cdp.evaluate(shell, `getComputedStyle(${element('.wb-card-frame-toolbar')}).opacity === '1'`));
+    assert.equal(await cdp.evaluate(shell, `${root}.querySelectorAll('.wb-integration-card > .wb-card-top').length`), 0);
+    const embeddedFrameBeforeExit = await until('embedded EPUB hover frame', async () => {
+      const targets = (await cdp.send('Target.getTargets')).targetInfos.filter(target => target.url.startsWith('chrome-untrusted://hydra-whiteboard-preview'));
+      for (const target of targets) {const frame = await cdp.attach(target.targetId); if (await cdp.evaluate(frame, `document.documentElement.dataset.embedded === 'true'`)) return frame;}
+    });
+    await cdp.evaluate(embeddedFrameBeforeExit, `window.dispatchEvent(new PointerEvent('pointermove')); window.dispatchEvent(new PointerEvent('pointerout', {relatedTarget:null}))`);
+    await until('fast iframe side exit fades unified toolbar', () => cdp.evaluate(shell, `getComputedStyle(${element('.wb-card-frame-toolbar')}).opacity === '0'`));
+    await cdp.evaluate(shell, `new Promise(resolve => setTimeout(resolve, 250))`);
+    assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element('.wb-card-frame-toolbar')}).opacity`), '0');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...cardMiddle}, shell);
+    await until('iframe re-entry reveals unified toolbar', () => cdp.evaluate(shell, `getComputedStyle(${element('.wb-card-frame-toolbar')}).opacity === '1'`));
+    assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element('.epub-embedded [aria-label="Table of contents"]')}).color`), await cdp.evaluate(shell, `getComputedStyle(${element('.wb-card-frame-default button')}).color`));
+    const headerAlignment = await cdp.evaluate(shell, `(() => {const reader=${element('.wb-card-frame-toolbar')}.getBoundingClientRect(), card=${element('.wb-card-frame-default')}.getBoundingClientRect(), area=${element('.epub-reading-area')}.getBoundingClientRect(); return {readerHeight:reader.height, readerCenter:reader.y+reader.height/2, cardCenter:card.y+card.height/2, areaTop:area.top, readerBottom:reader.bottom};})()`);
+    assert.equal(headerAlignment.readerHeight, 28);
+    assert.ok(Math.abs(headerAlignment.readerCenter - headerAlignment.cardCenter) <= 2);
+    assert.equal(headerAlignment.areaTop, headerAlignment.readerBottom - 1);
+    const embeddedFrame = await until('embedded EPUB frame', async () => {
+      const targets = (await cdp.send('Target.getTargets')).targetInfos.filter(target => target.url.startsWith('chrome-untrusted://hydra-whiteboard-preview'));
+      for (const target of targets) {const frame = await cdp.attach(target.targetId); if (await cdp.evaluate(frame, `document.documentElement.dataset.embedded === 'true'`)) return frame;}
+    });
+    assert.deepEqual(await cdp.evaluate(embeddedFrame, `(() => {const body=getComputedStyle(document.body), footer=getComputedStyle(document.querySelector('footer')); return {fontSize:body.fontSize,paddingTop:body.paddingTop,paddingBottom:body.paddingBottom,footerBottom:footer.bottom};})()`), {fontSize:'15px', paddingTop:'14px', paddingBottom:'38px', footerBottom:'8px'});
+    assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element('.wb-card-frame-toolbar')}).borderBottomWidth`), '0px');
+    await screenshot('whiteboard-passage');
+    await click('[aria-label="Fullscreen pane"]');
+    await until('fullscreen', () => cdp.evaluate(shell, `!!${element('[aria-label="Close fullscreen"]')}`));
+    await screenshot('whiteboard-fullscreen');
+    await click('[aria-label="Close fullscreen"]');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:100, y:400}, shell);
+    await until('unified toolbar fades after pointer actions', () => cdp.evaluate(shell, `getComputedStyle(${element('.wb-card-frame-toolbar')}).opacity === '0'`));
+  });
+  await check('library and independent locations survive browser restart', async () => {
+    await stop(); await start();
+    await cdp.evaluate(shell, `hydra.workspaces.selectTab(hydra.database.snapshot().tabs.find(t=>t.url==='hydra-whiteboard://${boardId}').id)`);
+    await until('restored embed', () => cdp.evaluate(shell, `!!${element('.wb-integration-content iframe')}`)); await readerReady();
+    assert.equal(JSON.parse((await board()).cards[0].content).data.location.href, 'EPUB/chapter2.xhtml');
+    assert.deepEqual((await books())[0].progress, mainPosition);
+    await cdp.evaluate(shell, `hydra.workspaces.selectTab(hydra.database.snapshot().tabs.find(t=>t.url==='hydra-books://${bookId}').id)`);
+    await readerReady();
+    assert.equal(await cdp.evaluate(shell, `${element('.epub-reader-title > span')}.textContent`), 'A map of small things');
+    await screenshot('reader-restored');
+    await chapter(2);
+    await until('unsaved exploration', () => cdp.evaluate(shell, `${element('.epub-reader-title > span')}.textContent === 'Returning home' && !!${element('.epub-resume')}`));
+    await stop(); await start();
+    await cdp.evaluate(shell, `hydra.workspaces.selectTab(hydra.database.snapshot().tabs.find(t=>t.url==='hydra-books://${bookId}').id)`);
+    await readerReady();
+    assert.equal(await cdp.evaluate(shell, `${element('.epub-reader-title > span')}.textContent`), 'A map of small things');
+    assert.deepEqual((await books())[0].progress, mainPosition);
+    const target = (await cdp.send('Target.getTargets')).targetInfos.find(t=>t.url.startsWith('chrome-untrusted://hydra-whiteboard-preview'));
+    const frame = await cdp.attach(target.targetId);
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'End', code:'End', windowsVirtualKeyCode:35}, frame);
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyUp', key:'End', code:'End', windowsVirtualKeyCode:35}, frame);
+    await until('reading up to the link saved', async () => (await books())[0].progress.element > mainPosition.element);
+    mainPosition = (await books())[0].progress;
+    const link = await cdp.evaluate(frame, `(() => {const r=document.querySelector('main a').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'left', clickCount:1, ...link}, frame);
+    await until('link preview', () => cdp.evaluate(shell, `${element('.epub-reader-title > span')}.textContent === 'Returning home' && !!${element('.epub-resume')}`));
+    assert.deepEqual((await books())[0].progress, mainPosition);
+  });
+  await check('reader arrow keys turn pages and cross chapters from the book and toolbar', async () => {
+    await chapter(0);
+    await until('keyboard test chapter ready', () => cdp.evaluate(shell, `${element('.epub-reader-title > span')}.textContent === 'The quiet shore'`));
+    await click('.epub-resume button:last-of-type');
+    await until('keyboard test reading resumed', () => cdp.evaluate(shell, `!${element('.epub-resume')}`));
+    const target = (await cdp.send('Target.getTargets')).targetInfos.find(t => t.url.startsWith('chrome-untrusted://hydra-whiteboard-preview'));
+    const frame = await cdp.attach(target.targetId);
+    const press = async (key, code, virtual) => {
+      for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key, code, windowsVirtualKeyCode: virtual}, frame);
+    };
+    await press('ArrowRight', 'ArrowRight', 39);
+    await until('right arrow advances', () => cdp.evaluate(frame, 'Number(document.body.dataset.page) > 1'));
+    assert.equal(await cdp.evaluate(frame, 'scrollY'), 0);
+    assert.equal(await cdp.evaluate(frame, 'document.body.dataset.page'), '2');
+    await screenshot('reader-paged-second');
+    await press('ArrowLeft', 'ArrowLeft', 37);
+    await until('left arrow returns', () => cdp.evaluate(frame, 'document.body.dataset.page === "1"'));
+    await press('ArrowDown', 'ArrowDown', 40);
+    await until('down arrow turns a page', () => cdp.evaluate(frame, 'Number(document.body.dataset.page) > 1'));
+    await press('End', 'End', 35);
+    await until('chapter end', () => cdp.evaluate(frame, 'document.body.dataset.page === document.body.dataset.pages'));
+    await press('ArrowRight', 'ArrowRight', 39);
+    await until('next chapter via keyboard', () => cdp.evaluate(shell, `${element('.epub-reader-title > span')}.textContent === 'A map of small things'`));
+    await press('ArrowLeft', 'ArrowLeft', 37);
+    await until('previous chapter via keyboard', () => cdp.evaluate(shell, `${element('.epub-reader-title > span')}.textContent === 'The quiet shore'`));
+    await press('Home', 'Home', 36);
+    await until('back at start', () => cdp.evaluate(frame, 'document.body.dataset.page === "1"'));
+    await click('[aria-label="Next page"]');
+    await until('toolbar advances', () => cdp.evaluate(frame, 'Number(document.body.dataset.page) > 1'));
+    await key('ArrowLeft', 'ArrowLeft', 37);
+    await until('arrow works with toolbar focused', () => cdp.evaluate(frame, 'document.body.dataset.page === "1"'));
+    await key('PageDown', 'PageDown', 34);
+    await until('page down works with toolbar focused', () => cdp.evaluate(frame, 'Number(document.body.dataset.page) > 1'));
+    await key('PageUp', 'PageUp', 33);
+    await until('page up returns', () => cdp.evaluate(frame, 'document.body.dataset.page === "1"'));
+    await until('keyboard reading progress saved', async () => (await books())[0].progress?.element === 0);
+    assert.equal(await cdp.evaluate(shell, `!!${element('.epub-resume')}`), false);
+    await click('.epub-reading-area');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel', x:300, y:300, deltaX:0, deltaY:120}, frame);
+    await until('wheel turns one page', () => cdp.evaluate(frame, 'document.body.dataset.page === "2"'));
+    assert.equal(await cdp.evaluate(frame, 'scrollY'), 0);
+    const readingPlace = (await books())[0].progress;
+    await cdp.evaluate(shell, `${element('.epub-reading-area iframe')}.style.width = '480px'; ${element('.epub-reading-area iframe')}.style.flex = 'none'`);
+    await until('reader reflowed', () => cdp.evaluate(frame, 'innerWidth === 480'));
+    assert.deepEqual((await books())[0].progress, readingPlace);
+    assert.equal(await cdp.evaluate(frame, 'scrollY'), 0);
+    await screenshot('reader-paged-narrow');
+    await cdp.evaluate(shell, `${element('.epub-reading-area iframe')}.style.width = ''; ${element('.epub-reading-area iframe')}.style.flex = ''`);
+  });
+  console.log('EPUB artifacts:', artifacts);
+} catch (error) {console.error(await cdp?.evaluate(shell, `({reader:${element('.epub-reader')}?.className,focus:${element('.epub-reader-controls')}?.querySelector(':focus-visible')?.outerHTML})`).catch(()=>'')); await screenshot('failure').catch(()=>{}); console.error(await cdp?.evaluate(shell, `${root}.textContent`).catch(()=>'')); throw error;} finally {await stop(); browserLog.end(); events.end();}

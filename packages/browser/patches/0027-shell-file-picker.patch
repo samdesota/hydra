@@ -1,0 +1,38 @@
+--- a/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.h
++++ b/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.h
+@@ -45,6 +45,10 @@
+       const content::OpenURLParams& params,
+       base::OnceCallback<void(content::NavigationHandle&)>
+           navigation_handle_callback) override;
++  void RunFileChooser(
++      content::RenderFrameHost* render_frame_host,
++      scoped_refptr<content::FileSelectListener> listener,
++      const blink::mojom::FileChooserParams& params) override;
+   void SetFocusToLocationBar() override;
+   content::KeyboardEventProcessingResult PreHandleKeyboardEvent(
+       content::WebContents* source,
+--- a/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/webui_browser/webui_browser_web_contents_delegate.h"
+ 
+ #include "base/logging.h"
++#include "content/public/browser/file_select_listener.h"
+ #include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
+ #include "chrome/common/chrome_render_frame.mojom.h"
+@@ -51,6 +52,14 @@
+                                      std::move(navigation_handle_callback));
+ }
+ 
++void WebUIBrowserWebContentsDelegate::RunFileChooser(
++    content::RenderFrameHost* render_frame_host,
++    scoped_refptr<content::FileSelectListener> listener,
++    const blink::mojom::FileChooserParams& params) {
++  BrowserWebContentsDelegate::From(window_->browser())
++      ->RunFileChooser(render_frame_host, std::move(listener), params);
++}
++
+ void WebUIBrowserWebContentsDelegate::SetFocusToLocationBar() {
+   // This is called by WebContentsViewChildFrame implementations in some
+   // circumstances (e.g. about:blank), not via user action.

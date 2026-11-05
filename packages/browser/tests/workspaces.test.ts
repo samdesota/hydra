@@ -451,6 +451,8 @@ test('launcher distinguishes URLs, short searches, and multiword agent prompts',
   assert.ok(launcherResults('please help me', suggestions).some(r => r.kind === 'search'));
   assert.equal(launcherResults('whiteboa', suggestions)[0]?.kind, 'whiteboard');
   assert.equal(launcherResults('example.com', suggestions)[0]?.kind, 'url');
+  const integration = {id: 'hydra.epub:book:1', integrationId: 'hydra.epub', title: 'A Book', detail: 'An Author · EPUB book', url: 'hydra-books://abc'};
+  assert.equal(launcherResults('book', [], [integration])[0]?.title, 'A Book');
 });
 
 test('launcher deduplicates history and bookmarks and ignores email addresses as folder mentions', async () => {

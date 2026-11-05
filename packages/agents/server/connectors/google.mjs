@@ -1,5 +1,6 @@
 import {z} from 'zod';
-export const googleManifest = Object.freeze({id: 'hydra.google-workspace', version: '1.0.0', apiVersion: 1,
+import {defineIntegration} from '../../../integrations/src/registry.ts';
+export const googleManifest = defineIntegration({id: 'hydra.google-workspace', version: '1.0.0', apiVersion: 1,
   name: 'Google Workspace', capabilities: ['Gmail: search and read mail'], scope: 'https://www.googleapis.com/auth/gmail.readonly'});
 
 export async function googleJson(request, url, options = {}, maxBytes = 2_000_000) {

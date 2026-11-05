@@ -6,6 +6,8 @@ import type {Session} from '../../agents/src/types';
 import {ParentTabControl, type ParentTabChoice} from './parent-tab-control';
 import {MenuSelect} from './design-system/menu-select';
 import {Icon, IconButton} from './design-system';
+import {bundledIntegrations} from '../../integrations/src/bundled';
+import type {IntegrationLauncherResult} from '../../integrations/src/registry';
 import {address, agentIntent, folderMention, latestFolders, launcherResults, type LauncherResult, type Suggestion} from './new-tab-model';
 
 type Provider = {id: string; name: string; models: {id: string; name: string; default?: boolean}[]};
@@ -14,13 +16,13 @@ export function NewTabPopup(props: {
   chooseCurrentParent: () => void;
   parents: ParentTabChoice[]; parent: string | null; setParent: (id: string | null) => void;
   search: (query: string) => Promise<Suggestion[]>;
-  navigate: (url: string) => Promise<unknown>;
+  navigate: (url: string, title?: string) => Promise<unknown>;
   whiteboard: () => Promise<unknown>;
   agent: (id: string) => Promise<unknown>;
   close: () => void;
 }) {
   const [query, setQuery] = createSignal(''), [caret, setCaret] = createSignal(0);
-  const [suggestions, setSuggestions] = createSignal<Suggestion[]>([]), [active, setActive] = createSignal('');
+  const [suggestions, setSuggestions] = createSignal<Suggestion[]>([]), [integrationResults, setIntegrationResults] = createSignal<IntegrationLauncherResult[]>([]), [active, setActive] = createSignal('');
   const [providers, setProviders] = createSignal<Provider[]>([]), [model, setModel] = createSignal('');
   const [folders, setFolders] = createSignal<string[]>([]), [recent, setRecent] = createSignal<Session[]>([]);
   const [browse, setBrowse] = createSignal(false), [busy, setBusy] = createSignal(false);
@@ -36,16 +38,19 @@ export function NewTabPopup(props: {
   const mention = () => dismissedMention() === `${query()}:${caret()}` ? undefined : folderMention(query(), caret());
   const recentFolders = () => [...new Set(recent().flatMap(s => s.folders))].filter(f => !folders().includes(f));
   const matchingFolders = () => recentFolders().filter(f => f.toLowerCase().includes(mention()?.query.toLowerCase() || ''));
-  const rows = createMemo(() => launcherResults(query(), suggestions()));
+  const rows = createMemo(() => launcherResults(query(), suggestions(), integrationResults()));
   const ids = () => mention() ? [...matchingFolders().map(f => `folder:${f}`), 'browse'] : rows().map(r => r.id);
   const selected = () => ids().includes(active()) ? active() : ids()[0];
   createEffect(() => {
     const text = query().trim(), request = ++generation;
-    setSuggestions([]); setSearchError(''); setSearching(true); setActive('');
+    setSuggestions([]); setIntegrationResults([]); setSearchError(''); setSearching(true); setActive('');
     const timer = setTimeout(() => {
-      void props.search(text).then(result => {if (!disposed && request === generation) setSuggestions(result);})
-        .catch(cause => {if (!disposed && request === generation) setSearchError(String(cause));})
-        .finally(() => {if (!disposed && request === generation) setSearching(false);});
+      void Promise.allSettled([props.search(text), bundledIntegrations.searchLauncher(text)]).then(([native, integrations]) => {
+        if (disposed || request !== generation) return;
+        if (native.status === 'fulfilled') setSuggestions(native.value); else setSearchError(String(native.reason));
+        if (integrations.status === 'fulfilled') setIntegrationResults(integrations.value);
+        setSearching(false);
+      });
     }, 120);
     onCleanup(() => clearTimeout(timer));
   });
@@ -109,7 +114,7 @@ export function NewTabPopup(props: {
         previousAttempt = signature;
         createdSession ||= await api<Session>('/sessions', {id: requestId, sessionId, ...values});
         await props.agent(createdSession.id);
-      } else if (row.url) await props.navigate(row.url);
+      } else if (row.url) await props.navigate(row.url, row.kind === 'integration' ? row.title : undefined);
       props.close();
     } catch (cause) {setError(String(cause));} finally {setBusy(false);}
   }
@@ -151,7 +156,9 @@ export function NewTabPopup(props: {
     </div>
     <div class="launcher-results" id="launcher-results" role="listbox" aria-label={mention() ? 'Recent folders' : 'Suggestions'} aria-busy={searching()}>
       <Show when={mention()} fallback={<For each={rows()}>{(row, index) => <div role="option" id={`launcher-option-${index()}`} aria-selected={selected() === row.id} class="launcher-result" onMouseMove={() => setActive(row.id)} onMouseDown={e => e.preventDefault()} onClick={() => void launch(row)}>
-        <Icon name={row.kind === 'agent' ? 'layers' : row.kind === 'whiteboard' ? 'grid' : row.kind === 'search' ? 'search' : 'globe'} size={18}/><div><strong>{row.title}</strong><small>{row.detail}</small></div><span class="launcher-enter">↵</span>
+        <Show when={row.thumbnail} fallback={<Icon name={row.icon || (row.kind === 'agent' ? 'layers' : row.kind === 'whiteboard' ? 'grid' : row.kind === 'search' ? 'search' : 'globe')} size={18}/>}>
+          {thumbnail => <img class="launcher-thumbnail" src={thumbnail()} alt=""/>}
+        </Show><div><strong>{row.title}</strong><small>{row.detail}</small></div><span class="launcher-enter">↵</span>
       </div>}</For>}>
         <For each={matchingFolders()}>{(folder, index) => <div role="option" id={`launcher-option-${index()}`} aria-selected={selected() === `folder:${folder}`} class="launcher-result" onMouseMove={() => setActive(`folder:${folder}`)} onMouseDown={e => e.preventDefault()} onClick={() => addFolder(folder)}><Icon name="folder" size={18}/><div><strong>{basename(folder)}</strong><small>{folder}</small></div></div>}</For>
         <div role="option" id={`launcher-option-${matchingFolders().length}`} aria-selected={selected() === 'browse'} class="launcher-result" onMouseMove={() => setActive('browse')} onMouseDown={e => e.preventDefault()} onClick={() => setBrowse(true)}><Icon name="folder-plus" size={18}/><div><strong>Browse folders…</strong><small>{matchingFolders().length ? 'Choose another working folder' : 'No matching recent folders'}</small></div></div>

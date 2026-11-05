@@ -338,3 +338,22 @@ test('agent mindmaps persist, synchronize, validate trees and support updates an
   await repo.refresh();
   assert.equal(repo.get(board.id)!.cards.some(c => c.id === created.id), false);
 });
+
+test('integration passages persist independently and reject invalid updates atomically', async t => {
+  const f = await fixture(t), repo = await f.open(), board = f.source.boards[0];
+  const payload = (chapter: number) => JSON.stringify({integrationId: 'hydra.epub', version: 1,
+    data: {bookId: 'a'.repeat(64), location: {href: `EPUB/chapter${chapter}.xhtml`, element: 2, offset: 0.25}}});
+  const first = {...card(), kind: 'integration' as const, content: payload(0)};
+  const second = {...card(), kind: 'integration' as const, content: payload(1)};
+  await repo.change({type: 'putCard', id: board.id, card: first});
+  await repo.change({type: 'putCard', id: board.id, card: second});
+  await repo.change({type: 'patchCard', id: board.id, cardId: first.id, patch: {content: payload(2)}});
+  await assert.rejects(repo.change({type: 'patchCard', id: board.id, cardId: first.id,
+    patch: {content: JSON.stringify({integrationId: 'hydra.epub', version: 1, data: {bookId: 'bad'}})}}));
+  await f.restart(); const reopened = await f.open();
+  assert.equal(reopened.get(board.id)?.cards.find(card => card.id === first.id)?.content, payload(2));
+  assert.equal(reopened.get(board.id)?.cards.find(card => card.id === second.id)?.content, payload(1));
+  const future = {...card(), kind: 'integration' as const, content: JSON.stringify({integrationId: 'future.reader', version: 3, data: {reference: 'kept'}})};
+  await reopened.change({type: 'putCard', id: board.id, card: future});
+  assert.equal(reopened.get(board.id)?.cards.find(card => card.id === future.id)?.content, future.content);
+});

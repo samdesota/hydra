@@ -9,8 +9,16 @@ export function nativeTrackpad(viewport: () => HTMLElement, enabled: () => boole
   const doubleTap = doubleTapGesture();
   let suppressUntil = 0;
   let activated = false;
+  let renderFrame = 0;
+  let pending: Viewport | undefined;
+  const cancel = () => {cancelAnimationFrame(renderFrame); renderFrame = 0; pending = undefined;};
+  const flush = () => {const next = pending; cancel(); if (next) write(next);};
+  const schedule = (next: Viewport) => {
+    pending = next;
+    if (!renderFrame) renderFrame = requestAnimationFrame(flush);
+  };
   const activate = (value: boolean) => {activated = value; setActive(value);};
-  const reset = () => {gesture.reset(); doubleTap.reset(); activate(false);};
+  const reset = () => {cancel(); gesture.reset(); doubleTap.reset(); activate(false);};
   createEffect(() => {if (!enabled()) reset();});
   onMount(() => {
     const listener = (event: Event) => {
@@ -25,11 +33,14 @@ export function nativeTrackpad(viewport: () => HTMLElement, enabled: () => boole
       activate(active);
       if ((!frame.command && !active) || frame.cancelled || frame.touches.length !== 2) {
         if (gesture.tracking) suppressUntil = performance.now() + 200;
+        // Preserve the final movement on a normal lift; interruptions discard it.
+        if (!frame.cancelled && frame.touches.length < 2) flush(); else cancel();
         gesture.reset(); return;
       }
-      const next = gesture.update({...frame, command: frame.command || active, anchor: {x: frame.anchor.x - rect.left, y: frame.anchor.y - rect.top}}, read());
+      // A replacement contact must rebase on the latest result, even before paint.
+      const next = gesture.update({...frame, command: frame.command || active, anchor: {x: frame.anchor.x - rect.left, y: frame.anchor.y - rect.top}}, pending ?? read());
       if (!next) {reset(); return;}
-      write(next);
+      schedule(next);
     };
     const abort = () => {reset(); suppressUntil = 0;};
     const release = (event: KeyboardEvent) => {if (event.key === 'Meta' && !activated) abort();};

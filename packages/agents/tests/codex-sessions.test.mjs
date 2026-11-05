@@ -1,4 +1,6 @@
 import test from 'node:test';
+import net from 'node:net';
+import {codexSessions} from '../adapters/codex-sessions.mjs';
 import assert from 'node:assert/strict';
 import {codexAdapter} from '../adapters/codex.mjs';
 import {openStore} from '../server/store.mjs';
@@ -84,4 +86,29 @@ test('aborted turns discard their process and never issue a second turn/start', 
   await assert.rejects(run(adapter, {...input(), signal: abort.signal}), /Stopped/);
   assert(!f.clients[0].healthy); assert.equal(f.clients[0].calls.filter(x => x.method === 'turn/start').length, 1);
   await adapter.close();
+});
+
+test('pooled connector bridge rejects idle calls and activates fresh turn context', async t => {
+  const f = runtime(); let config;
+  const pool = codexSessions(options => {config = options.config; return f.connect();});
+  t.after(() => pool.close());
+  const tools = [{name: 'list_integrations', inputSchema: {type: 'object'}}];
+  const ctx = {...input(), integrations: {tools, call: async () => 'first-turn'}};
+  let lease = await pool.acquire(ctx);
+  const args = config['mcp_servers.hydra_integrations.args'];
+  const call = () => new Promise((resolve, reject) => {
+    const socket = net.createConnection(args[1]); let result = '';
+    socket.setEncoding('utf8'); socket.on('error', reject);
+    socket.on('connect', () => socket.write(JSON.stringify({token: args[2], method: 'call', name: 'list_integrations', arguments: {}}) + '\n'));
+    socket.on('data', chunk => {result += chunk;}); socket.on('end', () => resolve(JSON.parse(result)));
+  });
+  assert.deepEqual(await call(), {result: 'first-turn'});
+  await lease.release(true);
+  assert.match((await call()).error, /No active/);
+  lease = await pool.acquire({...ctx, integrations: {tools, call: async () => 'second-turn'}});
+  assert.equal(f.clients.length, 1);
+  assert.deepEqual(await call(), {result: 'second-turn'});
+  await lease.release(true);
+  await pool.close();
+  await assert.rejects(call());
 });

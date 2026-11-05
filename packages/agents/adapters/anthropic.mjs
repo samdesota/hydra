@@ -1,6 +1,6 @@
 export function anthropicAdapter(query) {
   return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'tokens', approvals: false},
-    async *run({session, prompt, cwd, signal, whiteboard}) {
+    async *run({session, prompt, cwd, signal, whiteboard, integrations}) {
       const abortController = new AbortController();
       const abort = () => abortController.abort();
       signal.addEventListener('abort', abort, {once: true});
@@ -11,9 +11,9 @@ export function anthropicAdapter(query) {
         model: session.model || undefined, resume: session.resumeId || undefined,
         abortController, includePartialMessages: true, settingSources: [],
         tools: session.folders.length ? ['Read', 'Glob', 'Grep', 'Edit', 'Write'] : [],
-        ...(whiteboard ? {mcpServers: {hydra_whiteboard: whiteboard.mcp}, allowedTools: whiteboard.tools.map(tool => `mcp__hydra_whiteboard__${tool.name}`)} : {}),
+        ...((whiteboard || integrations) ? {mcpServers: {...(whiteboard ? {hydra_whiteboard: whiteboard.mcp} : {}), ...(integrations ? {hydra_integrations: integrations.mcp} : {})}, allowedTools: [...(whiteboard?.tools.map(tool => `mcp__hydra_whiteboard__${tool.name}`) || []), ...(integrations?.tools.map(tool => `mcp__hydra_integrations__${tool.name}`) || [])]} : {}),
         permissionMode: 'acceptEdits',
-        canUseTool: async (name, input) => whiteboard?.tools.some(tool => name === `mcp__hydra_whiteboard__${tool.name}`)
+        canUseTool: async (name, input) => (whiteboard?.tools.some(tool => name === `mcp__hydra_whiteboard__${tool.name}`) || integrations?.tools.some(tool => name === `mcp__hydra_integrations__${tool.name}`))
           ? {behavior: 'allow', updatedInput: input}
           : {behavior: 'deny', message: 'This tool needs an interactive approval that Hydra does not support for Claude. Start a Codex session in Hydra or continue this request in the Claude CLI.'},
       }});

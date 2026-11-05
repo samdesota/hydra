@@ -8,13 +8,13 @@ export function codexSessions(connect, {idleMs = IDLE_MS, maxIdle = MAX_IDLE} = 
     if (entry.disposal) return entry.disposal;
     if (entries.get(entry.id) === entry) entries.delete(entry.id);
     clearTimeout(entry.timer); entry.client?.close();
-    entry.disposal = Promise.resolve(entry.bridge?.close());
+    entry.disposal = Promise.all([entry.bridge?.close(), entry.connectorBridge?.close()]);
     await entry.disposal;
   }
   return {
-    async acquire({session, cwd, signal, whiteboard, checkpoint}) {
+    async acquire({session, cwd, signal, whiteboard, integrations, checkpoint}) {
       signal.throwIfAborted();
-      const key = JSON.stringify([cwd, session.model, session.folders, whiteboard?.tools, whiteboard?.mcp]);
+      const key = JSON.stringify([cwd, session.model, session.folders, whiteboard?.tools, whiteboard?.mcp, integrations?.tools, integrations?.mcp]);
       let entry = entries.get(session.id);
       if (entry?.active) throw new Error('This Codex conversation already has an active turn.');
       if (entry && (entry.key !== key || entry.client.healthy === false || entry.restart)) {await discard(entry); entry = undefined;}
@@ -29,6 +29,12 @@ export function codexSessions(connect, {idleMs = IDLE_MS, maxIdle = MAX_IDLE} = 
             config[`mcp_servers.hydra_whiteboard.${name}`] = value;
           }
           if (whiteboard) config['mcp_servers.hydra_whiteboard.tools.import_whiteboard_file.approval_mode'] = 'approve';
+          if (integrations) {
+            let integrationMcp = integrations.mcp;
+            if (!integrationMcp) {entry.connectorBridge = await openWhiteboardMcp(integrations); integrationMcp = entry.connectorBridge.config;}
+            for (const [name, value] of Object.entries({...integrationMcp, enabled: true, required: true, enabled_tools: integrations.tools.map(tool => tool.name)})) config[`mcp_servers.hydra_integrations.${name}`] = value;
+            for (const tool of integrations.tools) config[`mcp_servers.hydra_integrations.tools.${tool.name}.approval_mode`] = 'approve';
+          }
           const lifetime = new AbortController();
           entry.client = await connect({signal: lifetime.signal, config});
           const abortSetup = () => entry.client.close();
@@ -61,7 +67,7 @@ export function codexSessions(connect, {idleMs = IDLE_MS, maxIdle = MAX_IDLE} = 
           if (session.id) entries.set(session.id, entry);
         } catch (error) {await discard(entry); throw error;}
       }
-      clearTimeout(entry.timer); entry.active = true; entry.bridge?.activate(whiteboard);
+      clearTimeout(entry.timer); entry.active = true; entry.bridge?.activate(whiteboard); entry.connectorBridge?.activate(integrations);
       const abort = () => {entry.client.close();};
       signal.addEventListener('abort', abort, {once: true});
       if (signal.aborted) abort();
@@ -75,7 +81,7 @@ export function codexSessions(connect, {idleMs = IDLE_MS, maxIdle = MAX_IDLE} = 
           entry.restart = true;
         },
         async release(keep) {
-          signal.removeEventListener('abort', abort); entry.bridge?.deactivate(); entry.active = false;
+          signal.removeEventListener('abort', abort); entry.bridge?.deactivate(); entry.connectorBridge?.deactivate(); entry.active = false;
           if (!keep || signal.aborted || !session.id || entry.client.healthy === false) {await discard(entry); return;}
           // Bound idle processes. Eviction loses socket state, never thread history.
           entry.timer = setTimeout(() => {void discard(entry);}, idleMs); entry.timer.unref();

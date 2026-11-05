@@ -23,7 +23,7 @@
 #main {
   position: absolute; inset: var(--hydra-topbar) 0 0 var(--hydra-sidebar);
   border: 0; border-radius: 0; overflow: hidden;
-  background: var(--ds-surface); box-shadow: none;
+  background: var(--ds-surface) !important; box-shadow: none;
 }
 :host([hydra-empty]) #main { visibility: hidden; }
 #hydra-shell { position: absolute; inset: 0; overflow: clip; overscroll-behavior: none; pointer-events: none; font: 13px/1.5 var(--ds-font); color: var(--ds-text); -webkit-font-smoothing: antialiased; }

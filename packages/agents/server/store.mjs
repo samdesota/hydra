@@ -23,8 +23,13 @@ export const events = hydb.table('agentEvents', {
   id: text().primaryKey(), sessionId: text().notNull(), sequence: integer().notNull(), data: json().notNull(),
 }, c => [index('event_session').on(c.sessionId)]);
 export const sessionBoards = hydb.table('agentSessionBoards', {id: text().primaryKey(), boardId: text().notNull(), cardId: text().notNull()});
-const schema = hydb.schema({sessions, turns, work, events, sessionBoards});
-const migrations = [defineMigration({id: '0001-session-boards', steps: [ddl.addTable(sessionBoards)]})];
+export const sessionApprovals = hydb.table('agentSessionApprovals', {id: text().primaryKey(), reviewer: text().notNull()});
+export const connections = hydb.table('agentConnections', {id: text().primaryKey(), connectorId: text().notNull(), email: text().notNull(), state: text().notNull()});
+export const sessionConnections = hydb.table('agentSessionConnections', {id: text().primaryKey(), connectionIds: json().notNull()});
+const schema = hydb.schema({sessions, turns, work, events, sessionBoards, connections, sessionConnections, sessionApprovals});
+const migrations = [defineMigration({id: '0001-session-boards', steps: [ddl.addTable(sessionBoards)]}),
+  defineMigration({id: '0002-connectors', steps: [ddl.addTable(connections), ddl.addTable(sessionConnections)]}),
+  defineMigration({id: '0003-session-approvals', steps: [ddl.addTable(sessionApprovals)]})];
 const principal = z.object({scope: z.literal('local')});
 const writes = hydb.writePolicy(principal);
 export async function openStore(directory) {
@@ -34,7 +39,7 @@ export async function openStore(directory) {
   const storage = await openNodeStorage({schema, directory: path.join(directory, 'db'), migrations});
   const database = await hydb.database({schema, storage});
   const transact = callback => database.transact({principalSchema: principal, principal: {scope: 'local'},
-    defaultPolicy: [sessions, turns, work, events, sessionBoards].map(table => writes.allowAll(table))}, callback);
+    defaultPolicy: [sessions, turns, work, events, sessionBoards, sessionApprovals, connections, sessionConnections].map(table => writes.allowAll(table))}, callback);
   const get = (table, id) => database.fetch(hydb.query(table).where(r => r.id.eq(id)).one());
   const safeName = id => {if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('Invalid payload ID'); return path.join(payloadDirectory, id);};
   return {

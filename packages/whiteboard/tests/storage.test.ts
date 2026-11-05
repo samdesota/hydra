@@ -312,3 +312,29 @@ test('emoji changes synchronize, survive restart, reset and roll back on failure
   await f.restart();
   assert.equal((await f.open()).get(id)?.emoji, '');
 });
+
+test('agent mindmaps persist, synchronize, validate trees and support updates and deletion', async t => {
+  const value = snapshot(), board = value.boards[0];
+  const self = {...card(), kind: 'conversation' as const, sessionId: crypto.randomUUID()};
+  board.cards.push(self);
+  const f = await fixture(t, value), repo = await f.open();
+  const binding = {boardId: board.id, cardId: self.id};
+  const mutate = (mutation: unknown) => f.backend().mutateCard(binding, self.sessionId, mutation);
+  const input = {kind: 'mindmap', content: JSON.stringify({nodes: [{id: 'root', label: 'Idea', parent: null}]}), x: 600, y: 20, width: 640, height: 480};
+  const created = await mutate({type: 'create', input});
+  assert.deepEqual(created.card, {...input, id: created.id});
+  await repo.refresh();
+  assert.deepEqual(repo.get(board.id)!.cards.find(c => c.id === created.id), created.card);
+  for (const content of ['javascript:alert(1)', 'data:text/html,test', 'not a URL']) {
+    await assert.rejects(mutate({type: 'create', input: {...input, content}}), /valid JSON tree/);
+    await assert.rejects(mutate({type: 'update', input: {id: created.id, patch: {content}}}), /valid JSON tree/);
+  }
+  await assert.rejects(mutate({type: 'create', input: {...input, width: 219}}), /at least/);
+  await assert.rejects(mutate({type: 'update', input: {id: created.id, patch: {height: 159}}}), /at least/);
+  const updated = await mutate({type: 'update', input: {id: created.id, patch: {content: JSON.stringify({nodes: [{id: 'root', label: 'Changed', parent: null}, {id: 'child', label: 'Branch', parent: 'root'}]}), x: 700}}});
+  await f.restart();
+  assert.deepEqual((await f.backend().readBoard(board.id))!.cards.find(c => c.id === created.id), updated.card);
+  await mutate({type: 'delete', input: {id: created.id}});
+  await repo.refresh();
+  assert.equal(repo.get(board.id)!.cards.some(c => c.id === created.id), false);
+});

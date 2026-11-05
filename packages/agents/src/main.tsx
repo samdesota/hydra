@@ -1,8 +1,11 @@
 import {SpellingTextarea} from './spelling-textarea';
+import {writeApprovalPreference} from './approval-preference';
+import {ApprovalMode, type ApprovalModeValue} from './approval-mode';
 import {ConversationLinkContext} from './conversation-link';
 import {For, Show, createSignal, onCleanup, onMount} from 'solid-js';
 import {createStore, reconcile} from 'solid-js/store';
 import {api, watch} from './client';
+import {Accounts} from './accounts';
 import {Setup} from './setup';
 import {TurnView} from './turn';
 import {ApprovalGroup} from './approval-group';
@@ -11,11 +14,14 @@ import type {Session, Turn, Work, WhiteboardContext} from './types';
 
 function Conversation(props: {id: string; newSession?: () => void; title: (title: string) => void; embedded?: boolean; beforeSend?: () => Promise<void>}) {
   const [state, setState] = createStore<{session?: Session; turns: Turn[]; work: Record<string, Work[]>}>({turns: [], work: {}});
+  const [changingMode, setChangingMode] = createSignal(false);
   const [error, setError] = createSignal(''), [connection, setConnection] = createSignal('Connecting…');
   const [prompt, updatePrompt] = createSignal(readDraft(props.id)), [sending, setSending] = createSignal(false), [older, setOlder] = createSignal(false);
   function setPrompt(value: string) {updatePrompt(value); writeDraft(props.id, value);}
   const pendingApprovals = () => state.turns.filter(turn => turn.status === 'running').flatMap(turn =>
     (state.work[turn.id] || []).filter(item => item.kind === 'approval' && item.status === 'pending'));
+  const [accountIds, setAccountIds] = createSignal<string[]>([]);
+  async function changeAccounts(connectionIds: string[]) {await api(`/sessions/${props.id}/accounts`, {connectionIds}); setAccountIds(connectionIds);}
   const [workErrors, setWorkErrors] = createStore<Record<string, string>>({});
   const [moreWork, setMoreWork] = createStore<Record<string, boolean>>({});
   const pages = new Map<string, number>(), loading = new Set<string>();
@@ -68,6 +74,7 @@ function Conversation(props: {id: string; newSession?: () => void; title: (title
       const snapshot = await api<{session: Session; turns: Turn[]}>(`/sessions/${props.id}`);
       if (abort.signal.aborted) return;
       setState('session', snapshot.session); mergeTurns(snapshot.turns); setOlder(snapshot.turns.length === 30);
+      setAccountIds(await api<string[]>(`/sessions/${props.id}/accounts`));
       props.title(snapshot.session.title); cursor = snapshot.session.cursor;
       for (const turn of snapshot.turns.filter(t => t.status === 'running')) {
         do {await loadWork(turn.id, pages.has(turn.id));} while (moreWork[turn.id] && !workErrors[turn.id] && !abort.signal.aborted);
@@ -92,6 +99,15 @@ function Conversation(props: {id: string; newSession?: () => void; title: (title
       mergeTurns([turn]); if (prompt() === sentPrompt) setPrompt(''); requestId = crypto.randomUUID(); previousPrompt = '';
     } catch (error) {setError(String(error));} finally {setSending(false);}
   }
+  async function changeApprovalMode(approvalsReviewer: ApprovalModeValue) {
+    if (active() || changingMode()) return;
+    setChangingMode(true); setError('');
+    try {
+      await api(`/sessions/${props.id}/approval-mode`, {approvalsReviewer});
+      setState('session', 'approvalsReviewer', approvalsReviewer);
+      writeApprovalPreference(approvalsReviewer);
+    } catch (error) {setError(String(error));} finally {setChangingMode(false);}
+  }
   async function stop() {try {await api(`/sessions/${props.id}/cancel`, {});} catch (error) {setError(String(error));}}
   const contentResize = new ResizeObserver(follow);
   onMount(() => {scrollRoot()?.addEventListener('scroll', trackScroll, {passive: true}); contentResize.observe(container.querySelector('.transcript-content')!); void load();});
@@ -105,7 +121,7 @@ function Conversation(props: {id: string; newSession?: () => void; title: (title
     </div></main>
     <footer><Show when={pendingApprovals().length} fallback={<form class="composer" onSubmit={send}><SpellingTextarea aria-label="Message agent" placeholder="Follow up with your agent…" rows={2} value={prompt()} onInput={e => setPrompt(e.currentTarget.value)}
       onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e);}}/>
-      <div><span class="muted">{active() ? 'Agent is working' : '⌘ Enter to send'}</span><Show when={active()} fallback={<button class="primary" disabled={sending() || !prompt().trim()}>Send ↑</button>}><button type="button" onClick={stop}>Stop ■</button></Show></div>
+      <div><div class="composer-context"><Accounts selected={accountIds()} change={changeAccounts}/><Show when={state.session?.provider === 'codex'}><ApprovalMode value={state.session?.approvalsReviewer || 'user'} disabled={active() || sending() || changingMode()} onChange={changeApprovalMode}/></Show></div><span class="muted composer-status">{active() ? 'Agent is working' : '⌘ Enter to send'}</span><Show when={active()} fallback={<button class="primary" disabled={sending() || !prompt().trim()}>Send ↑</button>}><button type="button" onClick={stop}>Stop ■</button></Show></div>
     </form>}>
       <div class="approval-dock"><div class="approval-dock-content"><ApprovalGroup sessionId={props.id} items={pendingApprovals()} stop={stop}/></div>
       </div>

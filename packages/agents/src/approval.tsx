@@ -6,7 +6,7 @@ export type ApprovalRequest = {answers?: Record<string, string>; title: string; 
   display?: {title: string; subtitle?: string; label?: string; before?: string; after?: string; approveLabel?: string};
   bulk?: {approve: Record<string, string>; deny: Record<string, string>};
   questions: {id: string; question: string; options: {label: string; description: string}[]}[]};
-export async function loadApproval(sessionId: string, itemId: string): Promise<ApprovalRequest> {
+export async function loadApproval<T = ApprovalRequest>(sessionId: string, itemId: string): Promise<T> {
   let offset = 0, text = ''; const decoder = new TextDecoder();
   while (true) {
     const page = await api<{base64: string; next: number; size: number}>(`/sessions/${sessionId}/payload/${itemId}?offset=${offset}`);

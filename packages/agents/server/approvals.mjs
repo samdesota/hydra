@@ -25,6 +25,14 @@ export function approvalRegistry(store, publish, notifications) {
       // Also clear persisted requests left behind by a worker restart.
       for (const row of await store.database.fetch(hydb.query(work).where(r => r.turnId.eq(turnId)).many())) {
         if (row.kind === 'approval' && row.status === 'pending') await update(row.id, 'expired');
+        if (row.kind === 'auto-review' && row.status === 'inProgress') {
+          const patch = {status: 'aborted', text: 'Automatic review · Aborted'};
+          await store.transact(async tx => {
+            await tx.update(work, [row.id], patch);
+            await publish(tx, row.sessionId, {type: 'work', item: {...row, ...patch}});
+          });
+          notifications.emit(row.sessionId);
+        }
       }
     },
     async answer(sessionId, key, value) {

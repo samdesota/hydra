@@ -1,4 +1,6 @@
 import test from 'node:test';
+import net from 'node:net';
+import {codexSessions} from '../adapters/codex-sessions.mjs';
 import assert from 'node:assert/strict';
 import {codexAdapter} from '../adapters/codex.mjs';
 import {openStore} from '../server/store.mjs';
@@ -11,6 +13,7 @@ function runtime(config = {}, scenario = () => []) {
     const client = {calls, get healthy() {return !closed;}, close() {closed = true;}, notify() {}, respond() {},
       async request(method, params) {
         calls.push({method, params});
+        if (method === 'initialize') return {userAgent: 'codex_cli_rs/0.160.1'};
         if (method === 'config/read') return {config};
         if (method.startsWith('thread/')) return {thread: {id: 'thread'}};
         if (method === 'turn/start') {turnId = `turn-${++number}`; return {turn: {id: turnId}};}
@@ -84,4 +87,44 @@ test('aborted turns discard their process and never issue a second turn/start', 
   await assert.rejects(run(adapter, {...input(), signal: abort.signal}), /Stopped/);
   assert(!f.clients[0].healthy); assert.equal(f.clients[0].calls.filter(x => x.method === 'turn/start').length, 1);
   await adapter.close();
+});
+
+test('changing approval mode replaces the pooled runtime and resumes with the new reviewer', async t => {
+  const f = runtime(), adapter = codexAdapter(f.connect); t.after(() => adapter.close());
+  const ctx = input(); await run(adapter, ctx);
+  ctx.session.resumeId = 'thread'; ctx.session.approvalsReviewer = 'auto_review'; await run(adapter, ctx);
+  assert.equal(f.clients.length, 2); assert.equal(f.clients[0].healthy, false);
+  assert.equal(f.clients[1].calls.find(c => c.method === 'thread/resume').params.approvalsReviewer, 'auto_review');
+  await run(adapter, ctx); assert.equal(f.clients.length, 2);
+});
+test('disabled guardian feature preserves manual review and surfaces the fallback', async t => {
+  const f = runtime({features: {guardian_approval: false}}), adapter = codexAdapter(f.connect); t.after(() => adapter.close());
+  const ctx = input(); ctx.session.approvalsReviewer = 'auto_review'; const events = await run(adapter, ctx);
+  assert.equal(f.clients[0].calls.find(c => c.method === 'thread/start').params.approvalsReviewer, 'user');
+  assert(events.some(e => e.id === 'auto-review-unavailable'));
+});
+
+test('pooled connector bridge rejects idle calls and activates fresh turn context', async t => {
+  const f = runtime(); let config;
+  const pool = codexSessions(options => {config = options.config; return f.connect();});
+  t.after(() => pool.close());
+  const tools = [{name: 'list_integrations', inputSchema: {type: 'object'}}];
+  const ctx = {...input(), integrations: {tools, call: async () => 'first-turn'}};
+  let lease = await pool.acquire(ctx);
+  const args = config['mcp_servers.hydra_integrations.args'];
+  const call = () => new Promise((resolve, reject) => {
+    const socket = net.createConnection(args[1]); let result = '';
+    socket.setEncoding('utf8'); socket.on('error', reject);
+    socket.on('connect', () => socket.write(JSON.stringify({token: args[2], method: 'call', name: 'list_integrations', arguments: {}}) + '\n'));
+    socket.on('data', chunk => {result += chunk;}); socket.on('end', () => resolve(JSON.parse(result)));
+  });
+  assert.deepEqual(await call(), {result: 'first-turn'});
+  await lease.release(true);
+  assert.match((await call()).error, /No active/);
+  lease = await pool.acquire({...ctx, integrations: {tools, call: async () => 'second-turn'}});
+  assert.equal(f.clients.length, 1);
+  assert.deepEqual(await call(), {result: 'second-turn'});
+  await lease.release(true);
+  await pool.close();
+  await assert.rejects(call());
 });

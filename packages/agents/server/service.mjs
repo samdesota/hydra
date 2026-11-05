@@ -8,12 +8,13 @@ import path from 'node:path';
 import {EventEmitter} from 'node:events';
 import {z} from 'zod';
 import {hydb} from '@438d/hydb';
-import {sessions, turns, work, events, sessionBoards} from './store.mjs';
+import {sessions, turns, work, events, sessionBoards, sessionApprovals} from './store.mjs';
 
+const reviewerInput = z.object({approvalsReviewer: z.enum(['user', 'auto_review'])}).strict();
 const promptInput = z.object({id: z.uuid(), prompt: z.string().trim().min(1).max(100000)});
 const sessionInput = promptInput.extend({sessionId: z.uuid(), provider: z.enum(['codex', 'anthropic', 'open']),
-  model: z.string().trim().max(200), folders: z.array(z.string().min(1).max(4096)).max(16), whiteboard: z.object({boardId: z.uuid(), cardId: z.uuid()}).strict().optional()});
-export async function createService(store, adapters, readBoard = async () => undefined, mutateCard, boardFiles) {
+  approvalsReviewer: z.enum(['user', 'auto_review']).default('user'), model: z.string().trim().max(200), connectionIds: z.array(z.uuid()).max(16).default([]), folders: z.array(z.string().min(1).max(4096)).max(16), whiteboard: z.object({boardId: z.uuid(), cardId: z.uuid()}).strict().optional()});
+export async function createService(store, adapters, readBoard = async () => undefined, mutateCard, boardFiles, connectors) {
   const notifications = new EventEmitter(); notifications.setMaxListeners(0);
   const running = new Map();
   let tail = Promise.resolve(), closing = false;
@@ -44,7 +45,7 @@ export async function createService(store, adapters, readBoard = async () => und
     await finish(turn.sessionId, turn.id, 'interrupted', 'Agent host restarted. Send a message to continue.');
   }
   async function execute(session, turn, abort) {
-    let completed = false, bridge;
+    let completed = false, bridge, connectorBridge;
     try {
       const binding = await store.get(sessionBoards, session.id);
       // Retain the existing path so resumed sessions can import earlier outputs.
@@ -52,7 +53,7 @@ export async function createService(store, adapters, readBoard = async () => und
       if (binding || !session.folders.length) await mkdir(workspace, {recursive: true, mode: 0o700});
       const folders = binding ? [...new Set([...session.folders, await realpath(workspace)])] : session.folders;
       const cwd = folders[0] || workspace;
-      const runtimeSession = {...session, folders};
+      const runtimeSession = {...session, folders, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user'};
       const whiteboard = binding ? await whiteboardContext(readBoard, binding, session.id, mutateCard, boardFiles && {
         import: input => boardFiles.importFile(binding, session.id, input, folders, abort.signal),
         read: assetId => boardFiles.readFile(binding.boardId, assetId),
@@ -61,8 +62,10 @@ export async function createService(store, adapters, readBoard = async () => und
       }) : undefined;
       if (whiteboard) whiteboard.overview += '\nWritable session workspace (also authorized for local imports): ' + JSON.stringify(await realpath(workspace));
       if (whiteboard && session.provider === 'anthropic') {bridge = await openWhiteboardMcp(whiteboard); whiteboard.mcp = bridge.config;}
+      const integrations = connectors?.context(session.id, abort.signal);
+      if (integrations && session.provider === 'anthropic') {connectorBridge = await openWhiteboardMcp(integrations); integrations.mcp = connectorBridge.config;}
       const adapter = adapters[session.provider];
-      for await (const event of adapter.run({session: runtimeSession, prompt: turn.prompt, whiteboard, cwd, signal: abort.signal,
+      for await (const event of adapter.run({session: runtimeSession, prompt: turn.prompt, whiteboard, integrations, cwd, signal: abort.signal,
         checkpoint: value => store.checkpoint(session.id, value)})) {
         abort.signal.throwIfAborted();
         await serial(async () => {
@@ -101,7 +104,7 @@ export async function createService(store, adapters, readBoard = async () => und
     } catch (error) {
       await serial(() => finish(session.id, turn.id, abort.signal.aborted ? 'cancelled' : 'failed',
         abort.signal.aborted ? 'Stopped by you.' : error.message));
-    } finally {await bridge?.close(); running.delete(session.id);}
+    } finally {await bridge?.close(); await connectorBridge?.close(); running.delete(session.id);}
   }
   async function startTurn(session, input) {
     const existing = await store.get(turns, input.id);
@@ -124,15 +127,29 @@ export async function createService(store, adapters, readBoard = async () => und
     return turn;
   }
   return {
-    notifications, adapters,
+    notifications, adapters, connectors,
+    configureApprovals: (id, value) => serial(async () => {
+      if (closing) throw new Error('Agent host is stopping.');
+      const {approvalsReviewer} = reviewerInput.parse(value);
+      const session = await store.get(sessions, id);
+      if (!session || session.provider !== 'codex') throw new Error('Automatic review is available for Codex sessions only.');
+      if (session.activeTurn || running.has(id)) throw new Error('Wait for this turn or stop it first.');
+      const existing = await store.get(sessionApprovals, id);
+      await store.transact(tx => existing ? tx.update(sessionApprovals, [id], {reviewer: approvalsReviewer}) : tx.insert(sessionApprovals, {id, reviewer: approvalsReviewer}));
+      return {approvalsReviewer};
+    }),
     approve: (sessionId, key, value) => serial(() => approvals.answer(sessionId, key, value)),
     create: value => serial(async () => {
       if (closing) throw new Error('Agent host is stopping.');
       const input = sessionInput.parse(value);
+      if (input.provider !== 'codex' && input.approvalsReviewer !== 'user') throw new Error('Automatic review is available for Codex sessions only.');
+      if (input.connectionIds.length && !connectors) throw new Error('Account connections unavailable.');
+      if (connectors) await connectors.validateIds(input.connectionIds);
       if (!adapters[input.provider]) throw new Error('Provider unavailable.');
       let session = await store.get(sessions, input.sessionId);
       if (input.whiteboard) await whiteboardContext(readBoard, input.whiteboard, input.sessionId, mutateCard);
       if (session) {
+        if (connectors && JSON.stringify([...(await connectors.getGrants(session.id))].sort()) !== JSON.stringify([...new Set(input.connectionIds)].sort())) throw new Error('Session already exists with different accounts. Reopen it to change account access.');
         const binding = await store.get(sessionBoards, session.id);
         if ((binding?.boardId || '') !== (input.whiteboard?.boardId || '') || (binding?.cardId || '') !== (input.whiteboard?.cardId || '')) throw new Error('Session belongs to a different context.');
       }
@@ -149,6 +166,8 @@ export async function createService(store, adapters, readBoard = async () => und
           title: input.prompt.slice(0, 80), createdAt: Date.now(), cursor: 0, turnCount: 0, activeTurn: '', resumeId: ''};
         await store.transact(async tx => {
           await tx.insert(sessions, session);
+          await tx.insert(sessionApprovals, {id: session.id, reviewer: input.approvalsReviewer});
+          if (connectors) await connectors.saveGrants(session.id, input.connectionIds, tx);
           if (input.whiteboard) await tx.insert(sessionBoards, {id: session.id, ...input.whiteboard});
         });
       }

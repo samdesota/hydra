@@ -1,20 +1,25 @@
 import {codexTransport} from './codex-transport.mjs';
 import {codexSessions} from './codex-sessions.mjs';
+import {autoReviewEvent} from './codex-auto-review.mjs';
 import {codexApproval} from './codex-approval.mjs';
 
 export function codexAdapter(connect = codexTransport, options) {
   const pool = codexSessions(connect, options);
   return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'tokens', approvals: true},
     close: () => pool.close(),
-    async *run({session, prompt, cwd, signal, whiteboard, checkpoint}) {
-      const lease = await pool.acquire({session, cwd, signal, whiteboard, checkpoint});
+    async *run({session, prompt, cwd, signal, whiteboard, integrations, checkpoint}) {
+      const lease = await pool.acquire({session, cwd, signal, whiteboard, integrations, checkpoint});
       const {entry} = lease, client = entry.client;
       let completed = false;
       const items = new Map(), approvals = new Map();
       let candidate;
       try {
-        const options = {cwd, model: session.model || null, approvalPolicy: 'on-request', approvalsReviewer: 'user',
+        const options = {cwd, model: session.model || null, approvalPolicy: 'on-request', approvalsReviewer: session.approvalsReviewer === 'auto_review' && entry.autoReview ? 'auto_review' : 'user',
           sandbox: session.folders.length ? 'workspace-write' : 'read-only'};
+        if (session.approvalsReviewer === 'auto_review' && !entry.autoReview) {
+          yield {type: 'item', id: 'auto-review-unavailable', kind: 'commentary', status: 'completed',
+            text: 'Automatic review is unavailable in this Codex runtime. Using manual approvals for this turn. Use Codex 0.160.1 or newer with automatic review enabled.'};
+        }
         if (!entry.thread) {
           const result = await client.request(session.resumeId ? 'thread/resume' : 'thread/start', {...options, ...entry.threadOptions, ...(session.resumeId ? {threadId: session.resumeId, excludeTurns: true} : {})});
           entry.thread = result.thread;
@@ -35,6 +40,10 @@ export function codexAdapter(connect = codexTransport, options) {
             const {response, ...payload} = approval;
             yield {type: 'approval', id, kind: 'approval', status: 'pending', text: approval.title, payload,
               respond: answers => client.respond(message.id, response(answers))};
+          } else if (method === 'item/autoApprovalReview/started' || method === 'item/autoApprovalReview/completed') {
+            yield autoReviewEvent(params);
+          } else if (method === 'guardian/warning') {
+            yield {type: 'item', id: 'auto-review-warning', kind: 'commentary', status: 'completed', text: params.message || 'Automatic review stopped further approval attempts.'};
           } else if (method === 'serverRequest/resolved') {
             const id = approvals.get(params.requestId);
             if (id) {yield {type: 'approval-resolved', id}; approvals.delete(params.requestId);}

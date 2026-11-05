@@ -1,5 +1,51 @@
 # Hydra agents
 
+[Modular account connectors](CONNECTORS.md) describes the architecture and future
+package contract. The first Google Workspace connector supports Gmail reads.
+
+## Google Workspace pilot
+
+For local builds, place the downloaded Desktop app OAuth JSON at
+`.local/connectors/google-client.json` in the main checkout (already ignored by
+Git). Rebuild/restart Hydra, then connect directly: no in-app client setup is
+needed. Worktree builds reference the same file. Only its absolute path is stored
+in the worker bundle; the credentials are neither bundled nor copied. An existing
+profile configuration takes precedence. Missing files leave manual setup available;
+malformed files show a configuration error. This is a local development convenience,
+not a credential distribution mechanism for shipped builds.
+
+On macOS, open **Integrations** in a new or existing agent conversation. For this
+pilot, create a Google Cloud OAuth **Desktop app** client, enable the Gmail API,
+configure the consent screen/test users, and download its client JSON. Enter the
+absolute file path in Integrations, then choose **Connect Google account** and follow
+**Continue to Google sign-in**. After returning, explicitly check which account(s)
+the conversation may access. Connecting alone does not grant an agent access.
+
+Try “Find my recent receipts and summarize the latest one.” Codex, Claude and
+open models receive only list/load/invoke tools. Gmail operation schemas come
+from Google's discovery document when requested, with at most eight tools per
+page. Message bodies include decoded text and message results include Gmail links.
+Read-only calls need no confirmation. Sending, drafts, deletion and all other
+writes are unavailable; they are not silently auto-approved.
+
+Tokens live in a profile-specific macOS Keychain namespace. The worker handles
+PKCE OAuth through a five-minute, loopback-only callback, refreshes credentials,
+and checks account grants on every call. Account changes invalidate loaded
+handles; start a new turn after changing access. Disconnect disables local use
+before attempting Google revocation and credential cleanup. A cleanup failure
+stays visible with a retry button. Existing conversation content remains saved.
+Reconnect by using Connect Google account again with the same Google identity.
+Linux/Windows credential vaults, a managed production OAuth client, other Workspace
+services, write approvals, and third-party installation are subsequent slices.
+Google may require app verification before a public rollout; see the linked design.
+
+Checks: `npm run test --workspace=@hydra/agents` includes fake Google/OAuth fixtures
+(no real mail or model billing). `node packages/agents/tests/browser.mjs --accounts`
+checks account UI states using fixtures in isolated headless Hydra. The opt-in
+`node packages/agents/tests/keychain-live.mjs` checks fake credentials in a disposable
+macOS keychain and deletes it afterward. A real OAuth client/account is still
+needed for the final live Google consent and mailbox smoke test.
+
 Agent sessions are internal Hydra tabs (`hydra-agent://<id>` is a saved identity,
 not a navigable URL). Their Solid UI renders directly in the browser shell using
 the same pattern as whiteboards. There is no web page or address bar.
@@ -25,6 +71,12 @@ binary shows a rebuild message instead of aborting on an unknown WebUI message.
 Run the browser test with `--unsupported-native` against an older binary to
 verify this compatibility path.
 
+Codex conversations offer **Ask me** or **Automatic review**, selectable before
+starting and between turns. Automatic review delegates eligible approvals to
+Codex's separate safety reviewer and records outcomes and rationales in the
+conversation. See [automatic approvals](docs/automatic-approvals.md) for runtime
+requirements, fallback behavior, and decision criteria.
+
 Provider setup:
 
 - **Codex:** installed Codex app-server and existing authentication; `HYDRA_CODEX_BIN`
@@ -32,7 +84,7 @@ Provider setup:
   Selected folders use `workspace-write`; no folder uses an empty working
   directory with read-only tools, except whiteboard sessions, which receive a
   private writable workspace. This is not filesystem read isolation.
-  Network is disabled by default. Requests for extra access or MCP tool approval appear in the conversation; choose an option and submit to continue. Decisions apply only to that request (permission grants last for the turn). Pending requests survive closing/reopening a tab, but expire when the turn stops or the worker restarts.
+  Network is disabled by default. In Ask me mode, requests for extra access or MCP tool approval appear in the conversation; choose an option and submit to continue. Decisions apply only to that request (permission grants last for the turn). Pending requests survive closing/reopening a tab, but expire when the turn stops or the worker restarts.
 - **Claude:** Claude Agent SDK with its existing authentication or
   `ANTHROPIC_API_KEY`. Read/Glob/Grep/Edit/Write are available with folders, and
   tools are disabled without folders. Edits are accepted and additional

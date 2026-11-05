@@ -4,10 +4,10 @@ import {codexAdapter} from '../adapters/codex.mjs';
 import {codexApproval} from '../adapters/codex-approval.mjs';
 const context = () => ({session: {model: '', resumeId: '', folders: []}, prompt: 'Hello', cwd: '/tmp', signal: new AbortController().signal});
 const notification = (method, params) => ({method, params: {threadId: 'thread', turnId: 'turn', ...params}});
-function fixture(messages) {
+function fixture(messages, userAgent = 'codex_cli_rs/0.160.1') {
   const requests = [], responses = []; let closed = false;
   const adapter = codexAdapter(options => ({
-    request: async (method, params) => {requests.push({method, params, options}); return {thread: {id: 'thread'}, turn: {id: 'turn'}};},
+    request: async (method, params) => {requests.push({method, params, options}); return {userAgent, thread: {id: 'thread'}, turn: {id: 'turn'}};},
     notify() {}, respond: (id, result) => responses.push({id, result}), close() {closed = true;},
     async *messages() {yield* messages;},
   }));
@@ -139,4 +139,42 @@ test('only whiteboard file imports bypass MCP confirmation on start and resume',
   }
   const f = fixture([]); await Array.fromAsync(f.adapter.run(context()));
   assert.ok(!Object.keys(f.requests[0].options.config).some(key => key.startsWith('mcp_servers.')));
+});
+
+for (const status of ['approved', 'denied', 'timedOut', 'aborted']) test(`native automatic review records ${status} without responding to the request`, async () => {
+  const action = {type: 'command', command: 'curl https://stores.jcrew.com -o /tmp/store.html', cwd: '/tmp', source: 'agent'};
+  const params = {reviewId: 'review-1', targetItemId: 'command', action, startedAtMs: 1};
+  const f = fixture([
+    notification('item/autoApprovalReview/started', {...params, review: {status: 'inProgress'}}),
+    notification('item/autoApprovalReview/completed', {...params, completedAtMs: 2, decisionSource: 'agent', review: {status, rationale: 'Policy rationale', riskLevel: 'low', userAuthorization: 'high'}}),
+    notification('turn/completed', {turn: {id: 'turn', status: 'completed'}}),
+  ]);
+  const ctx = context(); ctx.session.approvalsReviewer = 'auto_review'; ctx.session.resumeId = 'thread';
+  const events = await Array.fromAsync(f.adapter.run(ctx));
+  const start = f.requests.find(r => r.method === 'thread/resume').params;
+  assert.equal(start.approvalsReviewer, 'auto_review'); assert.equal(start.approvalPolicy, 'on-request'); assert.equal(start.sandbox, 'read-only');
+  const reviews = events.filter(e => e.kind === 'auto-review');
+  assert.deepEqual(reviews.map(e => e.status), ['inProgress', status]); assert.equal(reviews[0].id, reviews[1].id);
+  assert.deepEqual(reviews[1].payload.action, action); assert.equal(reviews[1].payload.review.rationale, 'Policy rationale');
+  assert.deepEqual(f.responses, []);
+});
+test('unknown or old runtimes explicitly fall back to manual review', async () => {
+  for (const version of ['', 'codex_cli_rs/0.159.0']) {
+    const f = fixture([notification('turn/completed', {turn: {id: 'turn', status: 'completed'}})], version);
+    const ctx = context(); ctx.session.approvalsReviewer = 'auto_review';
+    const events = await Array.fromAsync(f.adapter.run(ctx));
+    assert.equal(f.requests.find(r => r.method === 'thread/start').params.approvalsReviewer, 'user');
+    assert(events.some(e => e.text.includes('Using manual approvals')));
+  }
+});
+test('automatic review keeps user questions manual and distinguishes multiple reviews of one action', async () => {
+  const f = fixture([
+    ...['first', 'second'].map(reviewId => notification('item/autoApprovalReview/completed', {reviewId, targetItemId: 'same-command', action: {}, review: {status: 'denied'}})),
+    {id: 99, method: 'item/tool/requestUserInput', params: {questions: [{id: 'scope', question: 'Which account?', options: [{label: 'Personal'}]}]}},
+    notification('turn/completed', {turn: {id: 'turn', status: 'completed'}}),
+  ]);
+  const ctx = context(); ctx.session.approvalsReviewer = 'auto_review'; const events = [];
+  for await (const event of f.adapter.run(ctx)) {events.push(event); if (event.type === 'approval') await event.respond({scope: 'Personal'});}
+  assert.equal(new Set(events.filter(e => e.kind === 'auto-review').map(e => e.id)).size, 2);
+  assert.deepEqual(f.responses, [{id: 99, result: {answers: {scope: {answers: ['Personal']}}}}]);
 });

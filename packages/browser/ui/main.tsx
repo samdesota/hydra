@@ -1,4 +1,5 @@
 import {SettingsPanel} from './settings-panel';
+import {prepareStartupTheme, syncStartupTheme} from './startup-theme';
 import {createItemDrag} from './item-drag';
 import {ItemMoveDialog} from './item-move-dialog';
 import {checkSpelling} from '../../agents/src/spelling';
@@ -45,6 +46,7 @@ window.addEventListener('error', event => diagnostic('error', {message: event.me
 window.addEventListener('unhandledrejection', event => diagnostic('rejection', {message: String(event.reason?.stack || event.reason)}));
 
 async function start() {
+  prepareStartupTheme();
   if (location.pathname === '/external-link-chooser') {
     const {startExternalLinkChooser} = await import('./external-link-chooser');
     return startExternalLinkChooser();
@@ -56,9 +58,14 @@ async function start() {
     element.style.height = '100%';
     element.style.margin = '0';
   }
+  const app = document.querySelector('webui-browser-app') as any;
+  // Hide before upgrading the upstream element: its controls render while our
+  // native connections, repositories and stylesheet are still loading. Opacity
+  // preserves surface layout and cannot be overridden by visible descendants.
+  app.style.opacity = '0';
+  app.inert = true;
   // @ts-ignore Chromium-generated module
   await import('../webui_browser.js');
-  const app = document.querySelector('webui-browser-app') as any;
   await app.updateComplete;
   const {api, region} = await connect(app);
   const layout = createLayout(api, region);
@@ -172,6 +179,7 @@ async function start() {
     update();
     const current = () => workspaces.data()?.find(row => row.id === selection().workspaceId);
     const theme = createTheme(app, () => current()?.hue ?? DEFAULT_HUE);
+    createEffect(() => syncStartupTheme(theme.resolved(), current()?.hue ?? DEFAULT_HUE));
     const moveState = () => ({tabs:tabs.data() || [], folders:folders.data() || [], folderTabs:memberships.data() || [], workspaces:workspaces.data() || []});
     const drag = createItemDrag({root:()=>app.shadowRoot!,state:moveState,workspace:()=>selection().workspaceId,commit:controller.moveItems,report});
     const displayedState = () => drag.preview() || moveState();
@@ -305,6 +313,10 @@ async function start() {
     </>;
   }
   render(Shell, mount);
+  // Let Solid's mount effects and the queued surface layout finish before reveal.
+  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  app.style.removeProperty('opacity');
+  app.inert = false;
   document.documentElement.dataset.hydraReady = 'true';
   diagnostic('shell-ready', {framework: 'solid', schemaVersion: repository.snapshot().version});
 }

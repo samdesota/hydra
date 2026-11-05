@@ -21,6 +21,7 @@ export async function buildUi() {
     platform: 'browser', format: 'esm', target: 'chrome140', minify: process.argv.includes('--package'),
     conditions: ['browser'], define: {'__FACTORY_DEV__': process.argv.includes('--package') ? 'false' : 'true', 'process.env.HYOS_BOOT_TRACE': '"0"', 'process.env.NODE_ENV': '"production"'},
     external: ['../webui_browser.js', 'chrome://*'],
+    loader: {'.css': 'text'},
     plugins: [{name: 'solid', setup(builder) {
       builder.onResolve({filter: /^hydra:static-html$/}, () => ({path: path.join(root, 'tools/solid-trusted-runtime.mjs')}));
       builder.onResolve({filter: /^\.\/(api|layout)\.js$/}, args => {

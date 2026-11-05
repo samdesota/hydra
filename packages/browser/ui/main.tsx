@@ -1,9 +1,11 @@
 import {createIntegrationViews} from './integrations';
 import {matchIntegrationTab} from '../../integrations/src/bundled';
 import {passageContent} from '../../epub/src/model';
+import {SettingsPanel} from './settings-panel';
 import {prepareStartupTheme, syncStartupTheme} from './startup-theme';
 import {createItemDrag} from './item-drag';
 import {ItemMoveDialog} from './item-move-dialog';
+import {checkSpelling} from '../../agents/src/spelling';
 import {foldersQuery, folderTabsQuery} from './folder-model';
 import {boardIdFromUrl, boardUrl} from '../../whiteboard/src/model';
 import {WhiteboardBrowser} from './whiteboard-browser';
@@ -155,7 +157,7 @@ async function start() {
         if (!repository.snapshot().tabs.some(tab => tab.url === boardUrl(id))) await controller.createTab(boardUrl(id), whiteboards.title(id) || 'Whiteboard');
       },
       agent: id => <div class="agent-host"><AgentView openLink={url => act(() => controller.createTab(url))} id={id} newSession={() => openNewTab()} open={id => act(() => openAgent(id))} title={title => act(() => {const tab = repository.snapshot().tabs.find(tab => agentIdFromUrl(tab.url) === id); if (tab) return controller.renameTab(tab.id, title);})}/></div>,
-      whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', groupOrigin()))} id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
+      whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', groupOrigin()))} id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
         ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <AgentView openLink={url => act(() => controller.createTab(url))} id={card.sessionId!} whiteboard={{boardId, cardId: card.id}} beforeSend={() => whiteboards.flush()} open={id => act(() => openAgent(id))} title={title => {if (whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>,
     });
     onMount(() => {
@@ -264,19 +266,21 @@ async function start() {
         save={width => act(() => repository.client.dispatch('setSidebarWidth', width))}/>
       <Show when={newTabOpen()}><NewTabPopup chooseCurrentParent={() => setNewTabParent(activeParent()?.id ?? null)} parents={visibleTabs().filter(tab => !tab.parentTabId).map(tab => ({id: tab.id, title: boardTitle(tab.url) || tab.title, url: tab.url, faviconUrl: selection().native.find(native => native.id === tab.id)?.faviconUrl, emoji: boardEmoji(tab.url)}))} parent={newTabParent()} setParent={setNewTabParent} close={() => setNewTabOpen(false)} navigate={(url, title) => controller.createTab(url, title || 'New tab', newTabParent())} whiteboard={() => createWhiteboard(newTabParent())} agent={id => openAgent(id, newTabParent())}
         search={searchAddresses}/></Show>
-
       <div class="empty-state" classList={{"has-whiteboard": !!selectedBoard(), "has-agent": !!selectedAgent(), "has-integration": !!selectedInternal()}}><EmptyState icon="layers" title={current()?.name || 'Hydra'} description="A fresh space for your next idea.">
         <Button variant="primary" onClick={() => openNewTab()}><Icon name="plus" size={16}/>Open a tab</Button>
       </EmptyState></div>
       <Show when={!editing() && !removing() && (error() || workspaces.error() || tabs.error())}><div class="error" role="alert">{error() || String(workspaces.error() || tabs.error())}</div></Show>
-      <Dialog id="hydra-settings" open={settingsOpen()} onClose={() => setSettingsOpen(false)} title="Settings" description="Make Hydra feel like your space.">
+      <Dialog id="hydra-settings" open={settingsOpen()} onClose={() => setSettingsOpen(false)} title="Settings">
+        <Show when={settingsOpen()}><SettingsPanel>
         <section class="settings-appearance" aria-labelledby="settings-appearance-heading">
-          <h3 id="settings-appearance-heading">Appearance</h3>
+          <h3 id="settings-appearance-heading">Theme</h3>
+          <p class="settings-description">Choose how Hydra looks.</p>
           <div class="appearance-controls">
             <Segmented label="Theme" iconsOnly value={theme.mode()} onChange={value => theme.setMode(value as ThemeMode)}
               options={[{value: 'light', label: 'Light theme', icon: 'sun'}, {value: 'dark', label: 'Dark theme', icon: 'moon'}, {value: 'system', label: 'System theme', icon: 'monitor'}]}/>
           </div>
         </section>
+        </SettingsPanel></Show>
       </Dialog>
       <Dialog id="hydra-menu" open={editing() !== null} onClose={() => { setEditing(null); restoreWorkspaceFocus(); }}
         title={editing() === 'create' ? 'New workspace' : 'Edit workspace'} description="Keep work, life, and curiosity in their own spaces.">

@@ -55,7 +55,7 @@ export function createMergeService({load, save, executable, generate = generateC
         else {
           // Older summaries have no saved suggestion; keep their existing fallback.
           const uncommitted = await command(item.cwd, ['diff', '--no-ext-diff', '--no-textconv', item.head, item.tree]);
-          message = messageSchema.parse(await generate({executable, source: item.cwd, title: item.title, patch: uncommitted}));
+          message = messageSchema.parse(await generate({provider: item.provider, executable, source: item.cwd, title: item.title, patch: uncommitted}));
         }
       }
       catch {message = `Implement ${item.title.replace(/[\r\n]/g, ' ').slice(0, 150)}`; warning = 'Message generation was unavailable. Review or edit this suggested message.';}

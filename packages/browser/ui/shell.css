@@ -249,3 +249,25 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .item-move-form { gap: 16px; }
 .item-move-form select { padding: 8px; background: var(--ds-surface); color: var(--ds-text); border: 1px solid var(--ds-border); border-radius: 4px; }
 .item-move-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+#hydra-settings { width: min(600px, calc(100vw - 32px)); }
+.settings-tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--ds-border); margin-top: 20px; }
+.settings-tabs button { border: 0; border-bottom: 2px solid transparent; padding: 12px 0; background: none; color: var(--ds-text-secondary); font: inherit; cursor: pointer; }
+.settings-tabs [aria-selected=true] { border-bottom-color: var(--ds-text); color: var(--ds-text); font-weight: 550; }
+.settings-content { min-height: 280px; padding-top: 24px; }
+.settings-content h3 { margin: 0; font-size: 14px; font-weight: 550; }
+.settings-description { margin: 8px 0 24px; color: var(--ds-text-secondary); font-size: 13px; line-height: 1.5; }
+.model-connection { border-bottom: 1px solid var(--ds-border); }
+.model-connection:last-child { border: 0; }
+.model-connection-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0; }
+.model-connection-row strong, .formatting-model-row strong { font-size: 13px; font-weight: 550; }
+.model-connection-row span { display: block; margin-top: 5px; font-size: 12px; color: var(--ds-text-secondary); }
+.model-connection-row .settings-badge { margin: 0; font-size: 11px; padding: 5px 8px; border-radius: 6px; background: var(--ds-surface-muted); }
+.model-connection-form { padding: 0 0 18px; }
+.model-connection-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.settings-note { color: var(--ds-text-secondary); font-size: 12px; line-height: 1.5; margin: 8px 0 0; }
+.formatting-model-row { display: grid; grid-template-columns: 1fr; gap: 16px; margin-bottom: 18px; }
+.formatting-model-row .ds-menu-select { width: min(320px, 100%); }
+.formatting-model-row .ds-menu-select-trigger { width: 100%; justify-content: space-between; border: 1px solid var(--ds-border); border-radius: 6px; padding: 9px 10px; background: var(--ds-surface); color: var(--ds-text); }
+.settings-feedback { font-size: 12px; color: var(--ds-text-secondary); margin: 18px 0 0; }
+.settings-error { color: var(--ds-danger); }

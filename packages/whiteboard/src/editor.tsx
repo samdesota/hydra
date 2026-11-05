@@ -1,4 +1,5 @@
 import type {IntegrationCardRenderer} from '../../integrations/src/ui';
+import type {SpellingCheck, SpellingTarget} from './spelling';
 import {newMindmap} from './mindmap';
 import type {TableContext} from './markdown-table';
 import type {MarkdownControls} from './markdown-insert';
@@ -21,7 +22,7 @@ export type IconRenderer = (props: {value: Accessor<string>; onChange: (emoji: s
 export type ConversationRenderer = (card: Card, boardId: string) => JSX.Element;
 export type BrowserRenderer = (props: {card: Accessor<Card>; active: Accessor<boolean>; onNavigate: (url: string) => void}) => JSX.Element;
 type Placement = {x: number; y: number; width?: number; height?: number};
-export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; previewSource?: (code: string) => string;
+export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; resolveFile?: FileResolver; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; previewSource?: (code: string) => string;
   initialViewport?: Viewport; onViewportChange?: (viewport: Viewport) => void;
   onChange?: (change: Change) => Promise<void>;
   onPatch?: (id: string, patch: CardPatch) => Promise<void>; onDelete?: (id: string) => void;
@@ -39,7 +40,7 @@ export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; rea
   const [gestureActive, setGestureActive] = createSignal(false);
   const [deleteGroup, setDeleteGroup] = createSignal<string>();
   const markdownEditors = new Map<string, MarkdownControls>();
-  const [cardMenu, setCardMenu] = createSignal<{id: string; x: number; y: number; column?: TableContext}>();
+  const [cardMenu, setCardMenu] = createSignal<{id: string; x: number; y: number; column?: TableContext; spelling?: SpellingTarget}>();
   const [selected, setSelected] = createSignal<string[]>([]);
   const [selectedGroup, setSelectedGroup] = createSignal<string>();
   const [marquee, setMarquee] = createSignal<Rect>();
@@ -227,7 +228,7 @@ export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; rea
           const editor = markdownEditors.get(card.dataset.cardId!);
           editor?.activate(event.clientX, event.clientY);
           const column = (event.target as HTMLElement).closest('th,td') ? editor?.column() : undefined;
-          setCardMenu({id: card.dataset.cardId!, x: event.clientX, y: event.clientY, column}); return;
+          setCardMenu({id: card.dataset.cardId!, x: event.clientX, y: event.clientY, column, spelling: editor?.spelling(event.clientX, event.clientY)}); return;
         }
         if ((event.target as HTMLElement).closest('.wb-group')) return;
         event.preventDefault(); setMenuPosition(worldPoint(event));
@@ -308,14 +309,14 @@ export function Whiteboard(props: {board: Board; resolveFile?: FileResolver; rea
       const group = props.board.groups?.find(group => group.id === id());
       if (group) await change(all ? {type: 'removeCards', id: props.board.id, cardIds: group.cardIds} : {type: 'removeGroup', id: props.board.id, groupId: group.id});
     }}/>}</Show>
-    <Show when={cardMenu()}>{target => <CardMenu target={target()} column={target().column} onRow={action => {const editor = markdownEditors.get(target().id); setCardMenu(undefined); editor?.changeRow(action);}} onColumn={action => {const editor = markdownEditors.get(target().id); setCardMenu(undefined); editor?.changeColumn(action);}} onInsert={markdownEditors.has(target().id) ? value => {const editor = markdownEditors.get(target().id); setCardMenu(undefined); editor?.insert(value);} : undefined} grouped={!!props.board.groups?.some(group => group.cardIds.includes(target().id))} onClose={() => {setCardMenu(undefined); viewport.focus({preventScroll: true});}} onAction={remove => {
-      void change(remove ? {type: 'removeFromGroup', id: props.board.id, cardId: target().id} : {type: 'removeCard', id: props.board.id, cardId: target().id});
+    <Show when={cardMenu()} keyed>{target => <CardMenu target={target} spelling={target.spelling} checkSpelling={props.checkSpelling} onCorrect={value => {markdownEditors.get(target.id)?.correct(target.spelling!, value); setCardMenu(undefined);}} column={target.column} onRow={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeRow(action);}} onColumn={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeColumn(action);}} onInsert={markdownEditors.has(target.id) ? value => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.insert(value);} : undefined} grouped={!!props.board.groups?.some(group => group.cardIds.includes(target.id))} onClose={() => {setCardMenu(undefined); viewport.focus({preventScroll: true});}} onAction={remove => {
+      void change(remove ? {type: 'removeFromGroup', id: props.board.id, cardId: target.id} : {type: 'removeCard', id: props.board.id, cardId: target.id});
     }}/>}</Show>
     <Show when={expandedAsset()}>{asset => <FileImage expanded asset={asset()} resolveFile={props.resolveFile} alt={expandedCard()?.content || asset().name} onClose={() => {setExpanded(undefined); queueMicrotask(() => imageTrigger?.focus({preventScroll: true}));}}/>}</Show>
   </section></WhiteboardLinks>;
 }
 
-export function WhiteboardEditor(props: {id: string; repository: Repository; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; previewSource?: (code: string) => string; openLink?: (url: string) => void}) {
+export function WhiteboardEditor(props: {id: string; repository: Repository; checkSpelling?: SpellingCheck; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; previewSource?: (code: string) => string; openLink?: (url: string) => void}) {
   const [revision, setRevision] = createSignal(0);
   const [pending, setPending] = createSignal(0);
   const [error, setError] = createSignal('');
@@ -343,7 +344,7 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; ico
     } catch (cause) { report(cause); }
   }
   return <><Show when={board()} fallback={<div class="wb-missing">{storageError() || 'This whiteboard could not be found.'}<Show when={storageError()}><button onClick={() => {void props.repository.refresh().catch(report);}}>Retry storage connection</button></Show></div>}>{value =>
-    <Whiteboard icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} conversation={props.conversation} browser={props.browser} integration={props.integration} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
+    <Whiteboard checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} conversation={props.conversation} browser={props.browser} integration={props.integration} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
       onChange={change} onRename={title => {void change({type: 'rename', id: props.id, title}).catch(() => {});}}
       onPatch={(cardId, patch) => change({type: 'patchCard', id: props.id, cardId, patch})}
       onDelete={cardId => {void change({type: 'removeCard', id: props.id, cardId}).catch(() => {});}}/>

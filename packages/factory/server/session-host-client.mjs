@@ -16,6 +16,8 @@ export async function connectSessionHost(key, {create = true, entrypoint = fileU
     for (let i = 0; i < 100; i++) {if (spawnError) throw spawnError; try {socket = await connect(); break;} catch {await pause(50);}}
     if (!socket) throw new Error('The persistent session host did not start.');
   }
+  socket.setEncoding('utf8');
+  let pollTimer, generation = 0, hostPosition = 0;
   let sequence = 0, buffer = '', activity, implement, completed, output, exit, buffered = [], disconnected = false;
   const pending = new Map();
   function event(message) {
@@ -38,6 +40,7 @@ export async function connectSessionHost(key, {create = true, entrypoint = fileU
   });
   socket.on('error', () => {});
   socket.on('close', () => {
+    clearTimeout(pollTimer); generation++;
     for (const request of pending.values()) {clearTimeout(request.timer); request.reject(new Error('Session host disconnected.'));} pending.clear();
     if (!disconnected) activity?.('unknown');
   });
@@ -51,24 +54,48 @@ export async function connectSessionHost(key, {create = true, entrypoint = fileU
   function flush(kind) {const ready = buffered.filter(message => message.event === kind); buffered = buffered.filter(message => message.event !== kind); for (const message of ready) event(message);}
   return {
     status: () => call('status'),
-    async runtime(executable, cwd, notify, request, completion) {
+    async runtime(executable, cwd, notify, request, completion, options) {
       activity = notify; implement = request; completed = completion;
-      const result = await call('runtime', {executable, cwd});
+      const result = await call('runtime', {executable, cwd, options});
       return {args: result.args, close: () => call('closeRuntime'), planningContext: threadId => call('planning', {threadId})};
     },
     async launch(executable, args, options, attach = false) {
+      const current = ++generation; clearTimeout(pollTimer);
       output = undefined; exit = undefined; await call('unwatch'); buffered = [];
       if (!attach) await call('launch', {executable, args, options});
       const state = await call('watch');
       activity?.(state.activity, state.threadId); if (state.completion) completed?.(state.completion);
       // Replay native skill handoffs too; request IDs make repeated delivery safe.
       if (state.request) implement?.(state.request);
-      return {history: state.log, cols: state.cols, rows: state.rows,
-        onData(fn) {output = fn; flush('output');}, onExit(fn) {exit = fn; flush('exit'); if (!state.running) fn({exitCode: state.exitCode ?? -1});},
+      // Hosts already running at upgrade still use push output; preserve their history.
+      const legacy = typeof state.log === 'string';
+      let position = attach ? 0 : hostPosition, history = legacy ? state.log : '';
+      while (position < state.length) {
+        const chunk = await call('read', {offset: position, end: state.length});
+        history += chunk.data; position = chunk.next;
+      }
+      hostPosition = position;
+      // On a new PTY in the same session, append only unseen host output.
+      // The service log may also contain Factory notices absent from the PTY log.
+      if (!attach && !legacy && history) buffered.push({event: 'output', data: history});
+      async function poll() {
+        if (current !== generation || socket.destroyed) return;
+        try {
+          const chunk = await call('read', {offset: position});
+          if (current !== generation) return;
+          hostPosition = position = chunk.next;
+          if (chunk.data) event({event: 'output', data: chunk.data});
+          // A final empty read establishes that every byte preceding exit was delivered.
+          if (!chunk.running && !chunk.data) {event({event: 'exit', exitCode: chunk.exitCode ?? -1}); return;}
+          pollTimer = setTimeout(poll, chunk.data ? 0 : 25);
+        } catch {if (current === generation) activity?.('unknown');}
+      }
+      return {history: attach || legacy ? history : undefined, cols: state.cols, rows: state.rows,
+        onData(fn) {output = fn; flush('output'); if (!legacy) void poll();}, onExit(fn) {exit = fn; flush('exit'); if (legacy && !state.running) fn({exitCode: state.exitCode ?? -1});},
         write(data) {void call('input', {data}).catch(() => activity?.('unknown'));}, resize(cols, rows) {void call('resize', {cols, rows}).catch(() => {});},
         kill(signal) {return call('kill', {signal});}};
     },
-    async shutdown() {try {await call('shutdown');} finally {disconnected = true; socket.destroy();}},
-    detach() {disconnected = true; socket.destroy();},
+    async shutdown() {try {await call('shutdown');} finally {disconnected = true; clearTimeout(pollTimer); generation++; socket.destroy();}},
+    detach() {disconnected = true; clearTimeout(pollTimer); generation++; socket.destroy();},
   };
 }

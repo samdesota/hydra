@@ -1,23 +1,25 @@
+import {outputChunk} from './terminal-stream.mjs';
 // A detached, per-session host owns the PTY and Codex runtime, not the web server.
 import net from 'node:net';
 import {chmod, unlink} from 'node:fs/promises';
 import {spawn} from 'node-pty';
 import {pathToFileURL} from 'node:url';
-import {createAgentRuntime} from './agent-runtime.mjs';
+import {createAgentRuntime} from './provider-runtime.mjs';
 export async function runSessionHost(address, {launch = spawn, startRuntime = createAgentRuntime} = {}) {
   let runtime, pty, running = false, log = '', cols = 100, rows = 30, activity = 'unknown', threadId, completion, request, exitCode;
   const clients = new Set();
   let queue = Promise.resolve();
   const send = (socket, message) => {if (!socket.destroyed) {if (socket.writableLength > 8 * 1024 * 1024) socket.destroy(); else socket.write(JSON.stringify(message) + '\n');}};
   const emit = message => {for (const socket of clients) send(socket, message);};
-  const status = () => ({running, log, cols, rows, activity, threadId, completion, request, exitCode});
+  const status = () => ({running, length: log.length, cols, rows, activity, threadId, completion, request, exitCode});
   async function action(method, params) {
+    if (method === 'read') return {...outputChunk(log, params.offset, params.end ?? log.length), running, exitCode};
     if (method === 'status' || method === 'watch' || method === 'unwatch') return status();
     if (method === 'runtime') {
       if (!runtime) runtime = await startRuntime(params.executable, params.cwd,
         (value, id) => {activity = value; if (id) threadId = id; emit({event: 'activity', activity, threadId});},
         value => {request = value; emit({event: 'request', request});},
-        value => {completion = value; emit({event: 'completion', completion});});
+        value => {completion = value; emit({event: 'completion', completion});}, params.options);
       return {args: runtime.args};
     }
     if (method === 'planning') return runtime.planningContext(params.threadId);
@@ -25,8 +27,8 @@ export async function runSessionHost(address, {launch = spawn, startRuntime = cr
     if (method === 'launch') {
       if (running) throw new Error('Session already has a running terminal.');
       const current = pty = launch(params.executable, params.args, params.options); running = true; exitCode = undefined;
-      current.onData(data => {if (pty !== current) return; log += data; emit({event: 'output', data});});
-      current.onExit(result => {if (pty !== current) return; running = false; exitCode = result.exitCode; emit({event: 'exit', ...result});});
+      current.onData(data => {if (pty !== current) return; log += data;});
+      current.onExit(result => {if (pty !== current) return; running = false; exitCode = result.exitCode;});
       return {};
     }
     if (method === 'input') {if (running) pty.write(params.data); return {};}
@@ -47,6 +49,7 @@ export async function runSessionHost(address, {launch = spawn, startRuntime = cr
     throw new Error('Unknown session host request.');
   }
   const server = net.createServer(socket => {
+    socket.setEncoding('utf8');
     let buffer = '';
     socket.on('error', () => {}); socket.on('close', () => clients.delete(socket));
     socket.on('data', chunk => {

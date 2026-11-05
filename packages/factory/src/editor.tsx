@@ -1,3 +1,4 @@
+import {ProviderDialog, type AgentProvider} from './provider-dialog';
 import {ChangeActions} from './change-actions';
 import {MergeChanges} from './merge-changes';
 import {ChangeSummary} from './change-summary';
@@ -21,7 +22,8 @@ export function TaskEditor(props: {runs: ImplementationRun[]; reviews: Review[];
   const latestTaskRun = () => props.runs.filter(row => row.taskId === id).at(-1);
   const sessionReview = () => props.reviews.find(row => row.id === sessionRun()?.id);
   const selectedSession = () => taskSessions().find(session => session.id === activeTab());
-  const [requestId, setRequestId] = createSignal<string>();
+  const [requestId, setRequestId] = createSignal<{id: string; provider: AgentProvider}>();
+  const [providerDialog, setProviderDialog] = createSignal(false);
   const [title, setTitle] = createSignal(task()?.title || '');
   const [description, setDescription] = createSignal(task()?.description || '');
   const [preview, setPreview] = createSignal(false);
@@ -78,17 +80,18 @@ export function TaskEditor(props: {runs: ImplementationRun[]; reviews: Review[];
       await loadSavedTask();
       props.saved(existing ? `FAC-${task()!.number} updated` : 'Task created');
       setConfirmClose(false);
-      if (start) await launchSession();
+      if (start) setProviderDialog(true);
     } catch (error) {setError(error instanceof Error ? error.message : String(error));}
     finally {setBusy(false);}
   }
-  async function launchSession() {
-    const sessionId = requestId() || crypto.randomUUID(); setRequestId(sessionId);
-    const session = await sessionAction(props.connection, '/api/sessions', {id: sessionId, taskId: id, revision: task()!.revision});
+  async function launchSession(provider: AgentProvider) {
+    const sessionId = requestId()?.provider === provider ? requestId()!.id : crypto.randomUUID(); setRequestId({id: sessionId, provider});
+    const session = await sessionAction(props.connection, '/api/sessions', {id: sessionId, taskId: id, revision: task()!.revision, provider});
     await loadSavedTask();
     setActiveTab(session.id); setRequestId(undefined);
   }
-  async function startSession() {
+  async function startSession(provider: AgentProvider) {
+    setProviderDialog(false);
     if (!task() || busy() || !title().trim()) return;
     setBusy(true); setError('');
     try {
@@ -98,7 +101,7 @@ export function TaskEditor(props: {runs: ImplementationRun[]; reviews: Review[];
         await loadSavedTask();
         initial = JSON.stringify(fields());
       }
-      await launchSession();
+      await launchSession(provider);
     } catch (error) {setError(error instanceof Error ? error.message : String(error));}
     finally {setBusy(false);}
   }
@@ -112,7 +115,7 @@ export function TaskEditor(props: {runs: ImplementationRun[]; reviews: Review[];
     <form onSubmit={event => {if (activeTab() !== 'details') event.preventDefault(); else void save(event);}}>
       <header class="editor-header"><span class="breadcrumb"><span id="editor-heading">{task() ? `FAC-${task()!.number}` : 'New task'}</span></span><button type="button" class="icon-button" aria-label="Close task" onClick={close}><Icon name="close"/></button></header>
       <Show when={task()}>
-        <div class="session-tabs" role="tablist" aria-label="Task tabs"><button type="button" role="tab" aria-selected={activeTab() === 'details'} onClick={() => setActiveTab('details')}>Details</button><Show when={props.runs.some(row => row.taskId === id)}><button type="button" role="tab" aria-selected={activeTab() === 'changes'} onClick={() => setActiveTab('changes')}>Change Summary</button></Show><For each={taskSessions()}>{(session, index) => <button type="button" role="tab" aria-selected={activeTab() === session.id} onClick={() => setActiveTab(session.id)}>Session {index() + 1}<Show when={sessionUnread(session)}><span class="unread-dot" role="img" aria-label="Unread agent response" title="Unread agent response"/></Show><span class={`session-dot ${sessionActivity(session)}`} title={sessionActivity(session)}/></button>}</For><button type="button" class="start-session" disabled={busy() || !title().trim() || task()?.archived} onClick={startSession}>{busy() ? 'Working…' : 'Start Session'}</button></div>
+        <div class="session-tabs" role="tablist" aria-label="Task tabs"><button type="button" role="tab" aria-selected={activeTab() === 'details'} onClick={() => setActiveTab('details')}>Details</button><Show when={props.runs.some(row => row.taskId === id)}><button type="button" role="tab" aria-selected={activeTab() === 'changes'} onClick={() => setActiveTab('changes')}>Change Summary</button></Show><For each={taskSessions()}>{(session, index) => <button type="button" role="tab" aria-selected={activeTab() === session.id} onClick={() => setActiveTab(session.id)}>{session.snapshot.provider === 'claude' ? 'Claude' : 'Codex'} {index() + 1}<Show when={sessionUnread(session)}><span class="unread-dot" role="img" aria-label="Unread agent response" title="Unread agent response"/></Show><span class={`session-dot ${sessionActivity(session)}`} title={sessionActivity(session)}/></button>}</For><button type="button" class="start-session" disabled={busy() || !title().trim() || task()?.archived} onClick={() => setProviderDialog(true)}>{busy() ? 'Working…' : 'Start Session'}</button></div>
       </Show>
       <Show when={activeTab() === 'details'}>
       <div class="editor-scroll">
@@ -136,5 +139,6 @@ export function TaskEditor(props: {runs: ImplementationRun[]; reviews: Review[];
       <Show when={activeTab() !== 'details' && error()}><div class="session-error" role="alert">{error()}</div></Show>
       <Show when={confirmClose()}><div class="discard" role="alert"><span>Discard unsaved changes?</span><button type="button" class="button" onClick={() => setConfirmClose(false)}>Keep editing</button><button type="button" class="button danger" onClick={() => leave()}>Discard</button></div></Show>
     </form>
-  </aside>;
+  <Show when={providerDialog()}><ProviderDialog choose={provider => void startSession(provider)} close={() => setProviderDialog(false)}/></Show>
+    </aside>;
 }

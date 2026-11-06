@@ -1,7 +1,10 @@
 import {createEffect, onCleanup, onMount} from 'solid-js';
 import {doubleTapGesture} from './double-tap';
 import type {Viewport} from './viewport';
-import {trackpadGesture, type TrackpadFrame} from './trackpad-gesture';
+import {coastStep, trackpadGesture, type TrackpadFrame} from './trackpad-gesture';
+
+// Pixels per millisecond. Below this a release stays put and a coast ends.
+const minCoastSpeed = .05;
 
 export function nativeTrackpad(viewport: () => HTMLElement, enabled: () => boolean,
   read: () => Viewport, write: (view: Viewport) => void, setActive: (active: boolean) => void) {
@@ -17,13 +20,29 @@ export function nativeTrackpad(viewport: () => HTMLElement, enabled: () => boole
     pending = next;
     if (!renderFrame) renderFrame = requestAnimationFrame(flush);
   };
+  let coastFrame = 0;
+  const stopCoast = () => {cancelAnimationFrame(coastFrame); coastFrame = 0;};
+  const coast = (start: {x: number; y: number}) => {
+    if (Math.hypot(start.x, start.y) < minCoastSpeed) return;
+    let velocity = start, last = performance.now();
+    const step = (now: number) => {
+      const next = coastStep(velocity, Math.max(0, now - last));
+      const view = read();
+      last = now; velocity = next.velocity;
+      write({zoom: view.zoom, pan: {x: view.pan.x + next.travel.x, y: view.pan.y + next.travel.y}});
+      coastFrame = Math.hypot(velocity.x, velocity.y) < minCoastSpeed ? 0 : requestAnimationFrame(step);
+    };
+    coastFrame = requestAnimationFrame(step);
+  };
   const activate = (value: boolean) => {activated = value; setActive(value);};
-  const reset = () => {cancel(); gesture.reset(); doubleTap.reset(); activate(false);};
+  const reset = () => {cancel(); stopCoast(); gesture.reset(); doubleTap.reset(); activate(false);};
   createEffect(() => {if (!enabled()) reset();});
   onMount(() => {
     const listener = (event: Event) => {
       const frame = (event as CustomEvent<TrackpadFrame>).detail;
       const rect = viewport().getBoundingClientRect();
+      // Fingers back on the trackpad catch a coast, like native scrolling.
+      if (frame.touches.length >= 2) stopCoast();
       if (!enabled() || document.hidden) {
         if (gesture.tracking) {suppressUntil = performance.now() + 200;}
         reset(); return;
@@ -34,8 +53,12 @@ export function nativeTrackpad(viewport: () => HTMLElement, enabled: () => boole
       if ((!frame.command && !active) || frame.cancelled || frame.touches.length !== 2) {
         if (gesture.tracking) suppressUntil = performance.now() + 200;
         // Preserve the final movement on a normal lift; interruptions discard it.
-        if (!frame.cancelled && frame.touches.length < 2) flush(); else cancel();
-        gesture.reset(); return;
+        const lifted = !frame.cancelled && frame.touches.length < 2;
+        const fling = lifted ? gesture.fling(frame.timestamp ?? performance.now()) : undefined;
+        if (lifted) flush(); else cancel();
+        gesture.reset();
+        if (fling) coast(fling);
+        return;
       }
       // A replacement contact must rebase on the latest result, even before paint.
       const next = gesture.update({...frame, command: frame.command || active, anchor: {x: frame.anchor.x - rect.left, y: frame.anchor.y - rect.top}}, pending ?? read());
@@ -43,15 +66,19 @@ export function nativeTrackpad(viewport: () => HTMLElement, enabled: () => boole
       schedule(next);
     };
     const abort = () => {reset(); suppressUntil = 0;};
-    const release = (event: KeyboardEvent) => {if (event.key === 'Meta' && !activated) abort();};
-    const nativeRelease = (event: Event) => {if ((event as CustomEvent).detail === false && !activated) abort();};
+    // Letting go of Command after a flick must not end the coast.
+    const release = (event: KeyboardEvent) => {if (event.key === 'Meta' && !activated && !coastFrame) abort();};
+    const nativeRelease = (event: Event) => {if ((event as CustomEvent).detail === false && !activated && !coastFrame) abort();};
     const visibility = () => {if (document.hidden) abort();};
+    const surface = viewport();
+    surface.addEventListener('pointerdown', stopCoast, true);
     window.addEventListener('hydra-trackpad', listener);
     window.addEventListener('hydra-command-state', nativeRelease);
     window.addEventListener('blur', abort);
     window.addEventListener('keyup', release, true);
     document.addEventListener('visibilitychange', visibility);
     onCleanup(() => {
+      surface.removeEventListener('pointerdown', stopCoast, true);
       window.removeEventListener('hydra-trackpad', listener);
       window.removeEventListener('hydra-command-state', nativeRelease);
       window.removeEventListener('blur', abort);

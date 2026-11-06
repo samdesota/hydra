@@ -1,12 +1,15 @@
 import {EditorState, Plugin} from 'prosemirror-state';
 import {parser} from './markdown-schema';
 
-// A real paragraph provides a native caret target below every table, including
-// newly inserted tables and tables loaded from Markdown with no trailing text.
+// A real paragraph provides a native caret target below every table and final
+// image row, including those loaded from Markdown with no trailing text.
 function missingParagraphs(state: EditorState) {
   const positions: number[] = [];
   state.doc.descendants((node, pos, parent, index) => {
-    if (node.type.name === 'table' && parent?.maybeChild(index + 1)?.type.name !== 'paragraph') positions.push(pos + node.nodeSize);
+    const next = parent?.maybeChild(index + 1);
+    const table = node.type.name === 'table' && next?.type.name !== 'paragraph';
+    const image = parent === state.doc && !next && node.lastChild?.type.name === 'image';
+    if (table || image) positions.push(pos + node.nodeSize);
   });
   if (!positions.length) return;
   const tr = state.tr;

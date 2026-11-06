@@ -4,7 +4,7 @@ const activities: [RegExp, string, string][] = [
   [/^(web_?search|web_run)$/i, 'Searching the web', 'Searched the web'],
   [/^(web_?fetch)$/i, 'Reading web pages', 'Read web pages'],
   [/^(read_whiteboard|read_whiteboard_card|view_whiteboard_image)$/i, 'Reading the board', 'Read the board'],
-  [/^(create|update|delete)_whiteboard_card$/i, 'Editing the board', 'Edited the board'],
+  [/^((create|update|delete)_whiteboard_card|add_whiteboard_markdown_image)$/i, 'Editing the board', 'Edited the board'],
   [/^(read|read_file|readfile)$/i, 'Reading files', 'Read files'],
   [/^(glob|grep|search_files|list_files|list_directory)$/i, 'Searching files', 'Searched files'],
   [/^(edit|write|multiedit|notebookedit|write_file|edit_file|apply_patch|fileChange)$/i, 'Editing files', 'Edited files'],

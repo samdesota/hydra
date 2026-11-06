@@ -1,7 +1,7 @@
 import {hydb, id, text, json} from '@438d/hydb';
 import {hyapp, createClientCommandFactory, createCommandContract} from '@438d/hyapp';
 import {z} from 'zod';
-import {emojiSchema, assetSchema, groupSchema, boardSchema, cardSchema, cardPatchSchema, emptyBoard, type Board} from './model.ts';
+import {emojiSchema, assetSchema, groupSchema, boardSchema, cardAssetIds, cardSchema, cardPatchSchema, emptyBoard, type Board} from './model.ts';
 
 // Membership arrays preserve the existing paint order and let a transaction resolve
 // its children by primary key (HyDB transactions do not expose query/scan).
@@ -57,7 +57,7 @@ export function applyChange(current: Board | undefined, input: Change): Board {
   if (input.type === 'rename') board.title = input.title;
   if (input.type === 'putAsset') board.assets = [...board.assets.filter(asset => asset.id !== input.asset.id), input.asset];
   if (input.type === 'removeAsset') {
-    if (board.cards.some(card => card.assetId === input.assetId || card.files?.some(file => file.assetId === input.assetId))) throw new Error('File is still referenced by a card');
+    if (board.cards.some(card => cardAssetIds(card).includes(input.assetId))) throw new Error('File is still referenced by a card');
     board.assets = board.assets.filter(asset => asset.id !== input.assetId);
   }
   if (input.type === 'putCard') {
@@ -102,6 +102,6 @@ export function applyChange(current: Board | undefined, input: Change): Board {
     board.groups = board.groups?.map(group => ({...group, cardIds: group.cardIds.filter(id => board.cards.some(card => card.id === id))}))
       .filter(group => group.cardIds.length);
   }
-  board.assets = board.assets.filter(asset => 'sha256' in asset || board.cards.some(card => card.assetId === asset.id || card.files?.some(file => file.assetId === asset.id)));
+  board.assets = board.assets.filter(asset => 'sha256' in asset || board.cards.some(card => cardAssetIds(card).includes(asset.id)));
   return boardSchema.parse(board);
 }

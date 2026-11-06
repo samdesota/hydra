@@ -14,7 +14,7 @@ import {nativeTrackpad} from './trackpad';
 import {commandShield} from './command-shield';
 import {For, Show, batch, createEffect, createMemo, createSignal, onCleanup, type Accessor, type JSX} from 'solid-js';
 import {BoardCard, type CardPatch} from './card';
-import {sampleCode, serializeBoard, type Board, type Card} from './model';
+import {sampleCode, serializeBoard, type Asset, type Board, type Card} from './model';
 import type {Repository} from './repository';
 import {defaultViewport, fitViewport, transformViewport, viewportStore, type Viewport} from './viewport';
 
@@ -27,7 +27,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   onChange?: (change: Change) => Promise<void>;
   onPatch?: (id: string, patch: CardPatch) => Promise<void>; onDelete?: (id: string) => void;
   report?: (error: unknown) => void; onAdd?: (kind: Card['kind'], position: Placement, url?: string) => void;
-  openLink?: (url: string) => void; onImage?: (file: File, position: Placement) => void; onRename?: (title: string) => void; status?: string}) {
+  openLink?: (url: string) => void; onImage?: (file: File, position: Placement) => void; uploadImage?: (file: File) => Promise<Asset>; onRename?: (title: string) => void; status?: string}) {
   const [fullscreen, setFullscreen] = createSignal<string>();
   createEffect(() => {if (!props.board.cards.some(card => card.id === fullscreen())) setFullscreen(undefined);});
   function centerCard(rect: Rect) {
@@ -139,6 +139,8 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   let upload!: HTMLInputElement;
   let menu!: HTMLDivElement;
   let imagePosition: {x: number; y: number} | undefined;
+  let imageCard: string | undefined;
+  let dropEditor: MarkdownControls | undefined;
   const [menuPosition, setMenuPosition] = createSignal({x: 0, y: 0});
   const worldPoint = (event: MouseEvent) => {const r = viewport.getBoundingClientRect(); return {x: (event.clientX - r.left - pan().x) / zoom(), y: (event.clientY - r.top - pan().y) / zoom()};};
   const center = () => ({x: (viewport.clientWidth / 2 - pan().x) / zoom() - 170, y: (viewport.clientHeight / 2 - pan().y) / zoom() - 140});
@@ -193,6 +195,20 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
     cancelPan?.(); resetPlacement(); placementUrl = url; setPlacing(kind); viewport.focus({preventScroll: true});
   }
 
+  const markdownCard = (event: Event) => {
+    const id = (event.target as HTMLElement).closest<HTMLElement>('.wb-card')?.dataset.cardId;
+    return id && markdownEditors.has(id) ? id : undefined;
+  };
+  const clearDrop = () => {dropEditor?.previewDrop(); dropEditor = undefined;};
+  // Upload first, then insert once so a batch is one undo step.
+  async function insertImages(id: string, files: File[], at?: number) {
+    const images = [];
+    for (const file of files) {
+      try {images.push({assetId: (await props.uploadImage!(file)).id, alt: file.name.replace(/\.[^.]+$/, '')});}
+      catch (error) {props.report?.(error);}
+    }
+    if (images.length) markdownEditors.get(id)?.insertImages(images, at);
+  }
   async function exportBoard() {
     try {
       const portable = {...props.board, assets: await Promise.all(props.board.assets.map(async asset => {const data = asset.data || await props.resolveFile?.(asset.id); if (!data) throw new Error('Cannot export missing file: ' + asset.name); return {...asset, data};}))};
@@ -210,7 +226,9 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
         <Show when={!props.readonly} fallback={<strong>{props.board.title}</strong>}><input aria-label="Whiteboard title" value={props.board.title} maxLength={100}
           onChange={event => { const title = event.currentTarget.value.trim(); if (title) props.onRename?.(title); else event.currentTarget.value = props.board.title; }}/></Show></div>
       <Show when={!props.readonly}><input class="wb-file" ref={upload} type="file" accept="image/png,image/jpeg,image/gif,image/webp" aria-label="Upload image" onChange={event => {
-        const file = event.currentTarget.files?.[0]; if (file) props.onImage?.(file, imagePosition || center()); event.currentTarget.value = '';
+        const file = event.currentTarget.files?.[0];
+        if (file && imageCard) void insertImages(imageCard, [file]); else if (file) props.onImage?.(file, imagePosition || center());
+        event.currentTarget.value = '';
       }}/></Show>
       <div class="wb-toolbar-end"><Show when={!props.readonly && selectedIds().length}><span class="wb-status">{selectedIds().length} selected</span><Show when={selectedGroups().length}><button onClick={() => {for (const group of selectedGroups()) void change({type: 'removeGroup', id: props.board.id, groupId: group.id});}}>Ungroup</button></Show></Show><div class="wb-zoom" role="group" aria-label="Canvas zoom"><button aria-label="Zoom out" onClick={() => zoomTo(zoom() / 1.2)}>−</button><button aria-label="Reset view" onClick={() => batch(() => {setZoom(1); setPan({x: 0, y: 0});})}>{Math.round(zoom() * 100)}%</button><button aria-label="Zoom in" onClick={() => zoomTo(zoom() * 1.2)}>＋</button></div><Show when={props.readonly || (props.status && props.status !== 'Saved locally')}><span class="wb-status" role="status">{props.readonly ? 'Read only' : props.status}</span></Show><button onClick={exportBoard}>Export</button></div>
     </header>
@@ -250,10 +268,19 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
         event.preventDefault(); const rect = viewport.getBoundingClientRect();
         if (event.ctrlKey) zoomTo(zoom() * Math.exp(-event.deltaY * .01), event.clientX - rect.left, event.clientY - rect.top);
         else setPan({x: pan().x - event.deltaX, y: pan().y - event.deltaY});
-      }} onDragOver={event => {if (!props.readonly && event.dataTransfer?.types.includes('Files')) event.preventDefault();}}
+      }} onDragOver={event => {
+        if (props.readonly || !event.dataTransfer?.types.includes('Files')) return;
+        event.preventDefault();
+        const id = markdownCard(event), editor = id ? markdownEditors.get(id) : undefined;
+        if (dropEditor !== editor) dropEditor?.previewDrop();
+        dropEditor = editor; editor?.previewDrop({x: event.clientX, y: event.clientY});
+      }} onDragLeave={event => {if (!viewport.contains(event.relatedTarget as Node | null)) clearDrop();}}
       onDrop={event => {
+        clearDrop();
         if (props.readonly) return; event.preventDefault(); const rect = viewport.getBoundingClientRect();
-        const file = event.dataTransfer?.files[0]; if (file) props.onImage?.(file, {x: (event.clientX - rect.left - pan().x) / zoom(), y: (event.clientY - rect.top - pan().y) / zoom()});
+        const id = markdownCard(event), files = [...event.dataTransfer?.files || []];
+        if (id && files.length) {void insertImages(id, files, markdownEditors.get(id)!.previewDrop({x: event.clientX, y: event.clientY})); markdownEditors.get(id)!.previewDrop(); return;}
+        const file = files[0]; if (file) props.onImage?.(file, {x: (event.clientX - rect.left - pan().x) / zoom(), y: (event.clientY - rect.top - pan().y) / zoom()});
       }}>
       <Show when={!props.board.cards.length}><div class="wb-welcome"><span>ROOM FOR YOUR NEXT IDEA</span><h1>Start anywhere.</h1><p>Double-click to write a thought. Right-click to add a card, or drop an image anywhere.</p></div></Show>
       <Show when={placing()}><div popover="manual" class="wb-placement-input" ref={element => {
@@ -275,7 +302,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
           </div>;
         }}</For>
         <For each={props.board.cards.map(card => card.id)}>{id => <BoardCard card={displayedCard(props.board.cards.find(card => card.id === id)!)} selected={selectedIds().includes(id) && !selectedGroups().some(group => group.id === selectedGroup() && group.cardIds.includes(id))}
-          onMarkdownReady={controls => {if (controls) markdownEditors.set(id, controls); else markdownEditors.delete(id);}}
+          onMarkdownImages={files => void insertImages(id, files)} onMarkdownReady={controls => {if (controls) markdownEditors.set(id, controls); else markdownEditors.delete(id);}}
           fullscreen={fullscreen() === id} obscured={!!fullscreen() && fullscreen() !== id}
           onFullscreen={() => setFullscreen(id)} onExitFullscreen={() => setFullscreen(undefined)} onCenter={() => centerCard(bounds()[id] || displayedCard(props.board.cards.find(card => card.id === id)!))}
           onSelect={extend => {
@@ -299,7 +326,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       items[(current + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
     }}>
       <button role="menuitem" onClick={() => {menu.hidePopover(); props.onAdd?.('markdown', menuPosition());}}>Markdown card</button>
-      <button role="menuitem" onClick={() => {menu.hidePopover(); imagePosition = menuPosition(); upload.click();}}>Image card</button>
+      <button role="menuitem" onClick={() => {menu.hidePopover(); imageCard = undefined; imagePosition = menuPosition(); upload.click();}}>Image card</button>
       <button role="menuitem" onClick={() => {menu.hidePopover(); props.onAdd?.('mindmap', menuPosition());}}>New mindmap</button>
       <button role="menuitem" onClick={() => {menu.hidePopover(); props.onAdd?.('code', menuPosition());}}>Code card</button>
       <Show when={props.browser}><button role="menuitem" onClick={() => {menu.hidePopover(); beginPlacement('browser');}}>New Web Pane</button></Show>
@@ -309,7 +336,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       const group = props.board.groups?.find(group => group.id === id());
       if (group) await change(all ? {type: 'removeCards', id: props.board.id, cardIds: group.cardIds} : {type: 'removeGroup', id: props.board.id, groupId: group.id});
     }}/>}</Show>
-    <Show when={cardMenu()} keyed>{target => <CardMenu target={target} spelling={target.spelling} checkSpelling={props.checkSpelling} onCorrect={value => {markdownEditors.get(target.id)?.correct(target.spelling!, value); setCardMenu(undefined);}} column={target.column} onRow={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeRow(action);}} onColumn={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeColumn(action);}} onInsert={markdownEditors.has(target.id) ? value => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.insert(value);} : undefined} grouped={!!props.board.groups?.some(group => group.cardIds.includes(target.id))} onClose={() => {setCardMenu(undefined); viewport.focus({preventScroll: true});}} onAction={remove => {
+    <Show when={cardMenu()} keyed>{target => <CardMenu target={target} spelling={target.spelling} checkSpelling={props.checkSpelling} onCorrect={value => {markdownEditors.get(target.id)?.correct(target.spelling!, value); setCardMenu(undefined);}} column={target.column} onRow={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeRow(action);}} onColumn={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeColumn(action);}} onInsert={markdownEditors.has(target.id) ? value => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.insert(value);} : undefined} onImage={markdownEditors.has(target.id) ? () => {setCardMenu(undefined); imageCard = target.id; upload.click();} : undefined} grouped={!!props.board.groups?.some(group => group.cardIds.includes(target.id))} onClose={() => {setCardMenu(undefined); viewport.focus({preventScroll: true});}} onAction={remove => {
       void change(remove ? {type: 'removeFromGroup', id: props.board.id, cardId: target.id} : {type: 'removeCard', id: props.board.id, cardId: target.id});
     }}/>}</Show>
     <Show when={expandedAsset()}>{asset => <FileImage expanded asset={asset()} resolveFile={props.resolveFile} alt={expandedCard()?.content || asset().name} onClose={() => {setExpanded(undefined); queueMicrotask(() => imageTrigger?.focus({preventScroll: true}));}}/>}</Show>
@@ -335,16 +362,19 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; che
     void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), kind, width: 340, height: 300, ...position, ...(kind === 'conversation' ? {sessionId: crypto.randomUUID()} : {}),
       content: kind === 'mindmap' ? JSON.stringify(newMindmap()) : kind === 'code' ? sampleCode : kind === 'browser' ? url || 'about:blank' : ''}}).catch(() => {});
   }
+  async function upload(file: File) {
+    if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type) || file.size > MAX_FILE_BYTES) throw new Error('Choose a PNG, JPEG, GIF or WebP image under 20 MiB.');
+    const data = await new Promise<string>((resolve, reject) => {const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file);});
+    return props.repository.uploadFile(props.id, file.name.slice(0, 300) || 'Pasted image', data.slice(data.indexOf(',') + 1));
+  }
   async function image(file: File, position: {x: number; y: number}) {
     try {
-      if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type) || file.size > MAX_FILE_BYTES) throw new Error('Choose a PNG, JPEG, GIF or WebP image under 20 MiB.');
-      const data = await new Promise<string>((resolve, reject) => {const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file);});
-      const asset = await props.repository.uploadFile(props.id, file.name.slice(0, 300), data.slice(data.indexOf(',') + 1));
+      const asset = await upload(file);
       await change({type: 'putCard', id: props.id, asset, card: {id: crypto.randomUUID(), kind: 'image', ...position, width: 340, height: 300, content: file.name, assetId: asset.id}});
     } catch (cause) { report(cause); }
   }
   return <><Show when={board()} fallback={<div class="wb-missing">{storageError() || 'This whiteboard could not be found.'}<Show when={storageError()}><button onClick={() => {void props.repository.refresh().catch(report);}}>Retry storage connection</button></Show></div>}>{value =>
-    <Whiteboard checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} conversation={props.conversation} browser={props.browser} integration={props.integration} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
+    <Whiteboard checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} conversation={props.conversation} browser={props.browser} integration={props.integration} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} uploadImage={upload} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
       onChange={change} onRename={title => {void change({type: 'rename', id: props.id, title}).catch(() => {});}}
       onPatch={(cardId, patch) => change({type: 'patchCard', id: props.id, cardId, patch})}
       onDelete={cardId => {void change({type: 'removeCard', id: props.id, cardId}).catch(() => {});}}/>

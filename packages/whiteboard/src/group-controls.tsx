@@ -27,7 +27,7 @@ export function GroupDeleteDialog(props: {title: string; onClose(): void; onRemo
   </dialog>;
 }
 
-export function CardMenu(props: {spelling?: SpellingTarget; checkSpelling?: SpellingCheck; onCorrect?: (value: string) => void; target: {id: string; x: number; y: number}; grouped: boolean; column?: TableContext; onColumn?: (action: ColumnAction) => void; onRow?: (action: RowAction) => void; onInsert?: (value: MarkdownInsertion) => void; onClose(): void; onAction(remove: boolean): void}) {
+export function CardMenu(props: {spelling?: SpellingTarget; checkSpelling?: SpellingCheck; onCorrect?: (value: string) => void; target: {id: string; x: number; y: number}; grouped: boolean; column?: TableContext; onColumn?: (action: ColumnAction) => void; onRow?: (action: RowAction) => void; onInsert?: (value: MarkdownInsertion) => void; onImage?: () => void; onClose(): void; onAction(remove: boolean): void}) {
   let menu!: HTMLDivElement;
   const [table, setTable] = createSignal(false);
   const elements: [MarkdownElement, string][] = [['paragraph', 'Paragraph'], ['heading', 'Heading 1'], ['subheading', 'Heading 2'], ['bullet_list', 'Bulleted list'], ['ordered_list', 'Numbered list'], ['blockquote', 'Quote'], ['code_block', 'Code block'], ['horizontal_rule', 'Divider']];
@@ -55,6 +55,7 @@ export function CardMenu(props: {spelling?: SpellingTarget; checkSpelling?: Spel
       <div class="wb-menu-label">Insert Markdown</div>
       <For each={elements}>{([element, label]) => <button role="menuitem" onClick={() => props.onInsert?.({element})}>{label}</button>}</For>
       <button role="menuitem" aria-haspopup="dialog" onClick={() => setTable(true)}>Table…</button>
+      <Show when={props.onImage}><button role="menuitem" onClick={() => props.onImage?.()}>Image…</button></Show>
       <hr/>
     </Show>
     <button role="menuitem" onClick={() => action(false)}>Delete card</button>

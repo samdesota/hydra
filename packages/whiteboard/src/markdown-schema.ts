@@ -24,6 +24,8 @@ export const schema = new Schema({
 
 export const parser = new MarkdownParser(schema, new MarkdownIt('commonmark', {html: false}).enable('table'), {
   ...defaultMarkdownParser.tokens,
+  // The default keeps only the first child, cutting alt text at any escape.
+  image: {node: 'image', getAttrs: token => ({src: token.attrGet('src'), title: token.attrGet('title') || null, alt: token.children?.map(child => child.content).join('') || null})},
   table: {block: 'table'}, thead: {block: 'table_head'}, tbody: {block: 'table_body'}, tr: {block: 'table_row'},
   th: {block: 'table_header', getAttrs: token => ({align: token.attrGet('style')?.replace('text-align:', '') || null})},
   td: {block: 'table_cell', getAttrs: token => ({align: token.attrGet('style')?.replace('text-align:', '') || null})},

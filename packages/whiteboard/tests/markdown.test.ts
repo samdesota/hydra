@@ -82,3 +82,72 @@ test('spelling skips punctuation and code; supports Unicode and apostrophes', ()
   doc.descendants((node, pos) => {if (node.type.name === 'code_block') codePos = pos + 2;});
   assert.equal(spellingTarget(doc, codePos), undefined);
 });
+
+import {marked, type Tokens} from 'marked';
+import {addMarkdownImage, imageSource, markdownAssetIds, markdownImage, parseImageSource} from '../src/markdown-image';
+import {deleteImageRow, insertImages} from '../src/markdown-insert';
+import {NodeSelection} from 'prosemirror-state';
+import {parseEditorMarkdown} from '../src/table-paragraphs';
+import {cardAssetIds, type Card} from '../src/model';
+
+const assetId = '6f1d2c3b-4a5e-4f60-8a7b-1c2d3e4f5a6b';
+test('image references round-trip widths and reject other sources', () => {
+  assert.equal(imageSource(assetId), `hydra-asset:${assetId}`);
+  assert.deepEqual(parseImageSource(imageSource(assetId, 60)), {assetId, width: 60});
+  assert.equal(parseImageSource(imageSource(assetId, 3))?.width, 10);
+  for (const source of ['https://example.com/a.png', 'data:image/png;base64,AAAA', 'hydra-asset:nope']) assert.equal(parseImageSource(source), undefined);
+});
+test('Markdown images survive the editor round trip with width and escaped alt text', () => {
+  const source = `Intro\n\n${markdownImage({assetId, alt: 'Soup [v2]\nphoto', width: 40})}\n\nAfter`;
+  const doc = parser.parse(source), image = doc.child(1).firstChild!;
+  assert.equal(image.type.name, 'image');
+  assert.equal(image.attrs.alt, 'Soup [v2] photo');
+  assert.deepEqual(parseImageSource(image.attrs.src), {assetId, width: 40});
+  assert.deepEqual(parser.parse(serializer.serialize(doc)).toJSON(), doc.toJSON());
+});
+test('the read-only renderer receives asset references intact', () => {
+  const paragraph = marked.lexer(markdownImage({assetId, alt: 'Soup', width: 40}))[0] as Tokens.Paragraph;
+  const image = paragraph.tokens[0] as Tokens.Image;
+  assert.equal(image.text, 'Soup');
+  assert.deepEqual(parseImageSource(image.href), {assetId, width: 40});
+});
+test('agent image placement keeps existing text and separates rows', () => {
+  const row = `![Soup](hydra-asset:${assetId})`;
+  assert.equal(addMarkdownImage('Recipe\n', {assetId, alt: 'Soup'}), `Recipe\n\n${row}`);
+  assert.equal(addMarkdownImage('\nRecipe', {assetId, alt: 'Soup'}, 'start'), `${row}\n\nRecipe`);
+  assert.equal(addMarkdownImage('', {assetId, alt: 'Soup'}), row);
+});
+test('image rows insert after the block, at drop boundaries, and leave a caret below', () => {
+  const rows = (state: EditorState) => Array.from({length: state.doc.childCount}, (_, i) => state.doc.child(i).firstChild?.type.name === 'image' ? 'image' : state.doc.child(i).textContent);
+  const doc = parser.parse('Before\n\nAfter');
+  const state = EditorState.create({doc, selection: TextSelection.create(doc, 3)});
+  const selected = state.apply(insertImages(state, [{assetId, alt: 'One'}]));
+  assert.deepEqual(rows(selected), ['Before', 'image', 'After']);
+  assert.equal(selected.selection.$from.parent.textContent, 'After');
+  const dropped = state.apply(insertImages(state, [{assetId}, {assetId}], 0));
+  assert.deepEqual(rows(dropped), ['image', 'image', 'Before', 'After']);
+  const end = state.apply(insertImages(state, [{assetId}], doc.content.size));
+  assert.deepEqual(rows(end), ['Before', 'After', 'image', '']);
+  assert.equal(end.selection.$from.parent.content.size, 0);
+  const empty = EditorState.create({doc: parser.parse('')});
+  assert.deepEqual(rows(empty.apply(insertImages(empty, [{assetId}], 0))), ['image', '']);
+  assert.equal(parseEditorMarkdown(`![a](${imageSource(assetId)})`).childCount, 2);
+});
+test('deleting a selected image removes its row but keeps text beside it', () => {
+  const remove = (source: string, pos: number) => {
+    const doc = parser.parse(source);
+    let state = EditorState.create({doc, selection: NodeSelection.create(doc, pos)});
+    const handled = deleteImageRow(state, tr => {state = state.apply(tr);});
+    return {handled, text: serializer.serialize(state.doc)};
+  };
+  const row = markdownImage({assetId, alt: 'Soup'});
+  assert.deepEqual(remove(`Before\n\n${row}\n\nAfter`, 9), {handled: true, text: 'Before\n\nAfter'});
+  assert.equal(remove(`${row} caption`, 1).handled, false);
+  assert.equal(remove(row, 1).handled, false);
+});
+test('Markdown cards count their image references as in use', () => {
+  const card = {id: crypto.randomUUID(), kind: 'markdown', x: 0, y: 0, width: 300, height: 200, content: `![a](${imageSource(assetId, 50)}) ![b](${imageSource(assetId)})`} as Card;
+  assert.deepEqual(markdownAssetIds(card.content), [assetId]);
+  assert.deepEqual(cardAssetIds(card), [assetId]);
+  assert.deepEqual(cardAssetIds({...card, kind: 'code'}), []);
+});

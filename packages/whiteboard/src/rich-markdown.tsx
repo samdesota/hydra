@@ -4,9 +4,11 @@ import {parseEditorMarkdown, tableParagraphs} from './table-paragraphs';
 import {addTableRow, backspaceTableRow, changeColumn, removeTableRow, tableCell} from './markdown-table';
 import {tableColumnButtons} from './table-column-buttons';
 import {createEffect, onCleanup, onMount} from 'solid-js';
-import {insertMarkdown, type MarkdownControls} from './markdown-insert';
+import {deleteImageRow, insertImages, insertMarkdown, type MarkdownControls} from './markdown-insert';
+import {dropPosition, imageView} from './markdown-image-view';
+import type {ImageResolver} from './markdown-image';
 import {Slice} from 'prosemirror-model';
-import {EditorState, TextSelection} from 'prosemirror-state';
+import {EditorState, NodeSelection, TextSelection} from 'prosemirror-state';
 import {EditorView} from 'prosemirror-view';
 import {parser, serializer, schema} from './markdown-schema';
 import {InputRule, inputRules, wrappingInputRule, textblockTypeInputRule, undoInputRule} from 'prosemirror-inputrules';
@@ -23,10 +25,28 @@ function markRule(pattern: RegExp, name: string) {
   });
 }
 
-export function RichMarkdown(props: {text: string; onChange: (text: string) => void; onReady?: (controls: MarkdownControls | undefined) => void}) {
+// Apply the smallest replacement, keeping the caret, undo history and loaded images.
+function applyOutsideText(view: EditorView, text: string) {
+  const next = parseEditorMarkdown(text), {doc} = view.state;
+  const start = doc.content.findDiffStart(next.content);
+  if (start === null) return;
+  let {a, b} = doc.content.findDiffEnd(next.content)!;
+  const overlap = start - Math.min(a, b);
+  if (overlap > 0) {a += overlap; b += overlap;}
+  let tr = view.state.tr.replace(start, a, next.slice(start, b));
+  if (!tr.doc.eq(next)) tr = view.state.tr.replaceWith(0, doc.content.size, next.content);
+  view.dispatch(tr.setMeta('addToHistory', false).setMeta(outsideText, true));
+}
+const outsideText = 'wb-outside-text';
+
+export function RichMarkdown(props: {text: string; onChange: (text: string) => void; onReady?: (controls: MarkdownControls | undefined) => void; resolveImage: ImageResolver; onImages?: (files: File[]) => void}) {
   let host!: HTMLDivElement;
+  let dropLine!: HTMLDivElement;
   let view: EditorView | undefined;
   let local = props.text;
+  // Saved text arrives after the editor may have moved on. Recognize those echoes
+  // so they are not mistaken for agent edits and undo newer typing.
+  const sent: string[] = [];
   onMount(() => {
     view = new EditorView(host, {
       state: EditorState.create({doc: parseEditorMarkdown(props.text), plugins: [
@@ -38,24 +58,29 @@ export function RichMarkdown(props: {text: string; onChange: (text: string) => v
           textblockTypeInputRule(/^```$/, schema.nodes.code_block),
           markRule(/\*\*([^*]+)\*\*$/, 'strong'), markRule(/_([^_]+)_$/, 'em'), markRule(/`([^`]+)`$/, 'code'),
         ]}),
-        keymap({'Mod-z': undo, 'Mod-Shift-z': redo, 'Mod-y': redo, Backspace: chainCommands(backspaceTableRow, undoInputRule),
+        keymap({'Mod-z': undo, 'Mod-Shift-z': redo, 'Mod-y': redo, Backspace: chainCommands(deleteImageRow, backspaceTableRow, undoInputRule), Delete: deleteImageRow,
           'Mod-b': toggleMark(schema.marks.strong), 'Mod-i': toggleMark(schema.marks.em),
           Enter: chainCommands(addTableRow, splitListItem(schema.nodes.list_item)), Tab: sinkListItem(schema.nodes.list_item), 'Shift-Tab': liftListItem(schema.nodes.list_item)}),
         keymap(baseKeymap), history(), tableParagraphs(),
       ]}),
+      nodeViews: {image: imageView(props.resolveImage)},
       attributes: {class: 'wb-markdown wb-rich-editor', spellcheck: 'true', role: 'textbox', 'aria-label': 'Markdown card', 'aria-multiline': 'true', 'data-placeholder': 'Write a thought…'},
       dispatchTransaction(transaction) {
         view!.updateState(view!.state.apply(transaction));
-        if (transaction.docChanged) {local = serializer.serialize(view!.state.doc); props.onChange(local);}
+        if (transaction.docChanged && !transaction.getMeta(outsideText)) {local = serializer.serialize(view!.state.doc); sent.push(local); props.onChange(local);}
       },
       // Read plain Markdown from the clipboard without parsing arbitrary HTML in Hydra's privileged shell.
       handleDOMEvents: {paste(editor, event) {
+        const images = [...event.clipboardData?.files || []].filter(file => file.type.startsWith('image/'));
+        if (images.length && props.onImages) {event.preventDefault(); props.onImages(images); return true;}
         const text = event.clipboardData?.getData('text/plain');
         if (text === undefined) return false;
         event.preventDefault();
         editor.dispatch(closeHistory(editor.state.tr).replaceSelection(new Slice(parser.parse(text)!.content, 0, 0)).scrollIntoView());
         return true;
       }},
+      // The whiteboard viewport places dropped files; don't also paste their HTML or text.
+      handleDrop: (_view, event) => !!(event as DragEvent).dataTransfer?.files.length,
       handleClick(_view, _pos, event) {if ((event.target as HTMLElement).closest('a')) {event.preventDefault(); return true;} return false;},
     });
     onCleanup(tableColumnButtons(view, host));
@@ -77,11 +102,26 @@ export function RichMarkdown(props: {text: string; onChange: (text: string) => v
       view!.focus();
     }, activate(x, y) {
       const position = view!.posAtCoords({left: x, top: y});
-      if (position) view!.dispatch(view!.state.tr.setSelection(TextSelection.near(view!.state.doc.resolve(position.pos))));
+      // A click on an inactive card arrives here, not through ProseMirror's own selection.
+      const {doc} = view!.state, image = position && position.inside >= 0 && doc.nodeAt(position.inside)?.type === schema.nodes.image;
+      if (position) view!.dispatch(view!.state.tr.setSelection(image ? NodeSelection.create(doc, position.inside) : TextSelection.near(doc.resolve(position.pos))));
       view!.focus();
     }, insert(value) {
       view!.dispatch(insertMarkdown(view!.state, value));
       view!.focus();
+    }, insertImages(images, at) {
+      view!.dispatch(insertImages(view!.state, images, at));
+      view!.focus();
+    }, previewDrop(point) {
+      dropLine.hidden = !point;
+      if (!point) return;
+      const at = dropPosition(view!, point.x, point.y), $at = view!.state.doc.resolve(at);
+      const below = $at.nodeAfter && view!.nodeDOM(at) as HTMLElement | null;
+      const above = $at.nodeBefore && view!.nodeDOM(at - $at.nodeBefore.nodeSize) as HTMLElement | null;
+      const rect = host.getBoundingClientRect(), edge = below?.getBoundingClientRect().top ?? above?.getBoundingClientRect().bottom ?? rect.top;
+      // Client rectangles include board zoom; the line is positioned inside it.
+      dropLine.style.top = `${(edge - rect.top) * host.offsetHeight / rect.height}px`;
+      return at;
     }, column() {
       const cell = tableCell(view!.state.selection.$from);
       return cell ? {column: cell.column, columns: cell.columns, row: cell.section === 1 ? cell.row : null} : undefined;
@@ -96,11 +136,13 @@ export function RichMarkdown(props: {text: string; onChange: (text: string) => v
   });
   createEffect(() => {
     const text = props.text;
-    if (view && text !== local && !view.hasFocus()) {
-      local = text;
-      view.updateState(EditorState.create({doc: parseEditorMarkdown(text), plugins: view.state.plugins}));
-    }
+    if (text === local) {sent.length = 0; return;}
+    const echo = sent.indexOf(text);
+    if (echo >= 0) {sent.splice(0, echo + 1); return;}
+    if (!view || view.composing) return;
+    sent.length = 0; local = text;
+    applyOutsideText(view, text);
   });
   onCleanup(() => {props.onReady?.(undefined); view?.destroy();});
-  return <div class="wb-rich-host" ref={host}/>;
+  return <div class="wb-rich-host" ref={host}><div class="wb-drop-line" ref={dropLine} hidden/></div>;
 }

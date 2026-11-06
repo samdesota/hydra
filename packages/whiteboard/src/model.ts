@@ -2,6 +2,7 @@ import {validateIntegrationCard} from '../../integrations/src/bundled.ts';
 import {z} from 'zod';
 import {validMindmap} from './mindmap.ts';
 import {fileManifest, storedFileSchema} from './files.ts';
+import {MIN_IMAGE_WIDTH, markdownAssetIds} from './markdown-image.ts';
 
 const emojiSegmenter = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
 export function isBoardEmoji(value: string) {
@@ -52,10 +53,15 @@ export const agentUpdateCardSchema = z.object({
 }).strict().refine(value => Object.keys(value.patch).length > 0 || value.asset || value.assetId, 'Patch must not be empty')
   .refine(value => !(value.asset && value.assetId), 'Supply asset or assetId');
 export const agentDeleteCardSchema = z.object({id: z.uuid()}).strict();
+export const agentMarkdownImageSchema = z.object({
+  cardId: z.uuid(), assetId: z.uuid(), alt: z.string().max(300).optional(),
+  widthPercent: z.number().int().min(MIN_IMAGE_WIDTH).max(100).optional(), position: z.enum(['start', 'end']).default('end'),
+}).strict();
 export const agentMutationSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('create'), input: agentCreateCardSchema}),
   z.object({type: z.literal('update'), input: agentUpdateCardSchema}),
   z.object({type: z.literal('delete'), input: agentDeleteCardSchema}),
+  z.object({type: z.literal('addMarkdownImage'), input: agentMarkdownImageSchema}),
   z.object({type: z.literal('putFile'), input: storedFileSchema}),
   z.object({type: z.literal('removeFile'), input: z.object({id: z.uuid()})}),
 ]);
@@ -91,6 +97,9 @@ export const boardSchema = z.object({version: z.literal(1), id: z.uuid(), title:
   }
 });
 export type Card = z.infer<typeof cardSchema>;
+// Every asset a card displays or attaches; files in this list must stay on the board.
+export const cardAssetIds = (card: Card) => [...card.assetId ? [card.assetId] : [], ...(card.files || []).map(file => file.assetId),
+  ...card.kind === 'markdown' ? markdownAssetIds(card.content) : []];
 export type Asset = z.infer<typeof assetSchema>;
 export type Board = z.infer<typeof boardSchema>;
 export const emptyBoard = (id: string = crypto.randomUUID()): Board => ({version: 1, id, title: 'Untitled whiteboard', cards: [], assets: []});

@@ -12,6 +12,7 @@ import {openLiveRecords} from './live-records.ts';
 import {changeBoard} from './change.ts';
 import {boards, placements, receipts, schema, principal, writePolicies, readPolicies, changeSchema, applyChange, snapshotSchema} from '../src/schema.ts';
 import {agentMutationSchema, cardSchema, boardSchema} from '../src/model.ts';
+import {addMarkdownImage} from '../src/markdown-image.ts';
 
 async function digest(value: string) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
@@ -56,6 +57,14 @@ const registry = hyapp.commandRegistry({
       } else if (mutation.type === 'removeFile') {
         resultId = mutation.input.id;
         change = {type: 'removeAsset' as const, id: boardId, assetId: resultId};
+      } else if (mutation.type === 'addMarkdownImage') {
+        const {cardId: target, assetId, alt, widthPercent, position} = mutation.input;
+        const card = board.cards.find(card => card.id === target), asset = board.assets.find(asset => asset.id === assetId);
+        if (card?.kind !== 'markdown') throw new Error('Markdown card not found on this whiteboard.');
+        if (!asset || ('mimeType' in asset && !asset.mimeType.startsWith('image/'))) throw new Error('Image file not found on this whiteboard.');
+        resultId = target;
+        change = {type: 'patchCard' as const, id: boardId, cardId: target,
+          patch: {content: addMarkdownImage(card.content, {assetId, alt: alt ?? asset.name.replace(/\.[^.]+$/, ''), width: widthPercent}, position)}};
       } else if (mutation.type === 'create') {
         const {asset, ...fields} = mutation.input;
         resultId = crypto.randomUUID();

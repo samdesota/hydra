@@ -16,7 +16,7 @@ import {Markdown} from './markdown';
 import {resizeCard, type Board, type Card} from './model';
 
 export type CardPatch = Partial<Pick<Card, 'x' | 'y' | 'width' | 'height' | 'content'>>;
-export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileResolver; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; previewSource?: (code: string) => string;
+export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileResolver; onMarkdownImages?: (files: File[]) => void; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; previewSource?: (code: string) => string;
   fullscreen?: boolean; obscured?: boolean; onFullscreen?: () => void; onExitFullscreen?: () => void; onCenter?: () => void;
   onMarkdownReady?: (controls: MarkdownControls | undefined) => void;
   selected?: boolean; onSelect?: (extend: boolean) => void;
@@ -96,6 +96,11 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
   onMount(() => document.addEventListener('pointerdown', deactivateOutside, true));
   onCleanup(() => document.removeEventListener('pointerdown', deactivateOutside, true));
   const card = () => ({...props.card, ...geometry()});
+  const resolveMarkdownImage = async (assetId: string) => {
+    const asset = props.board.assets.find(asset => asset.id === assetId);
+    try {return asset?.data || (asset && await props.resolveFile?.(asset.id)) || undefined;}
+    catch {return undefined;}
+  };
   const displaySize = createMemo(() => {
     const current = card();
     if (current.kind === 'mindmap') return layoutMindmap(parseMindmap(current.content));
@@ -236,7 +241,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
           const before = layoutMindmap(parseMindmap(props.card.content)), after = layoutMindmap(tree);
           await props.onPatch?.({content: JSON.stringify(tree), x: props.card.x + (before.width - after.width) / 2, y: props.card.y + (before.height - after.height) / 2}).catch(props.report);
         }}/></Show>
-        <Show when={props.card.kind === 'markdown'}><Show when={!props.readonly} fallback={<Markdown text={props.card.content}/>}><RichMarkdown onReady={controls => {activateMarkdown = controls?.activate; props.onMarkdownReady?.(controls);}} text={props.card.content} onChange={content => {void props.onPatch?.({content}).catch(props.report);}}/></Show></Show>
+        <Show when={props.card.kind === 'markdown'}><Show when={!props.readonly} fallback={<Markdown text={props.card.content} resolveImage={resolveMarkdownImage}/>}><RichMarkdown resolveImage={resolveMarkdownImage} onImages={props.onMarkdownImages} onReady={controls => {activateMarkdown = controls?.activate; props.onMarkdownReady?.(controls);}} text={props.card.content} onChange={content => {void props.onPatch?.({content}).catch(props.report);}}/></Show></Show>
         <Show when={props.card.kind === 'image'}><FileImage asset={props.board.assets.find(asset => asset.id === props.card.assetId)} resolveFile={props.resolveFile} alt={props.card.content} onRatio={setImageRatio}/></Show>
         <Show when={props.card.kind === 'code'}><Widget card={props.card} board={props.board} resolveFile={props.resolveFile} previewSource={props.previewSource}/></Show>
       </>}>

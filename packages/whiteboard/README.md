@@ -25,6 +25,10 @@ Drop a card fully inside a group to add it; cards from other groups transfer mem
 Right-click a card to **Delete card** or **Remove from group** without moving it. Groups are non-nested and persisted.
 Hold Command and move two fingers to pan; spread or pinch them while moving to pan and zoom together on macOS. Other hosts retain Command-scroll and Command-pinch, and the header zoom buttons remain available. Both components follow the same starting finger positions: midpoint movement pans at a fixed sensitivity, and separation changes beyond a 30% dead zone zoom continuously without switching pan speed. Returning inside the dead zone restores the starting zoom. Raw gesture rendering is coalesced to animation frames, preserving the final movement when fingers lift; native momentum is suppressed to avoid duplicate movement.
 Escape cancels an active move or resize, including after interacting with a widget.
+Drag, paste or right-click to add images inside a Markdown card. Each image takes a
+full row. Hover an image and drag the bar at its bottom edge to resize it; smaller
+images stay centered, and the size is saved as a percentage of the card width.
+
 Image cards show only the image, with hover controls and an expand button. The expanded
 viewer fills the board: drag or scroll to pan, pinch or use +/− to zoom, Fit to reset,
 and Escape or × to close. This view does not change the saved card.
@@ -69,6 +73,14 @@ are unchanged. URL requests send a browser-compatible User-Agent, but sites
 requiring cookies or authentication can still refuse them.
 The host copies bytes unchanged and returns `assetId`, `mimeType`, `byteSize`,
 SHA-256 and image dimensions. There is no automatic resizing or recompression.
+
+To show an imported image inside a Markdown card, call
+`add_whiteboard_markdown_image` with `cardId`, `assetId` and optional `alt`,
+`widthPercent` (10-100) and `position` (`start` or `end`). Card content stores a
+normal Markdown reference, `![alt](hydra-asset:<assetId>#width=60)`, so agents can
+also place one anywhere with `update_whiteboard_card`. Images fill their row unless
+a width is set. Remote image URLs do not display; import them first. Files referenced
+this way count as in use and are included in exports.
 
 Use `create_whiteboard_card` with `kind: "image"` and `assetId` to place an imported
 image. Supply the usual caption (`content`) and geometry; the renderer preserves

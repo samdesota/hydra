@@ -145,3 +145,22 @@ test('agent file tools import, list, inspect, attach, replace, remove and revoke
   await store.session.dispatch('change', {type: 'removeCard', id: f.board.id, cardId: f.binding.cardId});
   await assert.rejects(context.call('import_whiteboard_file', {path: f.filename}), /no longer attached/);
 });
+
+test('agents add imported images to Markdown cards, which keep those files in use', async t => {
+  const f = await fixture(t), store = f.store();
+  const asset = await store.importFile(f.binding, f.sessionId, {path: f.filename}, [f.folder]);
+  const context = await whiteboardContext(store.readBoard, f.binding, f.sessionId, store.mutateCard, {
+    import: (input: unknown) => store.importFile(f.binding, f.sessionId, input, [f.folder]), read: (id: string) => store.readFile(f.board.id, id),
+    remove: (id: string) => store.removeFile(f.binding, f.sessionId, id)});
+  const note = await store.mutateCard(f.binding, f.sessionId, {type: 'create', input: {kind: 'markdown', content: 'Recipe', x: 0, y: 0, width: 300, height: 200}});
+  await context.call('add_whiteboard_markdown_image', {cardId: note.id, assetId: asset.id, alt: 'Soup', widthPercent: 60});
+  const content = (await store.readBoard(f.board.id))!.cards.find(card => card.id === note.id)!.content;
+  assert.equal(content, `Recipe\n\n![Soup](hydra-asset:${asset.id}#width=60)`);
+  await assert.rejects(context.call('remove_whiteboard_file', {assetId: asset.id}), /referenced/);
+  await assert.rejects(store.removeFile(f.binding, f.sessionId, asset.id), /referenced/);
+  const listed = JSON.parse((await context.call('list_whiteboard_files', {})).content[0].text);
+  assert.deepEqual(listed.files[0].cardIds, [note.id]);
+  await assert.rejects(context.call('add_whiteboard_markdown_image', {cardId: note.id, assetId: crypto.randomUUID()}), /Image file not found/);
+  await assert.rejects(context.call('add_whiteboard_markdown_image', {cardId: f.binding.cardId, assetId: asset.id}), /Markdown card not found/);
+  await assert.rejects(context.call('add_whiteboard_markdown_image', {cardId: note.id, assetId: asset.id, widthPercent: 5}));
+});

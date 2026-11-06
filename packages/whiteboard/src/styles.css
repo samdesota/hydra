@@ -52,6 +52,17 @@
 .wb-rich-editor h1 { font-size: 24px; line-height: 1.25; } .wb-rich-editor h2 { font-size: 20px; }
 .wb-rich-editor:has(> p:only-child > br:only-child)::before { content: attr(data-placeholder); color: var(--wb-muted); position: absolute; pointer-events: none; }
 .ProseMirror-selectednode { outline: 2px solid var(--ds-accent, #7659e8); }
+.ProseMirror-hideselection { caret-color: transparent; }
+.wb-markdown-image { display: block; position: relative; max-width: 100%; margin-inline: auto; }
+.wb-markdown-image img { display: block; width: 100%; height: auto; border-radius: 6px; }
+.wb-markdown-image-missing { color: var(--wb-muted); }
+/* ProseMirror's caret helpers would otherwise add a blank line below each image row. */
+.wb-rich-editor p:has(> .wb-markdown-image:last-of-type) > .ProseMirror-trailingBreak, .wb-rich-editor p:has(> .wb-markdown-image) > .ProseMirror-separator { display: none; }
+.wb .wb-markdown-image-resize { position: absolute; left: 50%; bottom: 0; width: 56px; height: 18px; padding: 0; border: 0; background: transparent; box-shadow: none; transform: translateX(-50%); cursor: ns-resize; touch-action: none; opacity: 0; }
+.wb-markdown-image-resize::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: 6px; height: 4px; border-radius: 2px; background: white; box-shadow: 0 0 0 1px #10151b99; }
+.wb-markdown-image:hover .wb-markdown-image-resize, .wb .wb-markdown-image-resize:focus-visible { opacity: 1; }
+@media (hover: none) { .wb .wb-markdown-image-resize { opacity: 1; } }
+.wb-drop-line { position: absolute; left: 12px; right: 12px; height: 2px; margin-top: -1px; border-radius: 1px; background: var(--ds-accent, #7659e8); pointer-events: none; z-index: 1; }
 
 .wb-card-controls button { padding: 2px 6px; font-size: 12px; }
 .wb-card-controls, .wb .wb-resize { opacity: 0; pointer-events: none; }

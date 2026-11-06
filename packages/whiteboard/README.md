@@ -126,7 +126,7 @@ metadata-only document. Legacy JSON and migration receipts remain unchanged.
 
 ## Browsers
 
-Click a web link in a whiteboard to choose **Open in new tab** or **Place on whiteboard**. Placement switches to a crosshair: drag on the canvas to set the pane’s position and size, press Enter for a default size, or Escape to cancel. Markdown, conversations, sandboxed HTML previews, and mounted web panes share this menu.
+Click a web link in a whiteboard to choose **Open in new tab** or **Place on whiteboard**. In a mounted web pane, links that stay in the same tab navigate the pane directly; links that would open a new tab or window show the menu with an extra **Open inline** option that loads them in that pane. Placement switches to a crosshair: drag on the canvas to set the pane’s position and size, press Enter for a default size, or Escape to cancel. Markdown, conversations, sandboxed HTML previews, and mounted web panes share this menu.
 
 In Hydra, right-click empty canvas and choose **New Web Pane**, then drag to size
 it or press Enter for a default size. Use the compact address field and back/forward

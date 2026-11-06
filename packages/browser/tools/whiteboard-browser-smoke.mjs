@@ -165,10 +165,10 @@ try {
     await cdp.evaluate(page, 'scrollTo(0, 0)');
     await screenshot('browser-hover-scroll');
   });
-  async function pageClick(selector) {
+  async function pageClick(selector, options = {}) {
     const offset = await evaluate(`(() => {const r=${element('.wb-browser-surface')}.getBoundingClientRect();return {x:r.x,y:r.y,scale:r.width/${element('.wb-browser-surface')}.offsetWidth};})()`);
     const p = await cdp.evaluate(page, `(() => {const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
-    for (const type of ['mouseMoved','mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'left', clickCount:1,x:offset.x+p.x*offset.scale,y:offset.y+p.y*offset.scale}, shell);
+    for (const type of ['mouseMoved','mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'left', clickCount:1,x:offset.x+p.x*offset.scale,y:offset.y+p.y*offset.scale,...options}, shell);
   }
   await check('hover pinch zoom leaves shell and whiteboard unchanged', async () => {
     const before = await viewportState();
@@ -337,16 +337,37 @@ try {
     assert.equal(supportsLinks, true, 'Native link routing requires a Hydra binary rebuilt with patch 0022');
     const browserId = (await board()).cards[0].id;
     await pageClick('a');
-    await until('native link menu', () => evaluate(`${element('.wb-link-menu')}.matches(':popover-open')`));
-    assert.equal((await board()).cards[0].content, origin + '/first', 'Click does not navigate the existing pane');
+    await until('same-tab link navigates inline', async () => (await board()).cards[0].content === origin + '/second');
+    assert.equal(await evaluate(`${element('.wb-link-menu')}.matches(':popover-open')`), false, 'Same-tab links bypass the menu');
+    await screenshot('native-link-inline');
+    await click('.wb-browser-navigation [aria-label="Back"]');
+    await until('back to link page', async () => (await board()).cards[0].content === origin + '/first');
+    for (const options of [{modifiers:4}, {button:'middle'}]) {
+      await pageClick('a', options);
+      await until('new-tab gesture link menu', () => evaluate(`${element('.wb-link-menu')}.matches(':popover-open')`));
+      assert.equal((await board()).cards[0].content, origin + '/first', 'New-tab gestures do not navigate the pane');
+      await evaluate(`${element('.wb-link-menu')}.hidePopover()`);
+    }
+    const openNewWindowMenu = async () => {
+      await until('link page ready', () => cdp.evaluate(page, `!!document.querySelector('a')`));
+      await cdp.evaluate(page, `document.querySelector('a').target = '_blank'`);
+      await pageClick('a');
+      await until('new-window link menu', () => evaluate(`${element('.wb-link-menu')}.matches(':popover-open')`));
+    };
+    const tabsBeforeLink = await evaluate('hydra.database.snapshot().tabs.length');
+    await openNewWindowMenu();
+    assert.equal(await evaluate('hydra.database.snapshot().tabs.length'), tabsBeforeLink, 'target=_blank opens the menu without creating a tab');
+    assert.deepEqual(await evaluate(`[...${element('.wb-link-menu')}.querySelectorAll('button')].map(button=>button.textContent.trim())`), ['Open inline', 'Open in new tab', 'Place on whiteboard']);
     await screenshot('native-link-menu');
+    await click('.wb-link-menu button:first-child');
+    await until('open inline navigates the pane', async () => (await board()).cards[0].content === origin + '/second');
+    assert.equal(await evaluate('hydra.database.snapshot().tabs.length'), tabsBeforeLink, 'Open inline does not create a tab');
+    await click('.wb-browser-navigation [aria-label="Back"]');
+    await until('back after open inline', async () => (await board()).cards[0].content === origin + '/first');
+    await openNewWindowMenu();
     await click('.wb-link-menu button:last-child'); await key('Escape', 27);
     assert.equal((await board()).cards.length, 1, 'Escape cancels native-link placement');
-    await cdp.evaluate(page, `document.querySelector('a').target = '_blank'`);
-    const tabsBeforeLink = await evaluate('hydra.database.snapshot().tabs.length');
-    await pageClick('a');
-    await until('new-window link menu', () => evaluate(`${element('.wb-link-menu')}.matches(':popover-open')`));
-    assert.equal(await evaluate('hydra.database.snapshot().tabs.length'), tabsBeforeLink, 'target=_blank opens the menu without creating a tab');
+    await openNewWindowMenu();
     await click('.wb-link-menu button:last-child'); await key('Enter', 13);
     await until('linked pane', async () => (await board()).cards.length === 2);
     const placed = (await board()).cards.find(card => card.id !== browserId);

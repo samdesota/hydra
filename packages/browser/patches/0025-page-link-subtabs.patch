@@ -8,9 +8,9 @@
  #include "chrome/browser/ui/webui_browser/hydra/whiteboard_links.h"
  
  #include <algorithm>
-@@ -601,6 +602,13 @@
-   if (hydra::OpenWhiteboardLink(params->source_contents, params->url,
-                                params->transition, params->user_gesture))
+@@ -602,6 +603,13 @@
+       hydra::OpenWhiteboardLink(params->source_contents, params->url,
+                                 params->transition, params->user_gesture))
      return {};
 +  // Record only an explicit page source, before the active-tab fallback below.
 +  const std::string hydra_source_tab =
@@ -22,7 +22,7 @@
    BrowserWindowInterface* source_browser = params->browser;
    if (source_browser) {
      params->initiating_profile = source_browser->GetProfile();
-@@ -1019,6 +1027,11 @@
+@@ -1020,6 +1028,11 @@
        if (!group.has_value()) {
          group = params->browser->GetTabStripModel()->GetFocusedGroup();
        }

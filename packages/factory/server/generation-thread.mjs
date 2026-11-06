@@ -9,7 +9,9 @@ export function createGenerationThread({provider = 'codex', executable, source, 
   const id = randomUUID();
   let started = false;
   async function run(prompt, {outputSchema, signal}) {
-    const args = ['--print', '--output-format', 'json', '--json-schema', JSON.stringify(outputSchema), '--permission-mode', 'dontAsk', '--tools', 'Read,Glob,Grep', '--allowedTools', 'Read,Glob,Grep', '--strict-mcp-config', '--disallowedTools', 'mcp__*', '--no-chrome', started ? '--resume' : '--session-id', id];
+    // Claude's validator lacks the draft 2020-12 meta-schema that Zod declares by default.
+    const {$schema, ...schema} = outputSchema;
+    const args = ['--print', '--output-format', 'json', '--json-schema', JSON.stringify(schema), '--permission-mode', 'dontAsk', '--tools', 'Read,Glob,Grep', '--allowedTools', 'Read,Glob,Grep', '--strict-mcp-config', '--disallowedTools', 'mcp__*', '--no-chrome', started ? '--resume' : '--session-id', id];
     if (directory) args.push('--add-dir', directory);
     const executable = await providerExecutable('claude');
     const result = await new Promise((resolve, reject) => {

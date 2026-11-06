@@ -82,12 +82,13 @@ test('Claude structured generator uses its own binary and resumes validation ret
   const previous = process.env.FACTORY_CLAUDE_BIN; process.env.FACTORY_CLAUDE_BIN = executable;
   t.after(async () => {if (previous === undefined) delete process.env.FACTORY_CLAUDE_BIN; else process.env.FACTORY_CLAUDE_BIN = previous; await rm(directory, {recursive: true, force: true});});
   const thread = createGenerationThread({provider: 'claude', executable: '/must-not-use-codex', source: directory});
-  const options = {outputSchema: {type: 'object'}, signal: AbortSignal.timeout(5000)};
+  const options = {outputSchema: {$schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object'}, signal: AbortSignal.timeout(5000)};
   assert.equal(JSON.parse((await thread.run('Generate', options)).finalResponse).message, 'Implement Claude');
   const {events} = await thread.runStreamed('Correct JSON', options);
   const result = []; for await (const event of events) result.push(event);
   assert.equal(result.at(-1).type, 'turn.completed');
   const calls = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
+  for (const {args} of calls) assert.deepEqual(JSON.parse(args[args.indexOf('--json-schema') + 1]), {type: 'object'});
   assert.ok(calls[0].args.includes('--session-id')); assert.ok(calls[1].args.includes('--resume'));
   assert.equal(calls[0].args.at(-1), calls[1].args.at(-1));
   assert.equal(calls[1].prompt, 'Correct JSON');

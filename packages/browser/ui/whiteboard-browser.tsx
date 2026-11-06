@@ -53,7 +53,7 @@ export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
       const rect = host.getBoundingClientRect();
       const point = event.x >= rect.left && event.x <= rect.right && event.y >= rect.top && event.y <= rect.bottom
         ? {x: event.x, y: event.y} : {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
-      links?.open(event.url, point, host);
+      links?.open(event.url, point, host, url => {setError(''); props.api.navigate(event.id, url).catch(report);});
     });
     props.changes.addEventListener('change', refresh);
     void props.ensure(props.card().id, props.card().content || 'about:blank').then(id => {

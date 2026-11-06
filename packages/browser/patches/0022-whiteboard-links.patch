@@ -1,33 +1,3 @@
---- a/chrome/browser/chrome_content_browser_client.cc
-+++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -55,6 +55,9 @@
- #include "build/android_buildflags.h"
- #include "build/branding_buildflags.h"
- #include "build/build_config.h"
-+#if !BUILDFLAG(IS_ANDROID)
-+#include "chrome/browser/ui/webui_browser/hydra/whiteboard_links.h"
-+#endif
- #include "build/config/chromebox_for_meetings/buildflags.h"  // PLATFORM_CFM
- #include "chrome/browser/accessibility/caption_settings_dialog.h"
- #include "chrome/browser/accessibility/page_colors_controller.h"
-@@ -5699,11 +5702,17 @@
- 
- void ChromeContentBrowserClient::CreateThrottlesForNavigation(
-     content::NavigationThrottleRegistry& registry) {
-+#if !BUILDFLAG(IS_ANDROID)
-+  registry.AddThrottle(std::make_unique<hydra::WhiteboardLinkThrottle>(registry));
-+#endif
-   CreateAndAddChromeThrottlesForNavigation(registry);
- }
- 
- void ChromeContentBrowserClient::CreateThrottlesForCommitWithoutUrlLoader(
-     content::NavigationThrottleRegistry& registry) {
-+#if !BUILDFLAG(IS_ANDROID)
-+  registry.AddThrottle(std::make_unique<hydra::WhiteboardLinkThrottle>(registry));
-+#endif
-   CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(registry);
- }
- 
 --- a/chrome/browser/ui/navigator/browser_navigator.cc
 +++ b/chrome/browser/ui/navigator/browser_navigator.cc
 @@ -3,6 +3,7 @@
@@ -38,12 +8,13 @@
  
  #include <algorithm>
  #include <memory>
-@@ -597,6 +598,9 @@
+@@ -597,6 +598,10 @@
    TRACE_EVENT1("navigation", "chrome::Navigate", "disposition",
                 params->disposition);
    CHECK(params);
-+  if (hydra::OpenWhiteboardLink(params->source_contents, params->url,
-+                               params->transition, params->user_gesture))
++  if (params->disposition != WindowOpenDisposition::CURRENT_TAB &&
++      hydra::OpenWhiteboardLink(params->source_contents, params->url,
++                                params->transition, params->user_gesture))
 +    return {};
    BrowserWindowInterface* source_browser = params->browser;
    if (source_browser) {
@@ -87,16 +58,3 @@
        "//chrome/browser/apps/app_service",
        "//chrome/browser/apps/link_capturing",
        "//chrome/browser/ui:browser_init_state",
---- a/chrome/browser/BUILD.gn
-+++ b/chrome/browser/BUILD.gn
-@@ -2019,6 +2019,10 @@
-       "//chrome/common/request_header_integrity",
-     ]
-   }
-+  if (!is_android) {
-+    deps += [ "//chrome/browser/ui/webui_browser:whiteboard_links" ]
-+  }
-+
- }
- 
- # This target no longer has any sources of its own; it only aggregates

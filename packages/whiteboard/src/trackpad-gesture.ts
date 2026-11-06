@@ -6,18 +6,41 @@ export type TrackpadFrame = {timestamp?: number; command: boolean; cancelled: bo
 // Device points are physical trackpad movement, not accelerated wheel deltas.
 // Keep this gain constant throughout and between gestures; never infer it from
 // separately delivered wheel callbacks. Positive gain follows the fingers.
-const panGain = 4;
+const panGain = 6.5;
 const zoomDeadZone = .3;
+// Milliseconds for a coast to lose about 63% of its speed.
+export const coastTime = 325;
+
+// Release speed comes from the final movement only; a pause before lifting
+// leaves nothing to carry.
+const flingWindow = 80;
+const flingPause = 40;
+
+// Exact exponential decay, so distance does not depend on the frame rate.
+export function coastStep(velocity: Point, elapsed: number) {
+  const decay = Math.exp(-elapsed / coastTime);
+  const travel = coastTime * (1 - decay);
+  return {velocity: {x: velocity.x * decay, y: velocity.y * decay}, travel: {x: velocity.x * travel, y: velocity.y * travel}};
+}
 
 export function trackpadGesture() {
   let initial: {center: Point; distance: number; anchor: Point; view: Viewport; ids: string} | undefined;
-  const reset = () => {initial = undefined;};
+  let samples: (Point & {time: number})[] = [];
+  const reset = () => {initial = undefined; samples = [];};
   return {
     reset,
     get tracking() {return !!initial;},
     // Raw geometry owns both components from first contact. Native wheel and
     // magnify events describe the same movement and must not be applied again.
     wheel() {return !!initial;},
+    // Viewport pixels per millisecond at release, if the fingers were moving.
+    fling(time: number): Point | undefined {
+      const recent = samples.filter(sample => time - sample.time <= flingWindow);
+      const first = recent[0], last = recent.at(-1);
+      if (!first || !last || last.time <= first.time || time - last.time > flingPause) return;
+      const elapsed = last.time - first.time;
+      return {x: (last.x - first.x) / elapsed, y: (last.y - first.y) / elapsed};
+    },
     update(frame: TrackpadFrame, view: Viewport): Viewport | undefined {
       if (!frame.command || frame.cancelled || frame.touches.length !== 2) {reset(); return;}
       const [a, b] = frame.touches;
@@ -29,11 +52,14 @@ export function trackpadGesture() {
       const ids = JSON.stringify(frame.touches.map(touch => touch.id ?? '').sort());
       if (!initial || initial.ids !== ids) {
         initial = {center, distance, anchor: {...frame.anchor}, view: {zoom: view.zoom, pan: {...view.pan}}, ids};
+        samples = [];
       }
       // Always evaluate against finger-down, not the previous rendered frame.
       // Returning to the starting geometry restores the starting view, even
       // after hitting a zoom limit or taking a different path between frames.
       const translation = {x: (center.x - initial.center.x) * panGain, y: (center.y - initial.center.y) * panGain};
+      const time = frame.timestamp ?? performance.now();
+      samples = [...samples.filter(sample => time - sample.time <= flingWindow), {...translation, time}];
       const ratio = distance / initial.distance;
       // A continuous dead zone, not a latched mode switch: only separation
       // beyond +/-30% contributes zoom. Returning inside restores initial zoom.

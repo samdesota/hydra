@@ -2,6 +2,8 @@ import {ReviewScreenshots} from './review-screenshots';
 import {ChangeActions} from './change-actions';
 import {MergeChanges} from './merge-changes';
 import {patchLines, diffRange} from './diff-ranges';
+import {highlightPatch} from './diff-highlight';
+import {DiffRow} from './diff-row';
 import {createMemo, createResource, createSignal, createEffect, onCleanup, Show, For} from 'solid-js';
 import {marked} from 'marked';
 import DOMPurify from 'dompurify';
@@ -90,8 +92,10 @@ export function ChangeSummary(props: {connection: Connection; runs: Implementati
           <Show when={content()}>{value => <>
             <Diagram code={value().diagram}/><div class="review-prose" innerHTML={markdown(value().summary)}/>
             <For each={value().sections}>{section => <section class="walkthrough-section"><h3>{section.title}</h3><div class="review-prose" innerHTML={markdown(section.body)}/><div class="inline-diff-ranges"><For each={section.references}>{ref => {
-              const excerpt = () => diffRange(savedDiff()?.files.find(file => file.path === ref.path)?.patch || '', ref.side, ref.line, ref.endLine ?? ref.line);
-              return <div class="inline-diff"><button type="button" class="inline-diff-heading" onClick={() => jump(ref.path, ref.side, ref.line)}><span>{ref.path}:{ref.line}{ref.endLine && ref.endLine !== ref.line ? `–${ref.endLine}` : ''}{ref.side === 'old' ? ' (before)' : ''}</span><span>View full diff ↗</span></button><Show when={excerpt().length} fallback={<p class="muted">{savedDiff.loading ? 'Loading diff excerpt…' : 'No excerpt available here. Open the full diff.'}</p>}><div class="diff-code" aria-label={`Diff excerpt for ${ref.path}`}><For each={excerpt()}>{line => <div class={`diff-line ${line.kind}`}><span>{line.old}</span><span>{line.new}</span><code>{line.text || ' '}</code></div>}</For></div></Show></div>;
+              const patch = () => savedDiff()?.files.find(file => file.path === ref.path)?.patch || '';
+              const excerpt = () => diffRange(patch(), ref.side, ref.line, ref.endLine ?? ref.line);
+              const tokens = createMemo(() => excerpt().length ? highlightPatch(ref.path, patch()) : null);
+              return <div class="inline-diff"><button type="button" class="inline-diff-heading" onClick={() => jump(ref.path, ref.side, ref.line)}><span>{ref.path}:{ref.line}{ref.endLine && ref.endLine !== ref.line ? `–${ref.endLine}` : ''}{ref.side === 'old' ? ' (before)' : ''}</span><span>View full diff ↗</span></button><Show when={excerpt().length} fallback={<p class="muted">{savedDiff.loading ? 'Loading diff excerpt…' : 'No excerpt available here. Open the full diff.'}</p>}><div class="diff-code" aria-label={`Diff excerpt for ${ref.path}`}><For each={excerpt()}>{line => <DiffRow line={line} tokens={tokens()}/>}</For></div></Show></div>;
             }}</For></div></section>}</For>
             <h3>Verification</h3><div class="review-prose" innerHTML={markdown(value().verification)}/>
             <Show when={value().gaps.length}><h3>Remaining gaps</h3><ul><For each={value().gaps}>{gap => <li>{gap}</li>}</For></ul></Show>
@@ -102,7 +106,10 @@ export function ChangeSummary(props: {connection: Connection; runs: Implementati
           <Show when={!diffError()} fallback={<p role="alert">Could not load diff. Reopen this tab to retry.</p>}><Show when={diff()} fallback={<p class="muted">Loading diff…</p>}>
             <div class="diff-actions"><span class="muted">{isLive() ? 'Current worktree · refreshes every 5 seconds' : 'Saved diff for this walkthrough'}</span><button type="button" class="text-button" onClick={download}>Download patch</button></div>
             <Show when={ordered().length} fallback={<p>No file changes in this revision.</p>}><nav class="diff-files" aria-label="Changed files"><For each={ordered()}>{file => <button type="button" onClick={() => jump(file.path)}>{file.path}</button>}</For></nav></Show>
-            <For each={ordered()}>{file => <section class="diff-file" tabindex="-1" ref={element => elements.set(file.path, element)}><h3>{file.status[0]} · {file.oldPath !== file.path ? `${file.oldPath} → ` : ''}{file.path}</h3><div class="diff-code"><For each={patchLines(file.patch)}>{line => <div class={`diff-line ${line.kind}`} tabindex="-1" ref={element => {if (line.old) elements.set(`${file.path}:old:${line.old}`, element); if (line.new) elements.set(`${file.path}:new:${line.new}`, element);}}><span>{line.old}</span><span>{line.new}</span><code>{line.text || ' '}</code></div>}</For></div></section>}</For>
+            <For each={ordered()}>{file => {
+              const tokens = createMemo(() => highlightPatch(file.path, file.patch));
+              return <section class="diff-file" tabindex="-1" ref={element => elements.set(file.path, element)}><h3>{file.status[0]} · {file.oldPath !== file.path ? `${file.oldPath} → ` : ''}{file.path}</h3><div class="diff-code"><For each={patchLines(file.patch)}>{line => <DiffRow line={line} tokens={tokens()} focusable ref={element => {if (line.old) elements.set(`${file.path}:old:${line.old}`, element); if (line.new) elements.set(`${file.path}:new:${line.new}`, element);}}/>}</For></div></section>;
+            }}</For>
           </Show></Show>
         </Show>
       </Show>

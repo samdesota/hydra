@@ -179,11 +179,13 @@ export async function createSessionService(store, directory, {launch = spawn, re
       const entry = {listeners: processes.get(id)?.listeners || new Set(), log: await readFile(logFile(id), 'utf8').catch(() => ''), writes: Promise.resolve(), finished: false, stopping: false, cols: 100, rows: 30, snapshot: {...session.snapshot}};
       processes.set(id, entry);
       try {
+        entry.activity = 'starting';
+        await patch(id, {state: 'starting', activity: 'starting', endedAt: '', error: ''});
         entry.runtime = await runtimeFor(id, entry);
         const context = await reviewService?.revisionContext(id);
         const args = sessionArgs({provider: entry.snapshot.provider, runtimeArgs: entry.runtime.args, cwd: entry.snapshot.worktree, kind: session.kind, inbox: context?.inbox, threadId: entry.snapshot.threadId, prompt: context?.prompt});
         await launchTerminal(id, entry, args);
-        await patch(id, {state: 'running', activity: 'unknown', endedAt: '', error: ''});
+        await patch(id, {state: 'running'});
       } catch (error) {await finish(id, entry, -1, error.message); throw error;}
       return (await rows()).find(row => row.id === id);
     });},

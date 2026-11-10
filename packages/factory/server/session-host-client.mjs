@@ -17,7 +17,8 @@ export async function connectSessionHost(key, {create = true, entrypoint = fileU
     if (!socket) throw new Error('The persistent session host did not start.');
   }
   socket.setEncoding('utf8');
-  let pollTimer, generation = 0, hostPosition = 0;
+  let pollTimer, generation = 0, hostPosition = 0, needsStatus = false;
+  function unavailable() {needsStatus = true; activity?.('unknown');}
   let sequence = 0, buffer = '', activity, implement, completed, output, exit, buffered = [], disconnected = false;
   const pending = new Map();
   function event(message) {
@@ -42,7 +43,7 @@ export async function connectSessionHost(key, {create = true, entrypoint = fileU
   socket.on('close', () => {
     clearTimeout(pollTimer); generation++;
     for (const request of pending.values()) {clearTimeout(request.timer); request.reject(new Error('Session host disconnected.'));} pending.clear();
-    if (!disconnected) activity?.('unknown');
+    if (!disconnected) unavailable();
   });
   function call(method, params = {}) {
     return new Promise((resolve, reject) => {
@@ -83,16 +84,26 @@ export async function connectSessionHost(key, {create = true, entrypoint = fileU
         try {
           const chunk = await call('read', {offset: position});
           if (current !== generation) return;
+          if (needsStatus) {
+            const state = await call('status');
+            if (current !== generation) return;
+            needsStatus = false; activity?.(state.activity, state.threadId);
+          }
           hostPosition = position = chunk.next;
           if (chunk.data) event({event: 'output', data: chunk.data});
           // A final empty read establishes that every byte preceding exit was delivered.
           if (!chunk.running && !chunk.data) {event({event: 'exit', exitCode: chunk.exitCode ?? -1}); return;}
           pollTimer = setTimeout(poll, chunk.data ? 0 : 25);
-        } catch {if (current === generation) activity?.('unknown');}
+        } catch {
+          if (current === generation && !socket.destroyed) {
+            unavailable();
+            pollTimer = setTimeout(poll, 200);
+          }
+        }
       }
       return {history: attach || legacy ? history : undefined, cols: state.cols, rows: state.rows,
         onData(fn) {output = fn; flush('output'); if (!legacy) void poll();}, onExit(fn) {exit = fn; flush('exit'); if (legacy && !state.running) fn({exitCode: state.exitCode ?? -1});},
-        write(data) {void call('input', {data}).catch(() => activity?.('unknown'));}, resize(cols, rows) {void call('resize', {cols, rows}).catch(() => {});},
+        write(data) {void call('input', {data}).catch(unavailable);}, resize(cols, rows) {void call('resize', {cols, rows}).catch(() => {});},
         kill(signal) {return call('kill', {signal});}};
     },
     async shutdown() {try {await call('shutdown');} finally {disconnected = true; clearTimeout(pollTimer); generation++; socket.destroy();}},

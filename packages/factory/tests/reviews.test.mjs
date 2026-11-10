@@ -474,3 +474,16 @@ test('Claude implements in the same conversation and routes its completed review
   assert.ok(f.launches.at(-1).args.includes(run.context.threadId));
   assert.equal((await f.store.session.fetch(runQuery)).length, 1);
 });
+
+test('Claude merge preview unblocks only after activity recovers to idle', async t => {
+  const f = await fixture(t, undefined, 'claude');
+  const run = await f.sessionService.implement(f.session.id, crypto.randomUUID());
+  await writeFile(path.join(f.session.snapshot.worktree, 'source.txt'), 'ready\n'); await complete(f, run);
+  await eventually(async () => (await f.store.session.fetch(reviewQuery))[0]?.state === 'ready');
+  for (const activity of ['unknown', 'working', 'waiting']) {
+    await f.store.transact(tx => tx.update(sessions, [f.session.id], {activity}));
+    await assert.rejects(f.reviewService.prepareMerge(run.id), /become idle/);
+  }
+  await f.store.transact(tx => tx.update(sessions, [f.session.id], {activity: 'idle'}));
+  assert.ok((await f.reviewService.prepareMerge(run.id)).token);
+});

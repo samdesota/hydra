@@ -41,12 +41,18 @@ export async function createClaudeRuntime(executable, cwd, onActivity, onImpleme
   const command = [process.execPath, fileURLToPath(new URL('./claude-hook.mjs', import.meta.url)), events, threadId].map(quote).join(' ');
   const hooks = Object.fromEntries(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'Notification', 'Stop', 'StopFailure', 'SessionEnd'].map(event => [event, [{hooks: [{type: 'command', command, timeout: 10}]}]]));
   await writeFile(settings, JSON.stringify({hooks}), {mode: 0o600});
-  let state = {}, offset = 0, buffer = '', closed = false, polling;
+  let state = {}, offset = 0, buffer = '', closed = false, polling, publishedActivity;
+  function publishActivity(activity = state.activity || 'unknown') {
+    if (activity !== publishedActivity) {publishedActivity = activity; onActivity(activity, state.threadId);}
+  }
   async function readEvents() {
     let file;
     try {
       file = await open(events, 'r');
-      const size = (await file.stat()).size;
+      const stats = await file.stat();
+      if (!stats.isFile()) throw new Error('Claude event log is not a file');
+      const size = stats.size;
+      if (size < offset) {offset = 0; buffer = ''; state = {};}
       while (offset < size) {
         const chunk = Buffer.alloc(Math.min(size - offset, 65536));
         const {bytesRead} = await file.read(chunk, 0, chunk.length, offset);
@@ -54,11 +60,18 @@ export async function createClaudeRuntime(executable, cwd, onActivity, onImpleme
         offset += bytesRead; buffer += chunk.toString('utf8');
         let end;
         while ((end = buffer.indexOf('\n')) >= 0) {
-          const event = JSON.parse(buffer.slice(0, end)); buffer = buffer.slice(end + 1);
-          state = claudeEvent(state, event);
+          const line = buffer.slice(0, end); buffer = buffer.slice(end + 1);
+          try {
+            const event = JSON.parse(line);
+            if (event?.threadId !== threadId || typeof event.type !== 'string') throw new Error('Invalid Claude event');
+            state = claudeEvent(state, event);
+          } catch {
+            // Consume a corrupt record so a later lifecycle event can recover.
+            state = {...state, activity: 'unknown'};
+          }
         }
       }
-    } catch (error) {if (error.code !== 'ENOENT') throw error;} finally {await file?.close();}
+    } catch (error) {if (error.code !== 'ENOENT' || offset) throw error;} finally {await file?.close();}
   }
   let reading = Promise.resolve();
   function syncEvents() {
@@ -69,8 +82,8 @@ export async function createClaudeRuntime(executable, cwd, onActivity, onImpleme
     const previous = state;
     await syncEvents();
     if (closed) return;
+    publishActivity();
     if (state !== previous) {
-      onActivity(state.activity || 'unknown', state.threadId);
       if (state.completion && state.completion !== previous.completion) onCompleted(state.completion);
       if (state.request && state.request !== previous.request) onImplement(state.request);
     }
@@ -78,7 +91,8 @@ export async function createClaudeRuntime(executable, cwd, onActivity, onImpleme
   // Read persisted events when reviving a stopped session as well as after a
   // server reconnect. The detached host keeps this observer alive on restart.
   await syncEvents();
-  const timer = setInterval(() => {if (!polling) polling = poll().catch(() => {if (!closed) onActivity('unknown');}).finally(() => {polling = undefined;});}, 200);
+  publishActivity();
+  const timer = setInterval(() => {if (!polling) polling = poll().catch(() => {if (!closed) publishActivity('unknown');}).finally(() => {polling = undefined;});}, 200);
   return {args: ['--settings', settings, '--plugin-dir', plugin],
     async close() {closed = true; clearInterval(timer); await polling;},
     async planningContext(id) {

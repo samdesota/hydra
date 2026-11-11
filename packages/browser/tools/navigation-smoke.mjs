@@ -130,7 +130,7 @@ try {
     await screenshot('navigation-narrow');
     await cdp.send('Emulation.clearDeviceMetricsOverride', {}, shell);
     await cdp.evaluate(shell, `${root}.host.setAttribute('fullscreen-mode', 'tab')`);
-    assert.equal(await cdp.evaluate(shell, `getComputedStyle(${root}.querySelector('#hydra-shell')).display`), 'none');
+    assert.equal(await cdp.evaluate(shell, `getComputedStyle(${root}.querySelector('#hydra-shell')).visibility`), 'hidden');
     await screenshot('navigation-fullscreen');
     await cdp.evaluate(shell, `${root}.host.removeAttribute('fullscreen-mode')`);
     await cdp.evaluate(shell, `hydra.workspaces.closeTab(${JSON.stringify(other.id)})`);

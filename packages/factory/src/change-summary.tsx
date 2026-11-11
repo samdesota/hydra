@@ -1,4 +1,4 @@
-import {ReviewScreenshots} from './review-screenshots';
+import {ScreenshotRounds} from './review-screenshots';
 import {ChangeActions} from './change-actions';
 import {MergeChanges} from './merge-changes';
 import {patchLines, diffRange} from './diff-ranges';
@@ -88,7 +88,7 @@ export function ChangeSummary(props: {connection: Connection; runs: Implementati
         <Show when={review()?.state === 'failed'}><div class="review-notice" role="alert"><p>{review()?.error}</p><button type="button" class="button" disabled={busy()} onClick={retry}>Retry walkthrough</button></div></Show>
         <Show when={error()}><p role="alert">{error()}</p></Show>
         <Show when={view() === 'walkthrough'}>
-          <Show when={run()?.evidence.screenshots?.length}><ReviewScreenshots runId={run()!.id} screenshots={run()!.evidence.screenshots!}/></Show>
+          <ScreenshotRounds runs={props.runs}/>
           <Show when={content()}>{value => <>
             <Diagram code={value().diagram}/><div class="review-prose" innerHTML={markdown(value().summary)}/>
             <For each={value().sections}>{section => <section class="walkthrough-section"><h3>{section.title}</h3><div class="review-prose" innerHTML={markdown(section.body)}/><div class="inline-diff-ranges"><For each={section.references}>{ref => {

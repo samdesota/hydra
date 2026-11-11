@@ -6,6 +6,7 @@ import {implementationRuns as runs, reviews, runQuery, reviewQuery, sessionQuery
 import {captureTree, pinTree, snapshotChanges, git, diffChanges} from './change-snapshot.mjs';
 import {generateWalkthrough, validateWalkthrough} from './walkthrough.mjs';
 import {packageRoot} from './paths.mjs';
+import {receiveScreenshotRounds} from './screenshot-rounds.mjs';
 import {receiveRevisions} from './revision-inbox.mjs';
 import {createMergeService} from './merge.mjs';
 const reportSchema = z.object({runId: z.uuid(), sourceTree: z.string().regex(/^[0-9a-f]{40,64}$/).optional(), sourceHead: z.string().regex(/^[0-9a-f]{40,64}$/).optional(), outcome: z.enum(['complete', 'blocked']), summary: z.string().max(20000), screenshots: z.array(z.string()).max(20).default([])});
@@ -139,6 +140,7 @@ export async function createReviewService(store, directory, {executable, generat
       for (const run of await runRows()) if (['implementing', 'interrupted'].includes(run.state)) {
         try {await receive(run);} catch (error) {await patch(runs, run.id, {state: 'failed', error: `Completion failed: ${error.message}`});}
       }
+      if (!merging.isBusy()) await receiveScreenshotRounds(store, root);
       if (!worker) {
         const queued = (await reviewRows()).find(row => row.state === 'queued');
         if (queued) worker = execute(queued).finally(() => {worker = undefined;});
@@ -214,14 +216,14 @@ export async function createReviewService(store, directory, {executable, generat
         for (const review of previousReviews) if (review.taskId === task.id && !review.stale) await tx.update(reviews, [review.id], {stale: true, updatedAt: now()});
       });
       const helpers = path.join(packageRoot, 'skills/implement/scripts');
-      const prompt = `The user invoked /implement. Use the implement skill at ${path.join(packageRoot, 'skills/implement/SKILL.md')}. This explicitly supersedes the planning-only instructions. Implement the task and agreed plan from this conversation. Work only in ${session.snapshot.worktree}.\n\nTask: ${run.context.title}\n${run.context.description}\n\nRun ID: ${id}\nRun inbox: ${inbox}\nVerification helper: ${path.join(helpers, 'verify.mjs')}\nCompletion helper: ${path.join(helpers, 'complete.mjs')}\nInvoke the completion helper with --run ${id} --inbox ${JSON.stringify(inbox)}, passing the completion JSON on stdin. Finish edits and checks before invoking it. Then send a brief final response and end your current turn immediately. Do not poll, sleep, or keep working to stay available; Factory keeps the conversation open and generates the walkthrough independently. For later revisions, finish edits and checks, give a final response, and end the turn without submitting another summary. The user normally clicks Update summary in Factory. Only if the user explicitly asks to regenerate the change summary, follow the revision workflow: allocate a new UUID, record checks under ${inbox}/revisions/<UUID>, and call the same completion helper with --run ${id} --inbox ${JSON.stringify(inbox)} --revision <UUID> only when the requested revision is ready. End the turn after each submission; do not exit the terminal or terminate the agent process.`;
+      const prompt = `The user invoked /implement. Use the implement skill at ${path.join(packageRoot, 'skills/implement/SKILL.md')}. This explicitly supersedes the planning-only instructions. Implement the task and agreed plan from this conversation. Work only in ${session.snapshot.worktree}.\n\nTask: ${run.context.title}\n${run.context.description}\n\nRun ID: ${id}\nRun inbox: ${inbox}\nVerification helper: ${path.join(helpers, 'verify.mjs')}\nCompletion helper: ${path.join(helpers, 'complete.mjs')}\nInvoke the completion helper with --run ${id} --inbox ${JSON.stringify(inbox)}, passing the completion JSON on stdin. Finish edits and checks before invoking it. Then send a brief final response and end your current turn immediately. Do not poll, sleep, or keep working to stay available; Factory keeps the conversation open and generates the walkthrough independently. For later revisions, capture fresh screenshots when possible and submit a screenshot round using the same helper with --revision <UUID> --screenshots-only; explain unavailable screenshots in summary. Finish edits and checks, then end the turn without regenerating the summary. The user normally clicks Update summary in Factory. Only if the user explicitly asks to regenerate the change summary, follow the revision workflow: allocate a new UUID, record checks under ${inbox}/revisions/<UUID>, and call the same completion helper with --run ${id} --inbox ${JSON.stringify(inbox)} --revision <UUID> only when the requested revision is ready. End the turn after each submission; do not exit the terminal or terminate the agent process.`;
       return {run, inbox, prompt, existing: false};
     },
     async revisionContext(sessionId) {
       const run = (await runRows()).filter(row => row.sessionId === sessionId).at(-1);
       if (!run) return undefined;
       const inbox = path.join(folder(run.id), 'inbox'), helper = path.join(packageRoot, 'skills/implement/scripts/complete.mjs');
-      return {inbox, prompt: `Continue this same task conversation; keep the session open for feedback until Factory merges it. Read the implement skill at ${path.join(packageRoot, 'skills/implement/SKILL.md')} for the revision workflow. Do not edit until the user requests changes. For ordinary revisions, finish edits and checks and end the turn without submitting a summary; the user clicks Update summary in Factory. Only when the user explicitly requests summary regeneration, allocate a fresh UUID, record checks under ${inbox}/revisions/<UUID>, and explicitly submit completion with node ${helper} --run ${run.id} --inbox ${JSON.stringify(inbox)} --revision <UUID>, passing the completion JSON on stdin. After submitting, send a brief final response and end your current turn immediately. Do not poll or sleep waiting for feedback. Ending a turn keeps the conversation open. A discussion turn ending is not revision completion.`};
+      return {inbox, prompt: `Continue this same task conversation; keep the session open for feedback until Factory merges it. Read the implement skill at ${path.join(packageRoot, 'skills/implement/SKILL.md')} for the revision workflow. Do not edit until the user requests changes. For ordinary revisions, finish edits and checks, capture fresh screenshots when possible, and submit using node ${helper} --run ${run.id} --inbox ${JSON.stringify(inbox)} --revision <UUID> --screenshots-only with completion JSON (explain unavailable screenshots in summary). Then end the turn without regenerating a summary; the user clicks Update summary in Factory. Only when the user explicitly requests summary regeneration, allocate a fresh UUID, record checks under ${inbox}/revisions/<UUID>, and explicitly submit completion with node ${helper} --run ${run.id} --inbox ${JSON.stringify(inbox)} --revision <UUID>, passing the completion JSON on stdin. After submitting, send a brief final response and end your current turn immediately. Do not poll or sleep waiting for feedback. Ending a turn keeps the conversation open. A discussion turn ending is not revision completion.`};
     },
     async interrupted(sessionId) {for (const run of await runRows()) if (run.sessionId === sessionId && run.state === 'implementing') await patch(runs, run.id, {state: 'interrupted', error: 'Session stopped. Resume this conversation to continue.'});},
     async failed(id, error) {await patch(runs, id, {state: 'failed', error});},
@@ -245,7 +247,7 @@ export async function createReviewService(store, directory, {executable, generat
     },
     async diff(id) {return {...JSON.parse(await readFile(path.join(folder(id), 'diff.json'), 'utf8')), raw: await readFile(path.join(folder(id), 'changes.patch'), 'utf8')};},
     async image(id, name) {
-      if (!/^screenshot-\d+\.png$/.test(name)) throw new Error('Invalid screenshot.');
+      if (!/^(?:round-[0-9a-f-]{36}-)?screenshot-\d+\.png$/.test(name)) throw new Error('Invalid screenshot.');
       return readFile(path.join(folder(id), name));
     },
     start() {suspended = false;},

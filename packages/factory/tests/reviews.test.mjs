@@ -487,3 +487,51 @@ test('Claude merge preview unblocks only after activity recovers to idle', async
   await f.store.transact(tx => tx.update(sessions, [f.session.id], {activity: 'idle'}));
   assert.ok((await f.reviewService.prepareMerge(run.id)).token);
 });
+
+test('screenshot-only iterations preserve summary, freeze images, deduplicate and survive restart', async t => {
+  const f = await fixture(t), run = await f.sessionService.implement(f.session.id, crypto.randomUUID());
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+  const image = path.join(f.session.snapshot.worktree, 'shot.png'); await writeFile(image, png);
+  await complete(f, run, {screenshots: [image]});
+  await eventually(async () => (await f.store.session.fetch(reviewQuery))[0]?.state === 'ready');
+  const before = (await f.store.session.fetch(reviewQuery))[0];
+  const inbox = path.join(f.directory, 'implementations', run.id, 'inbox');
+  const helper = new URL('../skills/implement/scripts/complete.mjs', import.meta.url).pathname;
+  async function submit(id, screenshots, summary = 'Updated UI') {
+    const child = spawn(process.execPath, [helper, '--run', run.id, '--inbox', inbox, '--revision', id, '--screenshots-only'], {cwd: f.session.snapshot.worktree, stdio: ['pipe', 'ignore', 'pipe']});
+    let errors = ''; child.stderr.on('data', data => errors += data);
+    const exit = new Promise(resolve => child.once('exit', resolve));
+    child.stdin.end(JSON.stringify({outcome: 'complete', summary, screenshots}));
+    assert.equal(await exit, 0, errors);
+  }
+  const id = crypto.randomUUID(); await submit(id, [image]);
+  await writeFile(image, 'changed after submission');
+  await submit(id, [image]); // Retry must not read or replace the frozen image.
+  await f.reviewService.tick(); await f.reviewService.tick();
+  let current = (await f.store.session.fetch(runQuery))[0];
+  assert.equal(current.evidence.screenshotRounds.length, 1);
+  assert.deepEqual(await f.reviewService.image(run.id, current.evidence.screenshotRounds[0].screenshots[0]), png);
+  assert.deepEqual(await f.reviewService.image(run.id, 'screenshot-1.png'), png);
+  const empty = crypto.randomUUID(); await submit(empty, [], 'No visual effect.'); await f.reviewService.tick();
+  current = (await f.store.session.fetch(runQuery))[0];
+  assert.equal(current.evidence.screenshotRounds.length, 2);
+  assert.equal(current.evidence.screenshotRounds.find(round => round.id === empty).reason, 'No visual effect.');
+  assert.equal(f.calls.length, 1);
+  const after = (await f.store.session.fetch(reviewQuery))[0];
+  assert.deepEqual(after.content, before.content); assert.equal(after.sourceTree, before.sourceTree);
+  assert.equal((await f.store.session.fetch(runQuery)).length, 1);
+  await f.reviewService.close();
+  const restarted = await createReviewService(f.store, f.directory, {interval: 100000, generate: async () => {throw new Error('Must not regenerate');}});
+  try {await restarted.tick(); assert.equal((await f.store.session.fetch(runQuery))[0].evidence.screenshotRounds.length, 2);}
+  finally {await restarted.close();}
+});
+
+test('screenshot ingestion rejects outside paths and invalid PNG files', async t => {
+  const {copyScreenshots} = await import('../server/screenshot-rounds.mjs');
+  const directory = await mkdtemp(path.join(tmpdir(), 'factory-shots-')); t.after(() => rm(directory, {recursive: true, force: true}));
+  const allowed = path.join(directory, 'allowed'); await mkdir(allowed);
+  const outside = path.join(directory, 'outside.png'); await writeFile(outside, 'invalid');
+  await assert.rejects(copyScreenshots([outside], [allowed], path.join(directory, 'out')), /inside/);
+  const invalid = path.join(allowed, 'bad.png'); await writeFile(invalid, 'invalid');
+  await assert.rejects(copyScreenshots([invalid], [allowed], path.join(directory, 'out')), /PNG/);
+});

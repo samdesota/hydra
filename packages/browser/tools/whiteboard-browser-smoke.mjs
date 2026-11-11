@@ -135,6 +135,38 @@ try {
     assert.equal(await cdp.evaluate(page, "document.querySelector('input').value"), 'Keep through fullscreen');
     await cdp.evaluate(page, "document.querySelector('input').value = ''");
   });
+  await check('page fullscreen fills the window and restores the board', async () => {
+    const state = () => evaluate(`(() => {const view=${element('.wb-browser-surface cr-tab-webview')} || ${root}.querySelector('#hydra-fullscreen cr-tab-webview');
+      const r=view?.getBoundingClientRect(), shellNode=${element('#hydra-shell')};
+      return {mode:${root}.host.getAttribute('fullscreen-mode'), empty:${root}.host.hasAttribute('hydra-empty'), selected:hydra.workspaces.state().selectedId,
+        inCard:!!view?.closest('.wb-browser-surface'), shellDisplay:getComputedStyle(shellNode).display, shellVisibility:getComputedStyle(shellNode).visibility, board:!!${element('.wb')},
+        view:r ? {x:r.x,y:r.y,width:r.width,height:r.height,visibility:getComputedStyle(view).visibility} : null, size:{width:innerWidth,height:innerHeight}};})()`);
+    const before = await state();
+    await cdp.evaluate(page, "document.querySelector('input').value = 'Keep through page fullscreen'");
+    // Like clicking a video's fullscreen button: focus the embedded page first.
+    const p = await point('.wb-browser-surface');
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, ...p}, shell);
+    await until('page focus', () => cdp.evaluate(page, 'document.hasFocus()'));
+    await cdp.evaluate(page, 'document.documentElement.requestFullscreen()', true);
+    await until('tab fullscreen', async () => (await state()).mode === 'tab');
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    const during = await state();
+    await screenshot('browser-page-fullscreen');
+    await cdp.evaluate(page, 'document.exitFullscreen()');
+    await until('fullscreen exit', async () => {const s = await state(); return s.mode !== 'tab' && s.inCard && s.size.width === before.size.width;});
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    const after = await state();
+    await writeFile(path.join(artifacts, 'page-fullscreen.json'), JSON.stringify({before, during, after}, null, 2));
+    await screenshot('browser-page-fullscreen-exit');
+    assert.equal(during.view?.visibility, 'visible'); assert.equal(during.inCard, false); assert.equal(during.shellVisibility, 'hidden');
+    assert.deepEqual([during.view.x, during.view.y, during.view.width, during.view.height], [0, 0, during.size.width, during.size.height], 'fullscreen page fills the window');
+    assert.equal(after.inCard, true, 'page returns to its card');
+    assert.equal(after.empty, before.empty); assert.equal(after.selected, before.selected);
+    assert.equal(after.shellDisplay, 'block'); assert.equal(after.shellVisibility, 'visible'); assert.equal(after.board, true);
+    assert.deepEqual(after.view, before.view, 'card geometry is restored');
+    assert.equal(await cdp.evaluate(page, "document.querySelector('input').value"), 'Keep through page fullscreen');
+    await cdp.evaluate(page, "document.querySelector('input').value = ''");
+  });
   // A native keycode makes CDP exercise the browser keyboard handler; without
   // it Chromium deliberately bypasses native shortcuts and notifications.
   async function command(held) {

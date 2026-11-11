@@ -82,7 +82,9 @@
 #hydra-shell .ds-dialog::backdrop { background: oklch(.2 .015 var(--ds-hue) / .35); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
 .dialog-error { font-size: 12px; color: var(--ds-danger); }
-:host([fullscreen-mode='tab']) #hydra-shell, :host([fullscreen-mode='tab']) #extensionsBar { display: none; }
+/* Hide, don't remove: display:none would tear down embedded card pages' surface connectors. */
+:host([fullscreen-mode='tab']) #extensionsBar { display: none; }
+:host([fullscreen-mode='tab']) #hydra-shell, :host([fullscreen-mode='tab']) #hydra-shell * { visibility: hidden !important; pointer-events: none !important; }
 :host([fullscreen-mode='tab']) #main { inset: 0; border: 0; border-radius: 0; visibility: visible; }
 
 .workspace-tab-group { margin: 0; position: relative; flex-shrink: 0; anchor-name: --workspace-tab; anchor-scope: --workspace-tab; }

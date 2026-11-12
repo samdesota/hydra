@@ -242,7 +242,8 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
         </Show>
       </Show>
       <Show when={editing()} fallback={<>
-        <Show when={props.card.kind === 'mindmap'}><MindmapGraphic content={props.card.content} readonly={props.readonly} onDeleteRoot={props.onDelete} onChange={async tree => {
+        <Show when={props.card.kind === 'mindmap'}><MindmapGraphic content={props.card.content} readonly={props.readonly} onDeleteRoot={props.onDelete}
+          onDragStart={(event, origin) => {props.onSelect?.(false); gesture(event, false, origin);}} onChange={async tree => {
           const before = layoutMindmap(parseMindmap(props.card.content)), after = layoutMindmap(tree);
           await props.onPatch?.({content: JSON.stringify(tree), x: props.card.x + (before.width - after.width) / 2, y: props.card.y + (before.height - after.height) / 2}).catch(props.report);
         }}/></Show>

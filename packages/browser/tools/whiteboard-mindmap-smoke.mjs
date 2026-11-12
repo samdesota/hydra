@@ -82,7 +82,9 @@ async function key(key, code, windowsVirtualKeyCode, modifiers = 0) {
 let viewer;
 try {
   await start();
-  await click('.new-tab'); await key('Enter', 'Enter', 13);
+  await cdp.evaluate(shell, `${element('.new-tab')}.click()`);
+  await until('whiteboard launcher option', () => cdp.evaluate(shell, `[...${root}.querySelectorAll('.launcher-result')].some(row => row.querySelector('strong')?.textContent === 'New whiteboard')`));
+  await cdp.evaluate(shell, `[...${root}.querySelectorAll('.launcher-result')].find(row => row.querySelector('strong')?.textContent === 'New whiteboard').click()`);
   await until('whiteboard', () => cdp.evaluate(shell, `!!${element('.wb')}`));
   const boardTab = await cdp.evaluate(shell, 'hydra.workspaces.state().selectedId');
   await fill('[aria-label="Whiteboard title"]', 'Launch plan');
@@ -163,6 +165,36 @@ try {
   const beforeMove = (await board()).cards[0];
   await key('ArrowRight', 'ArrowRight', 39); await saved();
   assert.equal((await board()).cards[0].x, beforeMove.x + 10);
+  // Dragging the central node moves the whole map; branches keep their offsets.
+  async function drag(from, dx, dy) {
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...from}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...from}, shell);
+    for (const step of [0.1, 0.5, 1]) await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', button: 'left', buttons: 1, x: from.x + dx * step, y: from.y + dy * step}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: from.x + dx, y: from.y + dy}, shell);
+  }
+  const offsets = () => cdp.evaluate(shell, `(() => {const c=${element('.wb-mindmap')}.getBoundingClientRect();return [...${root}.querySelectorAll('.wb-mindmap-node')].map(n=>{const r=n.getBoundingClientRect();return [Math.round(r.x-c.x),Math.round(r.y-c.y)];});})()`);
+  const beforeRootDrag = {card: (await board()).cards[0], root: await point('[aria-label="Central idea"]'), offsets: await offsets()};
+  await screenshot('root-drag-before');
+  await drag(beforeRootDrag.root, 120, 60);
+  await until('root drag saved', async () => (await board()).cards[0].x !== beforeRootDrag.card.x); await saved();
+  const afterRootDrag = {card: (await board()).cards[0], root: await point('[aria-label="Central idea"]'), offsets: await offsets()};
+  assert.ok(Math.abs(afterRootDrag.root.x - beforeRootDrag.root.x - 120) < 2 && Math.abs(afterRootDrag.root.y - beforeRootDrag.root.y - 60) < 2, 'central node follows the pointer');
+  assert.ok(afterRootDrag.card.x > beforeRootDrag.card.x && afterRootDrag.card.y > beforeRootDrag.card.y, 'dragging the central node moves the card');
+  assert.equal(afterRootDrag.card.content, beforeRootDrag.card.content, 'dragging the central node does not edit the map');
+  assert.deepEqual(afterRootDrag.offsets, beforeRootDrag.offsets, 'branches move together with the central node');
+  assert.notEqual(await cdp.evaluate(shell, `${root}.activeElement?.getAttribute('aria-label')`), 'Central idea', 'dragging does not start label editing');
+  await screenshot('root-drag-after');
+  // Empty card space around the nodes still moves the map.
+  const empty = await cdp.evaluate(shell, `(() => {const r=${element('.wb-mindmap')}.getBoundingClientRect();for (let y=r.y+4;y<r.bottom;y+=6) for (let x=r.x+4;x<r.right;x+=6) {const hit=${root}.elementFromPoint(x,y);if (hit?.classList.contains('wb-mindmap')) return {x,y};}})()`);
+  assert.ok(empty, 'map has empty space between nodes');
+  await drag(empty, -120, -60);
+  await until('empty drag saved', async () => (await board()).cards[0].x !== afterRootDrag.card.x); await saved();
+  const afterEmptyDrag = (await board()).cards[0];
+  assert.ok(Math.abs(afterEmptyDrag.x - beforeRootDrag.card.x) < 1 && Math.abs(afterEmptyDrag.y - beforeRootDrag.card.y) < 1, 'empty space drag still moves the map');
+  // A stationary click on the central node still edits its label.
+  await click('[aria-label="Central idea"]');
+  assert.equal(await cdp.evaluate(shell, `${root}.activeElement?.getAttribute('aria-label')`), 'Central idea', 'clicking the central node edits its label');
+  assert.equal((await board()).cards[0].x, afterEmptyDrag.x, 'clicking does not move the map');
   const designId = tree.nodes[2].id;
   const designSelector = `.wb-mindmap-node[data-node-id="${designId}"]`;
   const designMargin = await cdp.evaluate(shell, `(() => {const r=${element(designSelector)}.getBoundingClientRect(); return {x:r.x+3,y:r.y+r.height/2};})()`);

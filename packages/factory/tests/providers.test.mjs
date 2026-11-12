@@ -7,6 +7,7 @@ import {spawn} from 'node:child_process';
 import {sessionArgs} from '../server/providers.mjs';
 import {createClaudeRuntime, claudeEvent, claudeConversation} from '../server/claude-runtime.mjs';
 import {createGenerationThread} from '../server/generation-thread.mjs';
+import {trustArgs} from '../server/agent-runtime.mjs';
 const waitFor = async fn => {for (let i = 0; i < 100; i++) {if (await fn()) return; await new Promise(resolve => setTimeout(resolve, 20));} throw new Error('Event not observed');};
 
 test('provider launch arguments retain Codex and restrict Claude planning until explicit implementation', () => {
@@ -22,7 +23,12 @@ test('provider launch arguments retain Codex and restrict Claude planning until 
   assert.ok(implementation.includes('--resume')); assert.ok(implementation.includes('retained'));
   assert.ok(implementation.includes('--add-dir')); assert.ok(implementation.includes('/inbox'));
   assert.ok(!implementation.includes('--session-id')); assert.ok(!implementation.includes('plan'));
+  assert.equal(implementation[implementation.indexOf('--permission-mode') + 1], 'auto');
   assert.ok(!implementation.includes('--dangerously-skip-permissions'));
+});
+
+test('Codex app-server trusts the Factory worktree without dotted-key path parsing', () => {
+  assert.deepEqual(trustArgs('/repo/.local/worktrees/a"b'), ['-c', 'projects={"/repo/.local/worktrees/a\\"b"={trust_level="trusted"}}']);
 });
 
 test('Claude events distinguish work, approval, failure and explicit native handoff', () => {

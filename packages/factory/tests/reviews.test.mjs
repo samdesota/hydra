@@ -463,7 +463,7 @@ test('Claude implements in the same conversation and routes its completed review
   const resumed = f.launches.at(-1);
   assert.equal(resumed.bin, process.env.FACTORY_CLAUDE_BIN || 'claude');
   assert.ok(resumed.args.includes('--resume')); assert.ok(resumed.args.includes(run.context.threadId));
-  assert.ok(resumed.args.includes('acceptEdits')); assert.ok(!resumed.args.includes('--sandbox'));
+  assert.ok(resumed.args.includes('auto')); assert.ok(!resumed.args.includes('--sandbox'));
   await writeFile(path.join(f.session.snapshot.worktree, 'source.txt'), 'Claude implementation\n');
   await complete(f, run);
   await eventually(async () => (await f.store.session.fetch(reviewQuery))[0]?.state === 'ready');

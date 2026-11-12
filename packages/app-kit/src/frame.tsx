@@ -2,10 +2,11 @@ import {stringifyWire} from '@438d/hyapp/wire';
 import {createResource, createSignal, onCleanup, Show} from 'solid-js';
 import type {AppAppearance} from './appearance.ts';
 import type {AppManifest} from './protocol.ts';
+import {webLink} from './links.ts';
 export type AppRpc = <T = unknown>(value: unknown) => Promise<T>;
 export type AppEvent = {capability?: string; subscription?: number; error?: string; refresh?: boolean; appId?: string; appearance?: AppAppearance};
 export type AppEvents = (receive: (event: AppEvent) => void) => () => void;
-export function AppFrame(props: {id: string; onName?: (name: string) => void; rpc: AppRpc; events: AppEvents; previewSource: (code: string) => string}) {
+export function AppFrame(props: {id: string; onName?: (name: string) => void; rpc: AppRpc; events: AppEvents; previewSource: (code: string) => string; openLink?: (url: string) => void}) {
   let disposed = false, capability: string | undefined, port: MessagePort | undefined;
   let initialized = false, loadGeneration = 0;
   const [failure, setFailure] = createSignal('');
@@ -49,6 +50,12 @@ export function AppFrame(props: {id: string; onName?: (name: string) => void; rp
         port?.close(); const channel = new MessageChannel(); port = channel.port1;
         const bound = value.capability; let pending = 0;
         channel.port1.onmessage = async ({data}) => {
+          if (data?.type === 'open-link') {
+            // Re-check here: the app document is untrusted.
+            const url = !disposed && typeof data.url === 'string' ? webLink(data.url) : undefined;
+            if (url) props.openLink?.(url);
+            return;
+          }
           if (disposed || !Number.isSafeInteger(data?.id) || typeof data?.operation !== 'string' || typeof data?.input !== 'string') return;
           if (++pending > 64) {pending--; channel.port1.postMessage({id: data.id, error: 'Too many pending requests'}); return;}
           try {

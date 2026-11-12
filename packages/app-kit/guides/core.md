@@ -13,8 +13,8 @@ The host supplies the compiler and dependencies: SolidJS, HyDB, HyApp, Zod and
 AppKit. Use their installed versions; do not run npm, start a dev server, launch
 Hydra, or run Hydra repository/browser tests to build an app. Missing imports and
 invalid API usage are reported by `apps_validate`. Apps run in dedicated Hydra
-cards/tabs, without a localhost server. The renderer's network access is blocked;
-use AppKit's gateway and asset APIs for storage.
+cards/tabs, without a localhost server. Use AppKit's gateway and asset APIs for
+storage; the renderer has no cookies or `localStorage`.
 
 ## File responsibilities
 
@@ -23,8 +23,9 @@ Read these files before changing the app:
 - `app.json`: stable app ID, display name, version and frontend/server entry points.
 - `model.ts`: HyDB schema, queries, named reads, Zod inputs and shared command
   contracts. Keep Node-only imports and implementations out of this module.
-- `server.ts`: `defineApp`, schema/migrations, command handlers, read/write
-  policies and asset authorization. Reuse AppKit's exported `appPrincipal`.
+- `server.ts`: `defineApp`, schema/migrations, command handlers, server
+  function handlers, read/write policies and asset authorization. Reuse AppKit's
+  exported `appPrincipal`.
 - `main.tsx` and styles: Solid components and presentation. Keep server code out
   of the browser bundle. Use ordinary app-owned components and styles.
 
@@ -55,6 +56,37 @@ The server's `assets.authorize` governs access. Store returned asset IDs, not
 local paths. Asset operations and database mutations are separate transactions;
 handle reference cleanup and failure explicitly.
 
+## Network access and backend functions
+
+The renderer behaves like an ordinary sandboxed web page with an opaque origin.
+`fetch`, images, media, fonts and stylesheets may load from `https:` URLs, but
+only from services that allow cross-origin requests (CORS), and requests carry
+no cookies. Script files cannot be loaded from the network; bundle code instead.
+
+Make third-party API requests in the backend, not the renderer. Use a server
+function for anything that needs credentials or API keys, services without CORS,
+Node APIs, slow or multi-step work, or network calls before a database write.
+Never put secrets in frontend code. Declare a shared contract in `model.ts`:
+
+```ts
+export const functions = defineFunctions({ // from '@hydra/app-kit'
+  lookup: {input: z.object({query: z.string()}), output: z.object({title: z.string()})},
+});
+```
+
+Implement it in `server.ts` with `functions: implementFunctions(functions, {...})`
+from `@hydra/app-kit/server`. Each handler receives `({principal, gateway, assets}, input)`.
+`gateway.fetch(query)` and `gateway.dispatch(command, input)` apply the app's
+policies; `assets` reads and stores this installation's files. Handlers run
+outside database transactions, so do network work first, then dispatch a command.
+Call it from the frontend with `connectApp({commands, reads, functions})` and
+`await app.call('lookup', {query})`. Inputs and declared outputs are validated
+on the server. Calls time out after about 30 seconds. Commands remain the only
+way to write data atomically; do not make network requests inside commands.
+
+Links work normally: clicking an `http(s)` link or calling `window.open(url)`
+opens it in a new Hydra browser tab. The app itself never navigates away.
+
 ## Development tools and clean changes
 
 1. `apps_list` finds existing installations and this conversation's unfinished
@@ -76,8 +108,8 @@ handle reference cleanup and failure explicitly.
    Tests must leave source unchanged. Fix diagnostics in the working copy and
    validate again. No tests means none were run, not proof of behavior.
 6. `apps_preview({workspaceId, validationId})` exposes a disposable app view and
-   visible UI diagnostics. Its `operation` can also exercise `fetch`, `dispatch`
-   and the `assets.*` APIs with `input`. Preview writes never affect live data.
+   visible UI diagnostics. Its `operation` can also exercise `fetch`, `dispatch`,
+   `call` (`{name, input}` for server functions) and the `assets.*` APIs with `input`. Preview writes never affect live data.
    Do not claim visual verification when no preview is visible; these diagnostics
    are not screenshots or a complete interaction test.
 7. `apps_apply({workspaceId, validationId})` publishes the exact validated source,

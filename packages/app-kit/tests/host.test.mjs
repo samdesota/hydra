@@ -11,7 +11,9 @@ import {openApp} from '../server/host.ts';
 import {connectApp} from '../src/client.ts';
 import {appPrincipal} from '../server/definition.ts';
 import definition from '../starter/server.ts';
-import {commands, reads, notes, noteQuery, saveInput} from '../starter/model.ts';
+import {commands, reads, notes, noteQuery, saveInput, functions} from '../starter/model.ts';
+import {implementFunctions} from '../server/definition.ts';
+import {z} from 'zod';
 
 const manifest = {format: 1, id: 'notebook', name: 'Notebook', version: '1', frontend: 'main.tsx', server: 'server.ts'};
 async function fixture(t) {
@@ -24,7 +26,7 @@ async function fixture(t) {
     const installationId = extra.installationId || 'default';
     const host = await openApp({manifest, definition, directory, installationId, ...extra});
     hosts.push(host);
-    return {host, ...(await connectApp({commands, reads, connection: {manifest, installationId, subscribe: (name, receive) => host.subscribe(name, receive), call: (operation, input) => host.call(operation, input)}}))};
+    return {host, ...(await connectApp({commands, reads, functions, connection: {manifest, installationId, subscribe: (name, receive) => host.subscribe(name, receive), call: (operation, input) => host.call(operation, input)}}))};
   }};
 }
 test('gateway CRUD, subscriptions, assets and installation isolation survive restart', async t => {
@@ -113,4 +115,34 @@ test('invalid migration refuses startup, releases its lock and preserves origina
   const incompatible = hydb.schema({unrelated: hydb.table('unrelated', {id: id().primaryKey()})});
   await assert.rejects(f.open({definition: {...definition, schema: incompatible, migrations: []}}));
   assert.deepEqual(await (await f.open()).client.fetch(noteQuery), [row]);
+});
+test('server functions validate input and output and use the policy-checked gateway outside transactions', async t => {
+  const f = await fixture(t), a = await f.open();
+  assert.deepEqual(await a.call('noteStats', {}), {notes: 0, words: 0});
+  await a.client.dispatch('saveNote', {id: randomUUID(), title: 'Two words', body: 'and three more'});
+  assert.deepEqual(await a.call('noteStats', {}), {notes: 1, words: 5});
+  await assert.rejects(a.call('noteStats', {extra: true}), /Invalid input for noteStats/);
+  await assert.rejects(a.host.call('call', {name: 'missing', input: {}}), /Unknown app function/);
+  await assert.rejects(a.host.call('call', {name: 'toString', input: {}}), /Unknown app function/);
+  await a.host.close();
+  const contracts = {
+    store: {input: z.object({text: z.string()}), output: z.object({id: z.uuid(), saved: z.number()})},
+    broken: {input: z.object({}), output: z.object({ok: z.literal(true)})},
+  };
+  const custom = await f.open({definition: {...definition, functions: implementFunctions(contracts, {
+    // Functions can await network or other slow work, then write through the gateway.
+    async store({gateway, assets, principal}, {text}) {
+      assert.equal(principal.userId, 'local');
+      await new Promise(resolve => setTimeout(resolve, 5));
+      const asset = await assets.upload(new TextEncoder().encode(text), 'fetched.txt', 'text/plain');
+      await gateway.dispatch('saveNote', {id: asset.id, title: text, body: ''});
+      return {id: asset.id, saved: (await gateway.fetch(noteQuery)).length};
+    },
+    broken() {return {ok: false};},
+  })}});
+  const stored = await custom.host.call('call', {name: 'store', input: {text: 'From the backend'}});
+  assert.equal(stored.saved, 2);
+  assert.equal(await (await custom.assets.read(stored.id)).text(), 'From the backend');
+  await assert.rejects(custom.host.call('call', {name: 'broken', input: {}}));
+  await assert.rejects(custom.host.call('call', {name: 'noteStats', input: {}}), /Unknown app function/);
 });

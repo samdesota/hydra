@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
+import http from 'node:http';
 import {mkdir, mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {buildApp} from '../tools/build.mjs';
@@ -16,6 +17,13 @@ const log = createWriteStream(path.join(artifacts, 'browser.log'));
 const events = createWriteStream(path.join(artifacts, 'cdp.jsonl'));
 const screenshots = [];
 let child, exited, cdp, shell;
+const web = http.createServer((request, response) => {
+  if (request.url === '/cors') {response.writeHead(200, {'access-control-allow-origin': '*', 'content-type': 'application/json'}); response.end('{"source":"web"}'); return;}
+  if (request.url === '/private') {response.writeHead(200, {'content-type': 'application/json'}); response.end('{"secret":true}'); return;}
+  response.writeHead(200, {'content-type': 'text/html'}); response.end('<title>Linked page</title><h1>Linked page</h1>');
+});
+await new Promise(resolve => web.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${web.address().port}`;
 const root = "document.querySelector('webui-browser-app').shadowRoot";
 const element = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
 async function start() {
@@ -24,7 +32,9 @@ async function start() {
     '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
     '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
     `--hydra-ui-dir=${path.join(repoRoot, '.local/ui-dev')}`, '--no-first-run', '--no-default-browser-check',
-    '--use-mock-keychain', '--enable-logging=stderr', '--window-size=1440,1050', 'about:blank'], {stdio: ['ignore', 'pipe', 'pipe']});
+    '--use-mock-keychain', '--enable-logging=stderr',
+    // Treat the local test server as a public website so CORS, not Local Network Access, decides.
+    `--ip-address-space-overrides=127.0.0.1:${web.address().port}=public`, '--window-size=1440,1050', 'about:blank'], {stdio: ['ignore', 'pipe', 'pipe']});
   child.stdout.pipe(log, {end: false}); child.stderr.pipe(log, {end: false});
   let launchError; child.on('error', error => {launchError = error;});
   exited = new Promise(resolve => child.once('close', resolve));
@@ -62,7 +72,7 @@ async function openAppPicker() {
   await click(shell, `[...${element('.wb-context-menu')}.querySelectorAll('button')].find(button=>button.textContent==='New app')`);
 }
 async function appFrame() {
-  const target = await until('isolated app frame', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'iframe' && t.url.startsWith('chrome-untrusted://hydra-whiteboard-preview')));
+  const target = await until('isolated app frame', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'iframe' && t.url.startsWith('chrome-untrusted://hydra-app/')));
   const session = await cdp.attach(target.targetId);
   await until('app ready', () => cdp.evaluate(session, "!!document.querySelector('input[name=title]')"));
   return session;
@@ -131,13 +141,51 @@ try {
 
   assert.equal((await cdp.send('Target.getTargets')).targetInfos.some(t => /^http:\/\/127\.0\.0\.1/.test(t.url)), false);
   assert.equal(await cdp.evaluate(frame, "(()=>{try{return !!parent.document.body}catch{return false}})()"), false);
-  assert.equal(await cdp.evaluate(frame, "fetch('http://127.0.0.1:1/').then(()=>false,()=>true)"), true);
+  // Apps fetch like an ordinary opaque-origin page: CORS resources load, others do not.
+  assert.deepEqual(await cdp.evaluate(frame, `fetch(${JSON.stringify(origin + '/cors')}).then(r => r.json())`), {source: 'web'});
+  assert.equal(await cdp.evaluate(frame, `fetch(${JSON.stringify(origin + '/private')}).then(()=>false,()=>true)`), true);
+  // Whiteboard code cards keep their offline document policy.
+  assert.equal(await cdp.evaluate(shell, `new Promise(resolve => {
+    const frame = document.createElement('iframe'); frame.style.display = 'none';
+    addEventListener('message', function receive(event) {if (event.source !== frame.contentWindow) return; removeEventListener('message', receive); frame.remove(); resolve(event.data);});
+    frame.src = 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent('<script>fetch(${JSON.stringify(origin + '/cors')}).then(()=>parent.postMessage("loaded","*"),()=>parent.postMessage("blocked","*"))<\/script>');
+    document.body.append(frame);
+  })`), 'blocked');
+  // Links open browser tabs; the app document never navigates away.
+  // Opening a link selects the new tab; return to the app before continuing.
+  const reopenApp = async () => {
+    await cdp.evaluate(shell, `hydra.workspaces.selectTab(${JSON.stringify(saved.id)})`);
+    return appFrame();
+  };
+  const tabUrls = () => cdp.evaluate(shell, 'hydra.database.snapshot().tabs.map(tab => tab.url)');
+  const linkTabs = async url => (await tabUrls()).filter(value => value === url).length;
+  for (const [index, markup] of [`<a href="${origin}/plain">Plain link</a>`, `<a href="${origin}/blank" target="_blank" rel="noopener">New window link</a>`].entries()) {
+    await cdp.evaluate(frame, `(() => {const box=document.createElement('div'); box.id='link-${index}'; box.innerHTML=${JSON.stringify(markup)}; document.querySelector('main').prepend(box);})()`);
+    const url = `${origin}/${index ? 'blank' : 'plain'}`;
+    await click(frame, `document.querySelector('#link-${index} a')`);
+    await until('link opened as a tab', async () => await linkTabs(url) === 1);
+    frame = await reopenApp();
+  }
+  await cdp.evaluate(frame, `window.open(${JSON.stringify(origin + '/scripted')})`);
+  await until('window.open opened a tab', async () => await linkTabs(origin + '/scripted') === 1);
+  frame = await reopenApp();
+  await cdp.evaluate(frame, `(() => {const box=document.createElement('div'); box.id='link-unsafe'; box.innerHTML='<a href="javascript:parent.postMessage(1)">Script link</a><a href="#notes">Fragment</a>'; document.querySelector('main').prepend(box);})()`);
+  const before = (await tabUrls()).length;
+  await click(frame, "document.querySelector('#link-unsafe a')");
+  await click(frame, "document.querySelector('#link-unsafe a[href^=\"#\"]')");
+  await cdp.evaluate(frame, 'new Promise(resolve => setTimeout(resolve, 300))');
+  assert.equal((await tabUrls()).length, before, 'only http(s) links open tabs');
+  assert.equal(await cdp.evaluate(frame, "!!document.querySelector('[name=title]') && !document.querySelector('[role=alert]')"), true, 'app stays loaded');
+  assert.equal(await cdp.evaluate(shell, `${root}.textContent.includes('navigated away')`), false);
+  await cdp.evaluate(frame, "document.querySelectorAll('[id^=link-]').forEach(node => node.remove())");
   assert.equal(await cdp.evaluate(frame, "hydraAppConnection.call('install',{directory:'/tmp'}).then(()=>false,()=>true)"), true);
   assert.equal(await cdp.evaluate(frame, "'capability' in hydraAppConnection"), false);
   await fill(frame, "document.querySelector('[name=title]')", 'A dedicated place for ideas');
   await fill(frame, "document.querySelector('[name=body]')", 'An app tab with its own data. No web server or localhost address.');
   await click(frame, "document.querySelector('button[type=submit]')");
   await until('saved note', () => cdp.evaluate(frame, "document.querySelector('[role=status]')?.textContent === 'Saved' && document.querySelector('nav')?.textContent.includes('dedicated')"));
+  // The starter's server function recounts after the live query changes.
+  await until('server function stats', () => cdp.evaluate(frame, "document.querySelector('.stats')?.textContent === '18 words across 1 note'"));
   const upload = path.join(artifacts, 'project-notes.txt'); await writeFile(upload, 'Reference notes stored through the private app channel.');
   const {result} = await cdp.send('Runtime.evaluate', {expression: "document.querySelector('input[type=file]')"}, frame);
   await cdp.send('DOM.setFileInputFiles', {objectId: result.objectId, files: [upload]}, frame);
@@ -199,7 +247,7 @@ try {
   await click(frame, "document.querySelector('nav button')");
   assert.equal(await cdp.evaluate(frame, "document.querySelector('textarea').value"), 'Edited directly in a dedicated app card.');
   assert.equal(await cdp.evaluate(frame, "!!document.querySelector('[role=alert]')"), false);
-  await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots, checks: ['install UI', 'dedicated internal app tab', 'no localhost page', 'parent isolation', 'network CSP', 'capability scope', 'gateway save', 'asset upload', 'browser restart persistence', 'dedicated app card', 'fullscreen edit']}, null, 2));
+  await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots, checks: ['install UI', 'dedicated internal app tab', 'no localhost page', 'parent isolation', 'web network policy with CORS', 'whiteboard code stays offline', 'links open browser tabs', 'server function',  'capability scope', 'gateway save', 'asset upload', 'browser restart persistence', 'dedicated app card', 'fullscreen edit']}, null, 2));
   console.log('PASS: dedicated apps without localhost', artifacts, screenshots);
 } catch (error) {await shot('failure').catch(() => {}); throw error;}
-finally {await stop(); log.end(); events.end();}
+finally {await stop(); web.close(); log.end(); events.end();}

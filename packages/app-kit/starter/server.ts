@@ -1,8 +1,8 @@
 import {hydb, text} from '@438d/hydb';
 import {ddl, data, defineMigration} from '@438d/hydb/node';
 import {hyapp} from '@438d/hyapp';
-import {defineApp, appPrincipal} from '@hydra/app-kit/server';
-import {schema, notes, reads, saveInput, deleteInput} from './model.ts';
+import {defineApp, appPrincipal, implementFunctions} from '@hydra/app-kit/server';
+import {schema, notes, reads, saveInput, deleteInput, functions, noteQuery} from './model.ts';
 
 const factory = hyapp.commandFactory({principal: appPrincipal, defaultPolicy: [hydb.writePolicy(appPrincipal).allowAll(notes)]});
 export default defineApp({
@@ -21,6 +21,14 @@ export default defineApp({
       else await transaction.insert(notes, input);
     }}),
     deleteNote: factory.define({input: deleteInput, async server({transaction}, {id}) {await transaction.delete(notes, [id]);}}),
+  }),
+  // Functions may use fetch(), Node APIs and process.env. Reads and writes still
+  // go through the policy-checked gateway.
+  functions: implementFunctions(functions, {
+    async noteStats({gateway}) {
+      const rows = await gateway.fetch(noteQuery);
+      return {notes: rows.length, words: rows.reduce((sum, note) => sum + `${note.title} ${note.body}`.split(/\s+/).filter(Boolean).length, 0)};
+    },
   }),
   assets: {authorize: principal => principal.userId === 'local'},
 });

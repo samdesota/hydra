@@ -1,12 +1,14 @@
 import {hyapp, type CommandRegistry, type GatewayReadRegistry, type GatewayClientTransport} from '@438d/hyapp';
 import {assetMetadata, type AppAsset, type AppManifest} from './protocol.ts';
+import type {FunctionContracts, FunctionInput, FunctionResult} from './functions.ts';
 export type {AppAsset, AppManifest};
+export {defineFunctions, type FunctionContract, type FunctionContracts, type FunctionInput, type FunctionResult} from './functions.ts';
 export type AppConnection = {manifest: AppManifest; installationId: string; call(operation: string, input?: unknown): Promise<unknown>; subscribe(name: string, receive: (value: unknown) => void, onError?: (error: unknown) => void): () => void};
 declare global {interface Window {hydraAppConnection?: AppConnection}}
 
 // Apps receive a private, bound capability, never a URL or HTTP token.
-export async function connectApp<const Registry extends CommandRegistry>(options: {
-  commands: Registry; reads: GatewayReadRegistry; connection?: AppConnection;
+export async function connectApp<const Registry extends CommandRegistry, const Functions extends FunctionContracts = {}>(options: {
+  commands: Registry; reads: GatewayReadRegistry; functions?: Functions; connection?: AppConnection;
 }) {
   const connection = options.connection ?? window.hydraAppConnection;
   if (!connection) throw new Error('Open this app in a Hydra app tab or app card.');
@@ -20,7 +22,12 @@ export async function connectApp<const Registry extends CommandRegistry>(options
     async dispatch(request) {return await connection.call('dispatch', request) as {result: unknown};},
   };
   const client = hyapp.gatewayClient({registry: options.commands, transport});
-  return {client, manifest: connection.manifest, installationId: connection.installationId, assets: {
+  // Calls a server function from model.ts `functions`. Use it for third-party
+  // APIs, secrets and other work that belongs in the backend.
+  async function call<const Name extends Extract<keyof Functions, string>>(name: Name, input: FunctionInput<Functions[Name]>): Promise<FunctionResult<Functions[Name]>> {
+    return await connection!.call('call', {name, input}) as FunctionResult<Functions[Name]>;
+  }
+  return {client, call, manifest: connection.manifest, installationId: connection.installationId, assets: {
     async list(): Promise<AppAsset[]> {return assetMetadata.array().parse(await connection.call('assets.list'));},
     async upload(file: Blob, name: string): Promise<AppAsset> {
       const bytes = new Uint8Array(await file.arrayBuffer()); let binary = '';

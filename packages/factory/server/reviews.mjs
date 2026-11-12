@@ -194,7 +194,7 @@ export async function createReviewService(store, directory, {executable, generat
       } finally {refreshing = false;}
     },
     async existing(sessionId, requestId) {return (await runRows()).find(run => run.sessionId === sessionId && run.context.requestId === requestId);},
-    async begin(session, planning, requestId) {
+    async begin(session, planning, requestId, instructions = '') {
       if (merging.isBusy() || refreshing) throw new Error('Wait for the current merge or summary update to finish before implementing.');
       z.uuid().parse(requestId);
       const all = await runRows(), existing = all.find(run => run.sessionId === session.id && run.context.requestId === requestId);
@@ -215,8 +215,7 @@ export async function createReviewService(store, directory, {executable, generat
         await tx.update(tasks, [task.id], {status: 'ready_to_build', revision: task.revision + 1, updatedAt: now()});
         for (const review of previousReviews) if (review.taskId === task.id && !review.stale) await tx.update(reviews, [review.id], {stale: true, updatedAt: now()});
       });
-      const helpers = path.join(packageRoot, 'skills/implement/scripts');
-      const prompt = `The user invoked /implement. Use the implement skill at ${path.join(packageRoot, 'skills/implement/SKILL.md')}. This explicitly supersedes the planning-only instructions. Implement the task and agreed plan from this conversation. Work only in ${session.snapshot.worktree}.\n\nTask: ${run.context.title}\n${run.context.description}\n\nRun ID: ${id}\nRun inbox: ${inbox}\nVerification helper: ${path.join(helpers, 'verify.mjs')}\nCompletion helper: ${path.join(helpers, 'complete.mjs')}\nInvoke the completion helper with --run ${id} --inbox ${JSON.stringify(inbox)}, passing the completion JSON on stdin. Finish edits and checks before invoking it. Then send a brief final response and end your current turn immediately. Do not poll, sleep, or keep working to stay available; Factory keeps the conversation open and generates the walkthrough independently. For later revisions, capture fresh screenshots when possible and submit a screenshot round using the same helper with --revision <UUID> --screenshots-only; explain unavailable screenshots in summary. Finish edits and checks, then end the turn without regenerating the summary. The user normally clicks Update summary in Factory. Only if the user explicitly asks to regenerate the change summary, follow the revision workflow: allocate a new UUID, record checks under ${inbox}/revisions/<UUID>, and call the same completion helper with --run ${id} --inbox ${JSON.stringify(inbox)} --revision <UUID> only when the requested revision is ready. End the turn after each submission; do not exit the terminal or terminate the agent process.`;
+      const prompt = `You now have write access in the task worktree; planning-only restrictions no longer apply. Use the implement skill at ${path.join(packageRoot, 'skills/implement/SKILL.md')}.\n\nRun ID: ${id}\nRun inbox: ${inbox}\n\n${instructions.trim() ? `User request: ${instructions}` : 'Implement the task as planned.'}`;
       return {run, inbox, prompt, existing: false};
     },
     async revisionContext(sessionId) {

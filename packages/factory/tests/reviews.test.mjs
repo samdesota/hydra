@@ -83,17 +83,21 @@ test('/implement resumes the same thread with write access, updates task status,
   const resumed = f.launches.at(-1);
   assert.equal(resumed.args[0], 'resume'); assert.ok(resumed.args.includes('workspace-write')); assert.ok(resumed.args.includes(run.context.threadId));
   assert.equal(resumed.options.cwd, f.session.snapshot.worktree);
+  assert.match(resumed.args.at(-1), /Implement the task as planned/);
+  assert.ok(resumed.args.at(-1).length < 1000);
   assert.equal((await f.sessionService.implement(f.session.id, request)).id, run.id);
   assert.equal(f.launches.length, 2);
   await assert.rejects(f.sessionService.implement(f.session.id, crypto.randomUUID()), /already has/);
 });
 test('native skill handoff uses the same implementation transition and deduplicates its turn', async t => {
   const f = await fixture(t), turnId = crypto.randomUUID();
-  f.requests[0](turnId);
+  f.requests[0]({requestId: turnId, instructions: 'Just confirm write access. Do not edit.'});
   await eventually(async () => f.launches.length === 2);
   assert.equal((await f.store.session.fetch(taskQuery))[0].status, 'ready_to_build');
   assert.ok(f.launches[1].args.includes('workspace-write'));
-  f.requests[0](turnId);
+  assert.match(f.launches[1].args.at(-1), /User request: Just confirm write access. Do not edit./);
+  assert.doesNotMatch(f.launches[1].args.at(-1), /Implement the task as planned|Task:|Completion helper:/);
+  f.requests[0]({requestId: turnId, instructions: 'Just confirm write access. Do not edit.'});
   await pause(50);
   assert.equal(f.launches.length, 2);
   assert.equal((await f.store.session.fetch(runQuery)).length, 1);
@@ -178,6 +182,14 @@ test('review endpoints enforce authentication and reject foreign origins', async
     assert.equal((await fetch(`${base}/api/reviews/${id}/${action}`, {method: 'POST', headers: {origin: 'https://example.com'}})).status, 403);
   }
   assert.equal((await fetch(`${base}/api/sessions/${f.session.id}/implement`, {method: 'POST', headers: {origin: 'https://example.com'}})).status, 403);
+  const {token} = await (await fetch(`${base}/api/config`)).json();
+  const requestId = crypto.randomUUID(), instructions = 'Only confirm write access. ' + 'Keep investigating. '.repeat(250);
+  const response = await fetch(`${base}/api/sessions/${f.session.id}/implement`, {
+    method: 'POST', headers: {'x-factory-token': token, 'content-type': 'application/json'}, body: JSON.stringify({requestId, instructions}),
+  });
+  assert.equal(response.status, 200);
+  assert.ok(f.launches.at(-1).args.at(-1).endsWith(`User request: ${instructions}`));
+
 });
 
 test('a queued review survives a service restart without restarting implementation', async t => {
@@ -534,4 +546,21 @@ test('screenshot ingestion rejects outside paths and invalid PNG files', async t
   await assert.rejects(copyScreenshots([outside], [allowed], path.join(directory, 'out')), /inside/);
   const invalid = path.join(allowed, 'bad.png'); await writeFile(invalid, 'invalid');
   await assert.rejects(copyScreenshots([invalid], [allowed], path.join(directory, 'out')), /PNG/);
+});
+
+test('terminal implement shortcut preserves typed and pasted instructions', () => {
+  const requests = [], sent = [];
+  const shortcut = implementShortcut(data => sent.push(data), text => requests.push(text), () => {});
+  shortcut.enable(true);
+  for (const char of '/implement Just confirm write access.') shortcut.input(char);
+  shortcut.input('\r');
+  shortcut.input('\x1b[200~/implement Investigate first.\nDo not implement.\x1b[201~');
+  shortcut.input('\r');
+  shortcut.input('/implement ');
+  shortcut.input('\x1b[200~Only investigate.\x1b[201~');
+  shortcut.input('\r');
+  assert.deepEqual(requests, ['Just confirm write access.', 'Investigate first.\nDo not implement.', 'Only investigate.']);
+  assert.deepEqual(sent, []);
+  shortcut.input('/implementation\r');
+  assert.equal(sent.join(''), '/implementation\r');
 });

@@ -74,11 +74,12 @@ test('real hook command records root events, restores planning context, and does
   await runtime.close();
   runtime = await createClaudeRuntime('claude', directory, (...value) => activity.push(value), value => requests.push(value), value => completions.push(value), {directory, threadId});
   assert.equal((await runtime.planningContext(threadId)).threadId, threadId);
-  await hook('UserPromptSubmit', {prompt: '/factory:implement'});
+  await hook('UserPromptSubmit', {prompt: '/factory:implement Just confirm write access. Do not edit.'});
   await hook('Stop', {last_assistant_message: 'Factory: start implementation.'});
   await waitFor(() => requests.length === 1);
   assert.equal(completions.length, 2);
-  assert.match(requests[0], /^[0-9a-f-]{36}$/);
+  assert.equal(requests[0].instructions, 'Just confirm write access. Do not edit.');
+  assert.match(requests[0].requestId, /^[0-9a-f-]{36}$/);
 });
 
 test('Claude structured generator uses its own binary and resumes validation retries', async t => {

@@ -7,7 +7,7 @@ const quote = text => `'${text.replaceAll("'", "'\\''")}'`;
 export function claudeEvent(state, event) {
   const next = {...state, threadId: event.threadId, transcript: event.transcript || state.transcript};
   if (event.type === 'SessionStart') next.activity = 'idle';
-  if (event.type === 'UserPromptSubmit') {next.activity = 'working'; next.request = undefined; next.nativeImplement = event.nativeImplement;}
+  if (event.type === 'UserPromptSubmit') {next.activity = 'working'; next.request = undefined; next.nativeImplement = event.nativeImplement; next.instructions = event.instructions;}
   if (['PreToolUse', 'PostToolUse', 'PostToolUseFailure'].includes(event.type)) next.activity = event.tool === 'AskUserQuestion' && event.type === 'PreToolUse' ? 'waiting' : 'working';
   if (event.type === 'Notification' && event.notification === 'idle_prompt') next.activity = 'idle';
   if (event.type === 'PermissionRequest' || event.type === 'Notification' && ['permission_prompt', 'elicitation_dialog'].includes(event.notification)) next.activity = 'waiting';
@@ -85,7 +85,7 @@ export async function createClaudeRuntime(executable, cwd, onActivity, onImpleme
     publishActivity();
     if (state !== previous) {
       if (state.completion && state.completion !== previous.completion) onCompleted(state.completion);
-      if (state.request && state.request !== previous.request) onImplement(state.request);
+      if (state.request && state.request !== previous.request) onImplement({requestId: state.request, instructions: state.instructions});
     }
   }
   // Read persisted events when reviving a stopped session as well as after a

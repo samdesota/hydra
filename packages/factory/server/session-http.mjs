@@ -8,9 +8,12 @@ export async function sessionRequest(req, res, service, token, pathname) {
   try {
     if (req.method !== 'POST') {res.writeHead(405).end('{}'); return true;}
     let body = '', size = 0;
-    for await (const chunk of req) {size += chunk.length; if (size > 4096) throw new Error('Request too large.'); body += chunk;}
+    for await (const chunk of req) {size += chunk.length; if (size > 128 * 1024) throw new Error('Request too large.'); body += chunk;}
     if (pathname === '/api/sessions') res.end(JSON.stringify(await service.start(JSON.parse(body))));
-    else if (/^\/api\/sessions\/[^/]+\/implement$/.test(pathname)) res.end(JSON.stringify(await service.implement(pathname.split('/')[3], JSON.parse(body).requestId)));
+    else if (/^\/api\/sessions\/[^/]+\/implement$/.test(pathname)) {
+      const {requestId, instructions} = JSON.parse(body);
+      res.end(JSON.stringify(await service.implement(pathname.split('/')[3], requestId, instructions)));
+    }
     else if (/^\/api\/sessions\/[^/]+\/resume$/.test(pathname)) res.end(JSON.stringify(await service.resume(pathname.split('/')[3])));
     else if (/^\/api\/sessions\/[^/]+\/stop$/.test(pathname)) {await service.stop(pathname.split('/')[3]); res.end('{}');}
     else res.writeHead(404).end('{}');

@@ -24,12 +24,12 @@ export function SessionTerminal(props: {connection: Connection; session: Session
   const [implementing, setImplementing] = createSignal(false), [command, setCommand] = createSignal('');
   let requestId: string | undefined;
   const canImplement = () => props.session.kind !== 'implement' && props.session.state !== 'merged' && !implementing() && !['implementing', 'reviewing'].includes(props.run?.state || '') && !['working', 'waiting', 'starting'].includes(sessionActivity(props.session));
-  async function implement() {
+  async function implement(instructions = '') {
     if (!canImplement()) return;
     setImplementing(true); setError('');
     try {
       requestId ||= crypto.randomUUID();
-      await sessionAction(props.connection, `/api/sessions/${props.session.id}/implement`, {requestId});
+      await sessionAction(props.connection, `/api/sessions/${props.session.id}/implement`, {requestId, instructions});
       requestId = undefined; setConnectionState('Connected'); await props.onImplement?.();
     } catch (error) {setError(String(error)); if (error instanceof Error && 'status' in error) requestId = undefined;} finally {setImplementing(false);}
   }
@@ -79,7 +79,7 @@ export function SessionTerminal(props: {connection: Connection; session: Session
       };
       socket.onerror = () => {};
     }
-    const shortcut = implementShortcut(data => send({type: 'input', data}), () => void implement(), setCommand);
+    const shortcut = implementShortcut(data => send({type: 'input', data}), instructions => void implement(instructions), setCommand);
     createEffect(() => shortcut.enable(canImplement() && sessionActivity(props.session) === 'idle'));
     const input = terminal.onData(data => shortcut.input(data));
     const observer = new ResizeObserver(resize); observer.observe(host); connect();
@@ -96,7 +96,7 @@ export function SessionTerminal(props: {connection: Connection; session: Session
     catch (error) {setError(String(error));} finally {setStopping(false);}
   }
   return <section class="session-terminal" aria-label="Codex session" onKeyDown={event => event.stopPropagation()}>
-    <div class="session-toolbar"><span class={`session-state ${sessionActivity(props.session)}`}>{sessionActivity(props.session)}</span><span class="muted">{connectionState()}</span><Show when={props.session.state !== 'merged'}><Show when={!running() && props.session.snapshot.threadId}><button type="button" class="text-button" disabled={implementing()} onClick={resume}>{implementing() ? 'Resuming…' : 'Resume session'}</button></Show><Show when={props.session.kind !== 'implement'}><button type="button" class="text-button implement-button" disabled={!canImplement()} onClick={implement}>{implementing() ? 'Starting…' : '/implement'}</button></Show></Show><Show when={running()}><button type="button" class="text-button" disabled={stopping()} onClick={stop}>{stopping() ? 'Stopping…' : 'Stop session'}</button></Show><Show when={props.actions}><div class="session-change-actions">{props.actions}</div></Show></div>
+    <div class="session-toolbar"><span class={`session-state ${sessionActivity(props.session)}`}>{sessionActivity(props.session)}</span><span class="muted">{connectionState()}</span><Show when={props.session.state !== 'merged'}><Show when={!running() && props.session.snapshot.threadId}><button type="button" class="text-button" disabled={implementing()} onClick={resume}>{implementing() ? 'Resuming…' : 'Resume session'}</button></Show><Show when={props.session.kind !== 'implement'}><button type="button" class="text-button implement-button" disabled={!canImplement()} onClick={() => void implement()}>{implementing() ? 'Starting…' : '/implement'}</button></Show></Show><Show when={running()}><button type="button" class="text-button" disabled={stopping()} onClick={stop}>{stopping() ? 'Stopping…' : 'Stop session'}</button></Show><Show when={props.actions}><div class="session-change-actions">{props.actions}</div></Show></div>
     <Show when={error() || props.session.error}><div role="alert" class="session-error">{error() || props.session.error}</div></Show>
     <Show when={props.session.kind === 'implement' && props.session.state !== 'merged'}><p class="revision-hint">Ask for changes here. The agent explicitly submits each completed revision to refresh the walkthrough. This session stays open until merge.</p></Show>
     <div class="terminal-host" ref={host}/>

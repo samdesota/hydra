@@ -1,11 +1,12 @@
 import {folderTree} from './folder-tree';
 import {For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX} from 'solid-js';
-import type {SavedTab, Workspace} from './model';
+import {isTemporary, type SavedTab, type Workspace} from './model';
 import {MoveToMenu} from './move-to-menu';
 import type {Folder, FolderTab} from './folder-model';
 import {FolderName} from './folder-name';
 import type {ItemDrag} from './item-drag';
-type SidebarItem = {id:string;folderId:string|null;kind:'tab'|'folder';depth:number};
+type Section = 'permanent' | 'temporary';
+type SidebarItem = {id:string;folderId:string|null;kind:'tab'|'folder';depth:number;section:Section};
 import {Button, Dialog, Icon, IconButton} from './design-system';
 
 export function SidebarTabs(props: {
@@ -17,7 +18,13 @@ export function SidebarTabs(props: {
   updateFolder: (id: string, values: {name?: string; collapsed?: number}) => Promise<void>;
   removeFolder: (id: string, closeTabs: boolean) => Promise<void>;
   closeTab: (id: string) => Promise<void>;
+  clearTemporary: () => Promise<void>;
   report: (error: unknown) => void;
+  newTab: () => void;
+  /** Sidebar filter: only matching tabs (and their folders/parents) show while set. */
+  filter?: (tab: SavedTab) => boolean;
+  filterFolder?: (folder: Folder) => boolean;
+  footer?: JSX.Element;
 }) {
   let list!: HTMLElement, menu!: HTMLDivElement;
   const drag = props.drag;
@@ -43,20 +50,45 @@ export function SidebarTabs(props: {
   const tabById = createMemo(() => new Map(props.tabs.map(tab => [tab.id, tab])));
   const folderById = createMemo(() => new Map(props.folders.map(folder => [folder.id, folder])));
   const tree = createMemo(() => folderTree({tabs: props.tabs, folders: props.folders, folderTabs: props.memberships}));
+  // While filtering, keep matching tabs plus every folder/parent above them; a
+  // matching folder keeps its whole subtree. Containers open so matches show.
+  const matching = createMemo(() => {
+    if (!props.filter) return null;
+    const keep = new Set<string>();
+    const add = (id: string) => {keep.add(id); for (const ancestor of tree().ancestors(id)) if (ancestor) keep.add(ancestor);};
+    for (const tab of props.tabs) if (props.filter(tab)) add(tab.id);
+    for (const folder of props.folders) if (props.filterFolder?.(folder)) for (const id of tree().subtree(folder.id)) add(id);
+    return keep;
+  });
   const ordered = createMemo<SidebarItem[]>(() => {
-    const result: SidebarItem[] = [], seen = new Set<string>();
-    function visit(parentId: string | null, depth: number) {
-      for (const row of tree().children(props.workspaceId, parentId)) {
-        if (seen.has(row.id)) continue;
+    const result: SidebarItem[] = [], seen = new Set<string>(), keep = matching();
+    function visit(rows: {id: string}[], parentId: string | null, depth: number, section: Section) {
+      for (const row of rows) {
+        if (seen.has(row.id) || (keep && !keep.has(row.id))) continue;
         seen.add(row.id);
         const folder = folderById().get(row.id);
-        result.push({id: row.id, folderId: parentId, kind: folder ? 'folder' : 'tab', depth});
-        if (drag.expanded().has(row.id) || (folder && !folder.collapsed) || (!folder && expandedTabs().has(row.id))) visit(row.id, depth + 1);
+        result.push({id: row.id, folderId: parentId, kind: folder ? 'folder' : 'tab', depth, section});
+        if (keep || drag.expanded().has(row.id) || (folder && !folder.collapsed) || (!folder && expandedTabs().has(row.id))) visit(tree().children(props.workspaceId, row.id), row.id, depth + 1, section);
       }
     }
-    visit(null, 0); return result;
+    // Root rows split into the permanent section (folders and kept tabs) and
+    // the temporary section; descendants always render with their root.
+    const roots = tree().children(props.workspaceId, null);
+    const temporary = (id: string) => {const tab = tabById().get(id); return !!tab && isTemporary(tab);};
+    visit(roots.filter(row => !temporary(row.id)), null, 0, 'permanent');
+    visit(roots.filter(row => temporary(row.id)), null, 0, 'temporary');
+    return result;
   });
   const displayed = ordered;
+  const hasTemporary = () => ordered().some(item => item.section === 'temporary');
+  // The divider appears once anything is kept or the temporary section has tabs.
+  const showDivider = () => !props.filter && ordered().length > 0;
+  const [clearing, setClearing] = createSignal(false);
+  async function clear() {
+    if (clearing()) return;
+    setClearing(true);
+    try {await props.clearTemporary();} catch (error) {props.report(error);} finally {setClearing(false);}
+  }
   const items = createMemo(() => new Map(displayed().map(item => [item.id, item])));
   const selection = () => tree().roots(ordered().filter(item => selected().includes(item.id)).map(item => item.id));
   createEffect(() => {
@@ -118,34 +150,49 @@ export function SidebarTabs(props: {
     sidebar.addEventListener('keydown', key, true);
     onCleanup(() => {list.removeEventListener('click', click, true); sidebar.removeEventListener('contextmenu', context); sidebar.removeEventListener('keydown', key, true);});
   });
+  const row = (id: string) => {
+    const initial = items().get(id)!;
+    const item = () => items().get(id) ?? initial;
+    const initialTab = tabById().get(id)!;
+    const initialFolder = folderById().get(id)!;
+    const folder = () => {const row=folderById().get(id) ?? initialFolder;return row&&drag.expanded().has(id)?{...row,collapsed:0}:row;};
+    return <div class={initial.kind === 'tab' ? 'tab-row' : 'folder-row'} data-item-id={id} data-section={item().section} data-drag-id={id} data-drag-surface="sidebar" aria-keyshortcuts="Alt+Shift+M" data-container-id={item().folderId || ""}
+      data-tab-id={initial.kind === 'tab' ? id : undefined} data-folder-id={initial.kind === 'folder' ? id : undefined}
+      classList={{'item-drag-source': drag.moving().includes(id), 'has-subtabs': props.tabs.some(tab => tab.parentTabId === id), 'subtab-row': !!tabById().get(id)?.parentTabId, selected: props.selectedId === id || props.tabs.some(tab => tab.id === props.selectedId && tab.parentTabId === id), 'multi-selected': selected().length > 1 && selected().includes(id), 'folder-child': !!item().folderId}}
+      style={{'margin-left': `${item().depth * 12}px`}}
+      onPointerDown={event => drag.start(event,id,selection())}>
+      <Show when={props.tabs.some(tab => tab.parentTabId === id)}>
+        <button type="button" class="subtab-toggle" aria-label={`${expandedTabs().has(id) ? 'Collapse' : 'Expand'} subtabs`} aria-expanded={expandedTabs().has(id)} onClick={event => {event.stopPropagation(); drag.setOpen(id,!expandedTabs().has(id)); if(event.detail > 0) event.currentTarget.blur();}}><Icon name="chevron" size={14}/></button>
+      </Show>
+      <Show when={initial.kind === 'folder'} fallback={props.renderTab(() => tabById().get(id) ?? initialTab)}>
+        <button type="button" class="folder-toggle" aria-label={`${folder()?.collapsed ? 'Expand' : 'Collapse'} ${folder()?.name}`}
+          aria-expanded={drag.expanded().has(id)||!folder()?.collapsed} onClick={() => {const open=drag.expanded().has(id)||!folder().collapsed;drag.setOpen(id,false);void props.updateFolder(id,{collapsed:open?1:0}).catch(props.report);}}>
+          <Icon name={folder()?.collapsed ? 'folder' : 'folder-open'} size={16}/>
+        </button>
+        <FolderName folder={folder()} editing={editing() === id} edit={() => setEditing(id)} finish={() => setEditing('')}
+          setCollapsed={collapsed => {drag.setOpen(id,false);return props.updateFolder(id,{collapsed});}} save={name => props.updateFolder(id, {name})} report={props.report}/>
+        <IconButton class="folder-close" variant="ghost" size="sm" icon="close" label={`Remove ${folder()?.name} folder`}
+          onClick={() => {setRemoveError(''); setRemoving(folder());}}/>
+      </Show>
+    </div>;
+  };
   return <>
     <nav ref={list} class="tab-list" aria-label="Tabs" classList={{'tabs-dragging': drag.active()}} onDragStart={event => event.preventDefault()}>
-      <For each={displayed().map(item => item.id)}>{id => {
-        const initial = items().get(id)!;
-        const item = () => items().get(id) ?? initial;
-        const initialTab = tabById().get(id)!;
-        const initialFolder = folderById().get(id)!;
-        const folder = () => {const row=folderById().get(id) ?? initialFolder;return row&&drag.expanded().has(id)?{...row,collapsed:0}:row;};
-        return <div class={initial.kind === 'tab' ? 'tab-row' : 'folder-row'} data-item-id={id} data-drag-id={id} data-drag-surface="sidebar" aria-keyshortcuts="Alt+Shift+M" data-container-id={item().folderId || ""}
-          data-tab-id={initial.kind === 'tab' ? id : undefined} data-folder-id={initial.kind === 'folder' ? id : undefined}
-          classList={{'item-drag-source': drag.moving().includes(id), 'has-subtabs': props.tabs.some(tab => tab.parentTabId === id), 'subtab-row': !!tabById().get(id)?.parentTabId, selected: props.selectedId === id || props.tabs.some(tab => tab.id === props.selectedId && tab.parentTabId === id), 'multi-selected': selected().length > 1 && selected().includes(id), 'folder-child': !!item().folderId}}
-          style={{'margin-left': `${item().depth * 12}px`}}
-          onPointerDown={event => drag.start(event,id,selection())}>
-          <Show when={props.tabs.some(tab => tab.parentTabId === id)}>
-            <button type="button" class="subtab-toggle" aria-label={`${expandedTabs().has(id) ? 'Collapse' : 'Expand'} subtabs`} aria-expanded={expandedTabs().has(id)} onClick={event => {event.stopPropagation(); drag.setOpen(id,!expandedTabs().has(id)); if(event.detail > 0) event.currentTarget.blur();}}><Icon name="chevron" size={14}/></button>
+      <For each={displayed().filter(item => item.section === 'permanent').map(item => item.id)}>{row}</For>
+      <Show when={showDivider()}>
+        <div class="tab-section-divider" data-section-divider role="separator" aria-label="Temporary tabs">
+          <span class="tab-section-rule" aria-hidden="true"/>
+          <Show when={hasTemporary()}>
+            <Button class="tab-section-clear" variant="ghost" size="sm" disabled={clearing()} data-tooltip="Close all tray tabs" onClick={() => void clear()}>Clear</Button>
           </Show>
-          <Show when={initial.kind === 'folder'} fallback={props.renderTab(() => tabById().get(id) ?? initialTab)}>
-            <button type="button" class="folder-toggle" aria-label={`${folder()?.collapsed ? 'Expand' : 'Collapse'} ${folder()?.name}`}
-              aria-expanded={drag.expanded().has(id)||!folder()?.collapsed} onClick={() => {const open=drag.expanded().has(id)||!folder().collapsed;drag.setOpen(id,false);void props.updateFolder(id,{collapsed:open?1:0}).catch(props.report);}}>
-              <Icon name={folder()?.collapsed ? 'folder' : 'folder-open'} size={16}/>
-            </button>
-            <FolderName folder={folder()} editing={editing() === id} edit={() => setEditing(id)} finish={() => setEditing('')}
-              setCollapsed={collapsed => {drag.setOpen(id,false);return props.updateFolder(id,{collapsed});}} save={name => props.updateFolder(id, {name})} report={props.report}/>
-            <IconButton class="folder-close" variant="ghost" size="sm" icon="close" label={`Remove ${folder()?.name} folder`}
-              onClick={() => {setRemoveError(''); setRemoving(folder());}}/>
-          </Show>
-        </div>;
-      }}</For>
+        </div>
+      </Show>
+      <Show when={!props.filter}>
+        <Button class="new-tab" variant="ghost" onClick={() => props.newTab()}><Icon name="plus" size={15}/>New tab</Button>
+      </Show>
+      <For each={displayed().filter(item => item.section === 'temporary').map(item => item.id)}>{row}</For>
+      <Show when={props.filter && !ordered().length}><p class="sidebar-search-empty">No matching tabs in this workspace</p></Show>
+      {props.footer}
     </nav>
     <div ref={menu} class="workspace-menu sidebar-menu" popover="auto" role="menu" aria-label="Sidebar actions" onKeyDown={event => {
       if (event.key === 'Escape' || event.key === 'Tab') {menu.hidePopover(); menuFocus?.focus();}

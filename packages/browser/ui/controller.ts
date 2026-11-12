@@ -3,9 +3,10 @@ import {folderTree} from './folder-tree';
 import type {SidebarMove, TabPlacement} from './folder-model';
 import {matchIntegrationTab} from '../../integrations/src/bundled';
 import {DEFAULT_HUE} from './workspace-appearance';
-import {nextPosition, type SavedTab, type Workspace} from './model';
+import {isTemporary, nextPosition, type SavedTab, type Workspace} from './model';
 import type {openRepository} from './repository';
 import {createTabFaviconCache} from './tab-favicon-state';
+import {isFavoriteTab} from './favorite-model';
 
 const isInternalTab = (url: string) => !!matchIntegrationTab(url);
 
@@ -45,13 +46,15 @@ export async function createController(
   try { history = JSON.parse(sessionStorage.getItem('hydra.tabHistory') || '{}'); } catch {}
   const changes = new EventTarget();
   let tail = Promise.resolve();
-  let disposed = false;
+  let disposed = false, switching = false;
   const emit = () => changes.dispatchEvent(new Event('change'));
   const queued = <T>(action: () => Promise<T>) => {
     const result = tail.then(action);
     tail = result.then(() => {}, report);
     return result;
   };
+  // Favorite tabs belong to their workspace and are never cleared as temporary tabs.
+  const favorite = (id: string) => isFavoriteTab(repository.snapshot().favorites, id);
   const remember = () => {
     const state = repository.snapshot();
     for (const id of Object.keys(history)) if (!state.workspaces.some(row => row.id === id)) delete history[id];
@@ -101,7 +104,9 @@ export async function createController(
       const parent = source ? known.get(source.parentTabId || source.id) : undefined;
       const row: SavedTab = {id, workspaceId: source?.workspaceId || workspaceId,
         url: tab.url || 'about:blank', title: tab.title || 'New tab', position,
-        parentTabId: parent && parent.id !== id ? parent.id : null};
+        parentTabId: parent && parent.id !== id ? parent.id : null,
+        // New native tabs are temporary unless they join a permanent tab group.
+        temporary: parent && parent.id !== id ? (isTemporary(parent) ? 1 : 0) : 1};
       position = nextPosition([{position}]);
       resolving.delete(id); known.set(id, row); updates.push(row);
       return row;
@@ -197,7 +202,10 @@ export async function createController(
   const timer = setInterval(() => { if (!disposed) onNativeChange(); }, 1500);
   return {
     changes,
-    state: () => ({workspaceId, selectedId: selections[workspaceId] || '', native: [...native]}),
+    // `switching`: a workspace switch was announced before its native tab finished activating.
+    state: () => ({workspaceId, selectedId: selections[workspaceId] || '', native: [...native], switching}),
+    /** The tab each workspace last had selected (for previews of other workspaces). */
+    selectionFor: (id: string) => selections[id] || '',
     idle: () => tail,
     reconcile: () => queued(reconcile),
     selectTab: (id: string) => queued(() => select(id)),
@@ -206,8 +214,10 @@ export async function createController(
       if (!state.workspaces.some(row => row.id === id)) throw new Error('Workspace no longer exists');
       workspaceId = id;
       const target = state.tabs.find(tab => tab.id === selections[id] && tab.workspaceId === id) || state.tabs.find(tab => tab.workspaceId === id);
-      if (target) await select(target.id);
-      else remember();
+      // Show the workspace now; the native page follows once its tab has activated.
+      if (target) selections[id] = target.id;
+      switching = !!target; emit();
+      try {if (target) await select(target.id); else remember();} finally {switching = false; emit();}
     }),
     createWorkspace: (name: string, appearance: Pick<Workspace, 'emoji' | 'hue'> = {emoji: '', hue: DEFAULT_HUE}) => queued(async () => {
       const row = {id: crypto.randomUUID(), name, ...appearance, position: nextPosition(repository.snapshot().workspaces)};
@@ -253,8 +263,12 @@ export async function createController(
       const existing = (await bridge.snapshot()).find(tab => tab.id === id && tab.local);
       if (existing) await api.tabs.close(existing.nativeId);
     }),
-    createTab: (url = 'chrome://newtab/', title = 'New tab', parentTabId: string | null = null) => queued(async () => {
-      const row: SavedTab = {id: crypto.randomUUID(), workspaceId, url, title, parentTabId, position: nextPosition([...repository.snapshot().tabs, ...repository.snapshot().folders])};
+    // New tabs open in the temporary section; `permanent` (whiteboards) skips it.
+    // Subtabs always share their parent's section.
+    createTab: (url = 'chrome://newtab/', title = 'New tab', parentTabId: string | null = null, {permanent = false} = {}) => queued(async () => {
+      const state = repository.snapshot(), parent = state.tabs.find(tab => tab.id === parentTabId);
+      const temporary = parent ? isTemporary(parent) : !permanent;
+      const row: SavedTab = {id: crypto.randomUUID(), workspaceId, url, title, parentTabId, temporary: temporary ? 1 : 0, position: nextPosition([...state.tabs, ...state.folders])};
       await repository.client.dispatch('putTabs', [row]);
       await select(row.id);
       return row;
@@ -355,6 +369,19 @@ export async function createController(
       remember();
     }),
     closeTab: (id: string) => queued(() => closeTab(id)),
+    // Close every root tab in the current workspace's temporary section, with its subtabs.
+    clearTemporaryTabs: () => queued(async () => {
+      await repository.refresh();
+      const state = repository.snapshot(), tree = folderTree(state);
+      const targets = state.tabs.filter(tab => tab.workspaceId === workspaceId && !tree.parent(tab.id) && isTemporary(tab) && !favorite(tab.id));
+      const ids = new Set(targets.flatMap(tab => [...tree.subtree(tab.id)]));
+      if ((await bridge.snapshot()).some(tab => ids.has(tab.id) && !tab.local)) throw new Error('Some temporary tabs are open in another window. Close them there first.');
+      for (const tab of targets) {
+        if (!repository.snapshot().tabs.some(row => row.id === tab.id)) continue;
+        await closeTab(tab.id);
+        if (repository.snapshot().tabs.some(row => row.id === tab.id)) throw new Error('A tab is still open. Finish or cancel its close prompt, then try again.');
+      }
+    }),
 
     dispose() { disposed = true; clearInterval(timer); api.changes.removeEventListener('change', onNativeChange); },
   };

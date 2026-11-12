@@ -82,10 +82,6 @@ const snapshot = () => cdp.evaluate(shell, 'hydra.database.snapshot()');
 async function dragTo(source, destination) {
   const p = await point(source);
   await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, ...p}, shell);
-  if (destination.includes('data-workspace-id')) {
-    await move(await point('.workspace-selector-trigger'));
-    await until('workspace dropdown opens during drag', () => cdp.evaluate(shell, `${element('.workspace-selector-menu')}.matches(':popover-open')`));
-  }
   const end = await point(destination);
   await move(end); await release(end);
 }
@@ -377,7 +373,8 @@ try {
     await screenshot('move-tab-submenu');
     await click(`[data-move-workspace-id="${destination.id}"]`);
     await until('moved tab selected', () => cdp.evaluate(shell, `hydra.workspaces.state().workspaceId === ${JSON.stringify(destination.id)} && hydra.workspaces.state().selectedId === ${JSON.stringify(tab.id)}`));
-    assert.deepEqual(await domOrder(), [existing.id, tab.id]);
+    // The tab left a folder, so it stays permanent above the temporary existing tab.
+    assert.deepEqual(await domOrder(), [tab.id, existing.id]);
     assert.ok(!(await snapshot()).folderTabs.some(row => row.id === tab.id));
     await screenshot('moved-tab-destination');
     await cdp.evaluate(shell, `hydra.workspaces.selectWorkspace(${JSON.stringify(source.id)})`);

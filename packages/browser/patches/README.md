@@ -25,6 +25,8 @@ Keep each patch limited to one purpose. Implement Hydra behavior in `overlay/` w
 | 0021 | Send synthetic pinch begin/end at the requested anchor so browser-pane zoom regressions target the embedded page. |
 | 0023 | Notify the shell when Command is pressed/released so its existing input shield can capture canvas gestures. |
 | 0024 | Forward raw trackpad geometry and timing (including embedded panes) to the trusted shell for Command or two-finger double-tap navigation. |
+| 0030 | Expose extension action context menus to the WebUI as data (`GetContextMenu` / `ExecuteContextMenuCommand`) so the shell draws them in its own menus; the menu serializer (`hydra_menu_model`) works for any `ui::MenuModel`. |
+| 0029 | Skip the post-install "pinned extension" hint in WebUI windows, which have no Views toolbar; upstream dereferenced a null `BrowserView` and crashed after installing an extension. |
 | 0026 | Expose existing spelling markers for DOM ranges and textarea points only to the trusted Hydra shell, enabling reusable spelling menus without checking correct words. |
 
 Patch 0003 addresses a specific upstream gap: built-in panels wrap a named WebView, whereas extension panels are WebViews themselves. Patch 0005 preserves upstream's explicit visibility handling for tabs that have not attached a surface yet.

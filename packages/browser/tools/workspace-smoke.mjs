@@ -58,11 +58,9 @@ async function screenshot(name) {
   const {data}=await cdp.send('Page.captureScreenshot',{},shell);
   await writeFile(path.join(logs,name+'.png'),Buffer.from(data,'base64'));
 }
-async function clickShell(selector) {
-  if (selector.includes('data-workspace-id') || selector === '.workspace-caret' || selector === '[aria-label="New workspace"]') {
-    const open = await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-selector-menu').matches(':popover-open')");
-    if (!open) await clickShell('.workspace-selector-trigger');
-  }
+async function clickShell(selector, button = 'left') {
+  // Settings lives in the sidebar menu.
+  if (selector === '[aria-label="Settings"]') {await clickShell('.sidebar-menu-trigger'); selector = '#hydra-sidebar-menu .settings-trigger';}
   const point = await cdp.evaluate(shell, `(() => {
     const element = document.querySelector('webui-browser-app').shadowRoot.querySelector(${JSON.stringify(selector)});
     if (!element) throw new Error('Control not found: ' + ${JSON.stringify(selector)});
@@ -79,7 +77,12 @@ async function clickShell(selector) {
     if (!control?.contains(hit)) throw new Error(JSON.stringify({selector:${JSON.stringify(selector)}, point:${JSON.stringify(point)}, rect:control?.getBoundingClientRect(), hit:hit && {tag:hit.tagName,id:hit.id,class:hit.className}, pointer:control && getComputedStyle(control).pointerEvents}));
     return true;
   })()`));
-  for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'left', clickCount:1, ...point}, shell);
+  for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button, clickCount:1, ...point}, shell);
+}
+// Workspace actions open from a pill's context menu.
+async function workspaceMenu(id) {
+  await clickShell(id ? `[data-workspace-id="${id}"]` : '.workspace-pill[aria-current="true"]', 'right');
+  await until('workspace menu', () => cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-pill-menu').matches(':popover-open')"));
 }
 async function sidebarWidth(session = shell) {
   return cdp.evaluate(session, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.sidebar').getBoundingClientRect().width");
@@ -139,33 +142,29 @@ async function pageFor(nativeId) {
 }
 let first, second, work;
 try {
-  await check('Solid shell starts with a sidebar workspace selector and no footer',async()=>{
+  await check('Solid shell starts with workspace pills at the bottom of the sidebar',async()=>{
     await start();
-    assert.equal(await cdp.evaluate(shell,"!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.sidebar .workspace-selector-trigger')"),true);
+    assert.equal(await cdp.evaluate(shell,"!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.sidebar .workspace-bar .workspace-pill[aria-current=\"true\"]')"),true);
     assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#address').getBoundingClientRect().width"),0);
   });
-  await check('workspace dropdown opens, supports keyboard selection, and dismisses', async()=>{
+  await check('workspace pills open their actions from the keyboard and dismiss', async()=>{
     const root = "document.querySelector('webui-browser-app').shadowRoot";
-    assert.equal(await cdp.evaluate(shell, `${root}.querySelector('.workspace-bar')`), null);
-    await clickShell('.workspace-selector-trigger');
-    await until('dropdown expanded', () => cdp.evaluate(shell, `${root}.querySelector('.workspace-selector-trigger').getAttribute('aria-expanded') === 'true'`));
-    await screenshot('workspace-dropdown');
-    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'ArrowDown'}, shell);
-    for (const key of ['End', 'Home', 'ArrowDown', 'Escape']) {
-      await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key}, shell);
-      if (key === 'End') assert.equal(await cdp.evaluate(shell, `${root}.activeElement.getAttribute('aria-label')`), 'New workspace');
-    }
-    assert.equal(await cdp.evaluate(shell, `${root}.activeElement.classList.contains('workspace-selector-trigger')`), true);
-    assert.equal(await cdp.evaluate(shell, `${root}.querySelector('.workspace-selector-menu').matches(':popover-open')`), false);
-    await screenshot('workspace-selector-closed');
+    assert.equal(await cdp.evaluate(shell, `${root}.querySelector('.workspace-bar').getAttribute('role')`), 'toolbar');
+    await cdp.evaluate(shell, `${root}.querySelector('.workspace-pill[aria-current="true"]').focus()`);
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'F10', code:'F10', modifiers:8, windowsVirtualKeyCode:121}, shell);
+    await until('menu opened from the keyboard', () => cdp.evaluate(shell, `${root}.querySelector('.workspace-pill-menu').matches(':popover-open')`));
+    assert.equal(await cdp.evaluate(shell, `${root}.activeElement.textContent.trim()`), 'Edit workspace…');
+    await screenshot('workspace-pill-menu');
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27}, shell);
+    assert.equal(await cdp.evaluate(shell, `${root}.activeElement.classList.contains('workspace-pill')`), true);
+    assert.equal(await cdp.evaluate(shell, `${root}.querySelector('.workspace-pill-menu').matches(':popover-open')`), false);
   });
-  await check('Settings shares the extensions row and restores focus after dismissal', async()=>{
+  await check('Settings and extensions live in the sidebar menu', async()=>{
     assert.equal(await cdp.evaluate(shell, `(() => {
       const root = document.querySelector('webui-browser-app').shadowRoot;
-      return !!root.querySelector('.sidebar-tools [aria-label="Settings"]') &&
-        !!root.querySelector('.sidebar-tools #extensionsBar') && !root.querySelector('.sidebar-profile') &&
-        !root.querySelector('.sidebar .appearance-controls') &&
-        !/[0-9]+ tabs?/.test(root.querySelector('.sidebar-tools').textContent);
+      return !!root.querySelector('.sidebar-header .sidebar-menu-trigger') && !!root.querySelector('#hydra-sidebar-menu .settings-trigger') &&
+        !root.querySelector('.sidebar-tools') && !root.querySelector('.sidebar-profile') &&
+        !root.querySelector('.sidebar .appearance-controls') && getComputedStyle(root.querySelector('#extensionsBar')).display === 'none';
     })()`), true);
     await screenshot('new-tab-settings-button');
     await clickShell('[aria-label="Settings"]');
@@ -177,7 +176,7 @@ try {
       await until('system theme follows OS', ()=>cdp.evaluate(shell, `document.querySelector('webui-browser-app').dataset.theme === '${value}'`));
     }
     await clickShell('#hydra-settings [aria-label="Close dialog"]');
-    await until('settings focus restored', ()=>cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.activeElement?.getAttribute('aria-label') === 'Settings'"));
+    await until('settings focus returns to the menu button', ()=>cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.activeElement?.getAttribute('aria-label') === 'Extensions & More'"));
     await clickShell('[aria-label="Settings"]');
     for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key:'Escape', code:'Escape', windowsVirtualKeyCode:27}, shell);
     await until('Escape closes settings', ()=>cdp.evaluate(shell, "!document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-settings').open"));
@@ -210,15 +209,13 @@ try {
   await check('workspace actions protect the last workspace', async()=>{
     assert.equal(await cdp.evaluate(shell, "!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-heading')"), false);
     await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:600, y:400}, shell);
-    await clickShell('.workspace-caret');
-    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-menu').matches(':popover-open')"), true);
-    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-remove').disabled"), true);
+    await workspaceMenu();
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-pill-menu .workspace-remove').disabled"), true);
     await screenshot('workspace-caret-menu');
     await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27}, shell);
-    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.activeElement.classList.contains('workspace-caret')"), true);
+    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.activeElement.classList.contains('workspace-pill')"), true);
   });
   await check('workspace creation, selection, rename and empty state',async()=>{
-    await clickShell('.workspace-selector-trigger');
     work=await cdp.evaluate(shell,"hydra.workspaces.createWorkspace('Research')");
     assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').hasAttribute('hydra-empty')"),true);
     await resizeSidebar(280);
@@ -291,8 +288,8 @@ try {
     await clickShell('#hydra-settings [aria-label="Close dialog"]');
     const before = await cdp.evaluate(shell, 'hydra.database.snapshot().workspaces');
     const openEditor = async id => {
-      await clickShell(`.workspace-tab-group:has([data-workspace-id="${id}"]) .workspace-caret`);
-      await clickShell('.workspace-menu:popover-open [role="menuitem"]');
+      await workspaceMenu(id);
+      await clickShell('.workspace-pill-menu:popover-open [role="menuitem"]');
     };
     await openEditor(work.id);
     await clickShell('[aria-label="Computer coding"]');
@@ -327,27 +324,25 @@ try {
     await clickShell('#hydra-menu button[type="submit"]');
     await until('inactive workspace appearance saved', ()=>cdp.evaluate(shell, `hydra.database.snapshot().workspaces.find(w=>w.id===${JSON.stringify(love.id)}).hue===15`));
     assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'), work.id);
-    const menuTextColor = () => cdp.evaluate(shell, "getComputedStyle(document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-selector-menu')).color");
+    // Pills show each workspace's emoji; the others keep their own hue.
     const appearance = async id => cdp.evaluate(shell, `(() => {
-      const tab = document.querySelector('webui-browser-app').shadowRoot.querySelector('[data-workspace-id="${id}"]');
-      return {emoji:tab.querySelector('.workspace-emoji')?.textContent, color:getComputedStyle(tab).color};
+      const pill = document.querySelector('webui-browser-app').shadowRoot.querySelector('[data-workspace-id="${id}"]');
+      return {emoji:pill.querySelector('.workspace-pill-icon.emoji')?.textContent, hue:pill.style.getPropertyValue('--pill-hue')};
     })()`);
-    assert.deepEqual(await appearance(love.id), {emoji:'❤️', color:await menuTextColor()});
-    assert.deepEqual(await appearance(work.id), {emoji:'👩🏽‍💻', color:await menuTextColor()});
-    await clickShell('.workspace-selector-trigger');
+    const hueOf = id => cdp.evaluate(shell, `String(hydra.database.snapshot().workspaces.find(w=>w.id===${JSON.stringify(id)}).hue)`);
+    assert.deepEqual(await appearance(love.id), {emoji:'❤️', hue:await hueOf(love.id)});
+    assert.deepEqual(await appearance(work.id), {emoji:'👩🏽‍💻', hue:await hueOf(work.id)});
     await screenshot('workspace-colors-light');
     await clickShell(`[data-workspace-id="${love.id}"]`);
     await until('selected workspace tints shell', ()=>cdp.evaluate(shell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')==='15'"));
-    assert.deepEqual(await appearance(work.id), {emoji:'👩🏽‍💻', color:await menuTextColor()});
+    assert.deepEqual(await appearance(work.id), {emoji:'👩🏽‍💻', hue:await hueOf(work.id)});
     await clickShell(`[data-workspace-id="${work.id}"]`);
     await clickShell('[aria-label="Settings"]');
     await clickShell('[aria-label="Dark theme"]');
     await clickShell('#hydra-settings [aria-label="Close dialog"]');
-    assert.deepEqual(await appearance(love.id), {emoji:'❤️', color:await menuTextColor()});
-    assert.deepEqual(await appearance(work.id), {emoji:'👩🏽‍💻', color:await menuTextColor()});
-    await clickShell('.workspace-selector-trigger');
+    assert.deepEqual(await appearance(love.id), {emoji:'❤️', hue:await hueOf(love.id)});
+    assert.deepEqual(await appearance(work.id), {emoji:'👩🏽‍💻', hue:await hueOf(work.id)});
     await screenshot('workspace-colors-dark');
-    await clickShell('.workspace-selector-trigger');
   });
   await check('shell reload preserves saved IDs and live page state',async()=>{
     await resizeSidebar(304);
@@ -412,7 +407,7 @@ try {
     assert.equal(await cdp.evaluate(other, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue')"), '250');
     await cdp.evaluate(other, `(() => {
       const root = document.querySelector('webui-browser-app').shadowRoot;
-      root.querySelector('[aria-label="Settings"]').click();
+      root.querySelector('#hydra-sidebar-menu .settings-trigger').click();
       root.querySelector('[aria-label="Light theme"]').click();
       root.querySelector('#hydra-settings [aria-label="Close dialog"]').click();
     })()`);
@@ -464,18 +459,17 @@ try {
   await check('inactive workspace menu edits without switching', async()=>{
     const selected = await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId');
     const inactive = await cdp.evaluate(shell, `hydra.database.snapshot().workspaces.find(w=>w.id!==${JSON.stringify(selected)})`);
-    const caret = `.workspace-tab-group:has([data-workspace-id="${inactive.id}"]) .workspace-caret`;
-    await clickShell(caret);
+    await workspaceMenu(inactive.id);
     assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'), selected);
-    await clickShell('.workspace-menu:popover-open [role="menuitem"]');
+    await clickShell('.workspace-pill-menu:popover-open [role="menuitem"]');
     assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu').open"), true);
     await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu input').select()");
     await cdp.send('Input.insertText', {text:'Menu renamed'}, shell);
     await clickShell('#hydra-menu button[type="submit"]');
     await until('inactive workspace renamed', ()=>cdp.evaluate(shell, `hydra.database.snapshot().workspaces.find(w=>w.id===${JSON.stringify(inactive.id)}).name==='Menu renamed'`));
     assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'), selected);
-    await clickShell(caret);
-    await clickShell('.workspace-menu:popover-open [role="menuitem"]');
+    await workspaceMenu(inactive.id);
+    await clickShell('.workspace-pill-menu:popover-open [role="menuitem"]');
     assert.equal(await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-menu input').value"),'Menu renamed');
     // The preceding multi-window checks can leave another window active.
     await cdp.send('Page.bringToFront', {}, shell);
@@ -490,8 +484,8 @@ try {
     const otherTarget = (await cdp.send('Target.getTargets')).targetInfos.filter(t=>t.type!=='tab'&&t.url.startsWith('chrome://webui-browser'));
     const sessions = await Promise.all(otherTarget.map(t=>cdp.attach(t.targetId)));
     await cdp.evaluate(shell, 'hydra.workspaces.idle()');
-    await clickShell(`.workspace-tab-group:has([data-workspace-id="${source.id}"]) .workspace-caret`);
-    await clickShell('.workspace-menu:popover-open .workspace-remove');
+    await workspaceMenu(source.id);
+    await clickShell('.workspace-pill-menu:popover-open .workspace-remove');
     await screenshot('remove-workspace-dialog');
     const targetId = await cdp.evaluate(shell,"document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-remove-workspace select').value");
     await clickShell('#hydra-remove-workspace button[type="submit"]');
@@ -503,25 +497,22 @@ try {
     assert.equal(await cdp.evaluate(shell, `hydra.workspaces.state().native.find(t=>t.id===${JSON.stringify(first.id)}).nativeId`),before);
     assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'),targetId);
   });
-  await check('long workspace lists fit a narrow sidebar and dismiss outside', async()=>{
+  await check('long workspace lists scroll in a narrow sidebar', async()=>{
     await cdp.send('Page.bringToFront', {}, shell);
     await cdp.evaluate(shell, `(async () => {
       for (let i = 0; i < 20; i++) await hydra.workspaces.createWorkspace('Workspace ' + (i + 1));
       await hydra.workspaces.createWorkspace('A workspace with a very long name that should truncate gracefully');
     })()`);
     await resizeSidebar(200);
-    await clickShell('.workspace-selector-trigger');
-    assert.equal(await cdp.evaluate(shell, `(() => {
+    await until('pills fit and the current one is in view', () => cdp.evaluate(shell, `(() => {
       const root = document.querySelector('webui-browser-app').shadowRoot;
-      const menu = root.querySelector('.workspace-selector-menu').getBoundingClientRect();
-      const list = root.querySelector('.workspace-options');
-      const create = root.querySelector('.workspace-create').getBoundingClientRect();
-      return list.scrollHeight > list.clientHeight && menu.bottom <= innerHeight && create.bottom <= menu.bottom
-        && root.querySelector('.sidebar').getBoundingClientRect().bottom === innerHeight;
-    })()`), true);
+      const pills = root.querySelector('.workspace-pills'), box = pills.getBoundingClientRect();
+      const current = root.querySelector('.workspace-pill[aria-current="true"]').getBoundingClientRect();
+      const add = root.querySelector('.workspace-add').getBoundingClientRect(), sidebar = root.querySelector('.sidebar').getBoundingClientRect();
+      return pills.scrollWidth > pills.clientWidth && current.left >= box.left - 1 && current.right <= box.right + 1
+        && add.right <= sidebar.right && sidebar.bottom === innerHeight;
+    })()`));
     await screenshot('workspace-dropdown-narrow-long-list');
-    await clickShell('.empty-state .ds-button');
-    assert.equal(await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-selector-menu').matches(':popover-open')"), false);
   });
   console.log(results.some(result=>result.skipped) ? 'Selected workspace smoke tests passed; exclusions are recorded in results.json.' : 'All workspace smoke tests passed.');
 } catch(error) {

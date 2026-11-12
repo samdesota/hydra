@@ -5,6 +5,7 @@ import {createClientCommandFactory, createCommandContract, hyapp} from '@438d/hy
 import {z} from 'zod';
 import {folders, folderTabs, folderRow, folderTabRow, folderInputs, positionAt, tabPlacementInput, moveIntentInput} from './folder-model';
 import {DEFAULT_HUE, isWorkspaceEmoji, normalizeHue} from './workspace-appearance';
+import {extensionFavoriteId, favorites, favoriteRow} from './favorite-model';
 
 export const workspaces = hydb.table('workspaces', {
   id: id().primaryKey(), name: text().notNull(), position: text().notNull(),
@@ -14,6 +15,8 @@ export const tabs = hydb.table('tabs', {
   id: id().primaryKey(), workspaceId: id().notNull().references(() => workspaces.id),
   url: text().notNull(), title: text().notNull(), position: text().notNull(),
   parentTabId: text(),
+  // 1 marks a tab in the temporary section; legacy rows without it are permanent.
+  temporary: integer(),
 }, columns => [index('tabs_workspace').on(columns.workspaceId)]);
 export const DEFAULT_SIDEBAR_WIDTH = 224;
 export const MIN_SIDEBAR_WIDTH = 200;
@@ -24,11 +27,12 @@ export const preferences = hydb.table('preferences', {
 export const preferencesQuery = hydb.query(preferences).many();
 export const sidebarWidthInput = z.number().int().min(MIN_SIDEBAR_WIDTH).max(MAX_SIDEBAR_WIDTH);
 const preferenceRow = z.object({id: z.string(), sidebarWidth: sidebarWidthInput});
-export const schema = hydb.schema({workspaces, tabs, preferences, folders, folderTabs});
+export const schema = hydb.schema({workspaces, tabs, preferences, folders, folderTabs, favorites});
 export const workspaceQuery = hydb.query(workspaces).orderBy(row => row.position.asc()).many();
 export const tabsQuery = hydb.query(tabs).orderBy(row => row.position.asc()).many();
 const legacyWorkspaceRow = z.object({id: z.uuid(), name: z.string().trim().min(1).max(100), position: z.string()});
-export const tabRow = z.object({id: z.uuid(), workspaceId: z.uuid(), url: z.string(), title: z.string(), position: z.string(), parentTabId: z.uuid().nullable().optional()});
+export const tabRow = z.object({id: z.uuid(), workspaceId: z.uuid(), url: z.string(), title: z.string(), position: z.string(), parentTabId: z.uuid().nullable().optional(), temporary: z.number().int().min(0).max(1).nullable().optional()});
+export const isTemporary = (tab: Pick<SavedTab, 'temporary'>) => tab.temporary === 1;
 export const appearanceInput = z.object({
   emoji: z.string().max(64).refine(isWorkspaceEmoji, 'Choose a single emoji or the default icon'),
   hue: z.number().int().min(0).max(359),
@@ -45,26 +49,42 @@ const legacySnapshots = z.union([
 const v3SnapshotSchema = legacySnapshotSchema.extend({version: z.literal(3),
   workspaces: z.array(workspaceRow), preferences: z.array(preferenceRow)});
 const v4SnapshotSchema = v3SnapshotSchema.extend({version: z.literal(4), folders: z.array(folderRow), folderTabs: z.array(folderTabRow)});
-const currentSnapshotSchema = v4SnapshotSchema.extend({version: z.literal(5)});
+const v5SnapshotSchema = v4SnapshotSchema.extend({version: z.literal(5)});
+// Version 6 had favorites shared by every workspace; version 7 gives each workspace its own.
+const v6SnapshotSchema = v4SnapshotSchema.extend({version: z.literal(6),
+  favorites: z.array(z.object({id: z.string(), kind: z.enum(['tab', 'extension']), position: z.string()}))});
+const currentSnapshotSchema = v4SnapshotSchema.extend({version: z.literal(7), favorites: z.array(favoriteRow)});
+export const SNAPSHOT_VERSION = 7;
 export function migrateSnapshot(value: unknown, legacyHue: unknown = DEFAULT_HUE) {
-  if ((value as {version?: number})?.version === 5) return currentSnapshotSchema.parse(value);
-  if ((value as {version?: number})?.version === 4) return {...v4SnapshotSchema.parse(value), version: 5 as const};
-  if ((value as {version?: number})?.version === 3) return {...v3SnapshotSchema.parse(value), version: 5 as const, folders: [], folderTabs: []};
+  const version = (value as {version?: number})?.version;
+  if (version === 7) return currentSnapshotSchema.parse(value);
+  if (version === 6) {
+    // Shared tab favorites join their tab's workspace; shared extension favorites join the first workspace.
+    const snapshot = v6SnapshotSchema.parse(value), first = snapshot.workspaces[0]?.id;
+    const favorites = snapshot.favorites.flatMap(row => {
+      const workspaceId = row.kind === 'tab' ? snapshot.tabs.find(tab => tab.id === row.id)?.workspaceId : first;
+      return workspaceId ? [{...row, workspaceId, id: row.kind === 'tab' ? row.id : extensionFavoriteId(workspaceId, row.id)}] : [];
+    });
+    return {...snapshot, version: 7 as const, favorites};
+  }
+  if (version === 5) return {...v5SnapshotSchema.parse(value), version: 7 as const, favorites: []};
+  if (version === 4) return {...v4SnapshotSchema.parse(value), version: 7 as const, favorites: []};
+  if (version === 3) return {...v3SnapshotSchema.parse(value), version: 7 as const, folders: [], folderTabs: [], favorites: []};
   const snapshot = legacySnapshots.parse(value);
-  return {...snapshot, version: 5 as const, folders: [], folderTabs: [], workspaces: snapshot.workspaces.map(row => ({
+  return {...snapshot, version: 7 as const, folders: [], folderTabs: [], favorites: [], workspaces: snapshot.workspaces.map(row => ({
     ...row, emoji: '', hue: normalizeHue(legacyHue),
   }))};
 }
-export const snapshotSchema = z.union([currentSnapshotSchema, z.union([v4SnapshotSchema, v3SnapshotSchema, legacySnapshots]).transform(value => migrateSnapshot(value))]);
+export const snapshotSchema = z.union([currentSnapshotSchema, z.union([v6SnapshotSchema, v5SnapshotSchema, v4SnapshotSchema, v3SnapshotSchema, legacySnapshots]).transform(value => migrateSnapshot(value))]);
 export type Workspace = z.infer<typeof workspaceRow>;
 export type SavedTab = z.infer<typeof tabRow>;
 export type Snapshot = z.infer<typeof snapshotSchema>;
 // This is the trusted, local profile boundary. A remote transport will need
 // authenticated principals and ownership policies before it can be exposed.
 export const principal = z.object({scope: z.literal('profile')});
-export const readPolicies = [hydb.readPolicy(principal).allowAll(workspaces), hydb.readPolicy(principal).allowAll(tabs), hydb.readPolicy(principal).allowAll(preferences), hydb.readPolicy(principal).allowAll(folders), hydb.readPolicy(principal).allowAll(folderTabs)];
+export const readPolicies = [hydb.readPolicy(principal).allowAll(workspaces), hydb.readPolicy(principal).allowAll(tabs), hydb.readPolicy(principal).allowAll(preferences), hydb.readPolicy(principal).allowAll(folders), hydb.readPolicy(principal).allowAll(folderTabs), hydb.readPolicy(principal).allowAll(favorites)];
 const writes = hydb.writePolicy(principal);
-const factory = hyapp.commandFactory({principal, defaultPolicy: [writes.allowAll(workspaces), writes.allowAll(tabs), writes.allowAll(preferences), writes.allowAll(folders), writes.allowAll(folderTabs)]});
+const factory = hyapp.commandFactory({principal, defaultPolicy: [writes.allowAll(workspaces), writes.allowAll(tabs), writes.allowAll(preferences), writes.allowAll(folders), writes.allowAll(folderTabs), writes.allowAll(favorites)]});
 const clientFactory = createClientCommandFactory();
 const inputs = {
   ...folderInputs,
@@ -100,6 +120,12 @@ async function persistMove(transaction: Transaction, snapshot: Snapshot, intent:
     const old=snapshot.folderTabs.find(old=>old.id===row.id);
     if (!old) await transaction.insert(folderTabs,row);
     else if (old.folderId!==row.folderId) await transaction.update(folderTabs,[row.id],{folderId:row.folderId});
+  }
+  for (const row of snapshot.favorites) if (!next.favorites!.some(next=>next.id===row.id)) await transaction.delete(favorites,[row.id]);
+  for (const row of next.favorites!) {
+    const old=snapshot.favorites.find(old=>old.id===row.id);
+    if (!old) await transaction.insert(favorites,row);
+    else if (old.position!==row.position||old.kind!==row.kind||old.workspaceId!==row.workspaceId) await transaction.update(favorites,[row.id],{position:row.position,kind:row.kind,workspaceId:row.workspaceId});
   }
 }
 export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistry({
@@ -152,7 +178,7 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
       if (tree.parent(id)) await transaction.update(folderTabs, [id], {folderId: input.id});
       else await transaction.insert(folderTabs, {id, folderId: input.id});
       if (snapshot.folders.some(folder => folder.id === id)) await transaction.update(folders, [id], {position: positionAt(index)});
-      else await transaction.update(tabs, [id], {position: positionAt(index)});
+      else await transaction.update(tabs, [id], {position: positionAt(index), temporary: 0}); // folders live in the permanent section
     }
   }}),
   updateFolder: factory.define({input: inputs.updateFolder, async server({transaction}, {id, ...values}) {
@@ -189,9 +215,11 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
         for (const child of snapshot.tabs.filter(tab => tab.parentTabId === row.id)) await transaction.update(tabs, [child.id], {workspaceId: row.workspaceId});
       }
       if ((row.parentTabId || (existing && existing.workspaceId !== row.workspaceId)) && await transaction.get(folderTabs, [row.id])) await transaction.delete(folderTabs, [row.id]);
-      const {id: key, ...values} = {...row, parentTabId: row.parentTabId ?? null};
+      // Favorites belong to one workspace; a favorite tab moved elsewhere joins that list instead.
+      if (existing && existing.workspaceId !== row.workspaceId && await transaction.get(favorites, [row.id])) await transaction.delete(favorites, [row.id]);
+      const {id: key, ...values} = {...row, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null};
       if (await transaction.get(tabs, [key])) await transaction.update(tabs, [key], values);
-      else await transaction.insert(tabs, {...row, parentTabId: row.parentTabId ?? null});
+      else await transaction.insert(tabs, {...row, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null});
     }
   }}),
   placeTab: factory.define({input: inputs.placeTab, async server({transaction}, input) {
@@ -229,6 +257,12 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
       await transaction.update(folders, [folder.id], {workspaceId: targetId, position});
       position = nextPosition([{position}]);
     }
+    // Favorite tabs follow their tabs to the destination's favorites; extension favorites go.
+    let favoritePosition = nextPosition(snapshot.favorites.filter(row => row.workspaceId === targetId));
+    for (const row of snapshot.favorites.filter(row => row.workspaceId === id)) {
+      if (row.kind === 'tab') {await transaction.update(favorites, [row.id], {workspaceId: targetId, position: favoritePosition}); favoritePosition = nextPosition([{position: favoritePosition}]);}
+      else await transaction.delete(favorites, [row.id]);
+    }
     await transaction.delete(workspaces, [id]);
   }}),
   removeTabs: factory.define({input: inputs.removeTabs, async server({transaction}, ids) {
@@ -236,6 +270,7 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
       await transaction.update(tabs, [child.id], {parentTabId: null});
     }
     for (const key of ids) {
+      if (await transaction.get(favorites, [key])) await transaction.delete(favorites, [key]);
       if (await transaction.get(folderTabs, [key])) await transaction.delete(folderTabs, [key]);
       if (await transaction.get(tabs, [key])) await transaction.delete(tabs, [key]);
     }

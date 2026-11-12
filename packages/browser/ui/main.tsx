@@ -35,7 +35,14 @@ declare const __FACTORY_DEV__: boolean;
 import {WhiteboardIconPicker} from './whiteboard-icon-picker';
 import {EmojiPicker} from './emoji-picker';
 import {DEFAULT_HUE} from './workspace-appearance';
-import {WorkspaceSelector} from './workspace-selector';
+import {WorkspaceBar} from './workspace-bar';
+import {createWorkspaceSwipe} from './workspace-swipe';
+import {FavoritesGrid} from './favorites-grid';
+import {SidebarMenu} from './sidebar-menu';
+import {createExtensionHost} from './extensions';
+import {createExtensionMenu} from './extension-menu';
+import {installTooltips} from './tooltip';
+import {favoriteExtensionId, favoritesQuery} from './favorite-model';
 import {SidebarResizer} from './sidebar-resizer';
 import {SubtabBar} from './subtab-bar';
 import {SidebarTabs} from './sidebar-tabs';
@@ -115,6 +122,9 @@ async function start() {
     return sendWithPromise('hydraLauncherSearch', query) as Promise<Suggestion[]>;
   };
   const act = (action: () => unknown) => { setError(''); Promise.resolve().then(action).catch(report); };
+  // Reveal the shell once the sidebar has its data, so rows like the divider and New tab don't shift after startup.
+  let markSidebarLoaded!: () => void;
+  const sidebarLoaded = new Promise<void>(resolve => {markSidebarLoaded = resolve;});
   function Shell() {
     const folders = createGatewayQuery(repository.client, foldersQuery);
     const memberships = createGatewayQuery(repository.client, folderTabsQuery);
@@ -135,7 +145,7 @@ async function start() {
     async function createWhiteboard(parentTabId: string | null = null) {
       const id = crypto.randomUUID();
       await whiteboards.change({type: 'create', id});
-      await controller.createTab(boardUrl(id), 'Whiteboard', parentTabId);
+      await controller.createTab(boardUrl(id), 'Whiteboard', parentTabId, {permanent: true});
     }
     const selectedInternal = () => {
       const url = tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '';
@@ -155,7 +165,7 @@ async function start() {
         const existing = whiteboards.get(id)?.cards || [];
         await whiteboards.change({type: 'putCard', id, card: {id: crypto.randomUUID(), kind: 'integration', content: passageContent(passage),
           x: existing.length ? Math.max(...existing.map(card => card.x + card.width)) + 40 : 60, y: 60, width: 640, height: 640}});
-        if (!repository.snapshot().tabs.some(tab => tab.url === boardUrl(id))) await controller.createTab(boardUrl(id), whiteboards.title(id) || 'Whiteboard');
+        if (!repository.snapshot().tabs.some(tab => tab.url === boardUrl(id))) await controller.createTab(boardUrl(id), whiteboards.title(id) || 'Whiteboard', null, {permanent: !boardId});
       },
       agent: id => <div class="agent-host"><AgentView openLink={url => act(() => controller.createTab(url))} id={id} newSession={() => openNewTab()} open={id => act(() => openAgent(id))} title={title => act(() => {const tab = repository.snapshot().tabs.find(tab => agentIdFromUrl(tab.url) === id); if (tab) return controller.renameTab(tab.id, title);})}/></div>,
       whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', groupOrigin()))} id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
@@ -167,6 +177,9 @@ async function start() {
       const shortcut = (event: KeyboardEvent) => {
         if ((event.metaKey || event.ctrlKey) && !event.shiftKey && (event.code === 'KeyT' || event.key.toLowerCase() === 't')) {
           event.preventDefault(); event.altKey ? subtab() : open();
+        } else if (event.metaKey && !event.shiftKey && !event.altKey && event.code === 'KeyF') {
+          // Only reaches the shell while it has focus; pages keep Chromium's find.
+          event.preventDefault(); openSearch();
         }
       };
       window.addEventListener('hydra-new-tab', open);
@@ -174,14 +187,19 @@ async function start() {
       window.addEventListener('keydown', shortcut);
       onCleanup(() => {window.removeEventListener('hydra-new-tab', open); window.removeEventListener('hydra-new-subtab', subtab); window.removeEventListener('keydown', shortcut);});
     });
-    let toolsRow!: HTMLDivElement;
-    onMount(() => {
-      const extensions = app.shadowRoot.querySelector('#extensionsBar') as HTMLElement | null;
-      if (!extensions) return;
-      const parent = extensions.parentNode!, next = extensions.nextSibling;
-      toolsRow.prepend(extensions);
-      onCleanup(() => parent.insertBefore(extensions, next?.parentNode === parent ? next : null));
-    });
+    const extensions = createExtensionHost(app);
+    const extensionMenu = createExtensionMenu(extensions);
+    onMount(() => installTooltips(app.shadowRoot));
+    const favoriteRows = createGatewayQuery(repository.client, favoritesQuery);
+    createEffect(() => {if (workspaces.data() && tabs.data() && folders.data() && memberships.data() && favoriteRows.data()) markSidebarLoaded();});
+    // Sidebar filter: matches tab titles and addresses, and folder names.
+    const [searching, setSearching] = createSignal(false);
+    const [filter, setFilter] = createSignal('');
+    const query = () => filter().trim().toLowerCase();
+    const tabMatches = (tab: SavedTab) => `${boardTitle(tab.url) || tab.title} ${tab.url}`.toLowerCase().includes(query());
+    let searchInput: HTMLInputElement | undefined;
+    function openSearch() {setSearching(true); queueMicrotask(() => {searchInput?.focus(); searchInput?.select();});}
+    function closeSearch() {setFilter(''); setSearching(false); queueMicrotask(() => mount.querySelector<HTMLButtonElement>('.sidebar-search-trigger')?.focus());}
     const workspaces = createGatewayQuery(repository.client, workspaceQuery);
     const tabs = createGatewayQuery(repository.client, tabsQuery);
     const [selection, setSelection] = createSignal(controller.state());
@@ -199,18 +217,36 @@ async function start() {
       setSelection(controller.state());
       const current = controller.state();
       const visible = current.native.some(tab => tab.local && tab.active && tab.id === current.selectedId);
-      app.toggleAttribute('hydra-empty', !visible);
+      // Mid-switch the old page stays up until the new workspace's tab is active, instead of flashing the empty state.
+      if (!current.switching) app.toggleAttribute('hydra-empty', !visible);
     };
     controller.changes.addEventListener('change', update);
     onCleanup(() => controller.changes.removeEventListener('change', update));
     update();
     const current = () => workspaces.data()?.find(row => row.id === selection().workspaceId);
-    const theme = createTheme(app, () => current()?.hue ?? DEFAULT_HUE);
+    // Two-finger swipes over the sidebar move between workspaces (ui/workspace-swipe.ts).
+    let sidebarElement: HTMLElement | undefined;
+    const swipe = createWorkspaceSwipe({element: () => sidebarElement, workspaces: () => workspaces.data() || [],
+      currentId: () => selection().workspaceId, select: id => controller.selectWorkspace(id).catch(report), disabled: () => drag.active()});
+    const theme = createTheme(app, () => swipe.hue() ?? current()?.hue ?? DEFAULT_HUE);
     createEffect(() => syncStartupTheme(theme.resolved(), current()?.hue ?? DEFAULT_HUE));
-    const moveState = () => ({tabs:tabs.data() || [], folders:folders.data() || [], folderTabs:memberships.data() || [], workspaces:workspaces.data() || []});
-    const drag = createItemDrag({root:()=>app.shadowRoot!,state:moveState,workspace:()=>selection().workspaceId,commit:controller.moveItems,report});
+    const moveState = () => ({tabs:tabs.data() || [], folders:folders.data() || [], folderTabs:memberships.data() || [], workspaces:workspaces.data() || [], favorites:favoriteRows.data() || []});
+    // Favoriting an extension also pins it in Chrome's toolbar model: Chromium only sends icons for pinned actions.
+    const favoriteAware = async (intent: Parameters<typeof controller.moveItems>[0]) => {
+      await controller.moveItems(intent);
+      if (intent.kind === 'favorite' && intent.extension) void extensions.pinForIcon(favoriteExtensionId({id: intent.id})).catch(report);
+    };
+    const drag = createItemDrag({root:()=>app.shadowRoot!,state:moveState,workspace:()=>selection().workspaceId,commit:favoriteAware,report});
     const displayedState = () => drag.preview() || moveState();
-    const visibleTabs = () => displayedState().tabs.filter(tab => tab.workspaceId === selection().workspaceId).sort((a,b)=>a.position.localeCompare(b.position));
+    // Favorites belong to one workspace; tab favorites leave that workspace's list.
+    const workspaceFavorites = (state = displayedState()) => (state.favorites || []).filter(row => row.workspaceId === selection().workspaceId);
+    const favoriteIds = () => new Set((displayedState().favorites || []).map(row => row.id));
+    const favoriteExtensions = () => new Set(workspaceFavorites().filter(row => row.kind === 'extension').map(favoriteExtensionId));
+    // Favorite tabs live in the shared grid, not in any workspace's list.
+    const visibleTabs = () => displayedState().tabs.filter(tab => tab.workspaceId === selection().workspaceId && !favoriteIds().has(tab.id)).sort((a,b)=>a.position.localeCompare(b.position));
+    const elsewhere = () => query() ? (workspaces.data() || []).filter(row => row.id !== selection().workspaceId)
+      .map(row => ({workspace: row, count: moveState().tabs.filter(tab => tab.workspaceId === row.id && !favoriteIds().has(tab.id) && tabMatches(tab)).length}))
+      .filter(row => row.count) : [];
     const activeTab = () => moveState().tabs.find(tab => tab.id === selection().selectedId);
     const groupOrigin = () => activeTab()?.parentTabId || activeTab()?.id;
     const activeParent = () => {
@@ -232,35 +268,76 @@ async function start() {
       setError(''); setRemoving(workspace);
       setDestination((workspaces.data() || []).find(row => row.id !== workspace.id)?.id || '');
     }
+    const renderTabRow = (tab: () => SavedTab) => <>
+      <Button variant="ghost" class="tab-select" aria-current={selection().selectedId === tab().id ? 'page' : undefined}
+        onClick={() => act(() => controller.selectTab(tab().id))}>
+        {renderTabIcon(tab())}<span>{boardTitle(tab().url) || tab().title || 'New tab'}</span>
+      </Button>
+      <IconButton class="tab-close" variant="ghost" size="sm" icon="close" label={`Close ${tab().title || 'New tab'}`} onClick={() => act(() => controller.closeTab(tab().id))}/>
+    </>;
     function restoreWorkspaceFocus() {
-      queueMicrotask(() => mount.querySelector<HTMLButtonElement>('.workspace-selector-trigger')?.focus());
+      queueMicrotask(() => mount.querySelector<HTMLButtonElement>('.workspace-pill[aria-current="true"]')?.focus());
     }
     return <>
       <ItemMoveDialog drag={drag} state={moveState}/>
+      {extensionMenu.element}
       <span class="tab-reorder-announcement" role="status" aria-live="polite">{drag.announcement()}</span>
       <div class="shell-titlebar" aria-hidden="true"/>
       <Show when={showSubtabs() && activeParent()}><SubtabBar drag={drag} renderIcon={renderTabIcon} tabs={[activeParent()!, ...subtabs()]} selectedId={selection().selectedId} title={tab => boardTitle(tab.url) || tab.title || 'New tab'} select={id => act(() => controller.selectTab(id))} close={id => act(() => controller.closeTab(id))} create={() => openNewTab(activeParent()!.id)}/></Show>
       <Show when={!selectedAgent()}><NavigationBar search={searchAddresses} api={api.tabs} report={report} run={act}
         tab={selection().native.find(tab => tab.local && tab.active && tab.id === selection().selectedId)}/></Show>
-      <aside id="hydra-sidebar" class="sidebar" aria-label="Workspace tabs">
-        <WorkspaceSelector workspaces={workspaces.data() || []} current={current()}
-          onSelect={id => act(() => controller.selectWorkspace(id))} onCreate={() => edit('create')}
-          onRename={workspace => edit('rename', workspace)} onRemove={remove}/>
-        <Button class="new-tab" variant="ghost" onClick={() => openNewTab()}><Icon name="plus" size={15}/>New tab</Button>
+      <div class="sidebar-header" classList={{searching: searching()}}>
+        <IconButton class="sidebar-search-trigger" classList={{active: searching()}} variant="ghost" size="sm" icon="search" label="Filter tabs" aria-expanded={searching()} onClick={openSearch}/>
+        <SidebarMenu drag={drag} extensions={extensions} favoriteIds={favoriteExtensions()}
+          favorite={id => act(() => favoriteAware({kind: 'favorite', id, workspaceId: selection().workspaceId, extension: true, beforeId: null}))} extensionMenu={extensionMenu}
+          open={url => act(() => controller.createTab(url, 'New tab'))} settings={() => setSettingsOpen(true)}/>
+      </div>
+      <aside ref={sidebarElement} id="hydra-sidebar" class="sidebar" aria-label="Workspace tabs" style={{'--swipe-out': swipe.state() ? String(1 - swipe.state()!.progress) : undefined}}>
+        {/* The filter bar sits under the title bar row until it is cleared or blurred while empty. */}
+        <Show when={searching()}>
+          <label class="sidebar-search">
+            <Icon name="search" size={14}/>
+            <input ref={searchInput} type="search" placeholder="Filter tabs" aria-label="Filter tabs" value={filter()} spellcheck={false}
+              onInput={event => setFilter(event.currentTarget.value)}
+              onBlur={() => {if (!filter().trim()) setSearching(false);}}
+              onKeyDown={event => {
+                if (event.key === 'Escape') {event.preventDefault(); closeSearch();}
+                else if (event.key === 'Enter') {
+                  event.preventDefault();
+                  mount.querySelector<HTMLButtonElement>('.favorite-tile:not(.dimmed) .favorite-select, .tab-list .tab-row .tab-select')?.click();
+                  closeSearch();
+                }
+              }}/>
+            <IconButton class="sidebar-search-clear" variant="ghost" size="sm" icon="close" label="Clear filter" onMouseDown={event => event.preventDefault()} onClick={closeSearch}/>
+          </label>
+        </Show>
+        <FavoritesGrid drag={drag} favorites={workspaceFavorites()} empty={!workspaceFavorites(moveState()).length} tabs={displayedState().tabs} selectedId={selection().selectedId} extensions={extensions}
+          renderIcon={renderTabIcon} title={tab => boardTitle(tab.url) || tab.title || 'New tab'} matches={tabMatches} filtering={!!query()}
+          select={id => act(() => controller.selectTab(id))} close={id => act(() => controller.closeTab(id))}
+          unfavorite={id => act(() => controller.moveItems(id.includes('/') ? {kind: 'unfavorite', id} : {kind: 'move', ids: [id], workspaceId: selection().workspaceId, containerId: null, beforeId: null, temporary: false}))}
+          extensionMenu={extensionMenu}/>
         <SidebarTabs drag={drag} workspaces={workspaces.data() ?? []} moveToWorkspace={controller.moveItemsToWorkspace} tabs={visibleTabs()} workspaceId={selection().workspaceId} selectedId={selection().selectedId}
           folders={displayedState().folders.filter(folder => folder.workspaceId === selection().workspaceId)} memberships={displayedState().folderTabs}
-          closeTab={controller.closeTab} removeFolder={controller.removeFolder} createFolder={controller.createFolder} updateFolder={controller.updateFolder} report={report} renderTab={tab => <>
-            <Button variant="ghost" class="tab-select" title={agentIdFromUrl(tab().url) ? tab().title : tab().url} aria-current={selection().selectedId === tab().id ? 'page' : undefined}
-              onClick={() => act(() => controller.selectTab(tab().id))}>
-              {renderTabIcon(tab())}<span>{boardTitle(tab().url) || tab().title || 'New tab'}</span>
-            </Button>
-            <IconButton class="tab-close" variant="ghost" size="sm" icon="close" label={`Close ${tab().title || 'New tab'}`} onClick={() => act(() => controller.closeTab(tab().id))}/>
-          </>}/>
+          newTab={() => openNewTab()} filter={query() ? tabMatches : undefined} filterFolder={folder => folder.name.toLowerCase().includes(query())}
+          footer={<For each={elsewhere()}>{row => <button type="button" class="sidebar-search-elsewhere" onClick={() => act(() => controller.selectWorkspace(row.workspace.id))}>
+            <span class="workspace-pill-icon" classList={{emoji: !!row.workspace.emoji}} style={{'--pill-hue': String(row.workspace.hue)}} aria-hidden="true">{row.workspace.emoji || row.workspace.name.slice(0, 1).toUpperCase()}</span>
+            {row.count} {row.count === 1 ? 'match' : 'matches'} in {row.workspace.name}</button>}</For>}
+          closeTab={controller.closeTab} clearTemporary={controller.clearTemporaryTabs} removeFolder={controller.removeFolder} createFolder={controller.createFolder} updateFolder={controller.updateFolder} report={report} renderTab={renderTabRow}/>
         <Show when={__FACTORY_DEV__}><CaptureWidget context={() => {const tab = selection().native.find(t => t.local && t.active); return tab ? `Hydra browser: ${tab.title} (${tab.url})` : 'Hydra browser shell';}}/></Show>
-        <div ref={toolsRow} class="sidebar-tools" role="group" aria-label="Extensions and settings">
-          <IconButton class="settings-trigger" variant="ghost" size="sm" label="Settings" icon="settings" aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}/>
-        </div>
+        <WorkspaceBar workspaces={workspaces.data() || []} currentId={selection().workspaceId} swipe={swipe.state()}
+          select={id => act(() => controller.selectWorkspace(id))} create={() => edit('create')} edit={workspace => edit('rename', workspace)} remove={remove}/>
       </aside>
+      {/* Mid-swipe, the target workspace's sidebar fades in over the current one (read-only). */}
+      <Show when={swipe.state()?.targetId} keyed>{id => <aside class="sidebar sidebar-swipe-preview" inert aria-hidden="true" style={{opacity: String(swipe.state()?.progress ?? 0)}}>
+        <FavoritesGrid drag={drag} preview favorites={(moveState().favorites || []).filter(row => row.workspaceId === id)} empty={false} tabs={moveState().tabs}
+          selectedId={controller.selectionFor(id)} extensions={extensions} renderIcon={renderTabIcon} title={tab => boardTitle(tab.url) || tab.title || 'New tab'}
+          matches={() => true} filtering={false} select={() => {}} close={() => {}} unfavorite={() => {}} extensionMenu={extensionMenu}/>
+        <SidebarTabs drag={drag} workspaces={workspaces.data() ?? []} moveToWorkspace={controller.moveItemsToWorkspace} workspaceId={id} selectedId={controller.selectionFor(id)}
+          tabs={moveState().tabs.filter(tab => tab.workspaceId === id && !favoriteIds().has(tab.id)).sort((a, b) => a.position.localeCompare(b.position))}
+          folders={moveState().folders.filter(folder => folder.workspaceId === id)} memberships={moveState().folderTabs} newTab={() => {}}
+          closeTab={controller.closeTab} clearTemporary={controller.clearTemporaryTabs} removeFolder={controller.removeFolder} createFolder={controller.createFolder}
+          updateFolder={controller.updateFolder} report={report} renderTab={renderTabRow}/>
+      </aside>}</Show>
 
       <Show when={selectedInternal()} keyed>{url => <div classList={{"integration-host": !boardIdFromUrl(url) && !agentIdFromUrl(url)}}>{integrationViews.tab(url)}</div>}</Show>
       <SidebarResizer host={app} initialWidth={repository.snapshot().preferences.find(row => row.id === 'profile')?.sidebarWidth}
@@ -271,7 +348,8 @@ async function start() {
         <Button variant="primary" onClick={() => openNewTab()}><Icon name="plus" size={16}/>Open a tab</Button>
       </EmptyState></div>
       <Show when={!editing() && !removing() && (error() || workspaces.error() || tabs.error())}><div class="error" role="alert">{error() || String(workspaces.error() || tabs.error())}</div></Show>
-      <Dialog id="hydra-settings" open={settingsOpen()} onClose={() => setSettingsOpen(false)} title="Settings">
+      <Dialog id="hydra-settings" open={settingsOpen()} title="Settings"
+        onClose={() => {setSettingsOpen(false); /* Settings opens from the menu, which is closed by now. */ queueMicrotask(() => mount.querySelector<HTMLButtonElement>('.sidebar-menu-trigger')?.focus());}}>
         <Show when={settingsOpen()}><SettingsPanel>
         <section class="settings-appearance" aria-labelledby="settings-appearance-heading">
           <h3 id="settings-appearance-heading">Theme</h3>
@@ -339,6 +417,7 @@ async function start() {
     </>;
   }
   render(Shell, mount);
+  await Promise.race([sidebarLoaded, new Promise(resolve => setTimeout(resolve, 3000))]);
   // Let Solid's mount effects and the queued surface layout finish before reveal.
   await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
   app.style.removeProperty('opacity');

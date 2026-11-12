@@ -1,5 +1,6 @@
 import {hydb, id, text, integer} from '@438d/hydb';
 import {z} from 'zod';
+import {favoriteIntents} from './favorite-model';
 
 export const folders = hydb.table('folders', {
   id: id().primaryKey(), workspaceId: id().notNull(), name: text().notNull(),
@@ -28,6 +29,7 @@ export const tabPlacementInput = z.object({id: z.uuid(), parentTabId: z.uuid().n
 export type TabPlacement = z.infer<typeof tabPlacementInput>;
 
 export const moveIntentInput = z.discriminatedUnion('kind', [
-  z.object({kind: z.literal('move'), ids: z.array(z.uuid()).min(1), workspaceId: z.uuid(), containerId: z.uuid().nullable(), beforeId: z.uuid().nullable()}),
+  z.object({kind: z.literal('move'), ids: z.array(z.uuid()).min(1), workspaceId: z.uuid(), containerId: z.uuid().nullable(), beforeId: z.uuid().nullable(), temporary: z.boolean().optional()}),
   z.object({kind: z.literal('promote'), id: z.uuid(), parentId: z.uuid()}),
+  ...favoriteIntents,
 ]);

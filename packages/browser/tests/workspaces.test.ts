@@ -582,7 +582,9 @@ async function withCloseFixture(run: (fixture: {
   allowClose: (allow: boolean) => void;
   restart: () => Promise<void>;
   observed: string[];
-}) => Promise<void>) {
+  closeRequests: string[];
+  finishCloses: (keep?: string) => void;
+}) => Promise<void>, options: {rejectClose?: boolean; delayedClose?: boolean; dropBeforeFallback?: boolean; expectedErrors?: string[]} = {}) {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
   const values = new Map<string, string>();
   Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
@@ -603,6 +605,7 @@ async function withCloseFixture(run: (fixture: {
   })));
   const changes = new EventTarget();
   let allowed = true;
+  const closeRequests: string[] = [];
   const activate = (id: string) => { for (const tab of native) tab.active = tab.id === id; };
   const closeNative = (id: string) => {
     native = native.filter(tab => tab.id !== id);
@@ -614,16 +617,28 @@ async function withCloseFixture(run: (fixture: {
     list: () => native.map(tab => ({id: tab.nativeId, isActive: tab.active})),
     create: async () => {throw new Error('Unexpected native tab creation');},
     activate: async id => {activate(native.find(tab => tab.nativeId === id)!.id);},
-    close: async id => {if (allowed) closeNative(native.find(tab => tab.nativeId === id)!.id);},
+    close: async id => {
+      const savedId = native.find(tab => tab.nativeId === id)!.id;
+      closeRequests.push(savedId);
+      if (allowed && !options.delayedClose) closeNative(savedId);
+      if (options.rejectClose) throw new Error('Message pipe closed.');
+    },
     navigate: async () => {},
   }};
-  const bridge = {snapshot: async () => native.map(tab => ({...tab})), bind: async () => true, activate: async () => true};
+  let fallbackSnapshots = 0;
+  const bridge = {snapshot: async () => {
+    if (options.dropBeforeFallback && !native.some(tab => tab.id === ids[0]) && native.some(tab => tab.id === ids[1]) && ++fallbackSnapshots === 2) {
+      native = native.filter(tab => tab.id !== ids[1]);
+    }
+    return native.map(tab => ({...tab}));
+  }, bind: async () => true, activate: async () => true};
   const errors: unknown[] = [], observed: string[] = [];
   let controller = await createController(repository, api, bridge, error => errors.push(error));
   const observe = () => observed.push(controller.state().workspaceId);
   controller.changes.addEventListener('change', observe);
   const fixture = {controller, repository, home: home.id, other: other.id, ids, foreign, closeNative,
-    allowClose: (allow: boolean) => {allowed = allow;}, observed,
+    allowClose: (allow: boolean) => {allowed = allow;}, observed, closeRequests,
+    finishCloses: (keep?: string) => {for (const id of closeRequests) if (id !== keep) closeNative(id);},
     restart: async () => {
       controller.dispose();
       controller = await createController(repository, api, bridge, error => errors.push(error));
@@ -631,13 +646,71 @@ async function withCloseFixture(run: (fixture: {
       fixture.controller = controller;
     },
   };
-  try { await run(fixture); await controller.idle(); assert.deepEqual(errors, []); }
+  try { await run(fixture); await controller.idle(); assert.deepEqual(errors.map(String), options.expectedErrors || []); }
   finally {
     controller.dispose(); await repository.close();
     if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
     else Reflect.deleteProperty(globalThis, 'sessionStorage');
   }
 }
+
+for (const mode of ['parent', 'clear'] as const) {
+  test(`${mode} finishes when native tabs disappear before close replies reject`, async () => {
+    await withCloseFixture(async f => {
+      const rows = f.repository.snapshot().tabs.filter(tab => f.ids.includes(tab.id));
+      await f.repository.client.dispatch('putTabs', rows.map((tab, index) => ({
+        ...tab, temporary: 1, parentTabId: index === 1 || (mode === 'parent' && index > 0) ? f.ids[0] : null,
+      })));
+      await f.controller.selectTab(f.ids[1]);
+      if (mode === 'parent') await f.controller.closeTab(f.ids[0]);
+      else await f.controller.clearTemporaryTabs();
+      assert.deepEqual(f.repository.snapshot().tabs.map(tab => tab.id), [f.foreign]);
+      assert.equal(f.controller.state().workspaceId, f.home);
+      assert.equal(f.controller.state().selectedId, '');
+    }, {rejectClose: true});
+  });
+}
+
+for (const mode of ['parent', 'clear'] as const) {
+  for (const canceled of [false, true]) {
+    test(`${mode} requests every delayed close and preserves canceled tabs (${canceled})`, async () => {
+      await withCloseFixture(async f => {
+        const rows = f.repository.snapshot().tabs.filter(tab => f.ids.includes(tab.id));
+        await f.repository.client.dispatch('putTabs', rows.map((tab, index) => ({
+          ...tab, temporary: 1, parentTabId: index > 0 && (mode === 'parent' || index === 1) ? f.ids[0] : null,
+        })));
+        if (mode === 'parent') await f.controller.closeTab(f.ids[0]);
+        else await f.controller.clearTemporaryTabs();
+        assert.deepEqual(new Set(f.closeRequests), new Set(f.ids), 'one slow child must not abort the batch');
+        assert.equal(f.repository.snapshot().tabs.length, 5, 'request acknowledgement is not closure');
+        const keep = canceled ? f.ids[1] : undefined;
+        f.finishCloses(keep);
+        await f.controller.idle();
+        assert.deepEqual(new Set(f.repository.snapshot().tabs.map(tab => tab.id)), new Set([f.foreign, ...(keep ? [keep] : [])]));
+        if (keep) assert.equal(f.repository.snapshot().tabs.find(tab => tab.id === keep)?.parentTabId, null);
+      }, {delayedClose: true});
+    });
+  }
+}
+
+test('a fallback that closes during selection is reconciled instead of reopened', async () => {
+  await withCloseFixture(async f => {
+    f.closeNative(f.ids[0]);
+    await f.controller.idle();
+    assert.equal(f.controller.state().selectedId, f.ids[2]);
+    assert.ok(f.repository.snapshot().tabs.every(tab => !f.ids.slice(0, 2).includes(tab.id)));
+  }, {dropBeforeFallback: true});
+});
+
+test('a rejected close of a still-live tab stops the group and preserves its records', async () => {
+  await withCloseFixture(async f => {
+    const child = f.repository.snapshot().tabs.find(tab => tab.id === f.ids[1])!;
+    await f.repository.client.dispatch('putTabs', [{...child, parentTabId: f.ids[0]}]);
+    f.allowClose(false);
+    await assert.rejects(f.controller.closeTab(f.ids[0]), /Message pipe closed/);
+    assert.equal(f.repository.snapshot().tabs.length, 5);
+  }, {rejectClose: true, expectedErrors: ['Error: Message pipe closed.']});
+});
 
 for (const mode of ['sidebar', 'native', 'delayed'] as const) {
   test(`${mode} closes follow workspace history without emitting another workspace`, async () => {

@@ -236,6 +236,43 @@ try {
     await cdp.send('Target.closeTarget', {targetId: target.targetId});
     await assertEmpty();
   });
+  await check('canceling one subtab close retains it while the rest of its group closes', async () => {
+    const group = await cdp.evaluate(shell, `(async () => {
+      const parent = await hydra.workspaces.createTab(${JSON.stringify(origin + '/group-parent')});
+      const child = await hydra.workspaces.createTab(${JSON.stringify(origin + '/group-unsaved')}, 'Unsaved child', parent.id);
+      await hydra.workspaces.createTab(${JSON.stringify(origin + '/group-sibling')}, 'Sibling', parent.id);
+      await hydra.workspaces.selectTab(child.id);
+      return {parent: parent.id, child: child.id};
+    })()`);
+    const target = await until('unsaved subtab target', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === origin + '/group-unsaved'));
+    const page = await cdp.attach(target.targetId);
+    await cdp.send('Page.enable', {}, page);
+    await until('unsaved subtab ready', () => cdp.evaluate(page, "document.readyState === 'complete'"));
+    await cdp.evaluate(page, "window.onbeforeunload = event => {event.preventDefault(); event.returnValue = '';}", true);
+    let dialogSeen = false;
+    const onDialog = event => {
+      const message = JSON.parse(event.data);
+      if (message.sessionId === page && message.method === 'Page.javascriptDialogOpening') dialogSeen = true;
+    };
+    cdp.socket.addEventListener('message', onDialog);
+    const closing = cdp.evaluate(shell, `hydra.workspaces.closeTab(${JSON.stringify(group.parent)})`);
+    try {
+      await until('subtab beforeunload prompt', () => dialogSeen);
+      await cdp.send('Page.handleJavaScriptDialog', {accept: false}, page);
+      await closing;
+      await until('only canceled subtab remains', async () => {
+        const tabs = (await state()).saved.tabs;
+        return tabs.length === 1 && tabs[0].id === group.child && !tabs[0].parentTabId;
+      });
+      await screenshot('canceled-group-subtab');
+    } finally {
+      cdp.socket.removeEventListener('message', onDialog);
+      await cdp.evaluate(page, 'window.onbeforeunload = null');
+      await closing;
+    }
+    await cdp.evaluate(shell, `hydra.workspaces.closeTab(${JSON.stringify(group.child)})`);
+    await assertEmpty();
+  });
   await check('explicit window Close works with and without tabs', async () => {
     for (const empty of [false, true]) {
       const before = new Set((await cdp.send('Target.getTargets')).targetInfos.map(t => t.targetId));

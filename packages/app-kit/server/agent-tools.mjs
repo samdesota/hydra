@@ -8,6 +8,8 @@ import {z} from 'zod';
 import {appEmoji} from '../src/appearance.ts';
 import {readAppGuides} from './guides.mjs';
 import {readSource, writeSource, copySource} from './source.mjs';
+import {npmCommand} from './npm.mjs';
+import {clearQuarantine} from '../tools/dependencies.mjs';
 
 const workspace = z.object({workspaceId: z.uuid()}).strict();
 const definitions = [
@@ -16,7 +18,7 @@ const definitions = [
   ['create', 'Create an isolated SolidJS working copy. Returns its directory for native file editing; does not install an app. End this provider turn when restartRequired is true; continuation is automatic.', z.object({app: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/), name: z.string().min(1).max(100)}).strict()],
   ['checkout', 'Check out an installed app’s versioned source into an isolated working copy for native edits. Resume an existing workspace by workspaceId instead. Never edits the installed app.', z.object({installationId: z.string().min(1).optional(), workspaceId: z.uuid().optional()}).strict().refine(value => Boolean(value.installationId) !== Boolean(value.workspaceId), 'Provide exactly one of installationId or workspaceId')],
   ['status', 'Show changed/added/deleted files, base revision, validation freshness and preview for a working copy.', workspace],
-  ['validate', 'Freeze the working copy, typecheck, compile, run *.test.ts/js/mjs tests, and check fresh and upgrade startup on disposable data. Returns an exact-candidate validation ID. No live data changes.', workspace],
+  ['validate', 'Freeze the working copy, install its locked npm packages (npm ci), typecheck, compile, run *.test.ts/js/mjs tests, and check fresh and upgrade startup on disposable data. Returns an exact-candidate validation ID. No live data changes.', workspace],
   ['preview', 'Open or inspect a validated candidate in a dedicated disposable app card. Optional gateway, server-function (call: {name, input}) and asset operations exercise only preview data. Does not publish. UI feedback requires the preview to be visible.', workspace.extend({validationId: z.uuid(), operation: z.enum(['inspect', 'fetch', 'dispatch', 'call', 'assets.list', 'assets.upload', 'assets.read', 'assets.remove']).default('inspect'), input: z.unknown().optional()})],
   ['apply', 'Publish an unchanged validated working copy only if its installed base revision still matches. Preserve installation/card identity and current data. Failed migration restores data and code.', workspace.extend({validationId: z.uuid()})],
   ['discard', 'Delete this working copy and its disposable previews. Never deletes the installed app. End this provider turn if restartRequired; access is revoked on automatic resume.', workspace],
@@ -59,7 +61,11 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
           changes: [...new Set([...before.keys(), ...after.keys()])].filter(name => before.get(name) !== after.get(name)).map(path => ({path, change: !before.has(path) ? 'added' : !after.has(path) ? 'deleted' : 'modified'})),
           validation: record.validation ? {...record.validation, current: record.validation.hash === source.hash} : null};
       }
-      async function grant(record) {pending = true; return {...await describe(record), restartRequired: true, instructions: handoff};}
+      async function grant(record) {
+        pending = true;
+        const npm = await npmCommand().then(command => command.map(part => JSON.stringify(part)).join(' '), () => undefined);
+        return {...await describe(record), restartRequired: true, instructions: handoff, ...(npm ? {npm: `Run npm in this directory to add packages. If npm is not on your PATH, use: ${npm}`} : {})};
+      }
       async function place(id, cardId) {
         if (!runtime.binding || !mutateCard) return cardId;
         const board = await readBoard(runtime.binding.boardId);
@@ -126,6 +132,7 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
           pending = true; return {discarded: true, restartRequired: true, instructions: handoff};
         }
         if (tool === 'validate') {
+          await clearQuarantine(path.join(folder, 'node_modules')); // so the agent's own runs can load native addons
           const id = randomUUID(), source = await readSource(folder), frozen = path.join(records, record.workspaceId, 'candidates', id);
           await writeSource(frozen, source);
           let preview;
@@ -135,10 +142,14 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
             const {buildApp} = await import(pathToFileURL(path.join(kitDirectory, 'tools/build.mjs')).href);
             const built = await buildApp(frozen, {kitDirectory}); signal.throwIfAborted();
             if ((await readSource(path.join(built.output, 'source'))).hash !== source.hash) throw new Error('App tests modified the frozen source. Tests must leave source unchanged.');
+            // The bundle carries any native packages it needs; drop the installed tree.
+            await rm(path.join(frozen, 'node_modules'), {recursive: true, force: true});
             // preview() checks fresh startup, then migrates a consistent live-data copy.
             preview = await apps.preview(built.output, record.installationId, record.baseRevision);
             signal.throwIfAborted();
             await removePreview(record);
+            const {native, installed: nativeFiles, devOnly} = built.dependencies;
+            checks.dependencies = {...checks.dependencies, native, nativeFiles: nativeFiles.length, warnings: devOnly.map(name => `${name} is a devDependency but server code imports it at runtime; move it to dependencies (npm install ${name} --save-prod).`)};
             record.validation = {id, hash: source.hash, previewId: preview.id, checks, freshStartup: 'passed', upgradeStartup: record.installationId ? 'passed' : 'not applicable', at: Date.now()};
             await save(record); return {validationId: id, ...await describe(record)};
           } catch (error) {if (preview) await apps.discardPreview(preview.id); await rm(frozen, {recursive: true, force: true}); throw error;}
@@ -165,7 +176,7 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
         return {applied: true, ...installed, cardId: record.cardId, workspaceId: record.workspaceId, url: `hydra-app://${installed.id}`};
       }
       return {
-        toolset: {name: 'apps', guides: () => readAppGuides(kitDirectory), description: 'Create, check out, validate, preview and publish SolidJS apps with HyDB and assets.', instructions: 'Use apps_update to rename an installed app or set an emoji/image icon without changing app code or data. Use apps_list, then apps_create or apps_checkout. When restartRequired is returned, end this provider turn; Hydra resumes automatically with native editing access. Read and edit only the returned directory using your normal Read/Edit/Write or apply_patch tools. Read app.json, model.ts, server.ts and main.tsx first. Do not launch Hydra, run repository browser tests, install dependencies, or edit installed packages/data. Use apps_status to review your diff; apps_validate to typecheck/build/test frozen source and exercise fresh/upgrade startup on disposable data; apps_preview to inspect/exercise it; apps_apply with that validationId to publish. Any edit requires revalidation. Preserve app identity, gateway contracts and existing migrations; append migrations for stored data changes. Preview/test data is never published. apps_discard removes a working copy, not the installed app.'},
+        toolset: {name: 'apps', guides: () => readAppGuides(kitDirectory), description: 'Create, check out, validate, preview and publish SolidJS apps with HyDB and assets.', instructions: 'Use apps_update to rename an installed app or set an emoji/image icon without changing app code or data. Use apps_list, then apps_create or apps_checkout. When restartRequired is returned, end this provider turn; Hydra resumes automatically with native editing access. Read and edit only the returned directory using your normal Read/Edit/Write or apply_patch tools. Read app.json, model.ts, server.ts and main.tsx first. Add npm packages with npm install <package> in the working copy and keep package.json and package-lock.json; Hydra already provides solid-js, zod, @438d/hydb, @438d/hyapp and @hydra/app-kit, so never install those. Do not launch Hydra, run repository browser tests, or edit installed packages/data. Use apps_status to review your diff; apps_validate to typecheck/build/test frozen source and exercise fresh/upgrade startup on disposable data; apps_preview to inspect/exercise it; apps_apply with that validationId to publish. Any edit requires revalidation. Preserve app identity, gateway contracts and existing migrations; append migrations for stored data changes. Preview/test data is never published. apps_discard removes a working copy, not the installed app.'},
         get restartRequested() {return pending;}, acknowledgeWorkspace() {pending = false;},
         async workspaceFolders() {return Promise.all((await all()).map(editable));},
         tools: definitions.map(([name, description, schema]) => ({name: 'apps_' + name, description, inputSchema: z.toJSONSchema(schema)})),

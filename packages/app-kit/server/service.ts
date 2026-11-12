@@ -9,6 +9,8 @@ import {appIconSchema, appIconInput, type AppIcon, type AppAppearance} from '../
 import {normalizeAppIcon} from './icon.ts';
 import {copySource} from './source.mjs';
 import {openApp} from './host.ts';
+import {clearQuarantine, linkHostPackages} from '../tools/dependencies.mjs';
+import {runNpm} from './npm.mjs';
 
 export type InstalledApp = {id: string; manifest: AppManifest; icon?: AppIcon};
 const recordSchema = z.object({id: identifier, manifest: manifestSchema, revision: z.uuid(), preview: z.boolean().optional(), displayName: z.string().trim().min(1).max(100).optional(), icon: appIconSchema.optional()});
@@ -57,9 +59,23 @@ export async function createAppService(directory: string, notify: (event: {capab
   if (path.basename(modules) !== 'node_modules') throw new Error('App runtime dependencies unavailable');
   const publicRecord = ({id, manifest, revision, preview, displayName, icon}: z.infer<typeof recordSchema>) => ({id, manifest: {...manifest, name: preview ? `Preview — ${displayName || manifest.name}` : displayName || manifest.name}, revision, ...(icon ? {icon} : {})});
   const packagePath = (record: z.infer<typeof recordSchema>) => path.join(directory, 'packages', record.revision);
+  // Native npm packages are tied to the Node ABI they were built for. Rebuild
+  // them in place after a Hydra Node upgrade, or ask for a fresh validation.
+  async function checkNative(record: z.infer<typeof recordSchema>) {
+    const file = path.join(packagePath(record), 'native.json');
+    const native = await readFile(file, 'utf8').then(JSON.parse, (error: any) => {if (error.code === 'ENOENT') return undefined; throw error;});
+    if (!native || (native.modules === process.versions.modules && native.platform === process.platform && native.arch === process.arch)) return;
+    if (native.platform !== process.platform || native.arch !== process.arch) throw new Error(`This app's native npm packages were built for ${native.platform}-${native.arch}. Check it out and validate it again on this computer.`);
+    const names = await Promise.all(native.installed.map((relative: string) => readFile(path.join(packagePath(record), 'node_modules', relative, 'package.json'), 'utf8').then(text => JSON.parse(text).name as string)));
+    try {await runNpm(['rebuild', '--ignore-scripts=false', '--no-audit', '--no-fund', '--loglevel=error', ...new Set(names)], {cwd: packagePath(record)});}
+    catch (error) {throw new Error(`This app's native npm packages could not be rebuilt for Node ${process.version}. Check it out and validate it again.\n${(error as Error).message}`);}
+    await clearQuarantine(path.join(packagePath(record), 'node_modules'));
+    await writeFile(file + '.tmp', JSON.stringify({...native, modules: process.versions.modules})); await rename(file + '.tmp', file);
+  }
   async function runtime(record: z.infer<typeof recordSchema>) {
     let value = runtimes.get(record.id);
     if (!value) {
+      await checkNative(record);
       const {default: definition} = await import(pathToFileURL(path.join(packagePath(record), 'server.mjs')).href);
       value = await openApp({definition, manifest: record.manifest, directory: path.join(directory, 'instances'), installationId: record.id});
       runtimes.set(record.id, value);
@@ -103,7 +119,14 @@ export async function createAppService(directory: string, notify: (event: {capab
           await writeFile(path.join(destination, file), bytes);
         }
         if (await access(path.join(input.directory, 'source')).then(() => true, () => false)) await copySource(path.join(input.directory, 'source'), path.join(destination, 'source'));
-        await symlink(modules, path.join(destination, 'node_modules'));
+        // Bundles with native npm packages carry them prebuilt; link host packages beside them.
+        if (await access(path.join(input.directory, 'native.json')).then(() => true, () => false)) {
+          await cp(path.join(input.directory, 'node_modules'), path.join(destination, 'node_modules'), {recursive: true, dereference: true});
+          await cp(path.join(input.directory, 'native.json'), path.join(destination, 'native.json'));
+          await writeFile(path.join(destination, 'package.json'), JSON.stringify({private: true, type: 'module'}));
+          await clearQuarantine(path.join(destination, 'node_modules'));
+          await linkHostPackages(path.join(destination, 'node_modules'), modules);
+        } else await symlink(modules, path.join(destination, 'node_modules'));
         refreshed.push(...[...capabilities].filter(([, entry]) => entry.id === record.id).map(([key]) => key));
         // Updating revokes all existing views before changing executable code.
         for (const [key, entry] of capabilities) if (entry.id === record.id) revoke(key);

@@ -9,12 +9,39 @@ run once; signals are accessor functions. Read signals inside JSX or reactive
 computations, use `For`/`Show` for reactive lists/branches, and register cleanup
 with `onCleanup`. Do not apply React hook or render-cycle assumptions to Solid.
 
-The host supplies the compiler and dependencies: SolidJS, HyDB, HyApp, Zod and
-AppKit. Use their installed versions; do not run npm, start a dev server, launch
+The host supplies the compiler and core dependencies: SolidJS, HyDB, HyApp, Zod
+and AppKit. Always use those host versions. Do not start a dev server, launch
 Hydra, or run Hydra repository/browser tests to build an app. Missing imports and
 invalid API usage are reported by `apps_validate`. Apps run in dedicated Hydra
 cards/tabs, without a localhost server. Use AppKit's gateway and asset APIs for
 storage; the renderer has no cookies or `localStorage`.
+
+## npm packages
+
+Apps may use other npm packages in frontend and server code. Run
+`npm install <package>` (or `npm uninstall <package>`) in the working copy, as in
+any project; use `--save-dev` for test-only packages. Keep both `package.json`
+and `package-lock.json`: they are part of the app source and are published,
+checked out and updated with it. Prefer packages that ship TypeScript types.
+If `npm` is not on your PATH, use the command returned by `apps_create` or
+`apps_checkout`. Network access may need approval in sandboxed sessions.
+
+- Never install `solid-js`, `zod`, `@438d/hydb`, `@438d/hyapp` or `@hydra/app-kit`;
+  validation rejects them because a second copy breaks the app.
+- On macOS, Hydra marks files its processes create as quarantined, and Gatekeeper
+  blocks native addons (such as sharp's `.node` files) that npm installed in the
+  working copy. `apps_validate` clears this flag. Before running code that loads
+  a native package yourself, run `xattr -dr com.apple.quarantine node_modules`.
+- `node_modules` is never part of the source. The starter's `.npmrc` disables
+  install scripts in the working copy, which is enough for types and editing.
+- `apps_validate` runs `npm ci` from the lockfile with scripts disabled, so a
+  lockfile out of sync with `package.json` fails: run `npm install` again.
+- Packages are bundled into the app. Hydra detects server packages with native
+  code or install scripts (for example `sharp` or `better-sqlite3`), runs only
+  their install scripts and installs them with the app. Native packages cannot be
+  imported by frontend code. The validation result lists them under
+  `checks.dependencies.native`, with warnings for `devDependencies` the server
+  imports at runtime (move those to `dependencies`).
 
 ## File responsibilities
 

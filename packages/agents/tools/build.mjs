@@ -23,10 +23,14 @@ export async function prepareWorker(destination = path.join(root, '.local/agents
   await build({entryPoints: [path.join(root, 'packages/app-kit/tools/validate.mjs')], outfile: path.join(kit, 'tools/validate.mjs'), bundle: true, packages: 'external', platform: 'node', format: 'esm', target: 'node24'});
   await build({entryPoints: [path.join(root, 'packages/app-kit/tools/build.mjs')], outfile: path.join(kit, 'tools/build.mjs'), bundle: true, packages: 'external', platform: 'node', format: 'esm', target: 'node24'});
   await cp(path.join(root, 'packages/agents/server/whiteboard-mcp-bridge.mjs'), path.join(destination, 'whiteboard-mcp-bridge.mjs'));
-  for (const name of ['node', 'node_modules']) await rm(path.join(destination, name), {recursive: true, force: true});
+  for (const name of ['node', 'node_modules', 'npm']) await rm(path.join(destination, name), {recursive: true, force: true});
   if (packageRuntime) {
     await cp(process.execPath, path.join(destination, 'node')); await chmod(path.join(destination, 'node'), 0o755);
     await copyDependencies(destination);
+    // App validation runs npm with this Node; ship npm beside it (worker finds node/../npm).
+    const npm = path.join(path.dirname(process.execPath), '../lib/node_modules/npm');
+    await access(path.join(npm, 'bin/npm-cli.js')).catch(() => {throw new Error('Packaging requires the npm that ships with this Node: ' + npm);});
+    await cp(npm, path.join(destination, 'npm'), {recursive: true, dereference: true});
   } else {
     await symlink(process.execPath, path.join(destination, 'node'));
     await symlink(path.join(root, 'node_modules'), path.join(destination, 'node_modules'));

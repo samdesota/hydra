@@ -149,7 +149,7 @@ server code. Installing arbitrary untrusted server modules is out of scope.
 Installs copy built code and versioned source into `<profile>/Agents/apps/packages/<revision>`.
 Registry records store stable installation IDs; data is separate under
 `instances/<installation-id>/db` and `assets`. The worker links its installed Node
-dependencies into each package. Build output contains no runtime data. Sharing a
+dependencies into each package.
 package requires compatible Hydra/HyApp/HyDB versions; authentication, remote
 hosting and multi-user permission management remain future work.
 
@@ -165,6 +165,30 @@ image previews of stored files.
 A clean worker shutdown releases installation locks. After a crash, confirm the
 PID in `host.lock` is no longer running before removing that lock. No host lock
 is automatically stolen.
+
+## npm packages
+
+Apps declare npm packages in their own `package.json` and `package-lock.json`,
+which are versioned with the source; `node_modules` never is. Agents run
+`npm install` in the working copy (the starter's `.npmrc` disables install
+scripts there). Validation runs `npm ci --ignore-scripts` in the frozen copy
+with Hydra's Node and npm (packaged runtimes ship npm beside Node), links host
+packages (`solid-js`, `zod`, `@438d/*`) into `node_modules`, and rejects apps that
+declare them.
+
+Frontend and server code bundle their packages. A server-imported package that
+has native code (`.node` files, `binding.gyp`) or install scripts, or depends on
+one, stays external: validation runs only those install scripts (`npm rebuild`),
+including for native packages that tests import. The build copies the external
+packages and their dependencies into the bundle with a `native.json` record of
+the Node ABI, platform and architecture. Installation copies them into the
+revision and needs no npm or network; if Hydra's Node ABI later changes, the
+packages are rebuilt on first open, or the app asks to be validated again.
+On macOS, Hydra's processes create quarantined files; Gatekeeper would refuse ad-hoc
+signed addons such as sharp's, so Hydra clears `com.apple.quarantine` from npm
+package trees it installs, builds, copies or rebuilds (and from the working
+copy's `node_modules` on validation). Development-only packages the server never imports are not installed. Native
+packages imported by frontend code fail validation.
 
 ## Checks
 

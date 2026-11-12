@@ -1,12 +1,12 @@
 import {render} from 'solid-js/web';
-import {createSignal, For, Show, onCleanup} from 'solid-js';
+import {createResource, createSignal, For, Show, onCleanup} from 'solid-js';
 import {connectApp, type AppAsset} from '@hydra/app-kit';
 import {createGatewayQuery} from '@hydra/app-kit/solid';
-import {commands, reads, noteQuery} from './model.ts';
+import {commands, reads, noteQuery, functions} from './model.ts';
 import './style.css';
 
 async function start() {
-  const app = await connectApp({commands, reads});
+  const app = await connectApp({commands, reads, functions});
   function Notebook() {
     const notes = createGatewayQuery(app.client, noteQuery);
     const [selected, select] = createSignal('');
@@ -17,6 +17,8 @@ async function start() {
     const [error, setError] = createSignal('');
     const [busy, setBusy] = createSignal(false);
     const [status, setStatus] = createSignal('Ready');
+    // Recount on the server whenever the live note list changes.
+    const [stats] = createResource(() => notes.data(), () => app.call('noteStats', {}));
     let disposed = false;
     onCleanup(() => {disposed = true;});
     async function run(action: () => Promise<unknown>, message: string) {
@@ -32,6 +34,7 @@ async function start() {
       <header><div><p class="eyebrow">YOUR LOCAL WORKSPACE</p><h1>{app.manifest.name}</h1><p class="subtitle">A little space for your next big idea.</p></div><span class="badge">Saved on this device</span></header>
       <div class="layout">
         <aside><div class="section-heading"><h2>Notes</h2><button class="quiet" onClick={fresh}>+ New</button></div>
+          <Show when={stats()}>{value => <p class="subtitle stats">{value().words} {value().words === 1 ? 'word' : 'words'} across {value().notes} {value().notes === 1 ? 'note' : 'notes'}</p>}</Show>
           <Show when={!notes.loading()} fallback={<p>Loading notes…</p>}>
             <Show when={notes.data()?.length} fallback={<p class="empty">Your first idea starts here.<br/>Write a note to get going.</p>}>
               <nav aria-label="Notes"><For each={notes.data()}>{note => <button classList={{selected: selected() === note.id}} onClick={() => {select(note.id); setTitle(note.title); setBody(note.body); setStatus('Ready');}}>{note.title}</button>}</For></nav>

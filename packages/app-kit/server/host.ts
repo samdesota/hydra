@@ -4,7 +4,7 @@ import {hydb} from '@438d/hydb';
 import {openNodeStorage} from '@438d/hydb/node';
 import {hyapp} from '@438d/hyapp';
 import {appPrincipal, identifier, type AppManifest} from '../src/protocol.ts';
-import type {AppDefinition} from './definition.ts';
+import type {AppDefinition, FunctionContext} from './definition.ts';
 import {openAssets} from './assets.ts';
 
 // Only the browser-owned worker opens this runtime. There is no HTTP listener.
@@ -28,6 +28,12 @@ export async function openApp(options: {manifest: AppManifest; definition: AppDe
     const principal = appPrincipal.parse({appId: options.manifest.id, installationId, userId: 'local'});
     const gateway = hyapp.gateway({database, principal: options.definition.principal, registry: options.definition.commands, readPolicies: options.definition.readPolicies});
     const session = gateway.forPrincipal(principal);
+    const context: FunctionContext = {principal, gateway: session, assets: {
+      list: () => assets.list(principal),
+      upload: (bytes, name, mimeType) => assets.upload(principal, Buffer.from(bytes), name, mimeType),
+      read: id => assets.read(principal, id),
+      remove: id => assets.remove(principal, id),
+    }};
     let closed = false;
     const subscriptions = new Set<() => void>();
     return {
@@ -47,6 +53,15 @@ export async function openApp(options: {manifest: AppManifest; definition: AppDe
         if (operation === 'dispatch') {
           if (typeof input?.command !== 'string') throw new Error('Invalid command');
           return {result: await session.dispatch(input.command, input.input)};
+        }
+        if (operation === 'call') {
+          const functions = options.definition.functions;
+          if (typeof input?.name !== 'string' || !functions || !Object.hasOwn(functions.contracts, input.name) || !Object.hasOwn(functions.handlers, input.name)) throw new Error('Unknown app function');
+          const contract = functions.contracts[input.name]!;
+          const parsed = contract.input.safeParse(input.input);
+          if (!parsed.success) throw new Error(`Invalid input for ${input.name}: ${parsed.error.message}`);
+          const result = await functions.handlers[input.name]!(context, parsed.data);
+          return contract.output ? contract.output.parse(result) : result ?? null;
         }
         if (operation === 'assets.list') return assets.list(principal);
         if (operation === 'assets.upload') {

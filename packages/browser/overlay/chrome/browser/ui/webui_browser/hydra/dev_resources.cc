@@ -25,10 +25,14 @@ namespace hydra {
 namespace {
 // No Mojo bindings, profile data, filesystem access, or network proxy. Code is
 // supplied in the URL by the shell and served only on the untrusted scheme.
-class WhiteboardPreviewSource : public content::URLDataSource {
+// Whiteboard code cards stay offline. Installed apps get an ordinary web page's
+// network policy; the opaque-origin sandbox still withholds cookies and storage.
+class UntrustedDocumentSource : public content::URLDataSource {
  public:
+  UntrustedDocumentSource(std::string host, bool web_network)
+      : host_(std::move(host)), web_network_(web_network) {}
   std::string GetSource() override {
-    return "chrome-untrusted://hydra-whiteboard-preview/";
+    return "chrome-untrusted://" + host_ + "/";
   }
   std::string GetMimeType(const GURL& url) override { return "text/html"; }
   bool AllowCaching() override { return false; }
@@ -37,8 +41,8 @@ class WhiteboardPreviewSource : public content::URLDataSource {
   bool ShouldServiceRequest(const GURL& url,
                             content::BrowserContext* browser_context,
                             int render_process_id) override {
-    return url.SchemeIs("chrome-untrusted") &&
-           url.host() == "hydra-whiteboard-preview" && url.path() == "/";
+    return url.SchemeIs("chrome-untrusted") && url.host() == host_ &&
+           url.path() == "/";
   }
   void StartDataRequest(const GURL& url,
                         const content::WebContents::Getter& wc_getter,
@@ -57,14 +61,27 @@ class WhiteboardPreviewSource : public content::URLDataSource {
     switch (directive) {
       case Directive::DefaultSrc:
         // URLDataSource does not enumerate Sandbox; include it in this header.
+        // Scripts stay inline-only: app code arrives through the host port.
         return "default-src 'none'; sandbox allow-scripts; "
                "frame-ancestors chrome://webui-browser;";
       case Directive::ScriptSrc:
         return "script-src 'unsafe-inline';";
       case Directive::StyleSrc:
-        return "style-src 'unsafe-inline';";
+        return web_network_ ? "style-src 'unsafe-inline' https: http:;"
+                            : "style-src 'unsafe-inline';";
       case Directive::ImgSrc:
-        return "img-src data:;";
+        return web_network_ ? "img-src data: blob: https: http:;"
+                            : "img-src data:;";
+      case Directive::ConnectSrc:
+        return web_network_ ? "connect-src data: blob: https: http: wss: ws:;"
+                            : std::string();
+      case Directive::MediaSrc:
+        return web_network_ ? "media-src data: blob: https: http:;"
+                            : std::string();
+      case Directive::FontSrc:
+        return web_network_ ? "font-src data: https: http:;" : std::string();
+      case Directive::WorkerSrc:
+        return web_network_ ? "worker-src blob:;" : std::string();
       case Directive::RequireTrustedTypesFor:
       case Directive::TrustedTypes:
         return std::string();
@@ -72,13 +89,21 @@ class WhiteboardPreviewSource : public content::URLDataSource {
         return content::URLDataSource::GetContentSecurityPolicy(directive);
     }
   }
+
+ private:
+  const std::string host_;
+  const bool web_network_;
 };
 }  // namespace
 
 void ConfigureDevRequests(content::WebUI* web_ui) {
   web_ui->AddRequestableScheme("chrome-untrusted");
   content::URLDataSource::Add(web_ui->GetWebContents()->GetBrowserContext(),
-                            std::make_unique<WhiteboardPreviewSource>());
+                            std::make_unique<UntrustedDocumentSource>(
+                                "hydra-whiteboard-preview", false));
+  content::URLDataSource::Add(
+      web_ui->GetWebContents()->GetBrowserContext(),
+      std::make_unique<UntrustedDocumentSource>("hydra-app", true));
 #if !defined(OFFICIAL_BUILD)
   const base::FilePath directory =
       base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("hydra-ui-dir");
@@ -94,7 +119,8 @@ void ConfigureDevResources(content::WebUIDataSource* source) {
   // enable inline scripts or eval in the privileged shell.
   source->OverrideContentSecurityPolicy(
       network::mojom::CSPDirectiveName::FrameSrc,
-      "frame-src 'self' chrome-untrusted://hydra-whiteboard-preview;");
+      "frame-src 'self' chrome-untrusted://hydra-whiteboard-preview "
+      "chrome-untrusted://hydra-app;");
   source->OverrideContentSecurityPolicy(
       network::mojom::CSPDirectiveName::ImgSrc,
       "img-src 'self' chrome://resources chrome://theme chrome://favicon2 "

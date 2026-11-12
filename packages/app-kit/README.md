@@ -98,7 +98,11 @@ files. Apps supply their own widgets; no component library is imposed.
 * `model.ts`: tables, named read registry and client command contracts.
 * `server.ts`: `defineApp({schema, migrations, commands, reads, readPolicies,
   assets})`. Use the exported `appPrincipal` in your policies.
-* `connectApp`: typed gateway client plus `assets.list/upload/read/remove`.
+* `connectApp`: typed gateway client, `call(name, input)` for server functions,
+  plus `assets.list/upload/read/remove`.
+* `defineFunctions` (shared `model.ts`) and `implementFunctions` (`server.ts`):
+  typed backend functions for third-party APIs, secrets and other work outside a
+  database transaction. Handlers receive `{principal, gateway, assets}`.
 * `@hydra/app-kit/solid`: `createGatewayQuery` and `createCommandDispatcher`.
 
 HyDB queries and commands always execute through a HyApp gateway in the
@@ -114,8 +118,11 @@ the previous code revision; recovery journals cover interrupted publication.
 
 ## Isolation and storage
 
-Hydra's shell loads app code into an opaque-origin sandbox with scripts enabled
-and network access blocked by CSP. It reuses the existing `chrome-untrusted`
+Hydra's shell loads app code into an opaque-origin sandbox with scripts enabled.
+Its own `chrome-untrusted://hydra-app` document has an ordinary web network
+policy: `fetch`, WebSockets, images, media, fonts and stylesheets may use `http(s)`,
+subject to CORS, without cookies or storage. Scripts stay inline-only; app code
+arrives through the host. Whiteboard code cards keep their offline policy. It reuses the existing `chrome-untrusted`
 isolated-document loader; app tabs and cards are distinct saved types and never
 create website webviews. A private MessagePort connects each renderer to a
 host-held capability. The capability token never enters app code. The host binds
@@ -125,8 +132,10 @@ install apps, call agent APIs, access the parent DOM, or open database files.
 
 Forms stay inside the app: the bootstrap dispatches validated `submit` events
 for submit buttons, Enter, and `requestSubmit()` so Solid `onSubmit` handlers
-work without enabling native form navigation. Native downloads and external
-navigation are not app capabilities.
+work without enabling native form navigation. Links never navigate the app
+document: the bootstrap sends `http(s)` link clicks and `window.open` to the host,
+which re-validates the URL and opens a browser tab. Native downloads are not an
+app capability.
 
 The native browser communicates with its worker over its existing private pipe.
 Large bundles and files use bounded chunked transfers. Nothing listens on a TCP
@@ -151,7 +160,7 @@ runs the required `assets.authorize(principal, action, asset?)` callback; listin
 also filters unreadable files. Asset operations and database commands are
 separate transactions, so apps manage attachment references and orphan cleanup.
 The starter lets you inspect uploaded text files. Use `FileReader` data URLs for
-image previews inside the network-blocked renderer.
+image previews of stored files.
 
 A clean worker shutdown releases installation locks. After a crash, confirm the
 PID in `host.lock` is no longer running before removing that lock. No host lock

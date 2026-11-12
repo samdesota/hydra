@@ -1,3 +1,4 @@
+import {checkTabSpinner} from './tab-spinner-check.mjs';
 import {checkFullscreen} from './whiteboard-fullscreen-check.mjs';
 import {checkMarkdownTable} from '../../agents/tests/conversation-browser.mjs';
 import assert from 'node:assert/strict';
@@ -15,7 +16,7 @@ await mkdir(path.join(repoRoot, '.logs'), {recursive: true});
 const artifacts = await mkdtemp(path.join(repoRoot, '.logs/whiteboard-conversations-'));
 const profile = path.join(artifacts, 'profile'); await mkdir(profile);
 const executable = path.join(artifacts, 'codex-fixture.mjs');
-await writeFile(executable, `#!${process.execPath}\nimport ${JSON.stringify(pathToFileURL(path.join(repoRoot, 'packages/agents/tests/whiteboard-codex-fixture.mjs')).href)};\n`);
+await writeFile(executable, `#!${process.execPath}\nimport ${JSON.stringify(pathToFileURL(path.join(repoRoot, process.argv.includes('--spinner') ? 'packages/agents/tests/tab-spinner-codex-fixture.mjs' : 'packages/agents/tests/whiteboard-codex-fixture.mjs')).href)};\n`);
 await chmod(executable, 0o755);
 const browserLog = createWriteStream(path.join(artifacts, 'browser.log')), events = createWriteStream(path.join(artifacts, 'cdp.jsonl'));
 const root = "document.querySelector('webui-browser-app').shadowRoot", screenshots = [];
@@ -91,7 +92,9 @@ try {
   await checkFullscreen({cdp, shell, root, selector, screenshot});
   assert.equal(await evaluate(`${el('[aria-label="First prompt"]')}.value`), 'Review the note and mockup to my left');
   await click('[aria-label="Start agent"]');
-  if (process.argv.includes('--approval-preview')) {
+  if (process.argv.includes('--spinner')) {
+    await checkTabSpinner({cdp, shell, root, evaluate, click, mouse, point, screenshot, artifacts, sessionId: card.sessionId});
+  } else if (process.argv.includes('--approval-preview')) {
     await until('scoped before preview', () => evaluate(`${el('.approval-before')}?.textContent.includes('Launch on Friday')`));
     assert.equal(await evaluate(`${el('[data-action="approve"]')}.disabled`), false);
     assert.equal(await evaluate(`${el('.approval-group')}.querySelectorAll('input').length`), 0);
@@ -323,7 +326,7 @@ try {
   await until('inactive conversation deleted', async () => !(await board()).cards.some(item => item.id === card.id));
   }
   await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots}, null, 2));
-  if (!process.argv.includes('--approval-preview') && !process.argv.includes('--cancel')) console.log('PASS: conversation links create tabs, link menu and keyboard access, crosshair sizing with pan/zoom and cancellation, Markdown and HTML link menus, persistence, and existing conversation checks');
+  if (!process.argv.includes('--spinner') && !process.argv.includes('--approval-preview') && !process.argv.includes('--cancel')) console.log('PASS: conversation links create tabs, link menu and keyboard access, crosshair sizing with pan/zoom and cancellation, Markdown and HTML link menus, persistence, and existing conversation checks');
   console.log(screenshots.join('\n'));
 } catch (error) {await screenshot('failure').catch(() => {}); console.error('Artifacts:', artifacts); throw error;}
 finally {await stop(); await viewer.close(); events.end(); browserLog.end();}

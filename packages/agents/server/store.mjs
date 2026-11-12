@@ -63,6 +63,14 @@ export async function openStore(directory) {
       if (value !== undefined) return this.payload('checkpoint-' + id, value);
       return JSON.parse(await readFile(safeName('checkpoint-' + id), 'utf8').catch(e => {if (e.code === 'ENOENT') return '[]'; throw e;}));
     },
+    async completedSessions() {
+      const rows = await database.fetch(hydb.query(turns).where(r => r.status.eq('completed'))
+        .select(r => ({sessionId: r.sessionId, number: r.number})).many());
+      const completed = {};
+      for (const row of rows) completed[row.sessionId] = Math.max(completed[row.sessionId] || 0, row.number);
+      return completed;
+    },
+    activeSessions: async () => (await database.fetch(hydb.query(sessions).where(r => r.activeTurn.ne('')).many())).map(row => row.id),
     listSessions: () => database.fetch(hydb.query(sessions).orderBy(r => r.createdAt.desc()).limit(100).many()),
     listTurns: (id, before = Number.MAX_SAFE_INTEGER) => database.fetch(hydb.query(turns)
       .where(r => r.sessionId.eq(id).and(r.number.lt(before))).orderBy(r => r.number.desc()).limit(30).many()),

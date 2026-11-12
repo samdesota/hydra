@@ -38,6 +38,7 @@ export function createRequests(store, service, epubLibrary) {
         .map(e => e.name).sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
       return {path: folder, parent: path.dirname(folder), home: homedir(), children: matches.slice(0, 200), total: matches.length};
     }
+    if (url.pathname === '/activity' && body === undefined) return {active: await store.activeSessions(), completed: await store.completedSessions()};
     if (url.pathname === '/sessions') return body === undefined ? await Promise.all((await store.listSessions()).map(publicSession)) : publicSession(await service.create(body));
     if (parts[0] !== 'sessions' || !parts[1]) throw new Error('Unknown agent request.');
     const session = await store.get(sessions, parts[1]);

@@ -403,3 +403,17 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .app-icon-picker .app-icon-actions { border-bottom: 1px solid var(--ds-border); padding-bottom: 8px; }
 .app-icon-picker [aria-pressed="true"] { background: var(--ds-canvas); }
 .app-image-options { display: grid; gap: 14px; padding: 20px 4px; }
+
+/* Keep the title stable while the working ring makes room for Close. */
+.tab-activity { position: relative; display: flex; align-items: center; flex: 0 0 32px; }
+.tab-activity.working, .tab-activity.unread { flex-basis: 54px; }
+.tab-working { position: absolute; right: 11.5px; width: 12px; height: 12px; pointer-events: none; color: var(--ds-text-secondary); transition: transform 180ms ease; }
+.tab-working-ring { display: block; box-sizing: border-box; width: 100%; height: 100%; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: tab-working-spin 1200ms linear infinite; }
+.tab-activity .tab-close { margin-left: auto; transition: opacity 180ms ease; }
+.tab-row:hover .tab-working, .tab-row:focus-within .tab-working, .tab-row:hover .tab-unread, .tab-row:focus-within .tab-unread { transform: translateX(-24px); }
+.tab-unread { position: absolute; right: 15px; width: 5px; height: 5px; border-radius: 50%; background: var(--ds-accent-text); pointer-events: none; transition: transform 180ms ease; }
+@keyframes tab-working-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .tab-working, .tab-unread, .tab-activity .tab-close { transition: none; }
+  .tab-working-ring { animation: none; }
+}

@@ -34,14 +34,20 @@
 #include "ui/gfx/image/image.h"
 
 namespace hydra {
-AgentWorker::AgentWorker(base::FilePath profile) : profile_(std::move(profile)) {}
+AgentWorker::AgentWorker(base::FilePath profile,
+                         base::RepeatingCallback<void(std::string)> event)
+    : profile_(std::move(profile)), event_(std::move(event)) {}
 AgentWorker::~AgentWorker() { Stop(); }
-AgentWorkerOwner::AgentWorkerOwner(Profile* profile)
-    : worker(base::ThreadPool::CreateSequencedTaskRunner(
-                 // Shutdown waits for the browser-owned Node process to flush storage.
-                 {base::MayBlock(), base::WithBaseSyncPrimitives(),
-                  base::TaskShutdownBehavior::BLOCK_SHUTDOWN}),
-             profile->GetPath()) {}
+AgentWorkerOwner::AgentWorkerOwner(Profile* profile) {
+  worker = base::SequenceBound<AgentWorker>(
+      base::ThreadPool::CreateSequencedTaskRunner(
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskShutdownBehavior::BLOCK_SHUTDOWN}),
+      profile->GetPath(), base::BindPostTaskToCurrentDefault(base::BindRepeating(
+          [](base::WeakPtr<AgentWorkerOwner> owner, std::string event) {
+            if (owner) owner->events.Notify(event);
+          }, weak_factory_.GetWeakPtr())));
+}
 AgentWorkerOwner::~AgentWorkerOwner() = default;
 namespace {
 // Match the tab service's JS string representation (handle:type).
@@ -100,18 +106,25 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
         .Set("x", cursor.x() - bounds.x()).Set("y", cursor.y() - bounds.y()));
     return true;
   }
+  base::CallbackListSubscription app_events_;
   void AgentRequest(const base::ListValue& args) {
     if (args.size() != 2 || !args[0].is_string() || !args[1].is_string()) return;
     AllowJavascript();
-    GetAgentWorker(browser_->GetProfile())->worker.AsyncCall(&AgentWorker::Request)
+    auto* owner = GetAgentWorker(browser_->GetProfile());
+    if (!app_events_) app_events_ = owner->events.Add(base::BindRepeating(
+        &WorkspaceHandler::AppEvent, weak_factory_.GetWeakPtr()));
+    owner->worker.AsyncCall(&AgentWorker::Request)
         .WithArgs(args[1].GetString())
         .Then(base::BindOnce(&WorkspaceHandler::AgentResponse,
                             weak_factory_.GetWeakPtr(), args[0].GetString()));
   }
+  void AppEvent(const std::string& event) {
+    if (IsJavascriptAllowed()) FireWebUIListener("hydra-app-event", event);
+  }
   void AgentResponse(std::string callback, std::string response) {
     if (IsJavascriptAllowed()) ResolveJavascriptCallback(base::Value(callback), base::Value(response));
   }
-  void OnJavascriptDisallowed() override { weak_factory_.InvalidateWeakPtrs(); }
+  void OnJavascriptDisallowed() override { app_events_ = {}; weak_factory_.InvalidateWeakPtrs(); }
 #if !defined(OFFICIAL_BUILD)
   void TestExternalLink(const base::ListValue& args) {
     if (args.size() != 2 || !args[0].is_string() || !args[1].is_string()) return;

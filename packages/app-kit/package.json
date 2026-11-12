@@ -1,0 +1,39 @@
+{
+  "name": "@hydra/app-kit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SolidJS apps with local HyDB gateways and asset storage",
+  "exports": {
+    ".": "./src/client.ts",
+    "./server": "./server/definition.ts",
+    "./host": "./server/host.ts",
+    "./solid": "./src/solid.ts"
+  },
+  "bin": {
+    "hydra-app": "./tools/cli.mjs"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "build": "node tools/cli.mjs build starter",
+    "test:browser": "node tests/browser.mjs"
+  },
+  "dependencies": {
+    "@438d/hyapp": "0.1.3",
+    "@438d/hydb": "0.3.0",
+    "solid-js": "1.9.16",
+    "zod": "4.6.5",
+    "esbuild": "0.28.2",
+    "@babel/core": "7.29.7",
+    "babel-preset-solid": "1.9.15",
+    "sharp": "^0.34.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

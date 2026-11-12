@@ -1,0 +1,181 @@
+import {mkdir, readFile, readdir, realpath, writeFile, rm, rename, stat} from 'node:fs/promises';
+import path from 'node:path';
+import {homedir} from 'node:os';
+import {createHash, randomUUID} from 'node:crypto';
+import {pathToFileURL} from 'node:url';
+import {parseWire, stringifyWire} from '@438d/hyapp/wire';
+import {z} from 'zod';
+import {appEmoji} from '../src/appearance.ts';
+import {readAppGuides} from './guides.mjs';
+import {readSource, writeSource, copySource} from './source.mjs';
+
+const workspace = z.object({workspaceId: z.uuid()}).strict();
+const definitions = [
+  ['update', 'Rename an installed app or set its icon everywhere in Hydra without changing its code/data. For an image, pass an absolute imageFile path inside this conversation’s authorized folders or app working copies (PNG/JPEG/WebP/GIF/AVIF, up to 2 MiB). Use icon:null to restore the default.', z.object({installationId: z.string().min(1), name: z.string().trim().min(1).max(100).optional(), icon: z.union([z.object({type: z.literal('emoji'), value: appEmoji}).strict(), z.object({type: z.literal('image'), imageFile: z.string().min(1)}).strict()]).nullable().optional()}).strict()],
+  ['list', 'List installed apps and this conversation’s durable working copies.', z.object({}).strict()],
+  ['create', 'Create an isolated SolidJS working copy. Returns its directory for native file editing; does not install an app. End this provider turn when restartRequired is true; continuation is automatic.', z.object({app: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/), name: z.string().min(1).max(100)}).strict()],
+  ['checkout', 'Check out an installed app’s versioned source into an isolated working copy for native edits. Resume an existing workspace by workspaceId instead. Never edits the installed app.', z.object({installationId: z.string().min(1).optional(), workspaceId: z.uuid().optional()}).strict().refine(value => Boolean(value.installationId) !== Boolean(value.workspaceId), 'Provide exactly one of installationId or workspaceId')],
+  ['status', 'Show changed/added/deleted files, base revision, validation freshness and preview for a working copy.', workspace],
+  ['validate', 'Freeze the working copy, typecheck, compile, run *.test.ts/js/mjs tests, and check fresh and upgrade startup on disposable data. Returns an exact-candidate validation ID. No live data changes.', workspace],
+  ['preview', 'Open or inspect a validated candidate in a dedicated disposable app card. Optional gateway calls exercise only preview data. Does not publish. UI feedback requires the preview to be visible.', workspace.extend({validationId: z.uuid(), operation: z.enum(['inspect', 'fetch', 'dispatch', 'assets.list', 'assets.upload', 'assets.read', 'assets.remove']).default('inspect'), input: z.unknown().optional()})],
+  ['apply', 'Publish an unchanged validated working copy only if its installed base revision still matches. Preserve installation/card identity and current data. Failed migration restores data and code.', workspace.extend({validationId: z.uuid()})],
+  ['discard', 'Delete this working copy and its disposable previews. Never deletes the installed app. End this provider turn if restartRequired; access is revoked on automatic resume.', workspace],
+];
+const reply = value => ({content: [{type: 'text', text: JSON.stringify(value)}]});
+const handoff = 'End this provider turn now. Hydra will resume this conversation with native editing access updated. Continue automatically; do not ask the user.';
+export function createAppTools({directory, kitDirectory, apps, readBoard, mutateCard, workspaceDirectory}) {
+  const profile = createHash('sha256').update(path.resolve(directory)).digest('hex').slice(0, 20);
+  const workingRoot = workspaceDirectory || path.join(homedir(), '.hydra', 'app-workspaces', profile);
+  const locks = new Map();
+  const serial = (key, action) => {const result = (locks.get(key) || Promise.resolve()).catch(() => {}).then(action); locks.set(key, result); void result.finally(() => {if (locks.get(key) === result) locks.delete(key);}).catch(() => {}); return result;};
+  return {
+    manifest: {id: 'hydra.app-builder', version: '2.0.0', apiVersion: 1, name: 'App builder', capabilities: ['Develop persistent SolidJS apps in isolated working copies']},
+    context(sessionId, signal, runtime = {}) {
+      z.uuid().parse(sessionId);
+      const records = path.join(directory, 'workspaces', sessionId);
+      const root = path.join(workingRoot, sessionId);
+      let pending = false;
+      const location = id => path.join(root, z.uuid().parse(id));
+      const metadata = id => path.join(records, z.uuid().parse(id), 'workspace.json');
+      async function save(record) {
+        await mkdir(path.dirname(metadata(record.workspaceId)), {recursive: true, mode: 0o700});
+        await writeFile(metadata(record.workspaceId) + '.tmp', JSON.stringify(record));
+        await rename(metadata(record.workspaceId) + '.tmp', metadata(record.workspaceId));
+      }
+      async function load(id) {return JSON.parse(await readFile(metadata(id), 'utf8'));}
+      async function all() {
+        const names = await readdir(records).catch(error => {if (error.code === 'ENOENT') return []; throw error;});
+        return Promise.all(names.filter(name => z.uuid().safeParse(name).success).map(load));
+      }
+      async function editable(record) {
+        const folder = location(record.workspaceId);
+        if (await realpath(folder) !== path.join(await realpath(root), record.workspaceId)) throw new Error('Working copy path escaped its directory');
+        return folder;
+      }
+      async function describe(record) {
+        const source = await readSource(await editable(record)), before = new Map(record.files), after = new Map(source.files.map(file => [file.path, createHash('sha256').update(file.bytes).digest('hex')]));
+        const installed = record.installationId ? (await apps.request({type: 'list'})).find(app => app.id === record.installationId) : undefined;
+        return {...record, installedRevision: installed?.revision, baseCurrent: record.installationId ? installed?.revision === record.baseRevision : true, directory: location(record.workspaceId), files: undefined,
+          changes: [...new Set([...before.keys(), ...after.keys()])].filter(name => before.get(name) !== after.get(name)).map(path => ({path, change: !before.has(path) ? 'added' : !after.has(path) ? 'deleted' : 'modified'})),
+          validation: record.validation ? {...record.validation, current: record.validation.hash === source.hash} : null};
+      }
+      async function grant(record) {pending = true; return {...await describe(record), restartRequired: true, instructions: handoff};}
+      async function place(id, cardId) {
+        if (!runtime.binding || !mutateCard) return cardId;
+        const board = await readBoard(runtime.binding.boardId);
+        const existing = board?.cards.find(card => card.kind === 'app' && (card.id === cardId || card.content === `hydra-app://${id}`));
+        if (existing) return existing.id;
+        const self = board?.cards.find(card => card.id === runtime.binding.cardId);
+        const result = await mutateCard(runtime.binding, sessionId, {type: 'create', input: {kind: 'app', content: `hydra-app://${id}`, x: (self?.x || 0) + (self?.width || 500) + 40, y: self?.y || 40, width: 900, height: 760}});
+        return result.card?.id || result.id;
+      }
+      async function removePreview(record) {
+        if (record.validation?.previewId) await apps.discardPreview(record.validation.previewId);
+        if (record.previewCardId && runtime.binding && mutateCard) {
+          const board = await readBoard(runtime.binding.boardId);
+          if (board?.cards.some(card => card.id === record.previewCardId)) await mutateCard(runtime.binding, sessionId, {type: 'delete', input: {id: record.previewCardId}});
+          delete record.previewCardId;
+        }
+      }
+      async function candidate(record, validationId) {
+        if (record.validation?.id !== validationId) throw new Error('Validate this working copy first');
+        if ((await readSource(await editable(record))).hash !== record.validation.hash) throw new Error('Source changed after validation. Validate again.');
+        const folder = path.join(records, record.workspaceId, 'candidates', validationId);
+        // Re-hash the stored source too: never trust build outputs in the editable directory.
+        if ((await readSource(path.join(folder, '.hydra/source'))).hash !== record.validation.hash) throw new Error('Validated source is corrupt. Validate again.');
+        return folder;
+      }
+      async function execute(tool, args) {
+        signal.throwIfAborted();
+        if (tool === 'update') {
+          let icon = args.icon;
+          if (icon?.type === 'image') {
+            if (!path.isAbsolute(icon.imageFile)) throw new Error('Choose an absolute image file path');
+            const target = await realpath(icon.imageFile);
+            const allowed = [...(runtime.folders || []), ...await Promise.all((await all()).map(editable))];
+            const roots = await Promise.all(allowed.map(folder => realpath(folder)));
+            if (!roots.some(root => target.startsWith(root + path.sep))) throw new Error('Image is outside this conversation’s authorized folders');
+            const info = await stat(target);
+            if (!info.isFile() || info.size > 2 * 1024 * 1024) throw new Error('Choose an image file no larger than 2 MiB');
+            icon = {type: 'image', data: (await readFile(target)).toString('base64')};
+          }
+          signal.throwIfAborted();
+          return apps.request({type: 'update', id: args.installationId, ...(args.name !== undefined ? {name: args.name} : {}), ...(icon !== undefined ? {icon} : {})});
+        }
+        if (tool === 'list') return {installed: await apps.request({type: 'list'}), workspaces: await Promise.all((await all()).map(describe))};
+        if (tool === 'create' || (tool === 'checkout' && args.installationId)) {
+          const workspaceId = randomUUID(), folder = location(workspaceId);
+          await mkdir(folder, {recursive: true, mode: 0o700});
+          try {
+            let installed;
+            if (tool === 'create') {
+              await copySource(path.join(kitDirectory, 'starter'), folder);
+              const manifest = JSON.parse(await readFile(path.join(folder, 'app.json'), 'utf8'));
+              await writeFile(path.join(folder, 'app.json'), JSON.stringify({...manifest, id: args.app, name: args.name}, null, 2));
+            } else installed = await apps.checkout(args.installationId, folder);
+            const source = await readSource(folder);
+            const record = {workspaceId, installationId: installed?.id, baseRevision: installed?.revision, createdAt: Date.now(), files: source.files.map(file => [file.path, createHash('sha256').update(file.bytes).digest('hex')])};
+            await save(record); return grant(record);
+          } catch (error) {await rm(folder, {recursive: true, force: true}); throw error;}
+        }
+        const record = await load(args.workspaceId), folder = await editable(record);
+        if (tool === 'checkout') return grant(record);
+        if (tool === 'status') return describe(record);
+        if (tool === 'discard') {
+          await removePreview(record); await rm(folder, {recursive: true, force: true}); await rm(path.dirname(metadata(record.workspaceId)), {recursive: true, force: true});
+          pending = true; return {discarded: true, restartRequired: true, instructions: handoff};
+        }
+        if (tool === 'validate') {
+          const id = randomUUID(), source = await readSource(folder), frozen = path.join(records, record.workspaceId, 'candidates', id);
+          await writeSource(frozen, source);
+          let preview;
+          try {
+            const {checkApp} = await import(pathToFileURL(path.join(kitDirectory, 'tools/validate.mjs')).href);
+            const checks = await checkApp(frozen, {kitDirectory, signal});
+            const {buildApp} = await import(pathToFileURL(path.join(kitDirectory, 'tools/build.mjs')).href);
+            const built = await buildApp(frozen, {kitDirectory}); signal.throwIfAborted();
+            if ((await readSource(path.join(built.output, 'source'))).hash !== source.hash) throw new Error('App tests modified the frozen source. Tests must leave source unchanged.');
+            // preview() checks fresh startup, then migrates a consistent live-data copy.
+            preview = await apps.preview(built.output, record.installationId, record.baseRevision);
+            signal.throwIfAborted();
+            await removePreview(record);
+            record.validation = {id, hash: source.hash, previewId: preview.id, checks, freshStartup: 'passed', upgradeStartup: record.installationId ? 'passed' : 'not applicable', at: Date.now()};
+            await save(record); return {validationId: id, ...await describe(record)};
+          } catch (error) {if (preview) await apps.discardPreview(preview.id); await rm(frozen, {recursive: true, force: true}); throw error;}
+        }
+        const frozen = await candidate(record, args.validationId);
+        if (tool === 'preview') {
+          const id = record.validation.previewId;
+          if (args.operation !== 'inspect') {
+            const view = await apps.request({type: 'open', id});
+            try {return {previewId: id, result: parseWire(await apps.request({type: 'call', capability: view.capability, operation: args.operation, input: stringifyWire(args.input ?? null)}))};}
+            finally {await apps.request({type: 'close', capability: view.capability});}
+          }
+          record.previewCardId = await place(id, record.previewCardId); await save(record);
+          return {url: `hydra-app://${id}`, cardId: record.previewCardId, disposable: true, report: apps.inspectPreview?.(id) || {status: 'Open the preview card or tab for UI text, controls and errors. Backend startup passed; visual behavior has not been verified.'}};
+        }
+        signal.throwIfAborted();
+        const installed = await apps.request({type: 'install', directory: path.join(frozen, '.hydra'), ...(record.installationId ? {id: record.installationId, expectedRevision: record.baseRevision} : {})});
+        // Publication has succeeded. Persist its identity before optional card work.
+        record.installationId = installed.id; record.baseRevision = installed.revision;
+        record.files = (await readSource(path.join(frozen, '.hydra/source'))).files.map(file => [file.path, createHash('sha256').update(file.bytes).digest('hex')]);
+        await save(record);
+        await removePreview(record); delete record.validation; await save(record);
+        record.cardId = await place(installed.id, record.cardId); await save(record);
+        return {applied: true, ...installed, cardId: record.cardId, workspaceId: record.workspaceId, url: `hydra-app://${installed.id}`};
+      }
+      return {
+        toolset: {name: 'apps', guides: () => readAppGuides(kitDirectory), description: 'Create, check out, validate, preview and publish SolidJS apps with HyDB and assets.', instructions: 'Use apps_update to rename an installed app or set an emoji/image icon without changing app code or data. Use apps_list, then apps_create or apps_checkout. When restartRequired is returned, end this provider turn; Hydra resumes automatically with native editing access. Read and edit only the returned directory using your normal Read/Edit/Write or apply_patch tools. Read app.json, model.ts, server.ts and main.tsx first. Do not launch Hydra, run repository browser tests, install dependencies, or edit installed packages/data. Use apps_status to review your diff; apps_validate to typecheck/build/test frozen source and exercise fresh/upgrade startup on disposable data; apps_preview to inspect/exercise it; apps_apply with that validationId to publish. Any edit requires revalidation. Preserve app identity, gateway contracts and existing migrations; append migrations for stored data changes. Preview/test data is never published. apps_discard removes a working copy, not the installed app.'},
+        get restartRequested() {return pending;}, acknowledgeWorkspace() {pending = false;},
+        async workspaceFolders() {return Promise.all((await all()).map(editable));},
+        tools: definitions.map(([name, description, schema]) => ({name: 'apps_' + name, description, inputSchema: z.toJSONSchema(schema)})),
+        async call(name, input) {
+          signal.throwIfAborted(); const definition = definitions.find(([tool]) => name === 'apps_' + tool);
+          if (!definition) throw new Error('Unknown app tool'); const args = definition[2].parse(input);
+          try {return reply(await serial(sessionId, () => execute(definition[0], args)));}
+          catch (error) {return {...reply({error: error.message, diagnostics: error.errors?.map(item => ({text: item.text, location: item.location}))}), isError: true};}
+        },
+      };
+    },
+  };
+}

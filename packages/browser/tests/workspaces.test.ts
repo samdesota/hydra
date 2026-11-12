@@ -9,6 +9,10 @@ import {createTabFaviconCache} from '../ui/tab-favicon-state';
 import {storedFaviconUrl, tabIconSpec} from '../ui/tab-icon-spec';
 
 test('one resolver picks the icon for every kind of tab', () => {
+  assert.deepEqual(tabIconSpec('hydra-app://notes'), {type: 'glyph', name: 'layers'});
+  assert.deepEqual(tabIconSpec('hydra-app://notes', {appIcon: id => id === 'notes' ? {type: 'emoji', value: '🌱'} : undefined}), {type: 'emoji', value: '🌱'});
+  const image = {type: 'image' as const, src: 'data:image/png;base64,aA=='};
+  assert.deepEqual(tabIconSpec('hydra-app://notes', {appIcon: () => image}), image);
   const board = 'hydra-whiteboard://00000000-0000-4000-8000-000000000001', book = 'a'.repeat(64);
   assert.deepEqual(tabIconSpec('https://example.com/'), {type: 'web', url: 'https://example.com/'});
   assert.deepEqual(tabIconSpec(board), {type: 'glyph', name: 'grid'});
@@ -426,7 +430,7 @@ test('whiteboard tabs select, restore, move and close without native navigation'
   }
 });
 
-test('agent tabs persist and restore without creating or activating native pages', async () => {
+for (const kind of ['agent', 'app'] as const) test(`${kind} tabs persist and restore without creating or activating native pages`, async () => {
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
   const values = new Map<string, string>();
   Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
@@ -444,7 +448,7 @@ test('agent tabs persist and restore without creating or activating native pages
   const bridge = {snapshot: async () => [web], bind: async () => true, activate: async () => true};
   let controller = await createController(repository, api, bridge, error => {throw error;});
   try {
-    const agent = await controller.createTab(`hydra-agent://${crypto.randomUUID()}`, 'New agent');
+    const agent = await controller.createTab(`hydra-${kind}://${kind === 'app' ? 'app-' : ''}${crypto.randomUUID()}`, `New ${kind}`);
     assert.equal(created, 0); assert.equal(controller.state().selectedId, agent.id);
     await controller.renameTab(agent.id, 'Review changes');
     await controller.reconcile(); assert.equal(controller.state().selectedId, agent.id);

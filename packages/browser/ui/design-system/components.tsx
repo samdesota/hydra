@@ -90,7 +90,7 @@ export function Card(props: {children: JSX.Element; class?: string}) { return <d
 export function EmptyState(props: {icon?: IconName; title: string; description: string; children?: JSX.Element}) {
   return <div class="ds-empty"><span class="ds-empty-icon"><Icon name={props.icon || 'folder'} size={24}/></span><h3>{props.title}</h3><p>{props.description}</p>{props.children}</div>;
 }
-export function Dialog(props: {id?: string; open: boolean; onClose: () => void; title: string; description?: string; children: JSX.Element}) {
+export function Dialog(props: {id?: string; open: boolean; onClose: () => void; title: JSX.Element; description?: string; children: JSX.Element}) {
   let dialog!: HTMLDialogElement;
   let trigger: HTMLElement | null = null;
   const id = createUniqueId();

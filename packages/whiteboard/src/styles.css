@@ -220,3 +220,6 @@
    character-width estimate. Keep its visual center anchored as it grows. */
 .wb-mindmap-root { min-height: 36px; padding: 7px 0; }
 .wb-mindmap-root textarea { field-sizing: content; height: auto; min-height: 20px; overflow: hidden; }
+
+.wb-app-card > .wb-card-content { padding-top: 28px; overflow: hidden; }
+.wb-app-content { height: 100%; cursor: auto; }

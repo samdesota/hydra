@@ -1,3 +1,4 @@
+import {appIdFromUrl} from '../../app-kit/src/tabs';
 import type {MoveIntent} from './move-plan';
 import {folderTree} from './folder-tree';
 import type {SidebarMove, TabPlacement} from './folder-model';
@@ -8,7 +9,7 @@ import type {openRepository} from './repository';
 import {createTabFaviconCache} from './tab-favicon-state';
 import {isFavoriteTab} from './favorite-model';
 
-const isInternalTab = (url: string) => !!matchIntegrationTab(url);
+const isInternalTab = (url: string) => !!(matchIntegrationTab(url) || appIdFromUrl(url));
 
 export interface NativeTab {
   id: string; nativeId: string; local: boolean; active: boolean; url: string; title: string;

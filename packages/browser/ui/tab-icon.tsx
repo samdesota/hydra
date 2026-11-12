@@ -2,10 +2,11 @@ import {Show, createContext, createEffect, createMemo, createSignal, useContext}
 import {getBook} from '../../epub/src/storage';
 import {Icon} from './design-system';
 import {TabFavicon} from './tab-favicon';
+import type {AppIcon} from '../../app-kit/src/appearance';
 import {tabIconSpec} from './tab-icon-spec';
 
 /** Live data the icon resolver needs; provided once by the shell. */
-export const TabIconContext = createContext<{boardEmoji?: (id: string) => string | undefined}>({});
+export const TabIconContext = createContext<{boardEmoji?: (id: string) => string | undefined; appIcon?: (id: string) => AppIcon | undefined}>({});
 
 /** The icon for any tab or URL. All shell surfaces render icons through this. */
 export function TabIcon(props: {url: string; favicon?: string; size?: number}) {
@@ -18,6 +19,7 @@ export function TabIcon(props: {url: string; favicon?: string; size?: number}) {
     switch (icon.type) {
       case 'emoji': return <span class="whiteboard-emoji" aria-hidden="true">{icon.value}</span>;
       case 'glyph': return <Icon name={icon.name} size={size()}/>;
+      case 'image': return <img class="tab-favicon app-icon-image" src={icon.src} width={size()} height={size()} alt="" draggable={false}/>;
       case 'book': return <BookCoverIcon id={icon.id} size={size()}/>;
       case 'web': return <TabFavicon url={icon.url} src={props.favicon}/>;
     }

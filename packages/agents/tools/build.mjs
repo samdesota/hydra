@@ -1,3 +1,4 @@
+import {readAppGuides} from '../../app-kit/server/guides.mjs';
 import {build} from 'esbuild';
 import {execFileSync} from 'node:child_process';
 import {mkdir, rm, symlink, cp, chmod, readFile, access} from 'node:fs/promises';
@@ -15,6 +16,12 @@ export async function prepareWorker(destination = path.join(root, '.local/agents
   await build({entryPoints: [path.join(root, 'packages/agents/server/worker.mjs')], outfile: path.join(destination, 'worker.mjs'),
     define: {HYDRA_LOCAL_GOOGLE_CLIENT_FILE: JSON.stringify(localClient)},
     bundle: true, platform: 'node', format: 'esm', target: 'node24', packages: 'external'});
+  const kit = path.join(destination, 'app-kit');
+  for (const name of ['src', 'starter', 'guides']) await cp(path.join(root, 'packages/app-kit', name), path.join(kit, name), {recursive: true, filter: value => !['.hydra', 'node_modules'].includes(path.basename(value))});
+  await mkdir(path.join(kit, 'server'), {recursive: true});
+  await cp(path.join(root, 'packages/app-kit/server/definition.ts'), path.join(kit, 'server/definition.ts'));
+  await build({entryPoints: [path.join(root, 'packages/app-kit/tools/validate.mjs')], outfile: path.join(kit, 'tools/validate.mjs'), bundle: true, packages: 'external', platform: 'node', format: 'esm', target: 'node24'});
+  await build({entryPoints: [path.join(root, 'packages/app-kit/tools/build.mjs')], outfile: path.join(kit, 'tools/build.mjs'), bundle: true, packages: 'external', platform: 'node', format: 'esm', target: 'node24'});
   await cp(path.join(root, 'packages/agents/server/whiteboard-mcp-bridge.mjs'), path.join(destination, 'whiteboard-mcp-bridge.mjs'));
   for (const name of ['node', 'node_modules']) await rm(path.join(destination, name), {recursive: true, force: true});
   if (packageRuntime) {
@@ -24,6 +31,8 @@ export async function prepareWorker(destination = path.join(root, '.local/agents
     await symlink(process.execPath, path.join(destination, 'node'));
     await symlink(path.join(root, 'node_modules'), path.join(destination, 'node_modules'));
   }
+  // Fail the build if the runtime dependency no longer ships its guide.
+  await readAppGuides(kit);
   console.log('Browser agent runtime ready:', destination);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -53,7 +62,7 @@ async function copyDependencies(destination) {
     for (const dependency of Object.keys(pkg.optionalDependencies || {})) await copy(dependency, manifest, true);
     for (const dependency of Object.keys(pkg.peerDependencies || {})) await copy(dependency, manifest, true);
   }
-  for (const name of ['@438d/hydb', '@438d/hyapp', 'zod', 'sharp', '@openai/codex-sdk', '@anthropic-ai/claude-agent-sdk']) {
+  for (const name of ['@438d/hydb', '@438d/hyapp', 'zod', 'sharp', 'solid-js', 'esbuild', '@babel/core', 'babel-preset-solid', 'typescript', '@types/node', '@openai/codex-sdk', '@anthropic-ai/claude-agent-sdk']) {
     await copy(name, path.join(root, 'packages/agents/package.json'));
   }
 }

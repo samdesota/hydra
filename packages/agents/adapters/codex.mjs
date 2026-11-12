@@ -89,6 +89,6 @@ export function codexAdapter(connect = codexTransport, options) {
             yield {type: 'item', id: 'transport-recovery', kind: 'commentary', status: 'running', text: 'Connection interrupted. Codex is reconnecting; you can stop this turn.'};
           }
         }
-      } finally {await lease.release(completed);}
+      } finally {await lease.release(completed && !integrations?.restartRequested);}
     }};
 }

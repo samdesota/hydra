@@ -1,0 +1,48 @@
+import {build, transform} from 'esbuild';
+import {transformAsync} from '@babel/core';
+import solid from 'babel-preset-solid';
+import {mkdir, readFile, writeFile, rm} from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {copySource} from '../server/source.mjs';
+import {manifestSchema} from '../src/protocol.ts';
+
+export async function buildApp(directory, options = {}) {
+  const kitDirectory = options.kitDirectory || fileURLToPath(new URL('..', import.meta.url));
+  const resolution = {logLevel: 'silent', nodePaths: [path.resolve(kitDirectory, '../node_modules'), path.resolve(kitDirectory, '../../node_modules')], alias: {
+    '@hydra/app-kit/server': path.join(kitDirectory, 'server/definition.ts'),
+    '@hydra/app-kit/solid': path.join(kitDirectory, 'src/solid.ts'),
+    '@hydra/app-kit': path.join(kitDirectory, 'src/client.ts'),
+  }};
+  directory = path.resolve(directory);
+  const manifest = manifestSchema.parse(JSON.parse(await readFile(path.join(directory, 'app.json'), 'utf8')));
+  const entry = name => {
+    const target = path.resolve(directory, name);
+    if (!target.startsWith(directory + path.sep)) throw new Error('App entries must be inside the app directory');
+    return target;
+  };
+  const output = path.join(directory, '.hydra');
+  await rm(output, {recursive: true, force: true});
+  await mkdir(path.join(output, 'public'), {recursive: true});
+  await build({...resolution, entryPoints: [entry(manifest.frontend)], outfile: path.join(output, 'public/main.js'),
+    bundle: true, platform: 'browser', format: 'esm', target: 'es2022', conditions: ['browser'],
+    define: {'process.env.NODE_ENV': '"production"', 'process.env.HYOS_BOOT_TRACE': '"0"'},
+    plugins: [{name: 'solid', setup(builder) {
+      builder.onLoad({filter: /\.tsx$/}, async ({path: filename}) => {
+        const ts = await transform(await readFile(filename, 'utf8'), {loader: 'tsx', jsx: 'preserve'});
+        const js = await transformAsync(ts.code, {filename, presets: [[solid, {generate: 'dom'}]], configFile: false, babelrc: false});
+        return {contents: js.code, loader: 'js'};
+      });
+    }}],
+  });
+  // Keep Node dependencies external, and server handlers out of the browser bundle.
+  await build({...resolution, entryPoints: [entry(manifest.server)], outfile: path.join(output, 'server.mjs'),
+    bundle: true, platform: 'node', format: 'esm', external: ['@438d/hydb', '@438d/hydb/*', '@438d/hyapp', '@438d/hyapp/*', 'zod'], target: 'node24'});
+  await build({...resolution, entryPoints: [path.join(kitDirectory, 'src/bootstrap.ts')], outfile: path.join(output, 'bootstrap.js'), bundle: true, platform: 'browser', format: 'iife', target: 'es2022', define: {'process.env.NODE_ENV': '"production"', 'process.env.HYOS_BOOT_TRACE': '"0"'}});
+  const title = manifest.name.replace(/[&<>"']/g, character => `&#${character.charCodeAt(0)};`);
+  const css = await readFile(path.join(output, 'public/main.css')).then(() => '<link rel="stylesheet" href="/main.css">', () => '');
+  await writeFile(path.join(output, 'public/index.html'), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>${css}</head><body><div id="root"></div><script type="module" src="/main.js"></script></body></html>`);
+  await writeFile(path.join(output, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  await copySource(directory, path.join(output, 'source'));
+  return {manifest, output};
+}

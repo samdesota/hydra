@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {mkdir, mkdtemp, readFile, rm} from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import {openApp} from '../server/host.ts';
+import {connectApp} from '../src/client.ts';
+
+const exec = promisify(execFile);
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+const cli = path.join(root, 'packages/app-kit/tools/cli.mjs');
+test('scaffold builds and runs an independent app without copying generated output', async t => {
+  await mkdir(path.join(root, '.logs'), {recursive: true});
+  const directory = await mkdtemp(path.join(root, '.logs/app-scaffold-'));
+  let app;
+  t.after(async () => {await app?.close(); await rm(directory, {recursive: true, force: true});});
+  const project = path.join(directory, 'nested/my-ideas');
+  await exec(process.execPath, [cli, 'create', project]);
+  const manifest = JSON.parse(await readFile(path.join(project, 'app.json'), 'utf8'));
+  assert.equal(manifest.id, 'my-ideas');
+  await assert.rejects(readFile(path.join(project, '.hydra/manifest.json')));
+  await assert.rejects(exec(process.execPath, [cli, 'create', project]));
+  await exec(process.execPath, [path.join(root, 'node_modules/typescript/bin/tsc'), '--project', path.join(project, 'tsconfig.json')]);
+  await exec(process.execPath, [cli, 'build', project]);
+  const browser = await readFile(path.join(project, '.hydra/public/main.js'), 'utf8');
+  assert.ok(!browser.includes('node:fs') && !browser.includes('0001-note-body'), 'Server handlers and migrations stay out of the browser');
+  const {default: definition} = await import(pathToFileURL(path.join(project, '.hydra/server.mjs')).href);
+  app = await openApp({manifest, definition, directory: path.join(directory, 'data'), installationId: 'default'});
+  const {commands, reads, noteQuery} = await import(pathToFileURL(path.join(project, 'model.ts')).href);
+  const {client} = await connectApp({commands, reads, connection: {manifest, installationId: 'default', subscribe: (name, receive) => app.subscribe(name, receive), call: (operation, input) => app.call(operation, input)}});
+  const row = {id: crypto.randomUUID(), title: 'My own app', body: 'Scaffold works'};
+  await client.dispatch('saveNote', row);
+  assert.deepEqual(await client.fetch(noteQuery), [row]);
+});

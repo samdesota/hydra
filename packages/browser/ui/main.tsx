@@ -1,6 +1,11 @@
 import {createIntegrationViews} from './integrations';
 import {matchIntegrationTab} from '../../integrations/src/bundled';
 import {passageContent} from '../../epub/src/model';
+import {AppFrame, type AppEvents} from '../../app-kit/src/frame';
+import {appIdFromUrl, appUrl} from '../../app-kit/src/tabs';
+import {boardRpc} from '../../whiteboard/src/bridge';
+import type {Installed} from './apps-panel';
+import {AppsPanel} from './apps-panel';
 import {SettingsPanel} from './settings-panel';
 import {prepareStartupTheme, syncStartupTheme} from './startup-theme';
 import {createItemDrag} from './item-drag';
@@ -15,12 +20,12 @@ import {openBrowserPersistence as openWhiteboardPersistence} from '../../whitebo
 import {AgentView} from '../../agents/src/main';
 import {agentIdFromUrl, agentTabUrl} from '../../agents/src/tabs';
 import {api as agentApi, configureAgentTransport, browserAgentTransport} from '../../agents/src/client';
-import {For, Show, createEffect, createSignal, onCleanup, onMount} from 'solid-js';
+import {For, Show, createEffect, createResource, createSignal, onCleanup, onMount} from 'solid-js';
 import {render} from 'solid-js/web';
 import {createGatewayQuery} from '@438d/hyapp/solid';
 // These modules are served by Chromium; keep them external to the npm bundle.
 // @ts-ignore Chromium-provided bridge
-import {sendWithPromise} from 'chrome://resources/js/cr.js';
+import {sendWithPromise, addWebUiListener, removeWebUiListener} from 'chrome://resources/js/cr.js';
 // @ts-ignore Chromium-provided native capabilities
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 // @ts-ignore Local Chromium adapter
@@ -82,6 +87,12 @@ async function start() {
   const agentTransport = browserAgentTransport(message => sendWithPromise('hydraAgentRequest', message),
     loadTimeData.valueExists('hydraAgentWorker') && loadTimeData.getBoolean('hydraAgentWorker'));
   configureAgentTransport(agentTransport);
+  const appRpc = boardRpc(agentTransport, '/apps');
+  const appEvents: AppEvents = receive => {
+    const listener = addWebUiListener('hydra-app-event', (json: string) => receive(JSON.parse(json)));
+    return () => removeWebUiListener(listener);
+  };
+  const previewSource = (code: string) => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code);
   const channel = new BroadcastChannel('hydra-workspaces');
   const repository = await openRepository(await openBrowserPersistence(), () => channel.postMessage('changed'));
   const whiteboards = await openWhiteboards(agentTransport, await openWhiteboardPersistence());
@@ -106,7 +117,7 @@ async function start() {
   });
   channel.onmessage = () => { void controller.reconcile().catch(report); };
   Object.defineProperty(window, 'hydra', {value: Object.freeze({...api, layout,
-    workspaces: controller, whiteboards: {snapshot: whiteboards.snapshot, client: whiteboards.client, refresh: whiteboards.refresh, uploadFile: whiteboards.uploadFile, readFile: whiteboards.readFile, importBoard: whiteboards.importBoard}, database: {snapshot: repository.snapshot, client: repository.client},
+    apps: {request: appRpc}, workspaces: controller, whiteboards: {snapshot: whiteboards.snapshot, client: whiteboards.client, refresh: whiteboards.refresh, uploadFile: whiteboards.uploadFile, readFile: whiteboards.readFile, importBoard: whiteboards.importBoard}, database: {snapshot: repository.snapshot, client: repository.client},
   })});
   const style = document.createElement('link');
   style.rel = 'stylesheet'; style.href = 'hydra/shell.css';
@@ -128,6 +139,14 @@ async function start() {
   function Shell() {
     const folders = createGatewayQuery(repository.client, foldersQuery);
     const memberships = createGatewayQuery(repository.client, folderTabsQuery);
+    const selectedApp = () => appIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
+    const [appsOpen, setAppsOpen] = createSignal(false);
+    const [manageAppId, setManageAppId] = createSignal('');
+    const [installedApps, {refetch: refreshApps}] = createResource(() => appRpc<Installed[]>({type: 'list'}));
+    const installedApp = (url: string) => installedApps()?.find(app => app.id === appIdFromUrl(url));
+    const stopAppUpdates = appEvents(event => {if (event.appId) void refreshApps();});
+    onCleanup(stopAppUpdates);
+    const manageApp = (url: string) => {setManageAppId(appIdFromUrl(url) || ''); setAppsOpen(true);};
     const selectedAgent = () => agentIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
     async function openAgent(id: string, parentTabId: string | null = null) {
       const existing = repository.snapshot().tabs.find(tab => agentIdFromUrl(tab.url) === id);
@@ -138,8 +157,8 @@ async function start() {
     const [newTabOpen, setNewTabOpen] = createSignal(false);
     const [newTabParent, setNewTabParent] = createSignal<string | null>(null);
     function openNewTab(parent: string | null = null) {setNewTabParent(parent); setNewTabOpen(true);}
-    const boardTitle = (url: string) => { boardRevision(); const id = boardIdFromUrl(url); return id ? whiteboards.title(id) : undefined; };
-    const iconContext = {boardEmoji: (id: string) => {boardRevision(); return whiteboards.summary(id)?.emoji;}};
+    const boardTitle = (url: string) => { if (appIdFromUrl(url)) return installedApp(url)?.manifest.name; boardRevision(); const id = boardIdFromUrl(url); return id ? whiteboards.title(id) : undefined; };
+    const iconContext = {appIcon: (id: string) => installedApps()?.find(app => app.id === id)?.icon, boardEmoji: (id: string) => {boardRevision(); return whiteboards.summary(id)?.emoji;}};
     const renderTabIcon = (tab: SavedTab) => <TabIcon url={tab.url} favicon={selection().native.find(native => native.id === tab.id)?.faviconUrl}/>;
     const selectedBoard = () => boardIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
     async function createWhiteboard(parentTabId: string | null = null) {
@@ -168,7 +187,7 @@ async function start() {
         if (!repository.snapshot().tabs.some(tab => tab.url === boardUrl(id))) await controller.createTab(boardUrl(id), whiteboards.title(id) || 'Whiteboard', null, {permanent: !boardId});
       },
       agent: id => <div class="agent-host"><AgentView openLink={url => act(() => controller.createTab(url))} id={id} newSession={() => openNewTab()} open={id => act(() => openAgent(id))} title={title => act(() => {const tab = repository.snapshot().tabs.find(tab => agentIdFromUrl(tab.url) === id); if (tab) return controller.renameTab(tab.id, title);})}/></div>,
-      whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', groupOrigin()))} id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
+      whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor manageApp={manageApp} appIcon={url => <TabIcon url={url}/>} chooseApp={() => {setManageAppId(''); setAppsOpen(true);}} app={props => <AppFrame onName={props.onName} id={appIdFromUrl(props.url)!} rpc={appRpc} events={appEvents} previewSource={previewSource}/>} checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', groupOrigin()))} id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
         ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <AgentView openLink={url => act(() => controller.createTab(url))} id={card.sessionId!} whiteboard={{boardId, cardId: card.id}} beforeSend={() => whiteboards.flush()} open={id => act(() => openAgent(id))} title={title => {if (whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>,
     });
     onMount(() => {
@@ -284,7 +303,7 @@ async function start() {
       <span class="tab-reorder-announcement" role="status" aria-live="polite">{drag.announcement()}</span>
       <div class="shell-titlebar" aria-hidden="true"/>
       <Show when={showSubtabs() && activeParent()}><SubtabBar drag={drag} renderIcon={renderTabIcon} tabs={[activeParent()!, ...subtabs()]} selectedId={selection().selectedId} title={tab => boardTitle(tab.url) || tab.title || 'New tab'} select={id => act(() => controller.selectTab(id))} close={id => act(() => controller.closeTab(id))} create={() => openNewTab(activeParent()!.id)}/></Show>
-      <Show when={!selectedAgent()}><NavigationBar search={searchAddresses} api={api.tabs} report={report} run={act}
+      <Show when={!selectedAgent() && !selectedApp()}><NavigationBar search={searchAddresses} api={api.tabs} report={report} run={act}
         tab={selection().native.find(tab => tab.local && tab.active && tab.id === selection().selectedId)}/></Show>
       <div class="sidebar-header" classList={{searching: searching()}}>
         <IconButton class="sidebar-search-trigger" classList={{active: searching()}} variant="ghost" size="sm" icon="search" label="Filter tabs" aria-expanded={searching()} onClick={openSearch}/>
@@ -340,12 +359,18 @@ async function start() {
       </aside>}</Show>
 
       <Show when={selectedInternal()} keyed>{url => <div classList={{"integration-host": !boardIdFromUrl(url) && !agentIdFromUrl(url)}}>{integrationViews.tab(url)}</div>}</Show>
+      <Show when={selectedApp()} keyed>{id => <div class="app-host"><div class="app-toolbar"><TabIcon url={appUrl(id)}/><strong>{installedApp(appUrl(id))?.manifest.name || 'App'}</strong><Button size="sm" variant="ghost" onClick={() => manageApp(appUrl(id))}>Manage app</Button></div><div class="app-view"><AppFrame id={id} rpc={appRpc} events={appEvents} previewSource={previewSource}/></div></div>}</Show>
       <SidebarResizer host={app} initialWidth={repository.snapshot().preferences.find(row => row.id === 'profile')?.sidebarWidth}
         save={width => act(() => repository.client.dispatch('setSidebarWidth', width))}/>
       <Show when={newTabOpen()}><NewTabPopup chooseCurrentParent={() => setNewTabParent(activeParent()?.id ?? null)} parents={visibleTabs().filter(tab => !tab.parentTabId).map(tab => ({id: tab.id, title: boardTitle(tab.url) || tab.title, url: tab.url, faviconUrl: selection().native.find(native => native.id === tab.id)?.faviconUrl}))} parent={newTabParent()} setParent={setNewTabParent} close={() => setNewTabOpen(false)} navigate={(url, title) => controller.createTab(url, title || 'New tab', newTabParent())} whiteboard={() => createWhiteboard(newTabParent())} agent={id => openAgent(id, newTabParent())}
         search={searchAddresses}/></Show>
-      <div class="empty-state" classList={{"has-whiteboard": !!selectedBoard(), "has-agent": !!selectedAgent(), "has-integration": !!selectedInternal()}}><div class="ds-empty"><h3>Nothing here yet</h3></div></div>
+      <div class="empty-state" classList={{"has-whiteboard": !!selectedBoard(), "has-agent": !!selectedAgent(), "has-integration": !!selectedInternal(), "has-app": !!selectedApp()}}><div class="ds-empty"><h3>Nothing here yet</h3></div></div>
       <Show when={!editing() && !removing() && (error() || workspaces.error() || tabs.error())}><div class="error" role="alert">{error() || String(workspaces.error() || tabs.error())}</div></Show>
+      <Show when={appsOpen()}><AppsPanel close={() => setAppsOpen(false)} initialManageId={manageAppId()} rpc={appRpc} onChange={() => void refreshApps()} open={async installed => {await controller.createTab(appUrl(installed.id), installed.manifest.name); setAppsOpen(false);}}
+          place={selectedBoard() ? async installed => {
+            await whiteboards.change({type: 'putCard', id: selectedBoard()!, card: {id: crypto.randomUUID(), kind: 'app', content: appUrl(installed.id), x: 40, y: 40, width: 900, height: 760}});
+            setAppsOpen(false);
+          } : undefined}/></Show>
       <Dialog id="hydra-settings" open={settingsOpen()} title="Settings"
         onClose={() => {setSettingsOpen(false); /* Settings opens from the menu, which is closed by now. */ queueMicrotask(() => mount.querySelector<HTMLButtonElement>('.sidebar-menu-trigger')?.focus());}}>
         <Show when={settingsOpen()}><SettingsPanel>

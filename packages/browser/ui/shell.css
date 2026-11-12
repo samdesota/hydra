@@ -358,3 +358,48 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 /* Ends at the workspace bar's divider: 10px sidebar padding + 30px pills + 8px bar padding. */
 .sidebar-swipe-preview { z-index: 3; pointer-events: none; bottom: 48px; padding-bottom: 0; }
 .workspace-bar.swiping .workspace-pill, .workspace-bar.swiping .workspace-pill-name { transition: none; }
+.app-host { position: absolute; inset: 0 0 0 var(--hydra-sidebar); pointer-events: auto; overflow: hidden; background: var(--ds-canvas); }
+:host([hydra-empty]) .empty-state.has-app { display: none; }
+:host([hydra-subtabs]) .app-host { top: 36px; }
+.apps-panel > p, .apps-panel form > p { color: var(--ds-text-muted); font-size: 12px; }
+.apps-panel ul { list-style: none; padding: 0; }
+.apps-panel li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--ds-border); }
+.apps-panel small { display: block; opacity: .65; }
+.apps-panel form { display: grid; gap: 12px; }
+.app-host { display: flex; flex-direction: column; }
+.app-toolbar { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 12px; background: var(--ds-pane); border-bottom: 1px solid var(--ds-border); }
+.app-toolbar strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.app-view { flex: 1; min-height: 0; }
+.app-icon-image { object-fit: contain; border-radius: 4px; }
+.app-list-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.app-list-name strong { overflow-wrap: anywhere; }
+.app-appearance-editor { margin: 28px 0 0; }
+.app-appearance-editor fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 14px; min-width: 0; }
+.app-appearance-preview { width: 72px; height: 72px; display: grid; place-items: center; border: 1px solid var(--ds-border); border-radius: 16px; font-size: 40px; }
+.app-appearance-preview img { max-width: 56px; max-height: 56px; object-fit: contain; }
+.app-icon-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.app-image-upload { display: grid; gap: 8px; font-size: 12px; }
+.apps-panel li > div:last-child { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.wb-app-card > .wb-conversation-label { display: flex; align-items: center; gap: 6px; max-width: calc(100% - 150px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#hydra-apps { width: min(600px, calc(100vw - 48px)); }
+.app-appearance-editor > h3, .app-appearance-editor > p { margin: 0; }
+.app-list-name { flex: 1; min-width: 120px; }
+.app-list-name > div { min-width: 0; overflow-wrap: anywhere; }
+.app-list-name > :first-child { flex-shrink: 0; }
+
+.app-breadcrumb { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.app-breadcrumb button { padding: 0; border: 0; background: none; color: var(--ds-text-muted); font: inherit; cursor: pointer; }
+.app-breadcrumb button:hover { color: var(--ds-text); text-decoration: underline; }
+.app-breadcrumb > [aria-hidden] { color: var(--ds-text-muted); font-weight: 400; }
+.app-breadcrumb > [aria-current] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#hydra-apps .ds-dialog-heading h2 { min-width: 0; }
+.app-identity-fields { display: flex; align-items: center; gap: 24px; }
+.app-identity-fields > :last-child { flex: 1; min-width: 0; }
+.app-icon-change { anchor-name: --app-icon-change; border: 0; padding: 0; background: none; color: var(--ds-text-muted); font: inherit; font-size: 12px; display: grid; justify-items: center; gap: 8px; cursor: pointer; }
+.app-icon-change:hover { color: var(--ds-text); }
+.app-appearance-description { color: var(--ds-text-muted); font-size: 12px; margin: 10px 0 20px; }
+.app-appearance-footer { display: flex; justify-content: flex-end; }
+.app-icon-picker { position: fixed; position-anchor: --app-icon-change; top: anchor(bottom); left: anchor(left); inset-inline-end: auto; bottom: auto; position-try-fallbacks: flip-block, flip-inline; margin: 8px 0; width: min(350px, calc(100vw - 64px)); padding: 12px; border: 1px solid var(--ds-border); border-radius: 12px; background: var(--ds-pane); color: var(--ds-text); box-shadow: 0 12px 40px #0005; }
+.app-icon-picker .app-icon-actions { border-bottom: 1px solid var(--ds-border); padding-bottom: 8px; }
+.app-icon-picker [aria-pressed="true"] { background: var(--ds-canvas); }
+.app-image-options { display: grid; gap: 14px; padding: 20px 4px; }

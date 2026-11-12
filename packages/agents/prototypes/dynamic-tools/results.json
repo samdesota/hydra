@@ -1,0 +1,189 @@
+{
+  "date": "2026-11-12",
+  "note": "Mode-specific results: restart-resume tests new registration across a cooperative turn-boundary runtime restart; native-deferred tests pre-registered invocation.",
+  "runs": [
+    {
+      "provider": "claude",
+      "mode": "sdk-add",
+      "version": "0.2.141",
+      "passed": true,
+      "scope": "mid-turn registration and invocation",
+      "initialAdvertisedTools": [
+        "load_toolset"
+      ],
+      "lists": [
+        [
+          "load_toolset"
+        ],
+        [
+          "load_toolset",
+          "probe_482dab951e7f"
+        ]
+      ],
+      "calls": [
+        "load_toolset",
+        "probe_482dab951e7f"
+      ],
+      "receipt": "4cce3b4f-8d54-4126-9b26-7c1b04b28395"
+    },
+    {
+      "provider": "codex",
+      "mode": "native-deferred",
+      "version": "Codex Desktop/0.160.1 (Mac OS 26.5.1; arm64) dumb (hydra_tool_probe; 0.1.0)",
+      "passed": true,
+      "scope": "pre-registered deferred tool invocation",
+      "registered": {
+        "time": 1794511092702,
+        "event": "registered",
+        "eager": [
+          "load_toolset"
+        ],
+        "deferred": [
+          "probe_df62fffbd9f3"
+        ]
+      },
+      "lists": [],
+      "calls": [
+        "load_toolset",
+        "probe_df62fffbd9f3"
+      ],
+      "receipt": "69953d87-bef3-45e8-9cb6-14b065ee5632"
+    },
+    {
+      "provider": "claude",
+      "version": "0.2.141",
+      "passed": false,
+      "lists": [
+        [
+          "load_toolset"
+        ]
+      ],
+      "calls": [
+        "load_toolset"
+      ]
+    },
+    {
+      "provider": "codex",
+      "mode": "notification",
+      "version": "Codex Desktop/0.160.1 (Mac OS 26.5.1; arm64) dumb (hydra_tool_probe; 0.1.0)",
+      "passed": false,
+      "initialAdvertisedTools": [
+        "load_toolset"
+      ],
+      "lists": [
+        [
+          "load_toolset"
+        ]
+      ],
+      "calls": [
+        "load_toolset"
+      ]
+    },
+    {
+      "provider": "codex",
+      "version": "Codex Desktop/0.160.1 (Mac OS 26.5.1; arm64) dumb (hydra_restart_probe; 0.1.0)",
+      "mode": "restart-resume",
+      "passed": true,
+      "sameSession": true,
+      "distinctMcpProcesses": true,
+      "memoryPreserved": true,
+      "lists": [
+        {
+          "time": 1794511319663,
+          "phase": "initial",
+          "pid": 99301,
+          "event": "list",
+          "tools": [
+            "load_toolset"
+          ]
+        },
+        {
+          "time": 1794511329028,
+          "phase": "resumed",
+          "pid": 4983,
+          "event": "list",
+          "tools": [
+            "load_toolset",
+            "probe_469d22466c90"
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "time": 1794511325447,
+          "phase": "initial",
+          "pid": 99301,
+          "event": "call",
+          "name": "load_toolset",
+          "args": {
+            "name": "proof"
+          }
+        },
+        {
+          "time": 1794511335586,
+          "phase": "resumed",
+          "pid": 4983,
+          "event": "call",
+          "name": "probe_469d22466c90",
+          "args": {
+            "memory": "96f1200c-2f0c-4ebd-92ee-d368887fa698"
+          }
+        }
+      ],
+      "receipt": "cfefe718-b02a-4730-8895-6ebb114957e1"
+    },
+    {
+      "provider": "claude",
+      "version": "0.2.141",
+      "mode": "restart-resume",
+      "passed": true,
+      "sameSession": true,
+      "distinctMcpProcesses": true,
+      "memoryPreserved": true,
+      "lists": [
+        {
+          "time": 1794511352907,
+          "phase": "initial",
+          "pid": 14122,
+          "event": "list",
+          "tools": [
+            "load_toolset"
+          ]
+        },
+        {
+          "time": 1794511358875,
+          "phase": "resumed",
+          "pid": 16199,
+          "event": "list",
+          "tools": [
+            "load_toolset",
+            "probe_32bf84cf3653"
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "time": 1794511357046,
+          "phase": "initial",
+          "pid": 14122,
+          "event": "call",
+          "name": "load_toolset",
+          "args": {
+            "name": "proof"
+          }
+        },
+        {
+          "time": 1794511366103,
+          "phase": "resumed",
+          "pid": 16199,
+          "event": "call",
+          "name": "probe_32bf84cf3653",
+          "args": {
+            "memory": "285242bb-f042-4fb4-a51e-d3c6a6e6ace6"
+          }
+        }
+      ],
+      "receipt": "a2da9fae-491f-4bff-83b2-872ae583b88a"
+    }
+  ]
+}

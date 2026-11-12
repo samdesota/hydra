@@ -1,3 +1,5 @@
+import {appIdFromUrl} from '../../app-kit/src/tabs';
+import type {AppIcon} from '../../app-kit/src/appearance';
 import {matchIntegrationTab} from '../../integrations/src/bundled';
 import {bookRoute} from '../../epub/src/model';
 import {boardIdFromUrl} from '../../whiteboard/src/model';
@@ -11,6 +13,7 @@ import type {IconName} from './design-system/icons';
 export type TabIconSpec =
   | {type: 'glyph'; name: IconName}
   | {type: 'emoji'; value: string}
+  | {type: 'image'; src: string}
   | {type: 'book'; id: string}
   | {type: 'web'; url: string};
 
@@ -33,7 +36,9 @@ export function storedFaviconUrl(url: string) {
   return favicon.toString();
 }
 
-export function tabIconSpec(url: string, context: {boardEmoji?: (id: string) => string | undefined} = {}): TabIconSpec {
+export function tabIconSpec(url: string, context: {boardEmoji?: (id: string) => string | undefined; appIcon?: (id: string) => AppIcon | undefined} = {}): TabIconSpec {
+  const app = appIdFromUrl(url);
+  if (app) return context.appIcon?.(app) || {type: 'glyph', name: 'layers'};
   if (!matchIntegrationTab(url)) return {type: 'web', url};
   const board = boardIdFromUrl(url);
   if (board) {

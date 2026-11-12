@@ -1,4 +1,8 @@
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createAppTools} from '../../app-kit/server/agent-tools.mjs';
+import {createWriteStream} from 'node:fs';
+import {createAppService} from '../../app-kit/server/service.ts';
 import {openBoardStore} from '../../whiteboard/server/store.ts';
 import {createBoardBridge} from '../../whiteboard/server/bridge.ts';
 import readline from 'node:readline';
@@ -17,9 +21,19 @@ if (!directory) throw new Error('Browser must supply the profile agent directory
 const store = await openStore(directory);
 const boardStore = await openBoardStore(path.join(directory, 'whiteboards'));
 const boardRequest = createBoardBridge(value => boardStore.request(value));
+// A separate inherited pipe carries subscription notifications without blocking
+// the existing serialized request/response socket. No network listener is used.
+const appEvents = process.env.HYDRA_APP_EVENTS_FD ? createWriteStream('', {fd: Number(process.env.HYDRA_APP_EVENTS_FD)}) : undefined;
+appEvents?.on('error', () => {void close();});
+const apps = await createAppService(path.join(directory, 'apps'), event => {
+  if (!appEvents) throw new Error('This browser needs the app subscription event bridge. Rebuild Hydra.');
+  appEvents.write(JSON.stringify(event) + '\n');
+});
+const appRequest = createBoardBridge(value => apps.request(value), '/apps');
 const connectors = await createConnectors(store);
 const epubLibrary = await openAgentEpubLibrary(path.join(directory, 'epubs'));
-const service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard, boardStore, connectors, [epubLibrary]);
+const appTools = createAppTools({directory: path.join(directory, 'apps'), kitDirectory: fileURLToPath(new URL('./app-kit', import.meta.url)), apps, readBoard: boardStore.readBoard, mutateCard: boardStore.mutateCard});
+const service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard, boardStore, connectors, [epubLibrary, appTools]);
 const request = createRequests(store, service, epubLibrary);
 let closing = false;
 async function close() {
@@ -27,7 +41,7 @@ async function close() {
   closing = true;
   const force = setTimeout(() => process.exit(0), 5000); force.unref();
   // Finish any accepted import/save before closing its durable storage.
-  await tail; await service.close(); await connectors.close(); await boardStore.close(); await store.close(); process.exit(0);
+  await tail; await service.close(); await connectors.close(); await apps.close(); await boardStore.close(); await store.close(); process.exit(0);
 }
 process.on('SIGTERM', close); process.on('SIGINT', close);
 process.stdout.on('error', close);
@@ -38,7 +52,7 @@ input.on('line', line => {
     try {
       if (line.length > 512 * 1024) throw new Error('Request too large.');
       const message = JSON.parse(line);
-      const result = await (typeof message.path === 'string' && message.path.startsWith('/whiteboards/') ? boardRequest(message) : request(message));
+      const result = await (typeof message.path === 'string' && message.path.startsWith('/whiteboards/') ? boardRequest(message) : typeof message.path === 'string' && message.path.startsWith('/apps/') ? appRequest(message) : request(message));
       process.stdout.write(JSON.stringify({result}) + '\n');
     } catch (error) {process.stdout.write(JSON.stringify({error: error.message}) + '\n');}
   });

@@ -1,0 +1,111 @@
+# Hydra AppKit: framework and development guide
+
+## Framework choices
+
+Build an ordinary SolidJS application in TypeScript/TSX with CSS. Each app owns
+its widgets and design; AppKit is not a component library. Start from the supplied
+working starter rather than replacing its build/runtime setup. Solid components
+run once; signals are accessor functions. Read signals inside JSX or reactive
+computations, use `For`/`Show` for reactive lists/branches, and register cleanup
+with `onCleanup`. Do not apply React hook or render-cycle assumptions to Solid.
+
+The host supplies the compiler and dependencies: SolidJS, HyDB, HyApp, Zod and
+AppKit. Use their installed versions; do not run npm, start a dev server, launch
+Hydra, or run Hydra repository/browser tests to build an app. Missing imports and
+invalid API usage are reported by `apps_validate`. Apps run in dedicated Hydra
+cards/tabs, without a localhost server. The renderer's network access is blocked;
+use AppKit's gateway and asset APIs for storage.
+
+## File responsibilities
+
+Read these files before changing the app:
+
+- `app.json`: stable app ID, display name, version and frontend/server entry points.
+- `model.ts`: HyDB schema, queries, named reads, Zod inputs and shared command
+  contracts. Keep Node-only imports and implementations out of this module.
+- `server.ts`: `defineApp`, schema/migrations, command handlers, read/write
+  policies and asset authorization. Reuse AppKit's exported `appPrincipal`.
+- `main.tsx` and styles: Solid components and presentation. Keep server code out
+  of the browser bundle. Use ordinary app-owned components and styles.
+
+## Gateway access in AppKit
+
+HyDB's attached guide describes its general database API. In an AppKit app,
+Hydra owns opening and closing the database, storage, migrations and gateway.
+Do not create a second database in the frontend or open storage in server.ts.
+Export a definition through `defineApp` and let the host manage its lifecycle.
+Use the existing starter's contracts and policy patterns as executable examples.
+
+The frontend connects once with `connectApp({commands, reads})` from
+`@hydra/app-kit`. Use `createGatewayQuery(app.client, query)` from
+`@hydra/app-kit/solid` for live queries; the query must be registered in `reads`.
+Dispatch validated named commands through `app.client.dispatch(name, input)`.
+Reads and writes go through a principal-bound HyApp gateway. Do not substitute
+raw database reads or direct storage writes for user-facing access. Show loading,
+empty, pending and error states; do not poll for changes. The Solid query helper
+manages its subscription lifetime; clean up other resources you create.
+
+The host supplies `{appId, installationId, userId: 'local'}`. Reuse the same
+`appPrincipal` schema instance for policies and command factories. Keep permission
+checks on the server. Do not hardcode credentials or let frontend input choose
+its principal. The local identity is not a hosted authentication system.
+
+Use `app.assets.list()`, `upload(file)`, `read(id)` and `remove(id)` for files.
+The server's `assets.authorize` governs access. Store returned asset IDs, not
+local paths. Asset operations and database mutations are separate transactions;
+handle reference cleanup and failure explicitly.
+
+## Development tools and clean changes
+
+1. `apps_list` finds existing installations and this conversation's unfinished
+   working copies. For a new app use `apps_create({app, name})`; for an existing
+   installation use `apps_checkout({installationId})`. Resume an existing copy
+   with `apps_checkout({workspaceId})`. Creation already returns a working copy:
+   it does not require a separate checkout or install.
+2. When a tool returns `restartRequired`, end the internal provider turn. Hydra
+   resumes the same conversation automatically with the new tools or directory
+   access. Do not ask the user to continue or invent another tool namespace.
+3. Edit only the returned source directory with native file tools: Codex patches
+   or Claude Read/Edit/Write. AppKit has no apps_read/apps_write wrappers. Keep
+   patches focused; preserve unrelated behavior and the stable app ID.
+4. `apps_status({workspaceId})` reports changed files and whether the base and
+   validation are current. Read the changed code before publishing.
+5. `apps_validate({workspaceId})` freezes source, typechecks, builds, runs discovered
+   `*.test.ts/js/mjs` tests, checks fresh startup and, for upgrades, migrates a
+   consistent copy of the existing database/assets. It returns a validation ID.
+   Tests must leave source unchanged. Fix diagnostics in the working copy and
+   validate again. No tests means none were run, not proof of behavior.
+6. `apps_preview({workspaceId, validationId})` exposes a disposable app view and
+   visible UI diagnostics. Its `operation` can also exercise `fetch`, `dispatch`
+   and the `assets.*` APIs with `input`. Preview writes never affect live data.
+   Do not claim visual verification when no preview is visible; these diagnostics
+   are not screenshots or a complete interaction test.
+7. `apps_apply({workspaceId, validationId})` publishes the exact validated source,
+   only if the source and installed base still match. Any edit needs revalidation.
+   A stale base needs a fresh checkout, deliberate patch reconciliation and new
+   validation; never force-overwrite another revision. Applying preserves current
+   live data and installation/card identity. The host backs up data before live
+   migration and restores it if publication fails.
+8. `apps_discard({workspaceId})` removes working source and previews, not the live
+   app. Working copies otherwise survive apply, later turns and host restarts.
+
+Append ordered migrations for persistent schema changes. Do not rewrite published
+migration history or reset user data to make a change pass. Test both fresh and
+upgrade behavior; use two principals for authorization tests. Installed app cards
+on different whiteboards share the same installation's database and assets.
+
+Server modules and app tests currently run as trusted local Node code. Disposable
+data and renderer isolation do not provide an OS sandbox for backend code.
+
+## App name and icon
+
+After installation, use `apps_update({installationId, name?, icon?})` to change
+the name or icon everywhere that installation appears. This applies immediately
+without rebuilding code or restarting app views. Code updates preserve these settings.
+An emoji uses `icon: {type: "emoji", value: "🌱"}`. An image uses
+`icon: {type: "image", imageFile: "/absolute/path/to/icon.png"}`; create or
+place it in an authorized working folder (including your app working copy).
+PNG, JPEG, WebP, GIF and AVIF are supported, up to 2 MiB. Hydra normalizes
+images to a small PNG and stores them locally; remote image URLs are not accepted.
+Use `icon: null` to restore the default icon. The user can also choose
+**Manage app** in an app tab or on a whiteboard card.

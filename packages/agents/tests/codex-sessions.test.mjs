@@ -128,3 +128,16 @@ test('pooled connector bridge rejects idle calls and activates fresh turn contex
   await pool.close();
   await assert.rejects(call());
 });
+
+test('managed workspaces disable ancestor project instructions, attached projects retain defaults', async t => {
+  const configs = [], f = runtime();
+  const pool = codexSessions(options => {configs.push(options.config); return f.connect(options);});
+  t.after(() => pool.close());
+  const ctx = input(); ctx.session.managedWorkspace = true;
+  const first = await pool.acquire(ctx); await first.release();
+  assert.equal(configs[0].project_doc_max_bytes, 0);
+  ctx.session.managedWorkspace = false;
+  const second = await pool.acquire(ctx); await second.release();
+  assert.equal(configs.length, 2);
+  assert.equal(Object.hasOwn(configs[1], 'project_doc_max_bytes'), false);
+});

@@ -1,10 +1,11 @@
-import {createIntegrationRegistry, integrationToolContext} from '../../integrations/src/registry.ts';
+import {sessionToolsets} from './toolsets.mjs';
+import {createIntegrationRegistry} from '../../integrations/src/registry.ts';
 import {approvalPreview} from './approval-preview.mjs';
 import {approvalRegistry} from './approvals.mjs';
-import {whiteboardContext} from './whiteboard-context.mjs';
+import {whiteboardContext, appBuildingGuidance} from './whiteboard-context.mjs';
 import {openWhiteboardMcp} from './whiteboard-mcp.mjs';
 import {randomUUID} from 'node:crypto';
-import {mkdir, realpath, stat} from 'node:fs/promises';
+import {mkdir, readFile, realpath, stat} from 'node:fs/promises';
 import path from 'node:path';
 import {EventEmitter} from 'node:events';
 import {z} from 'zod';
@@ -55,7 +56,7 @@ export async function createService(store, adapters, readBoard = async () => und
       if (binding || !session.folders.length) await mkdir(workspace, {recursive: true, mode: 0o700});
       const folders = binding ? [...new Set([...session.folders, await realpath(workspace)])] : session.folders;
       const cwd = folders[0] || workspace;
-      const runtimeSession = {...session, folders, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user'};
+      const runtimeSession = {...session, folders, managedWorkspace: !session.folders.length, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user'};
       const whiteboard = binding ? await whiteboardContext(readBoard, binding, session.id, mutateCard, boardFiles && {
         import: input => boardFiles.importFile(binding, session.id, input, folders, abort.signal),
         read: assetId => boardFiles.readFile(binding.boardId, assetId),
@@ -64,44 +65,72 @@ export async function createService(store, adapters, readBoard = async () => und
       }) : undefined;
       if (whiteboard) whiteboard.overview += '\nWritable session workspace (also authorized for local imports): ' + JSON.stringify(await realpath(workspace));
       if (whiteboard && session.provider === 'anthropic') {bridge = await openWhiteboardMcp(whiteboard); whiteboard.mcp = bridge.config;}
-      const contexts = integrationRegistry.all().map(integration => integration.context?.(session.id, abort.signal, {folders: [...new Set([...folders, cwd])]})).filter(Boolean);
-      const integrations = contexts.length ? integrationToolContext(contexts) : undefined;
-      if (integrations && session.provider === 'anthropic') {connectorBridge = await openWhiteboardMcp(integrations); integrations.mcp = connectorBridge.config;}
+      const contexts = integrationRegistry.all().map(integration => integration.context?.(session.id, abort.signal, {folders: [...new Set([...folders, cwd])], binding, workspace})).filter(Boolean);
+      const toolsets = await sessionToolsets(contexts, {signal: abort.signal, checkpoint: value => store.checkpoint(session.id + '-toolsets', value)});
+      // Default profile workspaces are not projects. Only explicitly placed
+      // workspace instructions apply, even when a dev profile is under a repo.
+      let prompt = turn.prompt;
+      if (runtimeSession.managedWorkspace) {
+        const instructions = await readFile(path.join(workspace, 'AGENTS.md'), 'utf8').catch(error => {if (error.code === 'ENOENT') return ''; throw error;});
+        prompt = 'This is a managed Hydra workspace. Instructions from ancestor repositories do not apply. '
+          + (whiteboard ? '' : appBuildingGuidance + '\n')
+          + (instructions ? `Workspace AGENTS.md instructions:\n${instructions.slice(0, 32000)}\n\n` : '') + turn.prompt;
+      }
       const adapter = adapters[session.provider];
-      for await (const event of adapter.run({session: runtimeSession, prompt: turn.prompt, whiteboard, integrations, cwd, signal: abort.signal,
-        checkpoint: value => store.checkpoint(session.id, value)})) {
+      for (let round = 0; round <= toolsets.maxHandoffs; round++) {
         abort.signal.throwIfAborted();
-        await serial(async () => {
-          if (event.type === 'resume') {
-            await store.transact(tx => tx.update(sessions, [session.id], {resumeId: event.id}));
-          } else if (event.type === 'approval-resolved') {
-            await approvals.resolve(`${turn.id}-${Buffer.from(event.id).toString('base64url')}`);
-          } else if (event.type === 'item' || event.type === 'approval') {
-            if (event.type === 'approval') event.payload = await approvalPreview(event.payload, whiteboard);
-            const key = `${turn.id}-${Buffer.from(event.id).toString('base64url')}`;
-            const previous = await store.get(work, key);
-            const payloadId = event.payload === undefined ? previous?.payload || '' : randomUUID();
-            if (event.payload !== undefined) await store.payload(payloadId, event.payload);
-            const current = await store.get(sessions, session.id);
-            const row = {id: key, sessionId: session.id, turnId: turn.id, itemId: event.id,
-              position: previous?.position || current.cursor + 1, kind: event.kind,
-              text: event.text.slice(0, 100000), status: event.status || 'completed', payload: payloadId};
-            await store.transact(async tx => {
-              if (previous) {const {id, ...values} = row; await tx.update(work, [key], values);} else await tx.insert(work, row);
-              if (!previous && event.kind === 'tool') {
-                const currentTurn = await tx.get(turns, [turn.id]);
-                await tx.update(turns, [turn.id], {toolCount: currentTurn.toolCount + 1});
-              }
-              await publish(tx, session.id, {type: 'work', item: row});
-            });
-            if (event.type === 'approval') approvals.add(key, session.id, turn.id, event, abort.signal);
-            notifications.emit(session.id);
-          } else if (event.type === 'final') {
-            await finish(session.id, turn.id, 'completed', '', event.text, event.itemId || '');
-            completed = true;
-          }
-        });
+        const appFolders = await toolsets.workspaceFolders();
+        // Claude stores resume history under the original cwd. Grant app copies
+        // as additional directories; keep the conversation's cwd stable.
+        runtimeSession.folders = appFolders.length ? [...new Set([cwd, ...folders, ...appFolders])] : folders;
+        const integrations = toolsets.context();
+        if (integrations && session.provider === 'anthropic') {connectorBridge = await openWhiteboardMcp(integrations); integrations.mcp = connectorBridge.config;}
+        let handoff = false;
+        const appInstructions = await Promise.all(appFolders.map(folder => readFile(path.join(folder, 'AGENTS.md'), 'utf8').then(text => `Instructions for ${folder}:\n${text.slice(0, 32000)}`, error => {if (error.code === 'ENOENT') return ''; throw error;})));
+        const runtimePrompt = prompt + (appInstructions.some(Boolean) ? '\n' + appInstructions.filter(Boolean).join('\n') : '') + (toolsets.overview ? '\n\n' + toolsets.overview : '');
+        for await (const event of adapter.run({session: runtimeSession, prompt: runtimePrompt, whiteboard, integrations, cwd, signal: abort.signal,
+          checkpoint: value => store.checkpoint(session.id, value)})) {
+          abort.signal.throwIfAborted();
+          if (toolsets.pending && event.type === 'item' && ['commentary', 'answer'].includes(event.kind)) continue;
+          await serial(async () => {
+            if (event.type === 'resume') {
+              runtimeSession.resumeId = event.id;
+              await store.transact(tx => tx.update(sessions, [session.id], {resumeId: event.id}));
+            } else if (event.type === 'approval-resolved') {
+              await approvals.resolve(`${turn.id}-${Buffer.from(event.id).toString('base64url')}`);
+            } else if (event.type === 'item' || event.type === 'approval') {
+              if (event.type === 'approval') event.payload = await approvalPreview(event.payload, whiteboard);
+              const key = `${turn.id}-${Buffer.from(event.id).toString('base64url')}`;
+              const previous = await store.get(work, key);
+              const payloadId = event.payload === undefined ? previous?.payload || '' : randomUUID();
+              if (event.payload !== undefined) await store.payload(payloadId, event.payload);
+              const current = await store.get(sessions, session.id);
+              const row = {id: key, sessionId: session.id, turnId: turn.id, itemId: event.id,
+                position: previous?.position || current.cursor + 1, kind: event.kind,
+                text: event.text.slice(0, 100000), status: event.status || 'completed', payload: payloadId};
+              await store.transact(async tx => {
+                if (previous) {const {id, ...values} = row; await tx.update(work, [key], values);} else await tx.insert(work, row);
+                if (!previous && event.kind === 'tool') {
+                  const currentTurn = await tx.get(turns, [turn.id]);
+                  await tx.update(turns, [turn.id], {toolCount: currentTurn.toolCount + 1});
+                }
+                await publish(tx, session.id, {type: 'work', item: row});
+              });
+              if (event.type === 'approval') approvals.add(key, session.id, turn.id, event, abort.signal);
+              notifications.emit(session.id);
+            } else if (event.type === 'final') {
+              if (toolsets.pending) {handoff = true; return;}
+              await finish(session.id, turn.id, 'completed', '', event.text, event.itemId || '');
+              completed = true;
+            }
+          });
+          if (completed || handoff) break;
+        }
+        await connectorBridge?.close(); connectorBridge = undefined;
         if (completed) break;
+        if (!handoff) throw new Error('Provider ended without a completed response.');
+        if (session.provider !== 'open' && !runtimeSession.resumeId) throw new Error('Cannot resume this provider after loading tools.');
+        prompt = 'Hydra updated the tools or authorized working directories and resumed this same conversation. Continue the original user task from history using the tools now available. Do not repeat completed actions or reload an already loaded toolset.';
       }
       if (!completed) throw new Error('Provider ended without a completed response.');
     } catch (error) {

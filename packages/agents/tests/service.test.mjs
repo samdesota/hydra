@@ -213,3 +213,28 @@ test('default profile workspaces only load their own explicit AGENTS.md', async 
   assert.equal(seen[2].session.managedWorkspace, false);
   assert.equal(seen[2].prompt, 'Hello');
 });
+
+test('activity includes older active sessions and clears after completion, cancellation and failure', async t => {
+  const gates = new Map();
+  const {store, service, input} = await fixture(t, async function* ({signal, session}) {
+    await new Promise((resolve, reject) => {
+      gates.set(session.id, {resolve, reject});
+      signal.addEventListener('abort', () => reject(new Error('cancelled')), {once: true});
+    });
+    yield {type: 'final', text: 'Done'};
+  });
+  const requests = createRequests(store, service);
+  const running = [input(), input(), input()];
+  for (const request of running) await service.create(request);
+  // The launcher history is capped at 100; activity must not share that cap.
+  const template = await store.get(sessions, running[0].sessionId);
+  await store.transact(async tx => {
+    for (let i = 0; i < 101; i++) await tx.insert(sessions, {...template, id: randomUUID(), activeTurn: '', createdAt: Date.now() + i + 1});
+  });
+  assert.deepEqual(new Set((await requests({path: '/activity'})).active), new Set(running.map(r => r.sessionId)));
+  gates.get(running[0].sessionId).resolve();
+  service.cancel(running[1].sessionId);
+  gates.get(running[2].sessionId).reject(new Error('fixture failure'));
+  for (const request of running) await settled(store, request.id);
+  assert.deepEqual(await requests({path: '/activity'}), {active: [], completed: {[running[0].sessionId]: 1}});
+});

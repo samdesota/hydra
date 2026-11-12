@@ -1,3 +1,5 @@
+import {createTabAttention} from './tab-attention';
+import {createAgentActivity} from './agent-activity';
 import {createIntegrationViews} from './integrations';
 import {matchIntegrationTab} from '../../integrations/src/bundled';
 import {passageContent} from '../../epub/src/model';
@@ -139,6 +141,17 @@ async function start() {
   let markSidebarLoaded!: () => void;
   const sidebarLoaded = new Promise<void>(resolve => {markSidebarLoaded = resolve;});
   function Shell() {
+    const activity = createAgentActivity(agentApi);
+    const tabSessions = (tab: SavedTab) => {
+      const session = agentIdFromUrl(tab.url);
+      if (session) return [session];
+      const board = boardIdFromUrl(tab.url);
+      boardRevision();
+      return board ? (whiteboards.get(board)?.cards || []).filter(card => card.kind === 'conversation' && card.sessionId).map(card => card.sessionId!) : [];
+    };
+    const unread = createTabAttention({tabs: () => tabs.data() || [], selected: () => selection().selectedId,
+      sessions: tabSessions, completed: activity.completed, ready: activity.ready});
+    const tabWorking = (tab: SavedTab) => tabSessions(tab).some(id => activity.active().has(id));
     const folders = createGatewayQuery(repository.client, foldersQuery);
     const memberships = createGatewayQuery(repository.client, folderTabsQuery);
     const selectedApp = () => appIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
@@ -294,7 +307,11 @@ async function start() {
         onClick={() => act(() => controller.selectTab(tab().id))}>
         {renderTabIcon(tab())}<span>{boardTitle(tab().url) || tab().title || 'New tab'}</span>
       </Button>
-      <IconButton class="tab-close" variant="ghost" size="sm" icon="close" label={`Close ${tab().title || 'New tab'}`} onClick={() => act(() => controller.closeTab(tab().id))}/>
+      <span class="tab-activity" classList={{working: tabWorking(tab()), unread: unread(tab().id)}}>
+        <Show when={tabWorking(tab())}><span class="tab-working" role="img" aria-label="Agent is working" title="Agent is working"><span class="tab-working-ring"/></span></Show>
+        <Show when={!tabWorking(tab()) && unread(tab().id)}><span class="tab-unread" role="img" aria-label="Agent finished — unread" title="Agent finished — unread"/></Show>
+        <IconButton class="tab-close" variant="ghost" size="sm" icon="close" label={`Close ${tab().title || 'New tab'}`} onClick={() => act(() => controller.closeTab(tab().id))}/>
+      </span>
     </>;
     function restoreWorkspaceFocus() {
       queueMicrotask(() => mount.querySelector<HTMLButtonElement>('.workspace-pill[aria-current="true"]')?.focus());

@@ -2,6 +2,8 @@
 :root, [data-theme="light"], :host, :host([data-theme="light"]) {
   color-scheme: light;
   --ds-canvas: oklch(.975 .006 var(--ds-hue));
+  /* Content panes sit one step darker than the sidebar/chrome canvas. */
+  --ds-pane: oklch(.962 .007 var(--ds-hue));
   --ds-surface: oklch(.995 .002 var(--ds-hue));
   --ds-surface-raised: oklch(1 0 var(--ds-hue));
   --ds-surface-muted: oklch(.951 .009 var(--ds-hue));
@@ -36,6 +38,7 @@
 [data-theme="dark"], :host([data-theme="dark"]) {
   color-scheme: dark;
   --ds-canvas: oklch(.225 .018 var(--ds-hue));
+  --ds-pane: oklch(.205 .018 var(--ds-hue));
   --ds-surface: oklch(.265 .019 var(--ds-hue));
   --ds-surface-raised: oklch(.3 .021 var(--ds-hue));
   --ds-surface-muted: oklch(.315 .022 var(--ds-hue));

@@ -13,6 +13,7 @@
     "browser": "npm run hydra --workspace=@hydra/browser --",
     "browser:dev": "python3 packages/browser/tools/everyday_app.py run",
     "browser:update": "python3 packages/browser/tools/everyday_app.py update",
+    "browser:launcher": "python3 packages/browser/tools/everyday_app.py launcher",
     "ui": "npm run ui --workspace=@hydra/browser --",
     "ui:watch": "npm run ui:watch --workspace=@hydra/browser --",
     "ui:reload": "npm run ui:reload --workspace=@hydra/browser --",

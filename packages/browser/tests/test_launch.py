@@ -15,8 +15,8 @@ class LaunchTest(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         self.root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        app = self.root / "Chromium.app"
-        binary = app / "Contents/MacOS/Chromium"
+        app = self.root / "Hydra.app"
+        binary = app / "Contents/MacOS/Hydra"
         binary.parent.mkdir(parents=True)
         binary.touch()
         for name, value in (("OUT", self.root), ("LOCAL", self.root),

@@ -13,7 +13,7 @@ npm run test:browser
 
 These run headlessly and print their artifact directories: `.logs/smoke-*` and `.logs/workspaces-*`. They save PNGs, `results.json`, browser logs, and DevTools events. Inspect the PNGs with the agent's image-viewing tool before reporting visual success. Skipped checks are not passes.
 
-The native binary defaults to `.local/chromium/src/out/Hydra/Chromium.app/Contents/MacOS/Chromium`. In a worktree without a build, set `HYDRA_TEST_BINARY` to the absolute path of an existing Hydra executable. Development runs bundle this worktree's UI. An existing binary can validate UI-only changes if its native API is compatible; native changes require rebuilding that binary. `--packaged` uses the binary's bundled UI, which may be older than the worktree.
+The native binary defaults to `.local/chromium/src/out/Hydra/Hydra.app/Contents/MacOS/Hydra`. In a worktree without a build, set `HYDRA_TEST_BINARY` to the absolute path of an existing Hydra executable. Development runs bundle this worktree's UI. An existing binary can validate UI-only changes if its native API is compatible; native changes require rebuilding that binary. `--packaged` uses the binary's bundled UI, which may be older than the worktree.
 
 ## Custom interaction and screenshots
 

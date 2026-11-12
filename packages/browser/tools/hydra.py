@@ -14,7 +14,7 @@ from shared_build_state import build_lock
 from upstream import check_update
 
 from common import (CHECKOUT, DEPOT, LOCAL, LOGS, MANIFEST, OUT, ROOT, SRC,
-                    git_output, require_revision, run)
+                    built_app, git_output, require_revision, run)
 
 
 def bootstrap():
@@ -101,7 +101,7 @@ def _build(targets):
         label="build")
     if "chrome" in targets:
         run(["node", ROOT.parent / "agents/tools/build.mjs", "--package",
-             OUT / "Chromium.app/Contents/Resources/hydra-agents"], label="agents-package")
+             built_app(OUT)[0] / "Contents/Resources/hydra-agents"], label="agents-package")
         signing.sign_if_configured()
 
 
@@ -110,10 +110,10 @@ def ui():
 
 
 def launch(extra):
-    binary = OUT / "Chromium.app/Contents/MacOS/Chromium"
+    source, binary = built_app(OUT)
     if not binary.exists():
-        raise RuntimeError("No Chromium build; run build first")
-    binary = signing.sign_if_configured() / "Contents/MacOS/Chromium"
+        raise RuntimeError("No Hydra build; run build first")
+    binary = signing.sign_if_configured() / binary.relative_to(source)
     LOGS.mkdir(exist_ok=True)
     development = "--dev" in extra
     extra = [arg for arg in extra if arg != "--dev"]

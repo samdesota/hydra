@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 
+from common import built_app
 from shared_build import execute, prepare
 from shared_build_state import atomic_json, build_lock, source_identity
 from task_build_clone import runtime_identity, snapshot, valid_snapshot
@@ -27,7 +28,7 @@ def location(repository, worktree):
 
 
 def binary(build):
-    return build / '.local/chromium/src/out/Hydra/Chromium.app/Contents/MacOS/Chromium'
+    return built_app(build / '.local/chromium/src/out/Hydra')[1]
 
 
 def processes():

@@ -7,12 +7,10 @@ import shutil
 from pathlib import Path
 import subprocess
 
-from common import LOCAL, OUT, run
+from common import APP_LAYOUTS, LOCAL, OUT, built_app, run
 
 CONFIG = LOCAL / "signing.json"
-SOURCE_APP = OUT / "Chromium.app"
 SIGNED_DIR = Path.home() / "Library/Caches/Hydra/Development"
-APP = SIGNED_DIR / "Chromium.app"
 STATE = SIGNED_DIR / "signing-state.json"
 MACH_O = {b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
           b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca"}
@@ -67,49 +65,54 @@ def refresh_library_links():
 
 
 def sign_if_configured():
+    source_app = built_app(OUT)[0]
     if not CONFIG.exists():
-        return SOURCE_APP
+        return source_app
+    app = SIGNED_DIR / source_app.name
     identity = json.loads(CONFIG.read_text()).get("identity", "")
     if not re.fullmatch(r"[0-9A-F]{40}", identity):
         raise RuntimeError("Invalid local signing identity; run hydra.py signing CERTIFICATE_SHA1")
-    if not SOURCE_APP.exists():
-        raise RuntimeError("Build Chromium before signing it")
+    if not source_app.exists():
+        raise RuntimeError("Build Hydra before signing it")
     # Stat-based source fingerprint avoids recopying the app for UI-only edits.
-    source = [(str(item.relative_to(SOURCE_APP)), item.lstat().st_size,
-               item.lstat().st_mtime_ns) for item in sorted(SOURCE_APP.rglob("*"))
+    source = [(str(item.relative_to(source_app)), item.lstat().st_size,
+               item.lstat().st_mtime_ns) for item in sorted(source_app.rglob("*"))
               if item.is_file() or item.is_symlink()]
     fingerprint = hashlib.sha256(json.dumps(source).encode()).hexdigest()
     previous = json.loads(STATE.read_text()) if STATE.exists() else {}
     # UI-only development does not alter the app bundle. Avoid signing it again.
     verified = subprocess.run(["codesign", "--verify", "--deep", "--strict", "-R",
-                               "=certificate leaf = H\"" + identity + "\"", str(APP)],
+                               "=certificate leaf = H\"" + identity + "\"", str(app)],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if verified.returncode == 0 and previous == {"source": fingerprint, "identity": identity}:
         refresh_library_links()
         print("Hydra signature is current")
-        return APP
+        return app
     running = subprocess.check_output(["ps", "-axo", "comm"], text=True).splitlines()
-    if str(APP / "Contents/MacOS/Chromium") in (line.strip() for line in running):
+    if any(str(SIGNED_DIR / bundle / executable) in (line.strip() for line in running)
+           for bundle, executable in APP_LAYOUTS):
         raise RuntimeError("Quit Hydra before replacing its signed development build")
     SIGNED_DIR.mkdir(parents=True, exist_ok=True)
     # Only replace our generated app, not profiles or signing credentials.
-    if APP.exists():
-        shutil.rmtree(APP)
-    run(["cp", "-cR", SOURCE_APP, APP], label="sign-copy")
+    # Keep one signed app: drop a stale copy built under the other name.
+    for bundle, _ in APP_LAYOUTS:
+        if (SIGNED_DIR / bundle).exists() and not (SIGNED_DIR / bundle).is_symlink():
+            shutil.rmtree(SIGNED_DIR / bundle)
+    run(["cp", "-cR", source_app, app], label="sign-copy")
     # Component builds load their development dylibs beside the app bundle.
     refresh_library_links()
     # Finder metadata in generated bundles is rejected by codesign. Preserve
     # all other attributes, including quarantine; remove only these two.
     for attribute in ("com.apple.FinderInfo", "com.apple.ResourceFork"):
-        run(["xattr", "-r", "-d", attribute, APP], label="sign-metadata")
-    for target in signing_targets(APP):
+        run(["xattr", "-r", "-d", attribute, app], label="sign-metadata")
+    for target in signing_targets(app):
         if target.is_dir():
             for attribute in ("com.apple.FinderInfo", "com.apple.ResourceFork"):
                 run(["xattr", "-r", "-d", attribute, target], label="sign-metadata")
         run(["codesign", "--force", "--sign", identity, "--timestamp=none",
              "--preserve-metadata=identifier,entitlements", target], label="sign")
     run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", "-R",
-         "=certificate leaf = H\"" + identity + "\"", APP], label="verify-signature")
+         "=certificate leaf = H\"" + identity + "\"", app], label="verify-signature")
 
     STATE.write_text(json.dumps({"source": fingerprint, "identity": identity}) + "\n")
-    return APP
+    return app

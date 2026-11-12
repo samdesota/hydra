@@ -1,7 +1,7 @@
-import {createResource, Show, onCleanup, onMount} from 'solid-js';
+import {createEffect, createResource, Show, onCleanup, onMount} from 'solid-js';
 import {readArchive} from './archive';
 import {readerSource} from './runtime';
-import {locationSchema, type Book, type Location, type Metadata} from './model';
+import {highlightDraftSchema, locationSchema, type Book, type Highlight, type HighlightDraft, type Location, type Metadata} from './model';
 
 export async function inspectBook(file: File): Promise<Book> {
   const files = await readArchive(file);
@@ -21,11 +21,17 @@ export async function inspectBook(file: File): Promise<Book> {
   });
   return {id, metadata, file, added: Date.now()};
 }
-export function BookFrame(props: {book: Book; initial?: Location; previewJumps?: boolean; embedded?: boolean; explore?: (value: Location) => void; readingPointer?: (at: number) => void; location: (value: Location) => void; displayed: (value: Location) => void; controls: (send: (message: object) => void) => void; error: (value: string) => void}) {
+export function BookFrame(props: {book: Book; initial?: Location; previewJumps?: boolean; embedded?: boolean; explore?: (value: Location) => void; readingPointer?: (at: number) => void; location: (value: Location) => void; displayed: (value: Location) => void; controls: (send: (message: object) => void) => void; error: (value: string) => void;
+  highlights?: () => Highlight[]; saveHighlight?: (value: HighlightDraft) => void; deleteHighlight?: (id: string) => void}) {
   const [files] = createResource(() => props.book.id, () => readArchive(props.book.file));
   return <Show when={!files.error} fallback={<p role="alert">{String(files.error)}</p>}><Show when={files()} keyed fallback={<p>Opening book…</p>}>{archive => {
     let frame!: HTMLIFrameElement;
-    let themeObserver: MutationObserver | undefined;
+    let themeObserver: MutationObserver | undefined, loaded = false;
+    // Only drawing fields cross into the sandbox; it never sees other books.
+    const sendHighlights = (values = props.highlights?.() || []) => {
+      if (loaded) frame.contentWindow?.postMessage({type: 'epub-highlights', value: values.map(({bookId: _book, created: _created, updated: _updated, ...value}) => value)}, '*');
+    };
+    createEffect(() => {if (props.highlights) sendHighlights(props.highlights());});
     const sendTheme = () => {
       const root = frame.getRootNode(), host = root instanceof ShadowRoot ? root.host as HTMLElement : undefined;
       const theme = host?.dataset.theme || document.documentElement.dataset.theme || 'light';
@@ -34,7 +40,12 @@ export function BookFrame(props: {book: Book; initial?: Location; previewJumps?:
     };
     const receive = (event: MessageEvent) => {
       if (event.source !== frame?.contentWindow) return;
-      if (event.data?.type === 'epub-ready') {sendTheme(); frame.contentWindow!.postMessage({type: 'epub-load', files: archive, location: props.initial, previewJumps: props.previewJumps, embedded: props.embedded}, '*');}
+      if (event.data?.type === 'epub-ready') {sendTheme(); frame.contentWindow!.postMessage({type: 'epub-load', files: archive, location: props.initial, previewJumps: props.previewJumps, embedded: props.embedded, highlights: !!props.highlights}, '*'); loaded = true; sendHighlights();}
+      if (event.data?.type === 'epub-highlight-save' && props.saveHighlight) {
+        const value = highlightDraftSchema.safeParse(event.data.value);
+        if (value.success && props.book.metadata.spine.includes(value.data.href)) props.saveHighlight(value.data);
+      }
+      if (event.data?.type === 'epub-highlight-delete' && typeof event.data.value === 'string') props.deleteHighlight?.(event.data.value);
       if (event.data?.type === 'epub-reading-pointer' && typeof event.data.value === 'number') props.readingPointer?.(event.data.value);
       if (event.data?.type === 'epub-explore') {const value = locationSchema.safeParse(event.data.value); if (value.success && props.book.metadata.spine.includes(value.data.href.split('#')[0])) props.explore?.(value.data);}
       if (event.data?.type === 'epub-location' || event.data?.type === 'epub-displayed') {

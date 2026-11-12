@@ -430,6 +430,16 @@ test('agent tabs persist and restore without creating or activating native pages
     controller.dispose(); controller = await createController(repository, api, bridge, error => {throw error;});
     assert.equal(controller.state().selectedId, agent.id);
     assert.equal(repository.snapshot().tabs.find(tab => tab.id === agent.id)?.title, 'Review changes');
+    // Internal pages switch sections in place; the route survives a restart.
+    const library = await controller.createTab('hydra-books://library', 'Library');
+    await controller.replaceInternalUrl(library.id, 'hydra-books://library/highlights', 'Highlights');
+    controller.dispose(); controller = await createController(repository, api, bridge, error => {throw error;});
+    assert.equal(controller.state().selectedId, library.id);
+    assert.deepEqual((({url, title}) => ({url, title}))(repository.snapshot().tabs.find(tab => tab.id === library.id)!), {url: 'hydra-books://library/highlights', title: 'Highlights'});
+    await assert.rejects(controller.replaceInternalUrl(web.id, 'hydra-books://library', 'Library'), /internal pages/);
+    await assert.rejects(controller.replaceInternalUrl(library.id, 'https://example.com', 'Web'), /internal pages/);
+    assert.equal(repository.snapshot().tabs.find(tab => tab.id === library.id)?.url, 'hydra-books://library/highlights');
+    await controller.closeTab(library.id); await controller.selectTab(agent.id);
     await controller.closeTab(agent.id); assert.equal(controller.state().selectedId, web.id);
     assert.equal(created, 0);
   } finally {

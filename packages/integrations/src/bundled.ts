@@ -1,5 +1,5 @@
 import {createIntegrationRegistry, defineIntegration, parseIntegrationCard, type IntegrationLauncherProvider, type IntegrationManifest} from './registry.ts';
-import {epubManifest, bookRoute, bookUrl, libraryUrl, passageSchema} from '../../epub/src/model.ts';
+import {epubManifest, bookRoute, bookUrl, highlightsUrl, libraryUrl, passageSchema} from '../../epub/src/model.ts';
 import {listBooks} from '../../epub/src/storage.ts';
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 export type BundledIntegration = {
@@ -18,8 +18,10 @@ export const bundledIntegrations = createIntegrationRegistry<BundledIntegration>
     const library = !value || 'library import read epub books'.includes(value)
       ? [{id: 'library', url: libraryUrl, title: 'Library', detail: 'Import and read EPUB books', icon: 'book' as const}] : [];
     if (!value) return library;
+    const highlights = 'highlights notes'.includes(value) || value.startsWith('highlight')
+      ? [{id: 'highlights', url: highlightsUrl, title: 'Highlights', detail: 'Your book highlights and notes', icon: 'book' as const}] : [];
     const books = await listBooks();
-    return [...library, ...books.filter(book => `${book.metadata.title} ${book.metadata.author}`.toLowerCase().includes(value)).map(book => ({
+    return [...library, ...highlights, ...books.filter(book => `${book.metadata.title} ${book.metadata.author}`.toLowerCase().includes(value)).map(book => ({
       id: `book:${book.id}`, url: bookUrl(book.id), title: book.metadata.title,
       detail: book.metadata.author ? `${book.metadata.author} · EPUB book` : 'EPUB book', icon: 'book' as const,
       thumbnail: book.metadata.cover,

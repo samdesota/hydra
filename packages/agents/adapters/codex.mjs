@@ -7,6 +7,17 @@ export function codexAdapter(connect = codexTransport, options) {
   const pool = codexSessions(connect, options);
   return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'tokens', approvals: true},
     close: () => pool.close(),
+    async duplicate({session, checkpoint}) {
+      if (!session.resumeId) throw new Error('Codex session has no saved history to duplicate.');
+      const client = await connect({signal: new AbortController().signal});
+      try {
+        await client.request('initialize', {clientInfo: {name: 'hydra', version: '0.0.0'}, capabilities: {experimentalApi: true}});
+        client.notify('initialized');
+        const {thread} = await client.request('thread/fork', {threadId: session.resumeId, excludeTurns: true});
+        if (!thread?.id || thread.id === session.resumeId) throw new Error('Codex did not create an independent session.');
+        return {resumeId: thread.id, checkpoint: structuredClone(checkpoint)};
+      } finally {await client.close();}
+    },
     async *run({session, prompt, cwd, signal, whiteboard, integrations, checkpoint}) {
       const lease = await pool.acquire({session, cwd, signal, whiteboard, integrations, checkpoint});
       const {entry} = lease, client = entry.client;

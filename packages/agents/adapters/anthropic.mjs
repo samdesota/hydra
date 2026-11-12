@@ -1,5 +1,11 @@
-export function anthropicAdapter(query) {
+export function anthropicAdapter(query, fork = async (...args) => (await import('@anthropic-ai/claude-agent-sdk')).forkSession(...args)) {
   return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'tokens', approvals: false},
+    async duplicate({session}) {
+      if (!session.resumeId) throw new Error('Claude session has no saved history to duplicate.');
+      const result = await fork(session.resumeId);
+      if (!result?.sessionId || result.sessionId === session.resumeId) throw new Error('Claude did not create an independent session.');
+      return {resumeId: result.sessionId};
+    },
     async *run({session, prompt, cwd, signal, whiteboard, integrations}) {
       const abortController = new AbortController();
       const abort = () => abortController.abort();

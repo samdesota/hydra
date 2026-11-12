@@ -1,3 +1,4 @@
+import {boardClipboardType, copyCards, readBoardClipboard, type BoardClipboard} from './clipboard';
 import type {IntegrationCardRenderer} from '../../integrations/src/ui';
 import type {SpellingCheck, SpellingTarget} from './spelling';
 import {newMindmap} from './mindmap';
@@ -25,6 +26,7 @@ export type BrowserRenderer = (props: {card: Accessor<Card>; active: Accessor<bo
 type Placement = {x: number; y: number; width?: number; height?: number};
 export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; resolveFile?: FileResolver; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; chooseApp?: () => void; previewSource?: (code: string) => string;
   initialViewport?: Viewport; onViewportChange?: (viewport: Viewport) => void;
+  onPasteSelection?: (value: BoardClipboard, position: {x: number; y: number}) => Promise<string[]>;
   onChange?: (change: Change) => Promise<void>;
   onPatch?: (id: string, patch: CardPatch) => Promise<void>; onDelete?: (id: string) => void;
   report?: (error: unknown) => void; onAdd?: (kind: Card['kind'], position: Placement, url?: string) => void;
@@ -115,8 +117,48 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
     target.addEventListener('pointermove', move); target.addEventListener('pointerup', clear); target.addEventListener('pointercancel', clear);
     cancelPan = clear;
   }
+  const ownsClipboard = (event: ClipboardEvent) => !event.defaultPrevented && !props.readonly && !fullscreen() && !deleteGroup() && !cardMenu() && !expanded() && !placing() &&
+    !(event.target as HTMLElement).closest('input,textarea,select,[contenteditable],iframe,.wb-conversation-content,.wb-browser-content');
+  let pastedText = '', pasteCount = 0;
+  function copySelection(event: ClipboardEvent) {
+    if (!ownsClipboard(event) || !event.clipboardData || !selectedIds().length) return;
+    try {
+      const text = JSON.stringify(copyCards(props.board, selectedIds()));
+      event.clipboardData.setData(boardClipboardType, text);
+      event.clipboardData.setData('text/plain', text);
+      event.preventDefault(); pastedText = ''; pasteCount = 0;
+    } catch (error) {props.report?.(error);}
+  }
+  function pasteSelection(event: ClipboardEvent) {
+    if (!ownsClipboard(event) || !event.clipboardData || !props.onPasteSelection) return;
+    const value = readBoardClipboard(event.clipboardData);
+    if (!value) return;
+    event.preventDefault();
+    const text = JSON.stringify(value);
+    if (text !== pastedText) {pastedText = text; pasteCount = 0;}
+    const offset = 24 * ++pasteCount, sameBoard = value.board.id === props.board.id;
+    const left = Math.min(...value.board.cards.map(card => card.x)), top = Math.min(...value.board.cards.map(card => card.y));
+    const width = Math.max(...value.board.cards.map(card => card.x + card.width)) - left;
+    const height = Math.max(...value.board.cards.map(card => card.y + card.height)) - top;
+    const origin = sameBoard ? {x: left, y: top} : {x: (viewport.clientWidth / 2 - pan().x) / zoom() - width / 2, y: (viewport.clientHeight / 2 - pan().y) / zoom() - height / 2};
+    const boardId = props.board.id;
+    void props.onPasteSelection(value, {x: origin.x + offset, y: origin.y + offset}).then(ids => {
+      if (props.board.id !== boardId) return;
+      setSelectedGroup(undefined); setSelected(ids); viewport.focus({preventScroll: true});
+    }).catch(error => props.report?.(error));
+  }
   function shortcuts(event: KeyboardEvent) {
     if (fullscreen() || props.readonly || deleteGroup() || cardMenu() || expanded() || placing() || (event.target as HTMLElement).closest('input,textarea,select,[contenteditable],iframe,.wb-conversation-content,.wb-browser-content')) return;
+    // Chromium may suppress the native Copy command when there is no text
+    // selection (for example, a conversation selected on the canvas).
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c' && selectedIds().length) {
+      event.preventDefault();
+      try {
+        const text = JSON.stringify(copyCards(props.board, selectedIds()));
+        void navigator.clipboard.writeText(text).then(() => {pastedText = ''; pasteCount = 0;}).catch(error => props.report?.(error));
+      } catch (error) {props.report?.(error);}
+      return;
+    }
     if (event.metaKey && event.key.toLowerCase() === 'g') {event.preventDefault(); if (event.shiftKey) {for (const group of selectedGroups()) void change({type: 'removeGroup', id: props.board.id, groupId: group.id});} else makeGroup();}
     if (event.key === 'Escape' && !placing()) {setSelected([]); setSelectedGroup(undefined);}
     if ((event.key === 'Delete' || event.key === 'Backspace') && selectedIds().length) {event.preventDefault(); removeSelection();}
@@ -220,7 +262,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   }
   return <WhiteboardLinks openTab={props.openLink} place={!props.readonly && props.browser ? (url, point) => {
     setMenuPosition(worldPoint({clientX: point.x, clientY: point.y} as MouseEvent)); beginPlacement('browser', url);
-  } : undefined}><section class="wb" onKeyDown={shortcuts} aria-label="Whiteboard" data-save-state={props.status}>
+  } : undefined}><section class="wb" on:copy={copySelection} on:paste={pasteSelection} onKeyDown={shortcuts} aria-label="Whiteboard" data-save-state={props.status}>
     <header class="wb-toolbar" inert={!!expandedAsset() || !!fullscreen()}>
       <div class="wb-identity">
         <Show when={!props.readonly && props.icon} fallback={<Show when={props.board.emoji}><span class="wb-emoji">{props.board.emoji}</span></Show>}>{render => render()({value: () => props.board.emoji || '', onChange: emoji => {void change({type: 'setEmoji', id: props.board.id, emoji});}})}</Show>
@@ -377,7 +419,11 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; che
   }
   return <><Show when={board()} fallback={<div class="wb-missing">{storageError() || 'This whiteboard could not be found.'}<Show when={storageError()}><button onClick={() => {void props.repository.refresh().catch(report);}}>Retry storage connection</button></Show></div>}>{value =>
     <Whiteboard chooseApp={props.chooseApp} checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} conversation={props.conversation} browser={props.browser} integration={props.integration} app={props.app} appIcon={props.appIcon} manageApp={props.manageApp} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} uploadImage={upload} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
-      onChange={change} onRename={title => {void change({type: 'rename', id: props.id, title}).catch(() => {});}}
+      onPasteSelection={async (value, position) => {
+        setError(''); setPending(count => count + 1);
+        try {return await props.repository.pasteSelection(props.id, value, position);}
+        finally {setPending(count => count - 1);}
+      }} onChange={change} onRename={title => {void change({type: 'rename', id: props.id, title}).catch(() => {});}}
       onPatch={(cardId, patch) => change({type: 'patchCard', id: props.id, cardId, patch})}
       onDelete={cardId => {void change({type: 'removeCard', id: props.id, cardId}).catch(() => {});}}/>
   }</Show><Show when={error() || (board() && storageError())}><div class="wb-error" role="alert">{error() || storageError()} <button onClick={() => {setError(''); if (storageError()) void props.repository.refresh().catch(report);}}>{storageError() ? 'Retry' : 'Dismiss'}</button></div></Show></>;

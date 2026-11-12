@@ -40,6 +40,7 @@
     "test:external-links": "node tools/external-link-smoke.mjs",
     "test:whiteboard-browsers": "node tools/whiteboard-browser-smoke.mjs",
     "test:whiteboard-emoji": "node tools/whiteboard-emoji-smoke.mjs",
+    "test:whiteboard-clipboard": "node tools/whiteboard-clipboard-smoke.mjs",
     "test:whiteboard-selection": "node tools/whiteboard-selection-smoke.mjs",
     "test:whiteboard": "node tools/whiteboard-smoke.mjs",
     "test:whiteboard-markdown-images": "node tools/whiteboard-markdown-images-smoke.mjs",

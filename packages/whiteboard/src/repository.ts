@@ -1,3 +1,4 @@
+import type {BoardClipboard} from './clipboard';
 import {hydb, memoryStorage} from '@438d/hydb';
 import {hyapp, type GatewayClientTransport, type GatewayCommandRequest} from '@438d/hyapp';
 import {applyChange, contentTables, schema, principal, writePolicies, clientCommands, snapshotSchema, type Change, type Snapshot} from './schema';
@@ -151,6 +152,10 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
     async uploadFile(boardId: string, name: string, data: string) {
       const asset = await rpc<Asset>({type: 'uploadFile', input: {boardId, name, data}});
       await refresh(); return asset;
+    },
+    async pasteSelection(boardId: string, clipboard: BoardClipboard, position: {x: number; y: number}) {
+      const ids = await rpc<string[]>({type: 'pasteSelection', input: {boardId, clipboard, position}});
+      await refresh(); return ids;
     },
     async importBoard(board: Board) {
       const id = await rpc<string>({type: 'importBoard', input: board}); await refresh(); return id;

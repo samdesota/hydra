@@ -19,7 +19,8 @@ console.log = (...args) => console.error(...args);
 const directory = process.argv[2];
 if (!directory) throw new Error('Browser must supply the profile agent directory.');
 const store = await openStore(directory);
-const boardStore = await openBoardStore(path.join(directory, 'whiteboards'));
+let service;
+const boardStore = await openBoardStore(path.join(directory, 'whiteboards'), (copies, commit) => service.duplicate(copies, commit));
 const boardRequest = createBoardBridge(value => boardStore.request(value));
 // A separate inherited pipe carries subscription notifications without blocking
 // the existing serialized request/response socket. No network listener is used.
@@ -33,7 +34,7 @@ const appRequest = createBoardBridge(value => apps.request(value), '/apps');
 const connectors = await createConnectors(store);
 const epubLibrary = await openAgentEpubLibrary(path.join(directory, 'epubs'));
 const appTools = createAppTools({directory: path.join(directory, 'apps'), kitDirectory: fileURLToPath(new URL('./app-kit', import.meta.url)), apps, readBoard: boardStore.readBoard, mutateCard: boardStore.mutateCard});
-const service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard, boardStore, connectors, [epubLibrary, appTools]);
+service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard, boardStore, connectors, [epubLibrary, appTools]);
 const request = createRequests(store, service, epubLibrary);
 let closing = false;
 async function close() {

@@ -2,9 +2,9 @@ import type {SpellingTarget} from './spelling';
 import type {ColumnAction, RowAction, TableContext} from './markdown-table';
 import {EditorState, NodeSelection, TextSelection, type Command} from 'prosemirror-state';
 import {closeHistory} from 'prosemirror-history';
-import type {Node} from 'prosemirror-model';
+import {Slice, type Node} from 'prosemirror-model';
 import {imageSource, type MarkdownImage} from './markdown-image';
-import {schema} from './markdown-schema';
+import {parser, schema} from './markdown-schema';
 
 export type MarkdownElement = 'paragraph' | 'heading' | 'subheading' | 'bullet_list' | 'ordered_list' | 'blockquote' | 'code_block' | 'horizontal_rule' | 'table';
 export type MarkdownInsertion = {element: MarkdownElement; columns?: number; rows?: number};
@@ -82,4 +82,15 @@ export function insertMarkdown(state: EditorState, value: MarkdownInsertion) {
     }
   });
   return tr.scrollIntoView();
+}
+
+// Pasting with an image selected inserts a new row instead of replacing the original.
+export function pasteMarkdown(state: EditorState, text: string) {
+  const doc = parser.parse(text)!;
+  if (state.selection instanceof NodeSelection && state.selection.node.type === schema.nodes.image) {
+    const blocks: Node[] = []; doc.forEach(node => blocks.push(node));
+    const {tr, from} = placeBlocks(state, blocks);
+    return tr.setSelection(TextSelection.near(tr.doc.resolve(from + doc.content.size))).scrollIntoView();
+  }
+  return closeHistory(state.tr).replaceSelection(new Slice(doc.content, 0, 0)).scrollIntoView();
 }

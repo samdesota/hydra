@@ -16,15 +16,14 @@ export const bundledIntegrations = createIntegrationRegistry<BundledIntegration>
   {manifest: epubManifest, tab: {match: bookRoute}, launcher: {async search(query) {
     const value = query.trim().toLowerCase();
     const library = !value || 'library import read epub books'.includes(value)
-      ? [{id: 'library', url: libraryUrl, title: 'Library', detail: 'Import and read EPUB books', icon: 'book' as const}] : [];
+      ? [{id: 'library', url: libraryUrl, title: 'Library', detail: 'Import and read EPUB books'}] : [];
     if (!value) return library;
     const highlights = 'highlights notes'.includes(value) || value.startsWith('highlight')
-      ? [{id: 'highlights', url: highlightsUrl, title: 'Highlights', detail: 'Your book highlights and notes', icon: 'book' as const}] : [];
+      ? [{id: 'highlights', url: highlightsUrl, title: 'Highlights', detail: 'Your book highlights and notes'}] : [];
     const books = await listBooks();
     return [...library, ...highlights, ...books.filter(book => `${book.metadata.title} ${book.metadata.author}`.toLowerCase().includes(value)).map(book => ({
       id: `book:${book.id}`, url: bookUrl(book.id), title: book.metadata.title,
-      detail: book.metadata.author ? `${book.metadata.author} · EPUB book` : 'EPUB book', icon: 'book' as const,
-      thumbnail: book.metadata.cover,
+      detail: book.metadata.author ? `${book.metadata.author} · EPUB book` : 'EPUB book',
     }))];
   }},
     card: {version: 1, validate: (data: unknown) => passageSchema.parse(data)}},

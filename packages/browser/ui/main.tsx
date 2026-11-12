@@ -46,7 +46,7 @@ import {favoriteExtensionId, favoritesQuery} from './favorite-model';
 import {SidebarResizer} from './sidebar-resizer';
 import {SubtabBar} from './subtab-bar';
 import {SidebarTabs} from './sidebar-tabs';
-import {TabFavicon} from './tab-favicon';
+import {TabIcon, TabIconContext} from './tab-icon';
 import {NewTabPopup} from './new-tab-popup';
 import type {Suggestion} from './new-tab-model';
 import {NavigationBar} from './navigation-bar';
@@ -138,9 +138,9 @@ async function start() {
     const [newTabOpen, setNewTabOpen] = createSignal(false);
     const [newTabParent, setNewTabParent] = createSignal<string | null>(null);
     function openNewTab(parent: string | null = null) {setNewTabParent(parent); setNewTabOpen(true);}
-    const boardEmoji = (url: string) => {boardRevision(); const id = boardIdFromUrl(url); return id ? whiteboards.summary(id)?.emoji : undefined;};
     const boardTitle = (url: string) => { boardRevision(); const id = boardIdFromUrl(url); return id ? whiteboards.title(id) : undefined; };
-    const renderTabIcon = (tab: SavedTab) => <Show when={matchIntegrationTab(tab.url)} fallback={<TabFavicon url={tab.url} src={selection().native.find(native => native.id === tab.id)?.faviconUrl}/>}><Show when={boardEmoji(tab.url)} fallback={<Icon name={boardIdFromUrl(tab.url) ? 'grid' : 'layers'} size={16}/>}><span class="whiteboard-emoji" aria-hidden="true">{boardEmoji(tab.url)}</span></Show></Show>;
+    const iconContext = {boardEmoji: (id: string) => {boardRevision(); return whiteboards.summary(id)?.emoji;}};
+    const renderTabIcon = (tab: SavedTab) => <TabIcon url={tab.url} favicon={selection().native.find(native => native.id === tab.id)?.faviconUrl}/>;
     const selectedBoard = () => boardIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
     async function createWhiteboard(parentTabId: string | null = null) {
       const id = crypto.randomUUID();
@@ -278,7 +278,7 @@ async function start() {
     function restoreWorkspaceFocus() {
       queueMicrotask(() => mount.querySelector<HTMLButtonElement>('.workspace-pill[aria-current="true"]')?.focus());
     }
-    return <>
+    return <TabIconContext.Provider value={iconContext}>
       <ItemMoveDialog drag={drag} state={moveState}/>
       {extensionMenu.element}
       <span class="tab-reorder-announcement" role="status" aria-live="polite">{drag.announcement()}</span>
@@ -342,7 +342,7 @@ async function start() {
       <Show when={selectedInternal()} keyed>{url => <div classList={{"integration-host": !boardIdFromUrl(url) && !agentIdFromUrl(url)}}>{integrationViews.tab(url)}</div>}</Show>
       <SidebarResizer host={app} initialWidth={repository.snapshot().preferences.find(row => row.id === 'profile')?.sidebarWidth}
         save={width => act(() => repository.client.dispatch('setSidebarWidth', width))}/>
-      <Show when={newTabOpen()}><NewTabPopup chooseCurrentParent={() => setNewTabParent(activeParent()?.id ?? null)} parents={visibleTabs().filter(tab => !tab.parentTabId).map(tab => ({id: tab.id, title: boardTitle(tab.url) || tab.title, url: tab.url, faviconUrl: selection().native.find(native => native.id === tab.id)?.faviconUrl, emoji: boardEmoji(tab.url)}))} parent={newTabParent()} setParent={setNewTabParent} close={() => setNewTabOpen(false)} navigate={(url, title) => controller.createTab(url, title || 'New tab', newTabParent())} whiteboard={() => createWhiteboard(newTabParent())} agent={id => openAgent(id, newTabParent())}
+      <Show when={newTabOpen()}><NewTabPopup chooseCurrentParent={() => setNewTabParent(activeParent()?.id ?? null)} parents={visibleTabs().filter(tab => !tab.parentTabId).map(tab => ({id: tab.id, title: boardTitle(tab.url) || tab.title, url: tab.url, faviconUrl: selection().native.find(native => native.id === tab.id)?.faviconUrl}))} parent={newTabParent()} setParent={setNewTabParent} close={() => setNewTabOpen(false)} navigate={(url, title) => controller.createTab(url, title || 'New tab', newTabParent())} whiteboard={() => createWhiteboard(newTabParent())} agent={id => openAgent(id, newTabParent())}
         search={searchAddresses}/></Show>
       <div class="empty-state" classList={{"has-whiteboard": !!selectedBoard(), "has-agent": !!selectedAgent(), "has-integration": !!selectedInternal()}}><div class="ds-empty"><h3>Nothing here yet</h3></div></div>
       <Show when={!editing() && !removing() && (error() || workspaces.error() || tabs.error())}><div class="error" role="alert">{error() || String(workspaces.error() || tabs.error())}</div></Show>
@@ -412,7 +412,7 @@ async function start() {
             <Button type="submit" variant="danger" loading={saving()} disabled={!destination()}>Remove workspace</Button></div>
         </form>
       </Dialog>
-    </>;
+    </TabIconContext.Provider>;
   }
   render(Shell, mount);
   await Promise.race([sidebarLoaded, new Promise(resolve => setTimeout(resolve, 3000))]);

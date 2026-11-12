@@ -12,8 +12,7 @@ export function defineIntegration<T extends IntegrationManifest>(manifest: T): R
   manifestSchema.parse(manifest);
   return Object.freeze(manifest);
 }
-export type IntegrationLauncherIcon = 'book' | 'globe' | 'grid' | 'layers';
-export type IntegrationLauncherItem = {id: string; title: string; detail: string; url: string; icon?: IntegrationLauncherIcon; thumbnail?: string};
+export type IntegrationLauncherItem = {id: string; title: string; detail: string; url: string};
 export type IntegrationLauncherProvider = {search: (query: string) => readonly IntegrationLauncherItem[] | Promise<readonly IntegrationLauncherItem[]>};
 export type IntegrationLauncherResult = IntegrationLauncherItem & {integrationId: string};
 export function createIntegrationRegistry<T extends {manifest: IntegrationManifest; launcher?: IntegrationLauncherProvider}>(entries: readonly T[]) {

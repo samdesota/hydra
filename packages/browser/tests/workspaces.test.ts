@@ -6,6 +6,27 @@ import {openRepository, type Persistence} from '../ui/repository';
 import {migrateSnapshot, snapshotSchema, type Snapshot} from '../ui/model';
 import {createController, type BrowserApi, type NativeTab} from '../ui/controller';
 import {createTabFaviconCache} from '../ui/tab-favicon-state';
+import {storedFaviconUrl, tabIconSpec} from '../ui/tab-icon-spec';
+
+test('one resolver picks the icon for every kind of tab', () => {
+  const board = 'hydra-whiteboard://00000000-0000-4000-8000-000000000001', book = 'a'.repeat(64);
+  assert.deepEqual(tabIconSpec('https://example.com/'), {type: 'web', url: 'https://example.com/'});
+  assert.deepEqual(tabIconSpec(board), {type: 'glyph', name: 'grid'});
+  assert.deepEqual(tabIconSpec(board, {boardEmoji: () => '🍕'}), {type: 'emoji', value: '🍕'});
+  assert.deepEqual(tabIconSpec('hydra-agent://00000000-0000-4000-8000-000000000002'), {type: 'glyph', name: 'layers'});
+  assert.deepEqual(tabIconSpec('hydra-books://library'), {type: 'emoji', value: '📚'});
+  assert.deepEqual(tabIconSpec('hydra-books://library/highlights'), {type: 'glyph', name: 'highlight'});
+  assert.deepEqual(tabIconSpec(`hydra-books://${book}`), {type: 'book', id: book});
+});
+
+test('history and bookmark rows use the profile favicon store, never a remote fallback', () => {
+  const src = new URL(storedFaviconUrl('https://example.com/a?b=1')!);
+  assert.equal(src.protocol + src.host, 'chrome:favicon2');
+  assert.equal(src.searchParams.get('pageUrl'), 'https://example.com/a?b=1');
+  assert.equal(src.searchParams.get('allowGoogleServerFallback'), '0');
+  assert.equal(src.searchParams.get('forceEmptyDefaultFavicon'), '1');
+  assert.equal(storedFaviconUrl('hydra-books://library'), undefined);
+});
 
 test('same-site navigation retains the last real favicon until its replacement arrives', () => {
   const cache = createTabFaviconCache();

@@ -73,6 +73,7 @@ export function openAdapter(endpoint = process.env.HYDRA_OLLAMA_URL || 'http://1
           yield {type: 'item', id: toolId, kind: 'tool', text: call.function.name, status, payload: {input, result}};
         }
         await checkpoint(history);
+        if (integrations?.restartRequested) {yield {type: 'final', text: ''}; return;}
       }
       throw new Error('Reached the 20-step limit. Send a message to continue.');
     }};

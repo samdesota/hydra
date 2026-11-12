@@ -1,5 +1,6 @@
 import {validateIntegrationCard} from '../../integrations/src/bundled.ts';
 import {z} from 'zod';
+import {appIdFromUrl} from '../../app-kit/src/tabs.ts';
 import {validMindmap} from './mindmap.ts';
 import {fileManifest, storedFileSchema} from './files.ts';
 import {MIN_IMAGE_WIDTH, markdownAssetIds} from './markdown-image.ts';
@@ -12,7 +13,7 @@ export function isBoardEmoji(value: string) {
 export const emojiSchema = z.string().refine(isBoardEmoji, 'Choose a single emoji');
 
 const cardFields = z.object({
-  id: z.uuid(), kind: z.enum(['markdown', 'image', 'code', 'conversation', 'browser', 'mindmap', 'integration']),
+  id: z.uuid(), kind: z.enum(['markdown', 'image', 'code', 'conversation', 'browser', 'mindmap', 'integration', 'app']),
   x: z.number().finite(), y: z.number().finite(),
   width: z.number().nonnegative().max(2400), height: z.number().nonnegative().max(2400),
   sessionId: z.uuid().optional(),
@@ -27,7 +28,7 @@ export const cardSchema = cardFields.refine(card => card.kind === 'markdown' || 
 }, 'Browser cards require a supported URL').refine(card => card.kind !== 'mindmap' || validMindmap(card.content), 'Mindmap content must be a valid JSON tree').refine(card => {
   if (card.kind !== 'integration') return true;
   try {validateIntegrationCard(card.content); return true;} catch {return false;}
-}, 'Invalid integration card data');
+}, 'Invalid integration card data').refine(card => card.kind !== 'app' || !!appIdFromUrl(card.content), 'App cards require an installed app identity');
 export function resizeCard(kind: Card['kind'], width: number, height: number) {
   return {width: Math.max(kind === 'markdown' ? 0 : 220, Math.min(2400, width)),
     height: Math.max(kind === 'markdown' ? 0 : 160, Math.min(2400, height))};
@@ -38,7 +39,7 @@ export const inlineAssetSchema = z.object({id: z.uuid(), name: z.string().max(30
 export const assetSchema = z.union([storedFileSchema, inlineAssetSchema]);
 // Shared agent inputs: conversation/session lifecycle is intentionally separate.
 export const agentCreateCardSchema = cardFields.omit({id: true, sessionId: true}).extend({
-  kind: z.enum(['markdown', 'code', 'image', 'browser', 'mindmap', 'integration']), asset: inlineAssetSchema.optional(),
+  kind: z.enum(['markdown', 'code', 'image', 'browser', 'mindmap', 'integration', 'app']), asset: inlineAssetSchema.optional(),
 }).strict().refine(value => (value.kind === 'image') === Boolean(value.asset || value.assetId) && !(value.asset && value.assetId), 'Image cards require exactly one asset or assetId');
 // Every non-conversation card must be exposed to agents. Check both directions so
 // adding a saved card kind or narrowing the tool schema cannot silently drift.

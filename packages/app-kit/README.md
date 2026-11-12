@@ -1,0 +1,169 @@
+# App Kit
+
+SolidJS apps run in **dedicated Hydra app tabs and whiteboard app cards**. There
+is no localhost server, port, web URL, or browser-pane wrapper. App identity is
+`hydra-app://<installation-id>`; Hydra manages opening, closing and persistence.
+
+## Build with an agent
+
+Ask the agent to build an app on your whiteboard. The prompt lists an `apps`
+toolset. The generic `load_toolset({name: "apps"})` tool saves that selection for
+the conversation. Hydra lets the provider finish its internal turn, restarts the
+runtime with the expanded tool catalog, resumes the same conversation, and
+continues automatically. Codex and Claude use this same handoff; the open-model
+adapter resumes its saved history with a new tool list. The user sees one task,
+not the intermediate handoff reply.
+
+Loading `apps` also injects two guides into the resumed provider context:
+AppKit's core guide (SolidJS, gateway usage, native editing and lifecycle tools),
+and the installed `@438d/hydb` package's `skills/hydb/SKILL.md` with all its
+Markdown references. The HyDB text is read directly from the runtime dependency,
+with its package version identified; no copied or separately versioned guide is
+maintained. This works for Codex, Claude and the open-model adapter.
+
+When upgrading HyDB, update/install the dependency, rebuild the worker, and
+restart Hydra so its code and documentation use the same runtime version. The build checks the guide in the resulting runtime; a missing guide fails
+the build. New turns reload the installed guide even for previously loaded
+conversations. Packaging carries the dependency's guide with the dependency.
+The upgrade regression check verifies that changing the package version and
+guide changes the injected content without a documentation edit.
+
+The agent creates or checks out a durable working copy, then uses native Codex
+patches or Claude Read/Edit/Write. Hydra grants that directory through the same
+automatic restart/resume mechanism. Editing and testing do not publish changes.
+
+| Tool | Arguments | Purpose |
+| --- | --- | --- |
+| `load_toolset` | `{name: "apps"}` | Load the normal app tool definitions. |
+| `apps_update` | `{installationId, name?, icon?}` | Rename an app, set an emoji or a local image, or clear its icon with null; preserve code and data. |
+| `apps_list` | `{}` | List installations and this conversation’s working copies. |
+| `apps_create` | `{app, name}` | Create starter source and grant native directory access. |
+| `apps_checkout` | `{installationId}` or `{workspaceId}` | Check out versioned source or resume a working copy. |
+| `apps_status` | `{workspaceId}` | Report changed files, base revision, and validation freshness. |
+| `apps_validate` | `{workspaceId}` | Freeze, typecheck, build, run app tests, and check fresh/upgrade startup. |
+| `apps_preview` | `{workspaceId, validationId, operation?, input?}` | Open/inspect a disposable preview or exercise its gateway. |
+| `apps_apply` | `{workspaceId, validationId}` | Publish the unchanged validated candidate against its expected base. |
+| `apps_discard` | `{workspaceId}` | Remove the copy/preview and revoke access; keep the installation. |
+
+Preview operations: `inspect` (default), `fetch`, `dispatch`, `assets.list`,
+`assets.upload`, `assets.read`, `assets.remove`. UI reports require an open view;
+they are not screenshots or a full visual test. App tests are `*.test.ts/js/mjs`
+files run with a host-owned toolchain; arbitrary package scripts are not invoked.
+
+Working copies default to `~/.hydra/app-workspaces/<profile>/<session>/<workspace>`,
+outside the Hydra repository. Only those source directories are added to native
+editing access. Frozen candidates and installation records stay in the profile.
+Default managed sessions suppress ancestor project instructions; an explicitly
+placed workspace AGENTS.md is supplied. Attached project folders keep their
+existing instruction behavior.
+
+Apply compares source hashes and installation revisions, backs up current live
+data/assets before migration, commits only after startup succeeds, and recovers
+an interrupted publication from a journal. It never promotes preview data.
+Updates preserve app identity, live data, and existing cards. Workspaces survive
+apply and host restarts. A legacy compiled-only installation needs its original
+source before checkout. Backend modules and app tests remain trusted local code,
+not OS-sandboxed workloads.
+
+The illustrated [HTML plan and guide](overview.html#agent) contains the detailed
+agent development workflow, tool contracts, recovery behavior, and next steps.
+
+## Build and install
+
+Requires this repository's dependencies and Node 24.11+. From the repository root:
+
+```sh
+node packages/app-kit/tools/cli.mjs create .local/my-app
+node packages/app-kit/tools/cli.mjs build .local/my-app
+```
+
+On a Hydra whiteboard, right-click and choose **New app**, enter the absolute path to the generated `.hydra`
+directory, and select **Install app**. Open the installed app as a tab or, while
+a whiteboard is selected, choose **Add to whiteboard**. The whiteboard context
+menu's **New app** command opens the same picker. App cards support fullscreen.
+Agents create app cards with `kind: "app"`, `content: "hydra-app://<installation-id>"`,
+and geometry. Ordinary browser cards remain for websites.
+
+Rebuild after editing, then select **Update** in the whiteboard’s **New app** picker and supply the bundle path.
+An update preserves the installation ID and data, revokes existing app views,
+backs up data, applies migrations before publication, and refreshes open views.
+Installing the same bundle again creates an independent installation.
+
+## App authoring
+
+The starter includes editable Solid components, styles, notes and workspace
+files. Apps supply their own widgets; no component library is imposed.
+
+* `app.json`: stable package identity, version, frontend and server entries.
+* `model.ts`: tables, named read registry and client command contracts.
+* `server.ts`: `defineApp({schema, migrations, commands, reads, readPolicies,
+  assets})`. Use the exported `appPrincipal` in your policies.
+* `connectApp`: typed gateway client plus `assets.list/upload/read/remove`.
+* `@hydra/app-kit/solid`: `createGatewayQuery` and `createCommandDispatcher`.
+
+HyDB queries and commands always execute through a HyApp gateway in the
+browser-owned worker. The host supplies `{appId, installationId, userId: 'local'}`.
+The renderer cannot choose its principal, installation or database. Live queries use gateway subscriptions. Changes notify the shell over a private
+event pipe and reach the app through its MessagePort, without polling.
+Unsubscribing, closing a view, or updating an app releases its subscriptions.
+
+Migrations use HyDB's ordered `defineMigration`, `ddl` and `data` APIs. The starter
+includes a title-only-to-note-body migration with backfill. Do not rewrite
+published migrations. Failed updates restore the pre-migration data and keep
+the previous code revision; recovery journals cover interrupted publication.
+
+## Isolation and storage
+
+Hydra's shell loads app code into an opaque-origin sandbox with scripts enabled
+and network access blocked by CSP. It reuses the existing `chrome-untrusted`
+isolated-document loader; app tabs and cards are distinct saved types and never
+create website webviews. A private MessagePort connects each renderer to a
+host-held capability. The capability token never enters app code. The host binds
+it to one installation and only forwards named gateway and asset operations.
+Closing a view or updating an app revokes it. Renderers cannot enumerate or
+install apps, call agent APIs, access the parent DOM, or open database files.
+
+Forms stay inside the app: the bootstrap dispatches validated `submit` events
+for submit buttons, Enter, and `requestSubmit()` so Solid `onSubmit` handlers
+work without enabling native form navigation. Native downloads and external
+navigation are not app capabilities.
+
+The native browser communicates with its worker over its existing private pipe.
+Large bundles and files use bounded chunked transfers. Nothing listens on a TCP
+port. The client exposes a transport-neutral `AppConnection` boundary for future
+authenticated remote hosting; network serving is not implemented.
+
+App **server modules are trusted local code**, executing with the user's OS
+permissions. Install only packages you trust. Renderer isolation does not sandbox
+server code. Installing arbitrary untrusted server modules is out of scope.
+
+Installs copy built code and versioned source into `<profile>/Agents/apps/packages/<revision>`.
+Registry records store stable installation IDs; data is separate under
+`instances/<installation-id>/db` and `assets`. The worker links its installed Node
+dependencies into each package. Build output contains no runtime data. Sharing a
+package requires compatible Hydra/HyApp/HyDB versions; authentication, remote
+hosting and multi-user permission management remain future work.
+
+Files have UUIDs, names, MIME types, byte counts and SHA-256 digests. Names never
+become filesystem paths. Upload publication is atomic; reads verify integrity.
+Default limits are 20 MiB per file and 100 MiB per installation. Every operation
+runs the required `assets.authorize(principal, action, asset?)` callback; listing
+also filters unreadable files. Asset operations and database commands are
+separate transactions, so apps manage attachment references and orphan cleanup.
+The starter lets you inspect uploaded text files. Use `FileReader` data URLs for
+image previews inside the network-blocked renderer.
+
+A clean worker shutdown releases installation locks. After a crash, confirm the
+PID in `host.lock` is no longer running before removing that lock. No host lock
+is automatically stolen.
+
+## Checks
+
+```sh
+npm run typecheck
+npm test --workspace=@hydra/app-kit
+HYDRA_TEST_BINARY=/path/to/Chromium npm run test:browser --workspace=@hydra/app-kit
+```
+
+The browser check builds this worktree's app and shell, opens an isolated
+headless Hydra profile, and saves screenshots in `.logs/app-kit-*`.

@@ -14,7 +14,7 @@ export function codexSessions(connect, {idleMs = IDLE_MS, maxIdle = MAX_IDLE} = 
   return {
     async acquire({session, cwd, signal, whiteboard, integrations, checkpoint}) {
       signal.throwIfAborted();
-      const key = JSON.stringify([cwd, session.model, session.folders, session.approvalsReviewer || 'user', whiteboard?.tools, whiteboard?.mcp, integrations?.tools, integrations?.mcp]);
+      const key = JSON.stringify([cwd, session.managedWorkspace, session.model, session.folders, session.approvalsReviewer || 'user', whiteboard?.tools, whiteboard?.mcp, integrations?.tools, integrations?.mcp]);
       let entry = entries.get(session.id);
       if (entry?.active) throw new Error('This Codex conversation already has an active turn.');
       if (entry && (entry.key !== key || entry.client.healthy === false || entry.restart)) {await discard(entry); entry = undefined;}
@@ -23,7 +23,7 @@ export function codexSessions(connect, {idleMs = IDLE_MS, maxIdle = MAX_IDLE} = 
         try {
           let mcp = whiteboard?.mcp;
           if (whiteboard && !mcp) {entry.bridge = await openWhiteboardMcp(whiteboard); mcp = entry.bridge.config;}
-          const config = {'web_search': 'disabled', 'sandbox_workspace_write.network_access': false,
+          const config = {...(session.managedWorkspace ? {project_doc_max_bytes: 0} : {}), 'web_search': 'disabled', 'sandbox_workspace_write.network_access': false,
             'sandbox_workspace_write.writable_roots': session.folders.slice(1)};
           if (whiteboard) for (const [name, value] of Object.entries({...mcp, enabled: true, required: true, enabled_tools: whiteboard.tools.map(tool => tool.name)})) {
             config[`mcp_servers.hydra_whiteboard.${name}`] = value;

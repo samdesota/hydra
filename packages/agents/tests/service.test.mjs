@@ -194,3 +194,22 @@ test('automatic review history persists terminal outcomes and aborts unfinished 
   const payload = await store.readPayload(items[1].payload);
   assert.equal(JSON.parse(Buffer.from(payload.base64, 'base64')).review.rationale, 'Saved policy rationale');
 });
+
+test('default profile workspaces only load their own explicit AGENTS.md', async t => {
+  const seen = [];
+  const {store, service, input} = await fixture(t, async function* (context) {seen.push(context); yield {type: 'final', text: 'Done'};});
+  const {writeFile} = await import('node:fs/promises');
+  const {join} = await import('node:path');
+  await writeFile(join(store.directory, 'AGENTS.md'), 'WRONG: run the Hydra browser test binary');
+  const first = input(); await service.create(first); await settled(store, first.id);
+  assert.equal(seen[0].session.managedWorkspace, true);
+  assert.ok(!seen[0].prompt.includes('WRONG'));
+  await writeFile(join(seen[0].cwd, 'AGENTS.md'), 'Use the deliberate workspace instructions');
+  const next = {id: randomUUID(), prompt: 'Continue'};
+  await service.send(first.sessionId, next); await settled(store, next.id);
+  assert.match(seen[1].prompt, /deliberate workspace instructions/);
+  const attached = {...input(), folders: [store.directory]};
+  await service.create(attached); await settled(store, attached.id);
+  assert.equal(seen[2].session.managedWorkspace, false);
+  assert.equal(seen[2].prompt, 'Hello');
+});

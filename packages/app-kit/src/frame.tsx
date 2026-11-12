@@ -1,0 +1,65 @@
+import {stringifyWire} from '@438d/hyapp/wire';
+import {createResource, createSignal, onCleanup, Show} from 'solid-js';
+import type {AppAppearance} from './appearance.ts';
+import type {AppManifest} from './protocol.ts';
+export type AppRpc = <T = unknown>(value: unknown) => Promise<T>;
+export type AppEvent = {capability?: string; subscription?: number; error?: string; refresh?: boolean; appId?: string; appearance?: AppAppearance};
+export type AppEvents = (receive: (event: AppEvent) => void) => () => void;
+export function AppFrame(props: {id: string; onName?: (name: string) => void; rpc: AppRpc; events: AppEvents; previewSource: (code: string) => string}) {
+  let disposed = false, capability: string | undefined, port: MessagePort | undefined;
+  let initialized = false, loadGeneration = 0;
+  const [failure, setFailure] = createSignal('');
+  const [name, setName] = createSignal('');
+  const deliveries = new Map<number, Promise<void>>();
+  const stopEvents = props.events(event => {
+    if (event.appId === props.id && event.appearance) {setName(event.appearance.name); props.onName?.(event.appearance.name);}
+    if (event.error) {port?.close(); setFailure(event.error); return;}
+    if (event.refresh && event.capability === capability) {void refetch(); return;}
+    if (event.capability !== capability || !Number.isSafeInteger(event.subscription)) return;
+    const bound = capability, target = port, subscription = event.subscription!;
+    // Keep chunked deliveries ordered even when a later, smaller snapshot could
+    // otherwise finish downloading before an earlier one.
+    const delivery = (deliveries.get(subscription) ?? Promise.resolve()).then(async () => {
+      if (disposed || bound !== capability) return;
+      try {
+        const value = await props.rpc({type: 'call', capability: bound, operation: 'subscription.read', input: stringifyWire({subscription})});
+        if (!disposed && bound === capability) target?.postMessage({subscription, value});
+      } catch (error) {if (!disposed && bound === capability) target?.postMessage({subscription, error: String(error)});}
+    });
+    deliveries.set(subscription, delivery);
+    void delivery.then(() => {if (deliveries.get(subscription) === delivery) deliveries.delete(subscription);});
+  });
+  const [bundle, {refetch}] = createResource(() => props.id, async id => {
+    const generation = ++loadGeneration;
+    props.onName?.('');
+    port?.close(); if (capability) await props.rpc({type: 'close', capability});
+    initialized = false; setFailure('');
+    const result = await props.rpc<{id: string; manifest: AppManifest; bootstrap: string; code: string; css: string; capability: string}>({type: 'open', id});
+    if (disposed || generation !== loadGeneration) {void props.rpc({type: 'close', capability: result.capability}); return;}
+    capability = result.capability; setName(result.manifest.name); props.onName?.(result.manifest.name); return result;
+  });
+  onCleanup(() => {disposed = true; stopEvents(); port?.close(); if (capability) void props.rpc({type: 'close', capability}).catch(() => {});});
+  return <Show when={!bundle.error && !failure()} fallback={<div role="alert">{failure() || String(bundle.error?.message || bundle.error)}</div>}>
+    <Show when={bundle()} keyed fallback={<p>Opening app…</p>}>{value => <iframe title={name()} sandbox="allow-scripts" referrerpolicy="no-referrer"
+      style={{width: '100%', height: '100%', border: '0', display: 'block'}}
+      src={props.previewSource(`<div id="root"></div><script>${value.bootstrap.replace(/<\/script/gi, '<\\/script')}</script>`)}
+      onLoad={event => {
+        if (initialized) {port?.close(); void props.rpc({type: 'close', capability: value.capability}); setFailure('The app navigated away. Reopen it to reconnect.'); return;}
+        initialized = true;
+        port?.close(); const channel = new MessageChannel(); port = channel.port1;
+        const bound = value.capability; let pending = 0;
+        channel.port1.onmessage = async ({data}) => {
+          if (disposed || !Number.isSafeInteger(data?.id) || typeof data?.operation !== 'string' || typeof data?.input !== 'string') return;
+          if (++pending > 64) {pending--; channel.port1.postMessage({id: data.id, error: 'Too many pending requests'}); return;}
+          try {
+            const result = await props.rpc({type: 'call', capability: bound, operation: data.operation, input: data.input});
+            if (!disposed) channel.port1.postMessage({id: data.id, value: result});
+          } catch (error) {if (!disposed) channel.port1.postMessage({id: data.id, error: error instanceof Error ? error.message : String(error)});}
+          finally {pending--;}
+        };
+        // The token stays in this privileged closure; the app gets only its port.
+        event.currentTarget.contentWindow?.postMessage({type: 'hydra-app-connect', id: value.id, manifest: value.manifest,
+          code: value.code, css: value.css}, '*', [channel.port2]);
+      }}/>}</Show>
+  </Show>;
+}

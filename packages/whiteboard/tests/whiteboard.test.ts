@@ -63,6 +63,14 @@ test('browser cards reject executable and malformed saved URLs', () => {
 });
 
 
+test('app cards persist their installation identity and reject website URLs', () => {
+  const board = emptyBoard();
+  board.cards.push({...markdown(), kind: 'app', content: 'hydra-app://app-notebook', width: 900, height: 760});
+  assert.deepEqual(parseBoard(serializeBoard(board)), board);
+  for (const content of ['http://127.0.0.1:4310', 'https://example.com', 'hydra-app://../escape', 'hydra-app://app-notebook?path=/private'])
+    assert.equal(cardSchema.safeParse({...board.cards[0], content}).success, false);
+});
+
 test('groups roundtrip, validate membership, and preserve legacy serialization', () => {
   const board = emptyBoard();
   board.cards = [0, 1].map(i => ({id: crypto.randomUUID(), kind: 'markdown', x: i * 300, y: 40, width: 200, height: 150, content: ''}));

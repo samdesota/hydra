@@ -1,5 +1,15 @@
 # Hydra validation
 
+## FAC-94 navigation crash — November 11, 2026
+
+Patch 0028 prevents SurfaceEmbed attachment from recreating renderer or widget views for a main frame marked for replacement after renderer termination. Normal shutdown leaves `IsCrashed()` false, so the existing attachment guard does not cover it. Navigation now owns replacement of the terminated frame; Chromium's frame-token assertions remain intact.
+
+- A test-only normal-shutdown injection, followed by shell reload and `hydra.tabs.navigate`, reproduced the reported `GetReplacementFrameToken` assertion and stack. The identical sequence passed with the patch. This establishes a reproducing lifecycle; the original user's preceding actions remain unknown. Diagnostic hooks are not included in the patch.
+- Recompiled and linked the affected `libcontent` component in an isolated worktree runtime, then rebuilt it without diagnostic hooks. The added `AttachAfterNormalRendererExitThenNavigate` browser-test translation unit compiles. The full `content_browsertests` executable was not built or run; unchanged native components were reused from the pinned build.
+- The recovery/navigation subset passes in development and packaged-resource modes, including surviving page state, same-site and cross-site navigation, back/forward history, and native tab identity. Recovery screenshots were inspected.
+- All 28 patches apply in order to the pinned sources; all nine patch-safety tests pass.
+- Full development and packaged smoke runs stop at an existing accessibility assertion: `.workspace-preview` has an accessible name on a generic container. The original binary fails at the same check. These full suites are not reported as passing.
+
 ## Headless harness defaults — October 7, 2026
 
 Both browser harnesses now use unified Chromium headless mode by default. `--headed` opts into desktop windows; the development capture-shortcut check is explicitly skipped headlessly. Headless smoke coverage still includes extension popups, side panels, simulated IME input, keyboard commands, resizing, fullscreen, and shell crash recovery.

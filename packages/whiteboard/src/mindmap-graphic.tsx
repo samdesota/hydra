@@ -3,7 +3,7 @@ const branchColors = ['#e68a86', '#b89ae3', '#63c5b3', '#e6ad70', '#84abe1', '#a
 
 import {layoutMindmap, parseMindmap, removeBranch, type Mindmap} from './mindmap';
 
-export function MindmapGraphic(props: {content: string; readonly?: boolean; onDeleteRoot?: () => void; onChange: (tree: Mindmap) => Promise<void>}) {
+export function MindmapGraphic(props: {content: string; readonly?: boolean; onDeleteRoot?: () => void; onDragStart?: (event: PointerEvent, origin: {x: number; y: number}) => void; onChange: (tree: Mindmap) => Promise<void>}) {
   const tree = createMemo(() => parseMindmap(props.content));
   const layout = createMemo(() => layoutMindmap(tree()));
   const [selected, setSelected] = createSignal<string>();
@@ -21,6 +21,19 @@ export function MindmapGraphic(props: {content: string; readonly?: boolean; onDe
     if (!parent) {props.onDeleteRoot?.(); return;}
     await props.onChange(removeBranch(tree(), id)); setSelected(parent);
     queueMicrotask(() => [...host.querySelectorAll<HTMLElement>('.wb-mindmap-node')].find(node => node.dataset.nodeId === parent)?.focus());
+  }
+  // The central node doubles as a handle for the whole map: a press that moves
+  // past the card's click threshold hands off to the card move gesture, while
+  // a stationary press keeps its normal select/edit behavior.
+  function trackRootDrag(event: PointerEvent, input: HTMLTextAreaElement | null) {
+    const origin = {x: event.clientX, y: event.clientY}, view = host.ownerDocument.defaultView!;
+    const clear = () => {view.removeEventListener('pointermove', move, true); view.removeEventListener('pointerup', clear, true); view.removeEventListener('pointercancel', clear, true);};
+    const move = (next: PointerEvent) => {
+      if (next.pointerId !== event.pointerId || Math.hypot(next.clientX - origin.x, next.clientY - origin.y) < 4) return;
+      clear(); input?.blur(); host.ownerDocument.getSelection()?.removeAllRanges();
+      props.onDragStart?.(next, origin);
+    };
+    view.addEventListener('pointermove', move, true); view.addEventListener('pointerup', clear, true); view.addEventListener('pointercancel', clear, true);
   }
   return <div ref={host} class="wb-mindmap" aria-label="Mindmap" onKeyDown={event => event.stopPropagation()} onContextMenu={event => event.stopPropagation()}>
     <svg width={layout().width} height={layout().height} aria-hidden="true">
@@ -44,7 +57,11 @@ export function MindmapGraphic(props: {content: string; readonly?: boolean; onDe
         on:pointerdown={event => {
           if (props.readonly) return;
           event.stopPropagation();
-          if ((event.target as HTMLElement).closest('textarea,button')) return;
+          const target = event.target as HTMLElement, input = target.closest('textarea');
+          if (target.closest('button')) return;
+          // An already-focused label keeps native text selection by dragging.
+          if (node().parent === null && event.button === 0 && props.onDragStart && !(input && input === (host.getRootNode() as Document | ShadowRoot).activeElement)) trackRootDrag(event, input);
+          if (input) return;
           event.preventDefault(); setSelected(id); event.currentTarget.focus({preventScroll: true});
         }}
         onFocus={event => {if (event.target === event.currentTarget) setSelected(id);}}

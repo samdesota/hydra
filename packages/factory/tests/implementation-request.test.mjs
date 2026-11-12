@@ -10,7 +10,7 @@ function thread(content = [{type: 'skill', name: 'implement'}]) {
 test('native skill handoff requires an explicit invocation and a completed idle turn', () => {
   for (const input of [[{type: 'skill', name: 'implement'}], [{type: 'text', text: '$implement'}]]) {
     const value = thread(input);
-    assert.equal(implementationRequest(value), value.turns[0].id);
+    assert.deepEqual(implementationRequest(value), {requestId: value.turns[0].id, instructions: ''});
     value.status.type = 'active'; assert.equal(implementationRequest(value), undefined);
     value.status.type = 'idle'; value.turns[0].status = 'failed'; assert.equal(implementationRequest(value), undefined);
   }
@@ -24,4 +24,15 @@ test('native skill handoff requires an explicit invocation and a completed idle 
   assert.equal(implementationRequest(value), undefined);
   value.turns.push({id: crypto.randomUUID(), status: 'completed', items: []});
   assert.equal(implementationRequest(value), undefined);
+});
+
+test('native invocation retains accompanying instructions without accepting command lookalikes', () => {
+  for (const content of [
+    [{type: 'text', text: '$implement Just confirm write access.\nDo not edit.'}],
+    [{type: 'skill', name: 'implement'}, {type: 'text', text: 'Just confirm write access.\nDo not edit.'}],
+  ]) {
+    const value = thread(content);
+    assert.deepEqual(implementationRequest(value), {requestId: value.turns[0].id, instructions: 'Just confirm write access.\nDo not edit.'});
+  }
+  assert.equal(implementationRequest(thread([{type: 'text', text: '$implementation do something'}])), undefined);
 });

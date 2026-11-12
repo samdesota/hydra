@@ -65,9 +65,10 @@ export async function createSessionService(store, directory, {launch = spawn, re
         if (threadId) entry.snapshot.threadId = threadId;
         await patch(id, {activity, snapshot: entry.snapshot});
       }).catch(console.error);
-    }, requestId => {
+    }, request => {
       if (closing || entry.finished) return;
-      void service.implement(id, requestId).catch(error => {
+      const {requestId, instructions} = typeof request === 'string' ? {requestId: request} : request;
+      void service.implement(id, requestId, instructions).catch(error => {
         const data = `\r\nFactory could not start implementation: ${error.message}\r\n`;
         publish(id, entry, {type: 'output', data});
         void serial(() => patch(id, {error: error.message})).catch(console.error);
@@ -126,9 +127,9 @@ export async function createSessionService(store, directory, {launch = spawn, re
         return (await rows()).find(row => row.id === value.id);
       });
     },
-    implement(id, requestId) {return serial(async () => {
+    implement(id, requestId, instructions = '') {return serial(async () => {
       if (!reviewService) throw new Error('Implementation service is unavailable.');
-      z.uuid().parse(id); z.uuid().parse(requestId);
+      z.uuid().parse(id); z.uuid().parse(requestId); z.string().max(32000).parse(instructions);
       if (closing) throw new Error('Factory is shutting down.');
       const existingRun = await reviewService.existing(id, requestId);
       if (existingRun) return existingRun;
@@ -145,7 +146,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
       let planning, result;
       try {
         planning = await entry.runtime.planningContext(entry.snapshot.threadId);
-        result = await reviewService.begin(session, planning, requestId);
+        result = await reviewService.begin(session, planning, requestId, instructions);
       } catch (error) {
         if (revived) {entry.finished = true; await entry.runtime.close(); await entry.host?.shutdown();}
         throw error;

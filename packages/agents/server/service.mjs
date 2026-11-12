@@ -1,3 +1,4 @@
+import {duplicateConversations} from './duplicate.mjs';
 import {sessionToolsets} from './toolsets.mjs';
 import {createIntegrationRegistry} from '../../integrations/src/registry.ts';
 import {approvalPreview} from './approval-preview.mjs';
@@ -160,6 +161,10 @@ export async function createService(store, adapters, readBoard = async () => und
   }
   return {
     notifications, adapters, connectors,
+    duplicate: (copies, commit) => serial(async () => {
+      if (closing) throw new Error('Agent host is stopping.');
+      return duplicateConversations({store, adapters, readBoard, running}, copies, commit);
+    }),
     configureApprovals: (id, value) => serial(async () => {
       if (closing) throw new Error('Agent host is stopping.');
       const {approvalsReviewer} = reviewerInput.parse(value);

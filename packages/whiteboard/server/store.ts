@@ -1,3 +1,4 @@
+import {pasteSelection, type DuplicateConversations} from './clipboard.ts';
 import path from 'node:path';
 import {fileStore} from './file-store.ts';
 import {importSource} from './file-import.ts';
@@ -107,7 +108,7 @@ const registry = hyapp.commandRegistry({
 });
 const syncInput = z.object({epoch: z.uuid(), sequence: z.number().int().nonnegative()}).optional();
 
-export async function openBoardStore(directory: string) {
+export async function openBoardStore(directory: string, duplicateConversations?: DuplicateConversations) {
   const files = fileStore(path.join(directory, 'files'));
   const storage = await openNodeStorage({schema, directory, migrations});
   const database = await hydb.database({schema, storage});
@@ -172,7 +173,11 @@ export async function openBoardStore(directory: string) {
     },
     readBoard, mutateCard,
     async request(value: unknown) {
-      const input = z.object({type: z.enum(['sync', 'dispatch', 'import', 'migration', 'file', 'uploadFile', 'importBoard']), input: z.unknown().optional()}).parse(value);
+      const input = z.object({type: z.enum(['sync', 'dispatch', 'import', 'migration', 'file', 'uploadFile', 'importBoard', 'pasteSelection']), input: z.unknown().optional()}).parse(value);
+      if (input.type === 'pasteSelection') return serializeFile(async () => {
+        const ids = await pasteSelection(input.input, {files, readBoard, readFile, duplicateConversations, commit: change => session.dispatch('change', change)});
+        await live.ready(); return ids;
+      });
       if (input.type === 'file') {
         const {boardId, assetId} = z.object({boardId: z.uuid(), assetId: z.uuid()}).parse(input.input);
         return readFile(boardId, assetId);

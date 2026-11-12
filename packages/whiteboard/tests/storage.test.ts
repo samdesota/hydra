@@ -357,3 +357,38 @@ test('integration passages persist independently and reject invalid updates atom
   await reopened.change({type: 'putCard', id: board.id, card: future});
   assert.equal(reopened.get(board.id)?.cards.find(card => card.id === future.id)?.content, future.content);
 });
+
+test('clipboard transfers images, Markdown assets, widgets and web panes in one durable batch', async t => {
+  const {copyCards} = await import('../src/clipboard');
+  const {markdownImage} = await import('../src/markdown-image');
+  const f = await fixture(t), repo = await f.open(), source = f.source.boards[0];
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  const asset = await repo.uploadFile(source.id, 'sweater.png', png);
+  const cards: Card[] = [{...card(), content: markdownImage({assetId: asset.id, width: 60})},
+    {...card(), kind: 'image', assetId: asset.id},
+    {...card(), kind: 'code', content: '<img src="sweater.png">', files: [{path: 'sweater.png', assetId: asset.id}]},
+    {...card(), kind: 'browser', content: 'https://example.com/', x: 500}];
+  for (const value of cards) await repo.change({type: 'putCard', id: source.id, card: value});
+  const copied = copyCards(repo.get(source.id)!, cards.map(card => card.id));
+  const target = emptyBoard(); await repo.change({type: 'create', id: target.id});
+  const updates: number[] = [];
+  const unsubscribe = repo.subscribe(() => updates.push(repo.get(target.id)?.cards.length || 0));
+  const ids = await repo.pasteSelection(target.id, copied, {x: 80, y: 90});
+  unsubscribe();
+  assert.equal(ids.length, 4); assert.ok(updates.every(count => count === 0 || count === 4));
+  const pasted = repo.get(target.id)!;
+  assert.equal(pasted.assets.length, 1);
+  assert.notEqual(pasted.assets[0].id, asset.id);
+  assert.equal(pasted.cards[0].content, markdownImage({assetId: pasted.assets[0].id, width: 60}));
+  assert.equal(pasted.cards[1].assetId, pasted.assets[0].id);
+  assert.equal(pasted.cards[2].files![0].assetId, pasted.assets[0].id);
+  assert.equal(pasted.cards[3].x - pasted.cards[0].x, 490);
+  await repo.change({type: 'removeCards', id: source.id, cardIds: cards.map(card => card.id)});
+  await repo.change({type: 'removeAsset', id: source.id, assetId: asset.id});
+  await f.restart(); const reopened = await f.open();
+  assert.deepEqual(reopened.get(target.id), pasted);
+  assert.equal(await reopened.readFile(target.id, pasted.assets[0].id), 'data:image/png;base64,' + png);
+  const before = reopened.get(target.id);
+  await assert.rejects(reopened.pasteSelection(target.id, copied, {x: 0, y: 0}), /File not found/);
+  assert.deepEqual(reopened.get(target.id), before, 'failed asset transfer leaves no partial selection');
+});

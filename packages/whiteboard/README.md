@@ -17,6 +17,18 @@ Heading/list prefixes and bold, italic and code delimiters format as you type;
 Command/Ctrl-B and -I toggle formatting, and Command/Ctrl-Z undoes edits.
 Drag empty canvas to select intersecting cards; Shift extends the selection.
 Drag any selected card to move the selection, or press Delete/Backspace to remove it.
+Use **Command/Ctrl-C** and **Command/Ctrl-V** to duplicate selected cards or paste
+an entire selection into another whiteboard in the same Hydra profile. Copies
+keep their relative layout, complete groups, and image/widget attachments, with
+new card identities. Web panes reopen their saved URLs; live page state is not
+copied. New web panes take native keyboard focus; click the canvas before another
+board shortcut. Clipboard file references must still exist on the source board
+at paste time; after paste, the destination owns independent file copies.
+Selecting an image inside a Markdown card and copying/pasting duplicates its row,
+including its size. Text editors and active web pages retain normal text shortcuts.
+
+Conversation clipboard copies fork the provider session and retain the complete transcript and tool history. Codex uses thread/fork, Claude uses forkSession, and open models copy their checkpoint. Copies keep model, folder and account settings but bind to the destination card. Finish or stop an active turn before copying. An unstarted conversation remains unstarted.
+
 Press **Command-G** to group two or more ungrouped cards.
 Edit the group's title directly; drag its handle, heading background, or border to move all members.
 Clear selection with Escape before moving an individual member. The frame follows members' positions

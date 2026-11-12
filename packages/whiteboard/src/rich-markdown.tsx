@@ -4,17 +4,16 @@ import {parseEditorMarkdown, tableParagraphs} from './table-paragraphs';
 import {addTableRow, backspaceTableRow, changeColumn, removeTableRow, tableCell} from './markdown-table';
 import {tableColumnButtons} from './table-column-buttons';
 import {createEffect, onCleanup, onMount} from 'solid-js';
-import {deleteImageRow, insertImages, insertMarkdown, type MarkdownControls} from './markdown-insert';
+import {deleteImageRow, insertImages, insertMarkdown, pasteMarkdown, type MarkdownControls} from './markdown-insert';
 import {dropPosition, imageView} from './markdown-image-view';
 import type {ImageResolver} from './markdown-image';
-import {Slice} from 'prosemirror-model';
 import {EditorState, NodeSelection, TextSelection} from 'prosemirror-state';
 import {EditorView} from 'prosemirror-view';
-import {parser, serializer, schema} from './markdown-schema';
+import {serializer, schema} from './markdown-schema';
 import {InputRule, inputRules, wrappingInputRule, textblockTypeInputRule, undoInputRule} from 'prosemirror-inputrules';
 import {keymap} from 'prosemirror-keymap';
 import {baseKeymap, chainCommands, toggleMark} from 'prosemirror-commands';
-import {history, undo, redo, closeHistory} from 'prosemirror-history';
+import {history, undo, redo} from 'prosemirror-history';
 import {splitListItem, liftListItem, sinkListItem} from 'prosemirror-schema-list';
 
 function markRule(pattern: RegExp, name: string) {
@@ -69,6 +68,7 @@ export function RichMarkdown(props: {text: string; onChange: (text: string) => v
         view!.updateState(view!.state.apply(transaction));
         if (transaction.docChanged && !transaction.getMeta(outsideText)) {local = serializer.serialize(view!.state.doc); sent.push(local); props.onChange(local);}
       },
+      clipboardTextSerializer: slice => serializer.serialize(schema.nodes.doc.create(null, slice.content)),
       // Read plain Markdown from the clipboard without parsing arbitrary HTML in Hydra's privileged shell.
       handleDOMEvents: {paste(editor, event) {
         const images = [...event.clipboardData?.files || []].filter(file => file.type.startsWith('image/'));
@@ -76,7 +76,7 @@ export function RichMarkdown(props: {text: string; onChange: (text: string) => v
         const text = event.clipboardData?.getData('text/plain');
         if (text === undefined) return false;
         event.preventDefault();
-        editor.dispatch(closeHistory(editor.state.tr).replaceSelection(new Slice(parser.parse(text)!.content, 0, 0)).scrollIntoView());
+        editor.dispatch(pasteMarkdown(editor.state, text));
         return true;
       }},
       // The whiteboard viewport places dropped files; don't also paste their HTML or text.

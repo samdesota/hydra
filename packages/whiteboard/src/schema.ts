@@ -32,6 +32,7 @@ export const changeSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('rename'), id: z.uuid(), title: z.string().trim().min(1).max(100)}),
   z.object({type: z.literal('putAsset'), id: z.uuid(), asset: assetSchema}),
   z.object({type: z.literal('removeAsset'), id: z.uuid(), assetId: z.uuid()}),
+  z.object({type: z.literal('insertSelection'), id: z.uuid(), selection: boardSchema}),
   z.object({type: z.literal('putCard'), id: z.uuid(), card: cardSchema, asset: assetSchema.optional()}),
   z.object({type: z.literal('patchCard'), id: z.uuid(), cardId: z.uuid(), patch: cardPatchSchema}),
   z.object({type: z.literal('moveCards'), id: z.uuid(), cardIds: z.array(z.uuid()).min(1).max(1000), dx: z.number().finite(), dy: z.number().finite(), memberships: z.array(z.object({cardId: z.uuid(), groupId: z.uuid()})).max(1000).optional()}),
@@ -59,6 +60,11 @@ export function applyChange(current: Board | undefined, input: Change): Board {
   if (input.type === 'removeAsset') {
     if (board.cards.some(card => cardAssetIds(card).includes(input.assetId))) throw new Error('File is still referenced by a card');
     board.assets = board.assets.filter(asset => asset.id !== input.assetId);
+  }
+  if (input.type === 'insertSelection') {
+    board.cards.push(...input.selection.cards);
+    board.assets.push(...input.selection.assets);
+    if (input.selection.groups?.length) board.groups = [...board.groups || [], ...input.selection.groups];
   }
   if (input.type === 'putCard') {
     if (input.asset) board.assets = [...board.assets.filter(asset => asset.id !== input.asset!.id), input.asset];

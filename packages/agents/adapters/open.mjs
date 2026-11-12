@@ -29,6 +29,7 @@ export async function fileTool(name, args, folders) {
 // Ollama's streaming /api/chat protocol. Model tools run here, not in the UI.
 export function openAdapter(endpoint = process.env.HYDRA_OLLAMA_URL || 'http://127.0.0.1:11434', request = fetch) {
   return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'tokens', approvals: false},
+    async duplicate({checkpoint}) {return {resumeId: '', checkpoint: structuredClone(checkpoint)};},
     async *run({session, prompt, signal, checkpoint, whiteboard, integrations}) {
       const history = await checkpoint();
       if (!history.length) history.push({role: 'system', content: `You are a helpful agent. Selected folders: ${JSON.stringify(session.folders)}. Use only provided tools.`});

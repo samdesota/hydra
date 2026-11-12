@@ -40,7 +40,11 @@ export async function createClaudeRuntime(executable, cwd, onActivity, onImpleme
   await writeFile(path.join(plugin, 'skills/implement/SKILL.md'), skill.replace('description:', 'disable-model-invocation: true\ndescription:'));
   const command = [process.execPath, fileURLToPath(new URL('./claude-hook.mjs', import.meta.url)), events, threadId].map(quote).join(' ');
   const hooks = Object.fromEntries(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'Notification', 'Stop', 'StopFailure', 'SessionEnd'].map(event => [event, [{hooks: [{type: 'command', command, timeout: 10}]}]]));
-  await writeFile(settings, JSON.stringify({hooks}), {mode: 0o600});
+  // Browser tests may need an unsandboxed retry. Ask the user in the terminal
+  // instead of sending that retry to auto mode's classifier. This grants no
+  // permission itself, and planning still has no Bash tool.
+  const permissions = {ask: ['Bash(dangerouslyDisableSandbox:true)']};
+  await writeFile(settings, JSON.stringify({hooks, permissions}), {mode: 0o600});
   let state = {}, offset = 0, buffer = '', closed = false, polling, publishedActivity;
   function publishActivity(activity = state.activity || 'unknown') {
     if (activity !== publishedActivity) {publishedActivity = activity; onActivity(activity, state.threadId);}

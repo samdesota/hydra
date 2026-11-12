@@ -58,12 +58,18 @@ test('real hook command records root events, restores planning context, and does
   let runtime = await createClaudeRuntime('claude', directory, (...value) => activity.push(value), value => requests.push(value), value => completions.push(value), {directory, threadId});
   t.after(() => runtime.close());
   const settings = JSON.parse(await readFile(runtime.args[1], 'utf8'));
+  assert.deepEqual(settings.permissions, {ask: ['Bash(dangerouslyDisableSandbox:true)']});
+  assert.equal(settings.sandbox, undefined);
   const hook = async (name, extra = {}) => new Promise((resolve, reject) => {
     const child = spawn('/bin/sh', ['-c', settings.hooks[name][0].hooks[0].command]);
     child.on('error', reject); child.on('exit', code => code === 0 ? resolve() : reject(new Error(`hook ${code}`)));
     child.stdin.end(JSON.stringify({session_id: threadId, transcript_path: transcript, hook_event_name: name, ...extra}));
   });
   await hook('UserPromptSubmit', {prompt: 'Plan'});
+  await waitFor(() => activity.at(-1)?.[0] === 'working');
+  await hook('PermissionRequest', {tool_name: 'Bash', tool_input: {dangerouslyDisableSandbox: true}});
+  await waitFor(() => activity.at(-1)?.[0] === 'waiting');
+  await hook('PostToolUse', {tool_name: 'Bash'});
   await waitFor(() => activity.at(-1)?.[0] === 'working');
   await assert.rejects(runtime.planningContext(threadId), /finish/);
   await hook('Stop', {session_id: crypto.randomUUID()});
@@ -73,6 +79,7 @@ test('real hook command records root events, restores planning context, and does
   assert.equal((await runtime.planningContext(threadId)).text, 'user: Make a plan\n\nassistant: The plan');
   await runtime.close();
   runtime = await createClaudeRuntime('claude', directory, (...value) => activity.push(value), value => requests.push(value), value => completions.push(value), {directory, threadId});
+  assert.deepEqual(JSON.parse(await readFile(runtime.args[1], 'utf8')).permissions, settings.permissions);
   assert.equal((await runtime.planningContext(threadId)).threadId, threadId);
   await hook('UserPromptSubmit', {prompt: '/factory:implement Just confirm write access. Do not edit.'});
   await hook('Stop', {last_assistant_message: 'Factory: start implementation.'});

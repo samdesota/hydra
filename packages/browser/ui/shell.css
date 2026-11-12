@@ -69,6 +69,7 @@
 .tab-select:hover { background: transparent; color: inherit; }
 .tab-mark { opacity: .75; }
 .tab-favicon { width: 16px; height: 16px; flex: 0 0 16px; object-fit: contain; }
+.book-cover-icon { object-fit: cover; border-radius: 2px; }
 .tab-close { margin-right: 3px; opacity: 0; }
 .tab-row:hover .tab-close, .tab-row:focus-within .tab-close { opacity: 1; }
 .appearance-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }

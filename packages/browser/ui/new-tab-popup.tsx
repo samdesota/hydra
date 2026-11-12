@@ -6,6 +6,8 @@ import type {Session} from '../../agents/src/types';
 import {ParentTabControl, type ParentTabChoice} from './parent-tab-control';
 import {MenuSelect} from './design-system/menu-select';
 import {Icon, IconButton} from './design-system';
+import {TabIcon} from './tab-icon';
+import {actionIcons, storedFaviconUrl} from './tab-icon-spec';
 import {bundledIntegrations} from '../../integrations/src/bundled';
 import type {IntegrationLauncherResult} from '../../integrations/src/registry';
 import {address, agentIntent, folderMention, latestFolders, launcherResults, type LauncherResult, type Suggestion} from './new-tab-model';
@@ -156,9 +158,9 @@ export function NewTabPopup(props: {
     </div>
     <div class="launcher-results" id="launcher-results" role="listbox" aria-label={mention() ? 'Recent folders' : 'Suggestions'} aria-busy={searching()}>
       <Show when={mention()} fallback={<For each={rows()}>{(row, index) => <div role="option" id={`launcher-option-${index()}`} aria-selected={selected() === row.id} class="launcher-result" onMouseMove={() => setActive(row.id)} onMouseDown={e => e.preventDefault()} onClick={() => void launch(row)}>
-        <Show when={row.thumbnail} fallback={<Icon name={row.icon || (row.kind === 'agent' ? 'layers' : row.kind === 'whiteboard' ? 'grid' : row.kind === 'search' ? 'search' : 'globe')} size={18}/>}>
-          {thumbnail => <img class="launcher-thumbnail" src={thumbnail()} alt=""/>}
-        </Show><div><strong>{row.title}</strong><small>{row.detail}</small></div><span class="launcher-enter">↵</span>
+        <span class="launcher-icon" aria-hidden="true"><Show when={row.kind !== 'search' && row.url} fallback={<Icon name={actionIcons[row.kind as keyof typeof actionIcons] || 'globe'} size={18}/>}>
+          {url => <TabIcon url={url()} favicon={storedFaviconUrl(url())} size={18}/>}
+        </Show></span><div><strong>{row.title}</strong><small>{row.detail}</small></div><span class="launcher-enter">↵</span>
       </div>}</For>}>
         <For each={matchingFolders()}>{(folder, index) => <div role="option" id={`launcher-option-${index()}`} aria-selected={selected() === `folder:${folder}`} class="launcher-result" onMouseMove={() => setActive(`folder:${folder}`)} onMouseDown={e => e.preventDefault()} onClick={() => addFolder(folder)}><Icon name="folder" size={18}/><div><strong>{basename(folder)}</strong><small>{folder}</small></div></div>}</For>
         <div role="option" id={`launcher-option-${matchingFolders().length}`} aria-selected={selected() === 'browse'} class="launcher-result" onMouseMove={() => setActive('browse')} onMouseDown={e => e.preventDefault()} onClick={() => setBrowse(true)}><Icon name="folder-plus" size={18}/><div><strong>Browse folders…</strong><small>{matchingFolders().length ? 'Choose another working folder' : 'No matching recent folders'}</small></div></div>

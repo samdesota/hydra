@@ -1,9 +1,9 @@
-import type {IntegrationLauncherIcon, IntegrationLauncherResult} from '../../integrations/src/registry';
+import type {IntegrationLauncherResult} from '../../integrations/src/registry';
 import {navigationUrl} from './navigation';
 import type {Session} from '../../agents/src/types';
 
 export type Suggestion = {kind: 'bookmark' | 'history' | 'search'; title: string; url: string};
-export type LauncherResult = {id: string; kind: Suggestion['kind'] | 'url' | 'agent' | 'whiteboard' | 'integration'; title: string; detail: string; url?: string; icon?: IntegrationLauncherIcon; thumbnail?: string};
+export type LauncherResult = {id: string; kind: Suggestion['kind'] | 'url' | 'agent' | 'whiteboard' | 'integration'; title: string; detail: string; url?: string};
 
 // A single word is a search, unless it has the shape of an address. Do not
 // treat navigationUrl's permissive single-label hostname parsing as detection.

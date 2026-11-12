@@ -165,9 +165,11 @@ try {
     await click('.new-tab');
     await fill('.new-tab-popup textarea', 'Paying Attention');
     await until('imported EPUB launcher result', () => cdp.evaluate(shell, `${element('#launcher-option-0 strong')}?.textContent === 'The Art of Paying Attention' && ${element('#launcher-option-0 small')}?.textContent.includes('Hydra Test Library')`));
-    assert.equal(await cdp.evaluate(shell, `${element('#launcher-option-0 .launcher-thumbnail')}?.src.startsWith('data:image/svg+xml;base64,')`), true);
+    await until('launcher shows the same cover icon as the sidebar', () => cdp.evaluate(shell, `${element('#launcher-option-0 img.book-cover-icon')}?.src.startsWith('data:image/svg+xml;base64,')`));
     await screenshot('launcher-book-result');
     await click('#launcher-option-0'); await readerReady();
+    await until('book tab shows its cover', () => cdp.evaluate(shell, `Array.from(${root}.querySelectorAll('.tab-select')).some(row => row.textContent.includes('The Art of Paying Attention') && row.querySelector('img.book-cover-icon')?.complete && row.querySelector('img.book-cover-icon').src.startsWith('data:image/svg+xml;base64,'))`));
+    assert.equal(await cdp.evaluate(shell, `Array.from(${root}.querySelectorAll('.tab-select')).some(row => row.textContent.includes('Library') && row.querySelector('.whiteboard-emoji')?.textContent === '📚')`), true, 'Library tab shows the library emoji');
     assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element('.epub-reader-controls')}).opacity`), '1');
     const opened = Date.now();
     await until('opening controls stay visible', () => Date.now() - opened >= 1200);

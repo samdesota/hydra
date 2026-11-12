@@ -97,7 +97,8 @@ void ConfigureDevResources(content::WebUIDataSource* source) {
       "frame-src 'self' chrome-untrusted://hydra-whiteboard-preview;");
   source->OverrideContentSecurityPolicy(
       network::mojom::CSPDirectiveName::ImgSrc,
-      "img-src 'self' chrome://resources chrome://theme data:;");
+      "img-src 'self' chrome://resources chrome://theme chrome://favicon2 "
+      "data:;");
   // Advertise native support before the UI sends any worker messages.
   source->AddBoolean("hydraAgentWorker", true);
   source->AddBoolean("hydraLauncherSearch", true);

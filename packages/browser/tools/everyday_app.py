@@ -1,44 +1,110 @@
 """Install and launch a stable everyday Hydra runtime independent of build output."""
 import argparse
-import json
-import os
 from pathlib import Path
+import plistlib
+import shlex
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import uuid
 
 from shared_build import execute, prepare
 from shared_build_state import atomic_json, build_lock, source_identity
-from task_build import binary
 from task_build_clone import clone_tree, snapshot
 from task_build_sign import sign
+from everyday_launcher import executable, installed, launch_command
 
 REPOSITORY = Path(__file__).resolve().parents[3]
-
-
-def installed(repository):
-    directory = repository / '.local/everyday'
-    pointer = directory / 'current.json'
-    if not pointer.exists():
-        return None
-    name = json.loads(pointer.read_text())['generation']
-    if not isinstance(name, str) or Path(name).name != name or name in ('.', '..'):
-        raise RuntimeError('Invalid everyday app installation pointer.')
-    build = directory / 'builds' / name
-    if not (build / 'ready.json').is_file() or not binary(build).is_file():
-        raise RuntimeError('Everyday app installation is incomplete. Run npm run browser:update.')
-    for name in ('ui/shell.js', 'ui/shell.css', 'ui/api.js', 'ui/layout.js',
-                 'agents/worker.mjs', 'agents/node'):
-        if not (build / name).is_file():
-            raise RuntimeError(f'Everyday app is missing {name}. Run npm run browser:update.')
-    return build
+LAUNCHER = Path.home() / 'Applications/Hydra.app'
+LAUNCHER_ID = 'dev.hydra.Hydra.launcher'
+LAUNCHER_SCRIPT = Path(__file__).resolve().with_name('everyday_launcher.py')
+ICON = Path(__file__).resolve().parents[1] / 'overlay/chrome/app/theme/hydra/mac/app.icns'
+LSREGISTER = ('/System/Library/Frameworks/CoreServices.framework/Frameworks/'
+              'LaunchServices.framework/Support/lsregister')
 
 
 def require_owned_links(root):
     for path in root.rglob('*'):
         if path.is_symlink() and not path.resolve().is_relative_to(root.resolve()):
             raise RuntimeError(f'Everyday runtime contains an external symlink: {path}')
+
+
+def launcher_files(repository):
+    """Return the launcher bundle contents; the snapshot is resolved at open time."""
+    info = {
+        'CFBundleDevelopmentRegion': 'en', 'CFBundleDisplayName': 'Hydra', 'CFBundleExecutable': 'Hydra',
+        'CFBundleIconFile': 'app.icns', 'CFBundleIdentifier': LAUNCHER_ID, 'CFBundleInfoDictionaryVersion': '6.0',
+        'CFBundleName': 'Hydra', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.0',
+        'CFBundleVersion': '1', 'LSApplicationCategoryType': 'public.app-category.productivity',
+        'LSMinimumSystemVersion': '12.0', 'LSUIElement': True, 'NSHighResolutionCapable': True,
+    }
+    # Absolute interpreter and isolated mode: no shell profile, PATH, or PYTHON* variables.
+    script = ('#!/bin/sh\n# Opens the everyday Hydra snapshot; install or repair with npm run browser:launcher.\n'
+              'exec /usr/bin/python3 -I "$(dirname "$0")/../Resources/launcher.py" '
+              f'--repository {shlex.quote(str(repository))}\n')
+    return {
+        'Contents/Info.plist': plistlib.dumps(info),
+        'Contents/PkgInfo': b'APPL????',
+        'Contents/MacOS/Hydra': script.encode(),
+        'Contents/Resources/launcher.py': LAUNCHER_SCRIPT.read_bytes(),
+        'Contents/Resources/app.icns': ICON.read_bytes(),
+    }
+
+
+def bundle_id(app):
+    try:
+        with (app / 'Contents/Info.plist').open('rb') as handle:
+            return plistlib.load(handle).get('CFBundleIdentifier')
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return None
+
+
+def tool(command, check=True):
+    return subprocess.run([str(part) for part in command], check=check, capture_output=True, text=True)
+
+
+def install_launcher(repository, destination=LAUNCHER):
+    """Install or repair the Spotlight/Raycast launcher; idempotent and build-free."""
+    if (repository / '.git').is_file():
+        raise RuntimeError('Install the Hydra launcher from the main checkout, not a worktree.')
+    files = launcher_files(repository)
+    if destination.is_symlink() or (destination.exists() and bundle_id(destination) != LAUNCHER_ID):
+        raise RuntimeError(f'Refusing to replace {destination}: it is not the Hydra launcher '
+                           f'({LAUNCHER_ID}). Move it away, then run npm run browser:launcher.')
+    current = destination.exists() and all(
+        (destination / name).is_file() and (destination / name).read_bytes() == data
+        for name, data in files.items()) and tool(
+        ['codesign', '--verify', '--strict', destination], check=False).returncode == 0
+    if not current:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix='.Hydra-launcher-', dir=destination.parent))
+        try:
+            app = staging / destination.name
+            for name, data in files.items():
+                (app / name).parent.mkdir(parents=True, exist_ok=True)
+                (app / name).write_bytes(data)
+            (app / 'Contents/MacOS/Hydra').chmod(0o755)
+            tool(['codesign', '--force', '--sign', '-', '--timestamp=none', app])
+            if destination.exists():
+                destination.rename(staging / 'previous.app')
+            app.rename(destination)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+    # Registration is cheap; repeat it so a repair also refreshes Launch Services and Spotlight.
+    tool([LSREGISTER, '-f', destination])
+    tool(['mdimport', destination], check=False)
+    print(('Hydra launcher is current: ' if current else 'Hydra launcher installed: ') + str(destination), flush=True)
+    return not current
+
+
+def refresh_launcher(repository):
+    try:
+        install_launcher(repository)
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+        # The snapshot is already active; the launcher can be repaired separately.
+        print('Hydra launcher was not updated:', error, '- run npm run browser:launcher', file=sys.stderr, flush=True)
 
 
 def install(repository, allow_large=False):
@@ -71,28 +137,15 @@ def install(repository, allow_large=False):
             print('Incomplete installation (not activated):', build, flush=True)
             raise
         print('Everyday app installed:', build, flush=True)
-        print('Run npm run browser:dev to open it. If already open, quit and reopen when ready.', flush=True)
-        return build
-
-
-def launch_command(repository, build, extra=()):
-    port = os.environ.get('HYDRA_DEBUG_PORT', '9222')
-    if not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
-        raise RuntimeError('HYDRA_DEBUG_PORT must be an integer from 1 to 65535')
-    # Avoid overriding the stable runtime or the user's normal profile through CLI flags.
-    protected = ('--user-data-dir', '--hydra-ui-dir', '--hydra-agent-runtime')
-    if any(arg.split('=', 1)[0] in protected for arg in extra):
-        raise RuntimeError('Everyday app profile and runtime paths are fixed; use a task app for isolated testing.')
-    return [str(binary(build)), f'--user-data-dir={repository}/.local/profile',
-            '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
-            f'--hydra-ui-dir={build}/ui', f'--hydra-agent-runtime={build}/agents',
-            '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
-            f'--remote-debugging-port={port}', '--no-first-run', '--restore-last-session', *extra]
+    refresh_launcher(repository)
+    print('Open Hydra from Spotlight or Raycast, or run npm run browser:dev. '
+          'If already open, quit and reopen when ready.', flush=True)
+    return build
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['run', 'update'])
+    parser.add_argument('action', choices=['run', 'update', 'launcher'])
     parser.add_argument('--allow-large-build', action='store_true')
     args, extra = parser.parse_known_args()
     child = None
@@ -104,6 +157,11 @@ def main():
             if extra:
                 parser.error('Unrecognized update arguments: ' + ' '.join(extra))
             install(REPOSITORY, args.allow_large_build)
+            return 0
+        if args.action == 'launcher':
+            if extra or args.allow_large_build:
+                parser.error('The launcher action takes no arguments.')
+            install_launcher(REPOSITORY)
             return 0
         build = installed(REPOSITORY)
         if build is None:

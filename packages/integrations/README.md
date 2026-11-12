@@ -32,6 +32,8 @@ To add a bundled integration:
    roots. Credentials stay inside account connectors. EPUB contributes an
    `import_epub` tool that validates a file inside those roots, stages it in the
    profile, and lets the Library consume it through the browser-owned agent pipe.
+   It also contributes `list_highlights`, which reads a mirror of the reader's
+   highlights and notes (optionally filtered by book or text).
 
 Registration is trusted, bundled code. This is not a third-party code loader or
 plugin marketplace. Untrusted document content must remain in the sandboxed
@@ -59,3 +61,18 @@ The current reader supports reflowable EPUB 2/3, raster/SVG illustrations, chapt
 navigation, and stable chapter/element locations. It uses reader typography;
 publisher styles, embedded fonts, fixed layout, media overlays, and encrypted
 resources are not supported. Archives and extracted entries are size bounded.
+
+Selecting text in a reader tab creates a highlight. Drags snap to whole words.
+A popover below it offers five colors, a note field, and × to clear it; clicking
+a highlight reopens it. Highlights live in the `highlights` store of
+`hydra-books`, keyed by block ordinal and character offset within the chapter, and
+are drawn with the CSS Custom Highlight API so the chapter DOM and its positions
+never change. The reader's Highlights pane and the Library's Highlights section list them grouped by date (newest day first, in the
+order made) or by chapter/book (reading order); notes are editable in place, and
+selecting an entry jumps there in exploration mode. The Library's Books/Highlights
+sections are part of the tab URL (`hydra-books://library` and
+`hydra-books://library/highlights`); switching rewrites the internal tab's saved
+route in place, so a restart reopens the same section. Whiteboard passages do not
+create or show highlights. Because the agent worker cannot read IndexedDB, the
+browser mirrors a read-only copy to `epubs/highlights.json` in the agent profile
+after each change, chunked under the pipe's request size limit.

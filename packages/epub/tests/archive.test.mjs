@@ -26,4 +26,5 @@ test('passages validate locations, preserve unknown integrations and match only 
   assert.throws(() => validateIntegrationCard(JSON.stringify({integrationId: 'hydra.epub', version: 1, data: {}})));
   assert.equal(validateIntegrationCard(JSON.stringify({integrationId: 'future.reader', version: 2, data: {}})).version, 2);
   assert.equal(bookRoute('hydra-books://library'), 'library'); assert.equal(bookRoute('hydra-books://garbage'), undefined);
+  assert.equal(bookRoute('hydra-books://library/highlights'), 'library/highlights'); assert.equal(bookRoute('hydra-books://library/other'), undefined);
 });

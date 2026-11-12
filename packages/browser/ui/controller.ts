@@ -259,6 +259,17 @@ export async function createController(
       await select(row.id);
       return row;
     }),
+    // Internal pages (no native tab) may change their own route in place, e.g.
+    // a section within the Library. Web tabs navigate through the native API.
+    replaceInternalUrl: (id: string, url: string, title: string) => {
+      const internal = (key: string) => {const row = repository.snapshot().tabs.find(tab => tab.id === key); return row && isInternalTab(row.url) && isInternalTab(url) ? row : undefined;};
+      if (!internal(id)) return Promise.reject(new Error('Only internal pages can change their route in place.'));
+      return queued(async () => {
+        const row = internal(id);
+        if (row && (row.url !== url || row.title !== title)) await repository.client.dispatch('putTabs', [{...row, url, title}]);
+        emit();
+      });
+    },
     renameTab: (id: string, title: string) => queued(async () => {
       const row = repository.snapshot().tabs.find(tab => tab.id === id);
       if (row && row.title !== title) await repository.client.dispatch('putTabs', [{...row, title}]);

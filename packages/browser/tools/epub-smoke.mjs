@@ -87,7 +87,28 @@ async function key(key, code, windowsVirtualKeyCode, modifiers = 0) {
 
 const fixturePath = path.join(artifacts, 'attention.epub');
 await writeFile(fixturePath, fixtureEpub());
-const books = () => cdp.evaluate(shell, `new Promise((resolve,reject) => {const req=indexedDB.open('hydra-books',1);req.onsuccess=()=>{const db=req.result,r=db.transaction('books').objectStore('books').getAll();r.onsuccess=()=>{resolve(r.result.map(({file,...book})=>book));db.close();};r.onerror=()=>reject(r.error);};})`);
+const books = () => cdp.evaluate(shell, `new Promise((resolve,reject) => {const req=indexedDB.open('hydra-books');req.onsuccess=()=>{const db=req.result,r=db.transaction('books').objectStore('books').getAll();r.onsuccess=()=>{resolve(r.result.map(({file,...book})=>book));db.close();};r.onerror=()=>reject(r.error);};})`);
+const storedHighlights = () => cdp.evaluate(shell, `new Promise((resolve,reject) => {const req=indexedDB.open('hydra-books');req.onsuccess=()=>{const db=req.result,r=db.transaction('highlights').objectStore('highlights').getAll();r.onsuccess=()=>{resolve(r.result.sort((a,b)=>a.created-b.created));db.close();};r.onerror=()=>reject(r.error);};})`);
+async function readerFrame() {
+  return until('main reader frame', async () => {
+    for (const target of (await cdp.send('Target.getTargets')).targetInfos.filter(t => t.url.startsWith('chrome-untrusted://hydra-whiteboard-preview'))) {
+      const frame = await cdp.attach(target.targetId);
+      if (await cdp.evaluate(frame, `document.documentElement.dataset.embedded === 'false' && !!document.querySelector('main p')`).catch(() => false)) return frame;
+    }
+  });
+}
+async function frameClick(frame, expression) {
+  const p = await cdp.evaluate(frame, `(() => {const n=${expression}; const r=n.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'left', clickCount:1, ...p}, frame);
+}
+// Drags across the first `words` characters of a paragraph with real mouse input.
+async function selectText(frame, selector, length) {
+  const [from, to] = await cdp.evaluate(frame, `(() => {const text=document.querySelector(${JSON.stringify(selector)}).firstChild, at=i=>{const r=document.createRange(); r.setStart(text,i); r.setEnd(text,i+1); const b=r.getBoundingClientRect(); return {x:b.x+1,y:b.y+b.height/2};}; return [at(0), at(${length})];})()`);
+  await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...from}, frame);
+  await cdp.send('Input.dispatchMouseEvent', {type:'mousePressed', button:'left', buttons:1, clickCount:1, ...from}, frame);
+  for (const step of [0.5, 1]) await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', button:'left', buttons:1, x:from.x+(to.x-from.x)*step, y:to.y}, frame);
+  await cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased', button:'left', clickCount:1, ...to}, frame);
+}
 async function upload(file) {
   const {result} = await cdp.send('Runtime.evaluate', {expression: element('input[aria-label="Import EPUB"]')}, shell);
   await cdp.send('DOM.setFileInputFiles', {objectId: result.objectId, files: [file]}, shell);
@@ -371,6 +392,102 @@ try {
     assert.equal(await cdp.evaluate(frame, 'scrollY'), 0);
     await screenshot('reader-paged-narrow');
     await cdp.evaluate(shell, `${element('.epub-reading-area iframe')}.style.width = ''; ${element('.epub-reading-area iframe')}.style.flex = ''`);
+  });
+  await check('selecting text creates colored, annotated highlights listed in the book and globally', async () => {
+    let frame = await readerFrame();
+    // The previous check's resize may still be reflowing; repeat Home until it lands.
+    await until('first page', async () => {
+      for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key:'Home', code:'Home', windowsVirtualKeyCode:36}, frame);
+      await cdp.evaluate(frame, `new Promise(r => setTimeout(() => r(true), 150))`);
+      return cdp.evaluate(frame, 'document.body.dataset.page === "1"');
+    });
+    await cdp.evaluate(frame, `new Promise(r => setTimeout(() => r(true), 300))`);
+    await selectText(frame, '#p0', 46);
+    await until('highlight popover', () => cdp.evaluate(frame, `!!document.querySelector('.hl-popover') && CSS.highlights.has('hl-yellow')`));
+    await until('highlight saved', async () => (await storedHighlights()).length === 1);
+    let [first] = await storedHighlights();
+    assert.equal(first.text, 'The path beside the water changed with every visit', 'partial words snap to whole words');
+    assert.equal(first.color, 'yellow'); assert.equal(first.bookId, bookId); assert.equal(first.href, 'EPUB/chapter0.xhtml');
+    assert.equal(await cdp.evaluate(frame, `getSelection().isCollapsed`), true);
+    const popover = await cdp.evaluate(frame, `(() => {const p=document.querySelector('.hl-popover').getBoundingClientRect(), r=document.createRange(), t=document.querySelector('#p0').firstChild; r.setStart(t,0); r.setEnd(t,51); return {popoverTop:p.top, textBottom:r.getBoundingClientRect().bottom};})()`);
+    assert.ok(popover.popoverTop >= popover.textBottom, 'popover opens below the highlight');
+    await frameClick(frame, `document.querySelector('.hl-swatch[data-color=blue]')`);
+    await until('color saved', async () => (await storedHighlights())[0].color === 'blue');
+    assert.equal(await cdp.evaluate(frame, `CSS.highlights.has('hl-blue') && !CSS.highlights.has('hl-yellow')`), true);
+    await frameClick(frame, `document.querySelector('.hl-note')`);
+    await cdp.send('Input.insertText', {text: 'Worth remembering on slow mornings'}, frame);
+    await until('note saved', async () => (await storedHighlights())[0].note === 'Worth remembering on slow mornings');
+    await screenshot('reader-highlight-popover');
+    // Clicking plain text closes the popover; clicking the highlight reopens it.
+    await frameClick(frame, `document.querySelector('#p3')`);
+    await until('popover closed', () => cdp.evaluate(frame, `!document.querySelector('.hl-popover')`));
+    await screenshot('reader-highlight');
+    // Books that wrap paragraphs in <div>s (not reading blocks) still highlight.
+    await selectText(frame, '#d0', 25);
+    await until('div highlight saved', async () => (await storedHighlights()).length === 2);
+    assert.equal((await storedHighlights())[1].text, 'Some books set every paragraph');
+    assert.equal(await cdp.evaluate(frame, `[...(CSS.highlights.get('hl-blue') || [])].some(range => document.querySelector('#d0').contains(range.startContainer)) && !!document.querySelector('.hl-popover')`), true);
+    await frameClick(frame, `document.querySelector('.hl-remove')`);
+    await until('div highlight removed', async () => (await storedHighlights()).length === 1);
+    await selectText(frame, '#p2', 60);
+    await until('second highlight saved', async () => (await storedHighlights()).length === 2);
+    assert.equal((await storedHighlights())[1].color, 'blue', 'new highlights reuse the last chosen color');
+    await frameClick(frame, `document.querySelector('.hl-swatch[data-color=pink]')`);
+    await until('second color', async () => (await storedHighlights())[1].color === 'pink');
+    await frameClick(frame, `document.querySelector('#p4')`);
+    await click('[aria-label="Highlights"]');
+    await until('in-book pane', () => cdp.evaluate(shell, `${root}.querySelectorAll('.epub-hl-pane .epub-hl').length === 2`));
+    assert.equal(await cdp.evaluate(shell, `${element('.epub-hl-pane .epub-hl-group h3')}.textContent`), 'Today');
+    assert.equal(await cdp.evaluate(shell, `${element('.epub-hl-pane .epub-hl-note')}.value`), 'Worth remembering on slow mornings');
+    await screenshot('reader-highlights-pane');
+    await click('.epub-hl-pane .epub-hl-modes button:last-child');
+    await until('chapter grouping', () => cdp.evaluate(shell, `${element('.epub-hl-pane .epub-hl-group h3')}.textContent === 'The quiet shore'`));
+    await screenshot('reader-highlights-pane-chapter');
+    // A note typed in the pane reaches storage too.
+    await fill('.epub-hl-pane .epub-hl:last-child .epub-hl-note', 'Pane note');
+    await until('pane note saved', async () => (await storedHighlights())[1].note === 'Pane note');
+    await click('[aria-label="Close highlights"]');
+    await click('[aria-label="Back to library"]');
+    await until('library', () => cdp.evaluate(shell, `!!${element('.epub-library-sections')}`));
+    assert.equal(await cdp.evaluate(shell, `hydra.database.snapshot().tabs.filter(t=>t.url.startsWith('hydra-books://library')).length`), 1, 'back to library reuses the library tab');
+    await click('.epub-library-sections button:last-child');
+    await until('highlights section', () => cdp.evaluate(shell, `${root}.querySelectorAll('.epub-highlights-page .epub-hl').length === 2 && ${element('.epub-library-sections [aria-selected=true]')}.textContent === 'Highlights'`));
+    await until('section is in the tab URL', () => cdp.evaluate(shell, `hydra.database.snapshot().tabs.some(t=>t.url==='hydra-books://library/highlights' && t.title==='Highlights')`));
+    assert.equal(await cdp.evaluate(shell, `!!${element('input[aria-label="Import EPUB"]')}`), false);
+    assert.match(await cdp.evaluate(shell, `${element('.epub-highlights-page .epub-hl footer span')}.textContent`), /The Art of Paying Attention · The quiet shore/);
+    await screenshot('highlights-tab-date');
+    await click('.epub-highlights-page .epub-hl-modes button:last-child');
+    await until('book grouping', () => cdp.evaluate(shell, `${element('.epub-highlights-page .epub-hl-group h3')}.textContent.startsWith('The Art of Paying Attention')`));
+    await screenshot('highlights-tab-book');
+    await click('.epub-highlights-page .epub-hl:last-child .epub-hl-quote');
+    await readerReady();
+    frame = await readerFrame();
+    await until('reopened book paints highlights', () => cdp.evaluate(frame, `CSS.highlights.has('hl-blue') && CSS.highlights.has('hl-pink')`));
+  });
+  await check('highlights survive restart and can be cleared', async () => {
+    await stop(); await start();
+    await cdp.evaluate(shell, `hydra.workspaces.selectTab(hydra.database.snapshot().tabs.find(t=>t.url==='hydra-books://library/highlights').id)`);
+    await until('restored highlights section', () => cdp.evaluate(shell, `${root}.querySelectorAll('.epub-highlights-page .epub-hl').length === 2 && ${element('.epub-library-sections [aria-selected=true]')}?.textContent === 'Highlights'`));
+    await screenshot('library-highlights-restored');
+    await click('.epub-library-sections button:first-child');
+    await until('books section', () => cdp.evaluate(shell, `!!${element('.epub-book')} && hydra.database.snapshot().tabs.some(t=>t.url==='hydra-books://library')`));
+    await screenshot('library-books-section');
+    await cdp.evaluate(shell, `hydra.workspaces.selectTab(hydra.database.snapshot().tabs.find(t=>t.url==='hydra-books://${bookId}').id)`);
+    await readerReady();
+    const frame = await readerFrame();
+    await until('restored highlights', () => cdp.evaluate(frame, `CSS.highlights.has('hl-blue')`));
+    await chapter(0);
+    await until('first chapter', () => cdp.evaluate(shell, `${element('.epub-reader-title > span')}.textContent === 'The quiet shore'`));
+    const current = await readerFrame();
+    await until('chapter painted on live text', () => cdp.evaluate(current, `[...(CSS.highlights.get('hl-blue') || [])].some(range => document.querySelector('#p0').contains(range.startContainer))`));
+    await cdp.evaluate(current, `new Promise(r => setTimeout(() => r(true), 200))`);
+    const hit = await cdp.evaluate(current, `(() => {const r=document.createRange(), t=document.querySelector('#p0').firstChild; r.setStart(t,2); r.setEnd(t,6); const b=r.getBoundingClientRect(); return {x:b.x+b.width/2,y:b.y+b.height/2};})()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'left', clickCount:1, ...hit}, current);
+    await until('clicking a highlight reopens its popover', () => cdp.evaluate(current, `document.querySelector('.hl-note')?.value === 'Worth remembering on slow mornings'`));
+    await frameClick(current, `document.querySelector('.hl-remove')`);
+    await until('highlight cleared', async () => (await storedHighlights()).length === 1);
+    assert.equal(await cdp.evaluate(current, `!document.querySelector('.hl-popover') && !CSS.highlights.has('hl-blue') && CSS.highlights.has('hl-pink')`), true);
+    await screenshot('reader-highlight-cleared');
   });
   console.log('EPUB artifacts:', artifacts);
 } catch (error) {console.error(await cdp?.evaluate(shell, `({reader:${element('.epub-reader')}?.className,focus:${element('.epub-reader-controls')}?.querySelector(':focus-visible')?.outerHTML})`).catch(()=>'')); await screenshot('failure').catch(()=>{}); console.error(await cdp?.evaluate(shell, `${root}.textContent`).catch(()=>'')); throw error;} finally {await stop(); browserLog.end(); events.end();}

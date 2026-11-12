@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 import time
 
+from common import built_app
+
 RECEIPT_VERSION = 2
 
 # These four resources are served directly from each task's development UI.
@@ -63,7 +65,7 @@ def output_identity(src):
     out = src / 'out/Hydra'
     # Include all component libraries: patches can change components beyond chrome_dll.
     files = sorted(out.glob('*.dylib')) + [
-        out / 'Chromium.app/Contents/MacOS/Chromium',
+        built_app(out)[1],
         out / 'obj/build/modules/system/module.pcm',
         src / 'third_party/llvm-build/Release+Asserts/bin/clang++',
     ]

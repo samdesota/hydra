@@ -50,7 +50,7 @@ python3 tools/hydra.py run --dev
 
 The identity fingerprint is saved only in ignored root `.local/signing.json`; its private key stays in your macOS Keychain. Full `build` and `run` commands automatically prepare and verify the signed app. Quit Hydra before replacing a signed native build. UI-only reloads require no re-signing.
 
-The signed app lives in `~/Library/Caches/Hydra/Development/Chromium.app`, outside synced Documents folders whose Finder metadata can invalidate signatures. Component-build libraries are linked to the original build output. The existing root `.local/profile` is reused. This is local development signing, without distribution notarization or hardened-runtime changes. Choose **Always Allow** once if Keychain asks about the newly signed app.
+The signed app lives in `~/Library/Caches/Hydra/Development/Hydra.app`, outside synced Documents folders whose Finder metadata can invalidate signatures. Component-build libraries are linked to the original build output. The existing root `.local/profile` is reused. This is local development signing, without distribution notarization or hardened-runtime changes. Choose **Always Allow** once if Keychain asks about the newly signed app.
 
 ## Code layout
 
@@ -142,7 +142,7 @@ The workspace suite skips the native capture-shortcut check in headless mode bec
 
 Tests use Chromium's mock Keychain; ordinary launches use the real macOS Keychain and may request access. Extension popups, side panels, keyboard commands, and tab fullscreen are exercised headlessly. Headed smoke tests activate the test app for native focus checks. `--skip-native-focus` disables that activation and records a skipped popup check; it is not a full passing run. `--pause-on-failure` requires `--headed` and leaves a failed smoke-test browser open for inspection.
 
-The binary defaults to `.local/chromium/src/out/Hydra/Chromium.app/Contents/MacOS/Chromium`. Set `HYDRA_TEST_BINARY` to an absolute executable path when testing a worktree against a separately built Hydra binary. Development runs still bundle this worktree's UI; packaged runs use the chosen binary's bundled UI. Rebuild native changes before treating those runs as verification of them.
+The binary defaults to `.local/chromium/src/out/Hydra/Hydra.app/Contents/MacOS/Hydra`. Set `HYDRA_TEST_BINARY` to an absolute executable path when testing a worktree against a separately built Hydra binary. Development runs still bundle this worktree's UI; packaged runs use the chosen binary's bundled UI. Rebuild native changes before treating those runs as verification of them.
 
 ## Updating Chromium
 

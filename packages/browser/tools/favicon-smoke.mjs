@@ -5,13 +5,12 @@ import {createWriteStream} from 'node:fs';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
-import {root, repoRoot} from './paths.mjs';
+import {builtBinary, root, repoRoot} from './paths.mjs';
 import {CDP, until} from './cdp.mjs';
 import './ui.mjs';
 
 const option = name => process.argv[process.argv.indexOf(name) + 1];
-const binary = process.argv.includes('--binary') ? option('--binary')
-  : path.join(repoRoot, '.local/chromium/src/out/Hydra/Chromium.app/Contents/MacOS/Chromium');
+const binary = process.argv.includes('--binary') ? option('--binary') : builtBinary();
 const extension = process.argv.includes('--one-password') ? option('--one-password') : path.join(root, 'tests/extension');
 const logs = path.join(repoRoot, '.logs', 'favicons-' + Date.now());
 const profile = path.join(logs, 'profile');

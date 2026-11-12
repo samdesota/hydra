@@ -2,6 +2,7 @@
 import json
 import subprocess
 
+from common import built_app
 from shared_build_state import atomic_json
 from signing import signing_targets
 
@@ -17,7 +18,7 @@ def sign(repository, build, execute):
     state = build / '.local/runtime-signatures.json'
     previous = json.loads(state.read_text()) if state.exists() else {}
     saved = {}
-    targets = [*sorted(out.glob('*.dylib')), *signing_targets(out / 'Chromium.app')]
+    targets = [*sorted(out.glob('*.dylib')), *signing_targets(built_app(out)[0])]
     print('Preparing the isolated macOS runtime signature…', flush=True)
     for target in targets:
         if target.is_symlink():

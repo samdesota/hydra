@@ -14,6 +14,13 @@ CHECKOUT = LOCAL / "chromium"
 SRC = CHECKOUT / "src"
 DEPOT = LOCAL / "depot_tools"
 OUT = SRC / "out" / "Hydra"
+# Product branding (patch 0031) names the bundle and its executable. Sources
+# without that patch still build Chromium.app, so tools accept either name.
+APP_BUNDLE = "Hydra.app"
+APP_EXECUTABLE = "Contents/MacOS/Hydra"
+LEGACY_APP_BUNDLE = "Chromium.app"
+LEGACY_APP_EXECUTABLE = "Contents/MacOS/Chromium"
+APP_LAYOUTS = ((APP_BUNDLE, APP_EXECUTABLE), (LEGACY_APP_BUNDLE, LEGACY_APP_EXECUTABLE))
 LOGS = REPO_ROOT / ".logs"
 MANIFEST = json.loads((ROOT / "upstream.json").read_text())
 
@@ -75,3 +82,15 @@ def require_revision():
     actual = git_output("rev-parse", "HEAD")
     if actual != MANIFEST["revision"]:
         raise RuntimeError(f"Upstream is {actual}, expected {MANIFEST['revision']}")
+
+
+def built_app(out):
+    """Return (bundle, executable) for the app most recently built in out.
+
+    The shared output can hold both names after switching branches, so the
+    newest executable wins. Defaults to the Hydra name when neither exists."""
+    found = [(out / bundle, out / bundle / executable) for bundle, executable in APP_LAYOUTS
+             if (out / bundle / executable).is_file()]
+    if not found:
+        return out / APP_BUNDLE, out / APP_BUNDLE / APP_EXECUTABLE
+    return max(found, key=lambda app: app[1].stat().st_mtime_ns)

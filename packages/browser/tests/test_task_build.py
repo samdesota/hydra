@@ -27,7 +27,7 @@ class TaskBuildTest(unittest.TestCase):
 
     def prepare(self, **options):
         with patch('task_build.prepare', side_effect=self.builder), patch('task_build.sign'), patch(
-                'task_build_clone.subprocess.check_output', return_value='Chromium.app/\nlibchrome_dll.dylib\n'):
+                'task_build_clone.subprocess.check_output', return_value='Hydra.app/\nlibchrome_dll.dylib\n'):
             task_build.prepare_task(self.repository, self.repository, **options)
         return task_build.location(self.repository, self.repository)[1]
 
@@ -58,7 +58,7 @@ class TaskBuildTest(unittest.TestCase):
     def test_signing_failure_and_interruption_never_publish(self):
         with patch('task_build.sign', side_effect=RuntimeError('sign failed')), patch(
                 'task_build.prepare', side_effect=self.builder), patch(
-                'task_build_clone.subprocess.check_output', return_value='Chromium.app/\nlibchrome_dll.dylib\n'):
+                'task_build_clone.subprocess.check_output', return_value='Hydra.app/\nlibchrome_dll.dylib\n'):
             with self.assertRaisesRegex(RuntimeError, 'sign failed'):
                 task_build.prepare_task(self.repository, self.repository)
         directory, build = task_build.location(self.repository, self.repository)
@@ -70,7 +70,7 @@ class TaskBuildTest(unittest.TestCase):
     def test_signing_runs_after_shared_lock_release(self):
         with patch('task_build.prepare', side_effect=self.builder), patch(
                 'task_build.sign', side_effect=lambda *args: self.assert_shared_lock_available()), patch(
-                'task_build_clone.subprocess.check_output', return_value='Chromium.app/\nlibchrome_dll.dylib\n'):
+                'task_build_clone.subprocess.check_output', return_value='Hydra.app/\nlibchrome_dll.dylib\n'):
             task_build.prepare_task(self.repository, self.repository)
         self.assertTrue(valid_snapshot(task_build.location(self.repository, self.repository)[1]))
 
@@ -137,15 +137,15 @@ class TaskBuildTest(unittest.TestCase):
     def test_snapshot_copies_symlink_dependencies_and_rejects_external_links(self):
         out = self.src / 'out/Hydra'
         (out / 'resource').write_text('data')
-        (out / 'Chromium.app/resource').symlink_to(out / 'resource')
+        (out / 'Hydra.app/resource').symlink_to(out / 'resource')
         dest = self.repository / 'snapshot'
-        with patch('task_build_clone.subprocess.check_output', return_value='Chromium.app/\n'):
+        with patch('task_build_clone.subprocess.check_output', return_value='Hydra.app/\n'):
             snapshot(self.repository, dest)
-        link = dest / '.local/chromium/src/out/Hydra/Chromium.app/resource'
+        link = dest / '.local/chromium/src/out/Hydra/Hydra.app/resource'
         self.assertEqual(link.read_text(), 'data')
         self.assertTrue(link.resolve().is_relative_to(dest.resolve()))
-        (out / 'Chromium.app/external').symlink_to('/etc/hosts')
-        with patch('task_build_clone.subprocess.check_output', return_value='Chromium.app/\n'):
+        (out / 'Hydra.app/external').symlink_to('/etc/hosts')
+        with patch('task_build_clone.subprocess.check_output', return_value='Hydra.app/\n'):
             with self.assertRaisesRegex(RuntimeError, 'escapes'):
                 snapshot(self.repository, self.repository / 'unsafe')
 

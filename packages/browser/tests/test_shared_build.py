@@ -44,7 +44,7 @@ class SharedBuildTest(unittest.TestCase):
             p.write_text('old UI')
         patches.apply(self.root, self.src, self.local / 'applied.json')
         out = self.src / 'out/Hydra'
-        for name in ['Chromium.app/Contents/MacOS/Chromium', 'libchrome_dll.dylib',
+        for name in ['Hydra.app/Contents/MacOS/Hydra', 'libchrome_dll.dylib',
                      'obj/build/modules/system/module.pcm']:
             p = out / name; p.parent.mkdir(parents=True, exist_ok=True); p.write_text('binary')
         p = self.src / 'third_party/llvm-build/Release+Asserts/bin/clang++'

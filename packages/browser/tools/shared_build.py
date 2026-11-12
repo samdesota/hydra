@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 
+from common import APP_LAYOUTS, built_app
 from shared_build_state import (atomic_json, build_lock, checkout_identity, read_receipt,
                                receipt_matches, record_success, require_compatible, source_identity)
 from shared_build_sync import synchronize
@@ -59,8 +60,10 @@ def running_browser(repository):
         except ValueError:
             continue
     processes = subprocess.check_output(['ps', '-axo', 'command='], text=True).splitlines()
-    paths = [str(repository / '.local/chromium/src/out/Hydra/Chromium.app/Contents/MacOS/Chromium'),
-             str(Path.home() / 'Library/Caches/Hydra/Development/Chromium.app/Contents/MacOS/Chromium')]
+    paths = [str(directory / bundle / executable)
+             for directory in (repository / '.local/chromium/src/out/Hydra',
+                               Path.home() / 'Library/Caches/Hydra/Development')
+             for bundle, executable in APP_LAYOUTS]
     return any(line.strip() == p or line.strip().startswith(p + ' ') for line in processes for p in paths)
 
 
@@ -70,8 +73,7 @@ def prepare(repository, worktree, budget=180, allow_large=False, preview=False, 
     local = repository / '.local'
     src = local / 'chromium/src'
     out = src / 'out/Hydra'
-    binary = out / 'Chromium.app/Contents/MacOS/Chromium'
-    if not binary.is_file() or not (local / 'applied.json').is_file():
+    if not built_app(out)[1].is_file() or not (local / 'applied.json').is_file():
         raise RuntimeError('The shared Chromium build is not installed. Build it manually before Run app.')
     with build_lock(local):
         identity = source_identity(root)
@@ -152,7 +154,7 @@ def main():
         if not options.launch or options.estimate:
             return
         worktree = options.worktree.resolve()
-        binary = options.repository.resolve() / '.local/chromium/src/out/Hydra/Chromium.app/Contents/MacOS/Chromium'
+        binary = built_app(options.repository.resolve() / '.local/chromium/src/out/Hydra')[1]
         profile = worktree / '.local/factory-app-profile'
         profile.mkdir(parents=True, exist_ok=True)
         args = [str(binary), f'--user-data-dir={profile}',

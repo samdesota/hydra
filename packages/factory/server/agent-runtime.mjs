@@ -16,10 +16,15 @@ export function agentActivity(status) {
   return 'unknown';
 }
 
+// Factory creates every task worktree itself, so trust it for this app-server only.
+// Trust is decided by the app-server (not the --remote TUI); a whole-table override
+// avoids Codex splitting dotted paths and is never written to ~/.codex/config.toml.
+export const trustArgs = cwd => ['-c', `projects={${JSON.stringify(cwd)}={trust_level="trusted"}}`];
+
 // Each terminal and its observer share a private Codex app-server. Reading another
 // app-server's persisted threads cannot tell us whether those agents are working.
 export async function createAgentRuntime(executable, cwd, onActivity, onImplement = () => {}, onCompleted = () => {}) {
-  const child = spawn(executable, ['app-server', '--listen', 'ws://127.0.0.1:0'], {cwd, stdio: ['ignore', 'pipe', 'pipe']});
+  const child = spawn(executable, ['app-server', ...trustArgs(cwd), '--listen', 'ws://127.0.0.1:0'], {cwd, stdio: ['ignore', 'pipe', 'pipe']});
   let socket, timer, inspectedIdle, closed = false, sequence = 0, polling = false;
   const pending = new Map();
   function unavailable() {if (!closed) onActivity('unknown');}

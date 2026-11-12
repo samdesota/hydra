@@ -24,6 +24,7 @@ export interface BrowserApi {
     create(url?: string): Promise<{id: string}>;
     activate(id: string): Promise<void>;
     close(id: string): Promise<void>;
+    closeMany?(ids: string[]): Promise<void>;
     navigate(id: string, url: string): Promise<void>;
   };
 }
@@ -139,7 +140,9 @@ export async function createController(
       const target = remaining.find(tab => tab.id === selectedBefore) || (removed.includes(selectedBefore)
         ? remaining.find(tab => tab.id === parentBefore) || (history[workspaceId] || []).map(id => remaining.find(tab => tab.id === id)).find(Boolean) || remaining[0]
         : undefined);
-      if (target) await select(target.id);
+      // A native fallback can finish closing between this snapshot and select.
+      // Never recreate it just because the second snapshot no longer finds it.
+      if (target) await select(target.id, !native.some(tab => tab.id === target.id));
       else remember();
       return;
     }
@@ -155,7 +158,7 @@ export async function createController(
     lastActive = active?.id || '';
     remember();
   }
-  async function select(id: string) {
+  async function select(id: string, restoreMissing = true) {
     const saved = repository.snapshot().tabs.find(row => row.id === id);
     if (!saved) throw new Error('Tab no longer exists');
     if (isInternalTab(saved.url)) {
@@ -169,33 +172,38 @@ export async function createController(
     if (existing) {
       if (existing.local) await api.tabs.activate(existing.nativeId);
       else await bridge.activate(id);
-    } else {
+    } else if (restoreMissing) {
       const created = await api.tabs.create(saved.url);
       await bridge.bind(created.id, id);
+    } else {
+      selections[saved.workspaceId] = id;
+      await reconcile();
+      return;
     }
     workspaceId = saved.workspaceId;
     selections[workspaceId] = id;
     await reconcile();
     remember();
   }
-  async function closeTab(id: string) {
-    const children = repository.snapshot().tabs.filter(tab => tab.parentTabId === id);
-    const instances = await bridge.snapshot();
-    if ([id, ...children.map(tab => tab.id)].some(key => instances.some(tab => tab.id === key && !tab.local))) throw new Error('Close these tabs in their owning window');
-    for (const child of children) {
-      await closeTab(child.id);
-      if (repository.snapshot().tabs.some(tab => tab.id === child.id)) return;
-    }
-    native = (await bridge.snapshot()).filter(tab => !isEmbedded(tab.id));
-    const tab = native.find(row => row.id === id);
-    if (tab && !tab.local) throw new Error('Close this tab in its owning window');
-    if (tab) {
-      await api.tabs.close(tab.nativeId);
-      // beforeunload can refuse or delay closure. Only disappearance from
-      // the native snapshot counts as a close, now or in a later reconcile.
-      await reconcile();
-    } else await reconcile([id]);
+  async function requestCloseTabs(ids: string[]) {
+    const state = repository.snapshot(), tree = folderTree(state);
+    const targets = new Set(ids.flatMap(id => [...tree.subtree(id)]));
+    const instances = (await bridge.snapshot()).filter(tab => !isEmbedded(tab.id));
+    const closing = instances.filter(tab => targets.has(tab.id));
+    if (closing.some(tab => !tab.local)) throw new Error('Close these tabs in their owning window');
+    // The native reply acknowledges the request, not completion of unload.
+    // Submit every target together so a still-closing child cannot stop its
+    // parent or the rest of Clear. Native events reconcile delayed closures;
+    // canceled tabs remain saved until they actually disappear.
+    const results = api.tabs.closeMany
+      ? await Promise.allSettled([api.tabs.closeMany(closing.map(tab => tab.nativeId))])
+      : await Promise.allSettled(closing.map(tab => api.tabs.close(tab.nativeId)));
+    const absent = state.tabs.filter(tab => targets.has(tab.id) && !instances.some(row => row.id === tab.id)).map(tab => tab.id);
+    await reconcile(absent);
+    const failed = results.find(result => result.status === 'rejected');
+    if (failed?.status === 'rejected' && native.some(tab => targets.has(tab.id))) throw failed.reason;
   }
+  const closeTab = (id: string) => requestCloseTabs([id]);
   await reconcile();
   const onNativeChange = () => { void queued(reconcile).catch(report); };
   api.changes.addEventListener('change', onNativeChange);
@@ -298,13 +306,9 @@ export async function createController(
         if (members.some(member => currentNative.some(tab => tab.id === member.id && !tab.local))) {
           throw new Error('Some tabs are open in another window. Remove this folder there, or keep its tabs.');
         }
-        for (const member of members) {
-          await repository.refresh();
-          if (!folderTree(repository.snapshot()).subtree(id).has(member.id)) continue;
-          await closeTab(member.id);
-          if (repository.snapshot().tabs.some(row => row.id === member.id)) {
-            throw new Error('A tab is still open. Finish or cancel its close prompt, then try again.');
-          }
+        await requestCloseTabs(members.map(tab => tab.id));
+        if (repository.snapshot().tabs.some(row => descendants.has(row.id))) {
+          throw new Error('Some tabs are still open or closing. The folder has been kept.');
         }
       }
       await repository.client.dispatch('removeFolder', {id, onlyIfEmpty: closeTabs});
@@ -376,11 +380,7 @@ export async function createController(
       const targets = state.tabs.filter(tab => tab.workspaceId === workspaceId && !tree.parent(tab.id) && isTemporary(tab) && !favorite(tab.id));
       const ids = new Set(targets.flatMap(tab => [...tree.subtree(tab.id)]));
       if ((await bridge.snapshot()).some(tab => ids.has(tab.id) && !tab.local)) throw new Error('Some temporary tabs are open in another window. Close them there first.');
-      for (const tab of targets) {
-        if (!repository.snapshot().tabs.some(row => row.id === tab.id)) continue;
-        await closeTab(tab.id);
-        if (repository.snapshot().tabs.some(row => row.id === tab.id)) throw new Error('A tab is still open. Finish or cancel its close prompt, then try again.');
-      }
+      await requestCloseTabs(targets.map(tab => tab.id));
     }),
 
     dispose() { disposed = true; clearInterval(timer); api.changes.removeEventListener('change', onNativeChange); },

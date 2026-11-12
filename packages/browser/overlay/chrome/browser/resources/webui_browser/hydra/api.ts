@@ -131,6 +131,12 @@ export async function connect(app: WebuiBrowserAppElement) {
         await service.closeNodes([id]);
         diagnostic('tab-closed', {id});
       },
+      async closeMany(ids: string[]) {
+        if (!ids.length) return;
+        for (const id of ids) requireTab(id);
+        await service.closeNodes(ids);
+        diagnostic('tabs-close-requested', {ids});
+      },
       async navigate(id: string, url: string) {
         const parsed = new URL(url);
         if (!['http:', 'https:', 'about:', 'chrome:', 'chrome-extension:'].includes(parsed.protocol)) {
@@ -142,9 +148,16 @@ export async function connect(app: WebuiBrowserAppElement) {
       async forward(id: string) { (await guest(id)).goForward(); },
       async reload(id: string) { (await guest(id)).reload(); },
       async history(id: string) {
-        const remote = await guest(id);
-        const [back, forward] = await Promise.all([remote.canGoBack(), remote.canGoForward()]);
-        return {canGoBack: back.canGoBack, canGoForward: forward.canGoForward};
+        try {
+          const remote = await guest(id);
+          const [back, forward] = await Promise.all([remote.canGoBack(), remote.canGoForward()]);
+          return {canGoBack: back.canGoBack, canGoForward: forward.canGoForward};
+        } catch (error) {
+          // onNodesClosed disposes this tab's guest pipe. A history request
+          // already in flight is obsolete, even before selection reconciles.
+          if (tabs.has(id)) throw error;
+          return {canGoBack: false, canGoForward: false};
+        }
       },
       surface,
       mount(id: string, host: HTMLElement) {

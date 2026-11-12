@@ -45,6 +45,15 @@ async function click(selector) {
   const p = await point(selector);
   for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, ...p}, shell);
 }
+// Chromium acknowledges closeNodes before renderer beforeunload work finishes.
+// Slow handlers without preventDefault exercise that gap without a prompt.
+async function slowClose(id) {
+  const url = await cdp.evaluate(shell, `hydra.database.snapshot().tabs.find(tab => tab.id === ${JSON.stringify(id)}).url`);
+  const target = await until('page ready for delayed close', async () => (await cdp.send('Target.getTargets')).targetInfos.find(tab => tab.type === 'page' && tab.url === url));
+  const page = await cdp.attach(target.targetId);
+  await until('page loaded before installing unload handler', () => cdp.evaluate(page, "document.readyState === 'complete'"));
+  await cdp.evaluate(page, `window.onbeforeunload = () => {const end = performance.now() + 300; while (performance.now() < end) {}}`, true);
+}
 const sections = () => cdp.evaluate(shell, `(() => {
   const nodes = Array.from(${root}.querySelectorAll('.tab-list > .tab-row, .tab-list > .tab-section-divider'));
   const split = nodes.findIndex(node => node.matches('.tab-section-divider'));
@@ -113,6 +122,12 @@ try {
     await screenshot('kept');
   });
   await check('Clear closes temporary tabs only', async () => {
+    const extra = await cdp.evaluate(shell, `(async () => {
+      const other = await hydra.workspaces.createTab('data:text/html,<title>Another temporary tab</title>');
+      const child = await hydra.workspaces.createTab('data:text/html,<title>News child</title>', 'News child', ${JSON.stringify(news)});
+      return [other.id, child.id];
+    })()`);
+    for (const id of [news, ...extra]) await slowClose(id);
     // Clear is revealed on hover; the rule spans the divider otherwise.
     const ruleWidth = () => cdp.evaluate(shell, `${element('.tab-section-rule')}.getBoundingClientRect().width / ${element('.tab-section-divider')}.getBoundingClientRect().width`);
     const clearOpacity = () => cdp.evaluate(shell, `getComputedStyle(${element('.tab-section-clear')}).opacity`);
@@ -123,12 +138,39 @@ try {
     await until('Clear revealed on hover', async () => await clearOpacity() === '1');
     await screenshot('divider-hover');
     await click('.tab-section-clear');
-    await until('temporary cleared', async () => !Object.hasOwn(await saved(), news));
+    await until('temporary cleared', async () => (await sections()).temporary.length === 0);
     const s = await sections();
     assert.deepEqual(s.permanent, [board, docs]); assert.deepEqual(s.temporary, []);
+    assert.equal(await cdp.evaluate(shell, `!!${element('[role="alert"]')}`), false);
     assert.equal(await cdp.evaluate(shell, `!!${element('.tab-section-clear')}`), false, 'Clear hides with no temporary tabs');
     assert.equal(await cdp.evaluate(shell, `!!${element('.tab-section-divider')}`), true, 'divider stays as a drop target');
     await screenshot('cleared');
+  });
+  await check('closing a parent closes all native subtabs without errors', async () => {
+    for (let round = 0; round < 3; round++) {
+      const ids = await cdp.evaluate(shell, `(async () => {
+        const parent = await hydra.workspaces.createTab('data:text/html,<title>Parent ${round}</title>');
+        const ids = [parent.id];
+        for (let i = 0; i < 3; i++) ids.push((await hydra.workspaces.createTab('data:text/html,<title>Child ${round}-' + i + '</title>', 'Child', parent.id)).id);
+        return ids;
+      })()`);
+      for (const id of ids) await slowClose(id);
+      await cdp.evaluate(shell, `hydra.workspaces.closeTab(${JSON.stringify(ids[0])})`);
+      await until('all delayed group tabs closed', () => cdp.evaluate(shell, `!hydra.database.snapshot().tabs.some(tab => ${JSON.stringify(ids)}.includes(tab.id))`));
+    }
+    assert.equal(await cdp.evaluate(shell, `!!${element('[role="alert"]')}`), false);
+  });
+  await check('Clear closes the final native tabs and keeps the shell usable', async () => {
+    await cdp.evaluate(shell, `hydra.workspaces.closeTab(${JSON.stringify(docs)})`);
+    await cdp.evaluate(shell, `(async () => {
+      for (let i = 0; i < 4; i++) await hydra.workspaces.createTab('data:text/html,<title>Temporary</title>');
+    })()`);
+    await click('.tab-section-clear');
+    await until('all native tabs closed', async () => (await sections()).temporary.length === 0);
+    assert.equal(await cdp.evaluate(shell, `!!${element('[role="alert"]')}`), false);
+    assert.deepEqual((await sections()).permanent, [board]);
+    const opened = await cdp.evaluate(shell, `hydra.workspaces.createTab('about:blank')`);
+    await cdp.evaluate(shell, `hydra.workspaces.closeTab(${JSON.stringify(opened.id)})`);
   });
   console.log(artifacts);
 } finally {

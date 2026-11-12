@@ -1,6 +1,6 @@
 export async function reviewRequest(req, res, service, token, pathname) {
   if (!pathname.startsWith('/api/reviews/')) return false;
-  const match = pathname.match(/^\/api\/reviews\/([0-9a-f-]{36})\/(diff|live-diff|retry|refresh|prepare-merge|merge|screenshot-\d+\.png)$/);
+  const match = pathname.match(/^\/api\/reviews\/([0-9a-f-]{36})\/(diff|live-diff|retry|refresh|prepare-merge|merge|(?:round-[0-9a-f-]{36}-)?screenshot-\d+\.png)$/);
   if (!match) {res.writeHead(404).end(); return true;}
   const [, id, action] = match;
   // Images are same-origin resources, like the existing task screenshots.

@@ -81,3 +81,39 @@ await runSessionHost(process.argv[2], {
   service.input(id,'Still here\r'); await until(()=>text.includes('REPLY:Still here'));
   await service.merged(taskId); assert.equal((await store.session.fetch(sessionQuery))[0].state,'merged'); detach();
 });
+
+test('host read failures retry and restore authoritative activity without another agent event', async t => {
+  const {default: net} = await import('node:net');
+  const {createHash} = await import('node:crypto');
+  const key = crypto.randomUUID();
+  const address = `/tmp/factory-${process.getuid?.() || 0}-${createHash('sha256').update(key).digest('hex').slice(0, 24)}.sock`;
+  let failRead = true, reads = 0;
+  const server = net.createServer(socket => {
+    let buffer = '';
+    socket.on('data', data => {
+      buffer += data;
+      let end;
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        const message = JSON.parse(buffer.slice(0, end)); buffer = buffer.slice(end + 1);
+        let result = {running: true, activity: 'idle', threadId: 'thread', length: 0};
+        if (message.method === 'runtime') result = {args: []};
+        if (message.method === 'read') {
+          reads++;
+          if (failRead) {failRead = false; socket.write(JSON.stringify({id: message.id, error: 'Temporary read failure'}) + '\n'); continue;}
+          result = {running: true, data: 'recovered', next: 9};
+        }
+        socket.write(JSON.stringify({id: message.id, result}) + '\n');
+      }
+    });
+  });
+  await new Promise(resolve => server.listen(address, resolve));
+  const client = await connectSessionHost(key, {create: false});
+  t.after(async () => {client.detach(); await new Promise(resolve => server.close(resolve));});
+  const activities = [];
+  await client.runtime('claude', '/', value => activities.push(value), () => {}, () => {});
+  const pty = await client.launch('claude', [], {}, true);
+  let output = ''; pty.onData(data => {output += data;}); pty.onExit(() => {});
+  for (let i = 0; i < 150 && !output; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(reads >= 2); assert.match(output, /recovered/);
+  assert.deepEqual(activities, ['idle', 'unknown', 'idle']);
+});

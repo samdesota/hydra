@@ -1,6 +1,7 @@
 import type {JSX} from 'solid-js';
-export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'book' | 'more' | 'warning' | 'reload' | 'new-tab' | 'hierarchy' | 'board-add' | 'import' | 'menu' | 'history' | 'download' | 'puzzle' | 'pin';
+export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'book' | 'more' | 'warning' | 'reload' | 'new-tab' | 'hierarchy' | 'board-add' | 'import' | 'highlight' | 'menu' | 'history' | 'download' | 'puzzle' | 'pin';
 const paths: Record<IconName, () => JSX.Element> = {
+  highlight: () => <><path d="m9 15-3 3v2h4l3-3"/><path d="m9 15 8-8 3 3-8 8Z"/><path d="M15 21h6"/></>,
   menu: () => <path d="M4 7h16M4 12h16M4 17h16"/>,
   pin: () => <path d="M15 3l6 6-4 2-3 3 .5 4-1.5 1.5-8-8L6.5 6l4 .5 3-3ZM8 16l-5 5"/>,
   history: () => <><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4v4.5H8"/><path d="M12 8v4l3 2"/></>,

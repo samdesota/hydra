@@ -7,7 +7,7 @@ import {Icon} from './design-system';
 const PIN_TO_TOOLBAR = 2;
 export type MenuExtra = {label: string; run: () => void};
 
-// Extension context menus drawn by the shell (patch 0029) with Hydra's own items
+// Extension context menus drawn by the shell (patch 0030) with Hydra's own items
 // first. `open` returns false when the browser can't provide the menu, so callers
 // leave Chromium's native menu in place.
 export function createExtensionMenu(host: ExtensionHost) {

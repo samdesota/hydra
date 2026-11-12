@@ -153,8 +153,9 @@ async function start() {
     };
     const integrationViews = createIntegrationViews({
       agentRequest: agentApi,
-      open: (url, title) => act(async () => {
-        const existing = repository.snapshot().tabs.find(tab => tab.url === url);
+      replace: (url, title) => act(() => controller.replaceInternalUrl(selection().selectedId, url, title)),
+      open: (url, title, matches = (tabUrl: string) => tabUrl === url) => act(async () => {
+        const existing = repository.snapshot().tabs.find(tab => matches(tab.url));
         if (existing) await controller.selectTab(existing.id); else await controller.createTab(url, title);
       }),
       boards: () => {boardRevision(); return whiteboards.snapshot().map(board => ({id: board.id, title: board.title}));},

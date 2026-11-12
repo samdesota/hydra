@@ -10,3 +10,9 @@
 .screenshot-previous{left:10px}.screenshot-next{right:10px}
 .screenshot-lightbox>footer{text-align:center;padding:8px 12px 12px;color:var(--muted);font-size:11px}
 @media(max-width:540px){.screenshot-lightbox{width:calc(100vw - 16px);max-height:calc(100vh - 16px)}.screenshot-lightbox-stage{padding:8px 40px}.screenshot-lightbox-stage>button{padding:3px 7px}.screenshot-previous{left:4px}.screenshot-next{right:4px}}
+
+.screenshot-rounds{margin-bottom:18px;border-bottom:1px solid var(--line)}
+.screenshot-rounds>header,.screenshot-rounds nav{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.screenshot-rounds nav button{padding:3px 10px;border:1px solid var(--line);border-radius:4px;font-size:20px;color:var(--text);background:#26242d;cursor:pointer}
+.screenshot-rounds nav button:disabled{opacity:.35;cursor:default}
+.screenshot-rounds>p{font-size:11px}

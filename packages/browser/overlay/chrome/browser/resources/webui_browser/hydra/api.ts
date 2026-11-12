@@ -75,6 +75,43 @@ export async function connect(app: WebuiBrowserAppElement) {
     return guests.get(id)!;
   }
 
+  // Tab fullscreen hides the shell, including whiteboard cards. Chromium
+  // activates the requesting tab, so lift that embedded view into a
+  // full-window host and return it to its card on exit. Moving it within the
+  // app's shadow tree keeps layout current; moving into the content region's
+  // shadow tree leaves it laid out at the card's old bounds.
+  const stage = document.createElement('div');
+  stage.id = 'hydra-fullscreen';
+  stage.hidden = true;
+  Object.assign(stage.style, {position: 'fixed', inset: '0', zIndex: '2147483647', background: 'black'});
+  app.shadowRoot!.append(stage);
+  let lifted: {view: HTMLElement, host: ParentNode} | undefined;
+  function syncFullscreen() {
+    if (app.getAttribute('fullscreen-mode') === 'tab') {
+      if (lifted) return;
+      const active = region.activeWebview;
+      const view = active && embedded.get(active.tabId) === active ? active : [...embedded.entries()]
+          .find(([id]) => tabs.get(id)?.isActive)?.[1];
+      // Parked views wait in the content region and are not on screen.
+      if (!view?.parentNode || view.parentNode === region.shadowRoot) return;
+      lifted = {view, host: view.parentNode};
+      stage.hidden = false;
+      stage.moveBefore(view, null);
+      diagnostic('fullscreen-lift', {id: (view as any).tabId});
+    } else if (lifted) {
+      const {view, host} = lifted;
+      lifted = undefined;
+      stage.hidden = true;
+      if (view.parentNode !== stage) return;
+      // Return to the card, or park if the card went away meanwhile.
+      if ((host as Node).isConnected) host.moveBefore(view, null);
+      else region.shadowRoot.moveBefore(view, null);
+      diagnostic('fullscreen-restore', {id: (view as any).tabId});
+    }
+  }
+  new MutationObserver(syncFullscreen).observe(app, {attributes: true, attributeFilter: ['fullscreen-mode']});
+  changes.addEventListener('change', syncFullscreen);
+
   const api = Object.freeze({
     version: 1,
     changes,

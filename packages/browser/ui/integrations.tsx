@@ -3,15 +3,17 @@ import type {IntegrationCardRenderer} from '../../integrations/src/ui';
 import {Show, createMemo} from 'solid-js';
 import {bundledIntegrations, matchIntegrationTab, validateIntegrationCard} from '../../integrations/src/bundled';
 import {Library, Reader} from '../../epub/src/views';
+import {configureHighlightSync} from '../../epub/src/highlight-sync';
 import {epubManifest, passageSchema, passageContent, type Passage} from '../../epub/src/model';
 type UI = {tab: (route: string) => JSX.Element; card?: IntegrationCardRenderer};
-export function createIntegrationViews(options: {open: (url: string, title: string) => void; boards: () => {id: string; title: string}[]; place: (passage: Passage, boardId: string) => Promise<void>;
+export function createIntegrationViews(options: {open: (url: string, title: string, matches?: (tabUrl: string) => boolean) => void; replace: (url: string, title: string) => void; boards: () => {id: string; title: string}[]; place: (passage: Passage, boardId: string) => Promise<void>;
   agentRequest: <T>(path: string, body?: unknown) => Promise<T>; whiteboard: (id: string) => JSX.Element; agent: (id: string) => JSX.Element}) {
+  configureHighlightSync(options.agentRequest);
   // Each entry supplies its own components; the shell and whiteboard only
   // dispatch through these interfaces. Registration is bundled for now.
   const views = new Map<string, UI>([
     ['hydra.whiteboard', {tab: options.whiteboard}], ['hydra.agent', {tab: options.agent}],
-    [epubManifest.id, {tab: route => route === 'library' ? <Library open={options.open} agentRequest={options.agentRequest}/> : <Reader bookId={route} {...options}/>,
+    [epubManifest.id, {tab: route => route.startsWith('library') ? <Library section={route === 'library/highlights' ? 'highlights' : 'books'} open={options.open} replace={options.replace} agentRequest={options.agentRequest}/> : <Reader bookId={route} {...options}/>,
       card: props => {
         const passage = createMemo(() => passageSchema.parse(validateIntegrationCard(props.card().content).data));
         // Initial position is read once by BookFrame. Saving a location must not

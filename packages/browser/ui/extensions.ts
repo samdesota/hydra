@@ -6,7 +6,7 @@ import {createSignal, onCleanup, onMount} from 'solid-js';
 // (favorite tiles and the sidebar menu) instead of re-implementing actions.
 // `hasIcon` is false for actions Chrome keeps off its toolbar: Chromium sends no icon for those.
 export type ExtensionAction = {id: string; name: string; element: HTMLElement; hasIcon: boolean};
-// A native context menu item as provided by patch 0029 (extensions_bar.mojom MenuItem).
+// A native context menu item as provided by patch 0030 (extensions_bar.mojom MenuItem).
 export type NativeMenuItem = {commandId: number; type: 'command' | 'check' | 'radio' | 'separator' | 'submenu' | 'title';
   label: string; enabled: boolean; checked: boolean; children: NativeMenuItem[]};
 type RawMenuItem = {commandId: number; type: number; label: string; enabled: boolean; checked: boolean; children: RawMenuItem[]};
@@ -52,7 +52,7 @@ export function createExtensionHost(app: HTMLElement & {shadowRoot: ShadowRoot})
     if (bar()?.shadowRoot) watch(); else customElements.whenDefined('webui-browser-extensions-bar').then(() => requestAnimationFrame(watch));
     onCleanup(() => observer.disconnect());
   });
-  // The bar's Mojo handler; patch 0029 adds menu-as-data calls to it.
+  // The bar's Mojo handler; patch 0030 adds menu-as-data calls to it.
   const handler = () => (bar() as unknown as {handler?: BarHandler} | null)?.handler;
   return {
     actions,

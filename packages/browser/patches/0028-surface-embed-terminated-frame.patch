@@ -1,0 +1,90 @@
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -3691,6 +3691,14 @@
+   // `view_` change, including speculative render frame host and the ones in
+   // prerender and BFCache.
+   for (auto* rfh : GetOutermostMainFramesForViewChange()) {
++    // Navigation must replace terminated frames. Reattaching a surface must
++    // not revive their RenderView or create a widget view for the old frame.
++    // Normal renderer shutdown also sets this flag, but IsCrashed() is false.
++    // Reviving the view would leave it live while its RFH needs replacement,
++    // reaching GetReplacementFrameToken without a main-frame proxy on navigation.
++    if (rfh->must_be_replaced_for_crash()) {
++      continue;
++    }
+     auto* render_manager = rfh->frame_tree_node()->render_manager();
+     RenderViewHostImpl* rvh = rfh->render_view_host();
+     render_manager->InitRenderView(rfh->GetSiteInstance()->group(), rvh,
+--- a/content/browser/surface_embed/surface_embed_connector_impl_browsertest.cc
++++ b/content/browser/surface_embed/surface_embed_connector_impl_browsertest.cc
+@@ -18,6 +18,7 @@
+ #include "content/browser/renderer_host/render_frame_host_impl.h"
+ #include "content/browser/renderer_host/render_widget_host_view_child_frame.h"
+ #include "content/browser/web_contents/web_contents_impl.h"
++#include "content/public/browser/render_process_host.h"
+ #include "content/public/browser/visibility.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/test/browser_test.h"
+@@ -1602,4 +1603,62 @@
+   EXPECT_EQ(CachedParentAXTreeID(new_child_rfh), ui::AXTreeIDUnknown());
+ }
+ 
++// Fast shutdown leaves a retained WebContents with a terminated main frame,
++// but IsCrashed() is false. SurfaceEmbedHost's crash guard therefore does not
++// prevent it from attaching (for example, after a shell reload).
++IN_PROC_BROWSER_TEST_F(SurfaceEmbedConnectorImplBrowserTest,
++                       AttachAfterNormalRendererExitThenNavigate) {
++  ASSERT_TRUE(embedded_test_server()->Start());
++  auto* parent = GetParentWebContents();
++  ASSERT_TRUE(NavigateToURL(
++      parent, embedded_test_server()->GetURL("a.com", "/title1.html")));
++  testing::NiceMock<MockSurfaceEmbedConnectorDelegate> delegate;
++  auto child = WebContents::Create(
++      WebContents::CreateParams(parent->GetBrowserContext()));
++  const GURL first = embedded_test_server()->GetURL("b.com", "/title1.html");
++  ASSERT_TRUE(NavigateToURL(child.get(), first));
++  auto* old_rfh = static_cast<RenderFrameHostImpl*>(child->GetPrimaryMainFrame());
++  const auto old_id = old_rfh->GetGlobalId();
++  auto* process = old_rfh->GetProcess();
++  ASSERT_NE(process, parent->GetPrimaryMainFrame()->GetProcess());
++  RenderProcessHostWatcher exited(
++      process, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
++  ASSERT_TRUE(process->FastShutdownIfPossible());
++  exited.Wait();
++  ASSERT_TRUE(old_rfh->must_be_replaced_for_crash());
++  ASSERT_FALSE(old_rfh->IsRenderFrameLive());
++  ASSERT_FALSE(child->IsCrashed());
++
++  SurfaceEmbedConnector::Attach(child.get(), parent->GetPrimaryMainFrame(),
++                                &delegate);
++  // Attaching must not recreate the old frame or start its renderer.
++  EXPECT_FALSE(old_rfh->IsRenderFrameLive());
++  EXPECT_TRUE(old_rfh->must_be_replaced_for_crash());
++  EXPECT_FALSE(child->GetRenderWidgetHostView());
++  auto* connector = static_cast<SurfaceEmbedConnectorImpl*>(
++      child->GetSurfaceEmbedConnector());
++  ASSERT_TRUE(connector);
++  // Supply the visual properties normally delivered by the embed plugin.
++  display::ScreenInfo screen_info;
++  screen_info.display_id = 1;
++  screen_info.device_scale_factor = 1.0f;
++  screen_info.rect = gfx::Rect(800, 600);
++  screen_info.available_rect = gfx::Rect(800, 600);
++  SetScreenInfos(connector, display::ScreenInfos(screen_info));
++  SetLocalSurfaceId(connector,
++                   viz::LocalSurfaceId(1, base::UnguessableToken::Create()));
++  if (auto* view = child->GetRenderWidgetHostView()) {
++    static_cast<RenderWidgetHostViewBase*>(view)->UpdateScreenInfo();
++  }
++
++  const GURL second = embedded_test_server()->GetURL("b.com", "/title2.html");
++  ASSERT_TRUE(NavigateToURL(child.get(), second));
++  EXPECT_NE(old_id, child->GetPrimaryMainFrame()->GetGlobalId());
++  EXPECT_TRUE(child->GetPrimaryMainFrame()->IsRenderFrameLive());
++  ASSERT_TRUE(NavigateToURL(
++      child.get(), embedded_test_server()->GetURL("c.com", "/title1.html")));
++  EXPECT_EQ(connector, child->GetSurfaceEmbedConnector());
++  SurfaceEmbedConnector::Detach(child.get());
++}
++
+ }  // namespace content

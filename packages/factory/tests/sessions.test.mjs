@@ -310,3 +310,22 @@ test('Claude selection is persisted, validated, and reused on stop/resume', asyn
   assert.ok(runtime.launches[1].args.includes(threadId));
   assert.equal((await store.session.fetch(sessionQuery))[0].snapshot.provider, 'claude');
 });
+
+test('resume preserves runtime activity and thread identity after starting the new terminal', async t => {
+  const terminal = fake(); let notify;
+  const f = await fixture(t, terminal.launch, async (bin, cwd, activity) => {
+    notify = activity; activity('idle', 'saved-thread');
+    return {args: [], close: async () => {}};
+  });
+  const session = await f.service.start({id: crypto.randomUUID(), taskId: f.taskId, revision: 1, provider: 'claude'});
+  const row = async () => (await f.store.session.fetch(sessionQuery))[0];
+  await eventually(async () => (await row()).activity === 'idle');
+  await f.service.stop(session.id);
+  await eventually(async () => (await row()).state === 'stopped');
+  await f.service.resume(session.id);
+  await eventually(async () => (await row()).activity === 'idle');
+  assert.equal((await row()).state, 'running');
+  assert.equal((await row()).snapshot.threadId, 'saved-thread');
+  notify('working', 'saved-thread');
+  await eventually(async () => (await row()).activity === 'working');
+});

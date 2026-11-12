@@ -204,7 +204,7 @@ try {
     const items = await evaluate(`Array.from(${root}.querySelectorAll('#hydra-sidebar-menu > button')).map(button => button.textContent.trim())`);
     assert.deepEqual(items, ['Manage extensions', 'History', 'Downloads', 'Settings']);
     await screenshot('menu');
-    // Patch 0029: extension context menus are drawn by the shell, with Hydra's items first.
+    // Patch 0030: extension context menus are drawn by the shell, with Hydra's items first.
     if (await evaluate(`typeof ${element('#extensionsBar')}.handler?.getContextMenu === 'function'`)) {
       const p = await point('.sidebar-menu-extension');
       for (const type of ['mousePressed', 'mouseReleased']) await mouse(type, p, {button: 'right', clickCount: 1});
@@ -226,7 +226,7 @@ try {
       await cdp.send('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27}, shell);
       await click('.sidebar-menu-trigger');
       await until('menu open', () => evaluate(`${element('#hydra-sidebar-menu')}.matches(':popover-open')`));
-    } else {results.push({name: 'shell extension context menu', skipped: true, reason: 'binary predates patch 0029'}); console.log('SKIP shell extension context menu: binary predates patch 0029');}
+    } else {results.push({name: 'shell extension context menu', skipped: true, reason: 'binary predates patch 0030'}); console.log('SKIP shell extension context menu: binary predates patch 0030');}
     await drag('.sidebar-menu-extension', `.favorite-tile[data-drag-id="${docs}"]`);
     const favoriteId = `${home}/${extensionId}`;
     await until('extension favorite', async () => JSON.stringify(await favorites()) === JSON.stringify([favoriteId, docs]));

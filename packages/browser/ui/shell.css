@@ -83,7 +83,9 @@
 #hydra-shell .ds-dialog::backdrop { background: oklch(.2 .015 var(--ds-hue) / .35); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
 .dialog-error { font-size: 12px; color: var(--ds-danger); }
-:host([fullscreen-mode='tab']) #hydra-shell, :host([fullscreen-mode='tab']) #extensionsBar { display: none; }
+/* Hide, don't remove: display:none would tear down embedded card pages' surface connectors. */
+:host([fullscreen-mode='tab']) #extensionsBar { display: none; }
+:host([fullscreen-mode='tab']) #hydra-shell, :host([fullscreen-mode='tab']) #hydra-shell * { visibility: hidden !important; pointer-events: none !important; }
 :host([fullscreen-mode='tab']) #main { inset: 0; border: 0; border-radius: 0; visibility: visible; }
 
 .workspace-menu {
@@ -333,7 +335,7 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .hydra-tooltip kbd { font: 10.5px ui-monospace, monospace; color: var(--ds-text-muted); border: 1px solid var(--ds-border); border-radius: 4px; padding: 0 4px; }
 @media (prefers-reduced-motion: reduce) { .workspace-pill, .workspace-pill-name, .favorite-tile { transition: none; } }
 
-/* Extension context menus drawn by the shell (patch 0029); submenus open as flyouts. */
+/* Extension context menus drawn by the shell (patch 0030); submenus open as flyouts. */
 .extension-menu, .extension-menu-panel { width: 248px; padding: 5px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-lg); background: var(--ds-surface-raised); color: var(--ds-text); box-shadow: var(--ds-shadow-lg); font: 12px/1.4 var(--ds-font); }
 .extension-menu { position: fixed; inset: auto; margin: 0; overflow: visible; pointer-events: auto; -webkit-app-region: no-drag; }
 .extension-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px 8px 6px; border: 0; border-radius: var(--ds-radius-sm); background: transparent; color: inherit; text-align: left; font: inherit; cursor: default; }

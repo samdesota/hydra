@@ -383,6 +383,24 @@ try {
     await screenshot('recovered-shell');
     await crash;
   });
+  await check('surviving tab navigates with history after shell recovery', async () => {
+    const sameSite = origin + '/recovered';
+    const crossSite = origin.replace('127.0.0.1', 'localhost') + '/recovered';
+    const committed = url => until('recovered tab navigation', () => cdp.evaluate(page,
+      `location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`));
+    for (const url of [sameSite, crossSite]) {
+      await cdp.evaluate(shell,
+        `hydra.tabs.navigate(${JSON.stringify(first.id)}, ${JSON.stringify(url)})`);
+      await committed(url);
+    }
+    await cdp.evaluate(shell, `hydra.tabs.back(${JSON.stringify(first.id)})`);
+    await committed(sameSite);
+    await cdp.evaluate(shell, `hydra.tabs.forward(${JSON.stringify(first.id)})`);
+    await committed(crossSite);
+    assert.equal(await cdp.evaluate(shell,
+      `hydra.tabs.list().some(tab => tab.id === ${JSON.stringify(first.id)})`), true);
+    assert.equal((await cdp.send('Target.getTargetInfo', {targetId: pageTarget})).targetInfo.url, crossSite);
+  });
   console.log(skipExtensionUi ? 'Selected smoke tests passed; exclusions are recorded in results.json.' : 'All smoke tests passed.');
 } catch (error) {
   console.error(error.stack);

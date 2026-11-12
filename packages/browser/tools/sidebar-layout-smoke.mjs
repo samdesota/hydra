@@ -233,9 +233,42 @@ try {
     await until('tile hosts the extension button', () => evaluate(`!!${element(`.favorite-tile[data-drag-id="${favoriteId}"] webui-browser-extension`)}`));
     assert.equal(await evaluate(`${element('#hydra-sidebar-menu')}.matches(':popover-open')`), false, 'the menu steps aside for the drag');
     await away(); await screenshot('extension-favorite');
+    const tile = `.favorite-tile[data-drag-id="${favoriteId}"]`;
+    const popupTargets = async () => (await cdp.send('Target.getTargets')).targetInfos.filter(info =>
+      info.type !== 'tab' && info.url === `chrome-extension://${extensionId}/popup.html`);
+    await evaluate(`(() => {
+      window.extensionClickCount = 0;
+      ${element(tile + ' webui-browser-extension')}.shadowRoot.querySelector('cr-button')
+        .addEventListener('click', () => window.extensionClickCount++);
+    })()`);
+    for (const [name, x, y] of [['left', 2, null], ['right', -2, null], ['top', null, 2], ['bottom', null, -2], ['icon', null, null]]) {
+      await check(`pinned extension opens once from ${name}`, async () => {
+        const p = await evaluate(`(() => {const r = ${element(tile)}.getBoundingClientRect();
+          return {x: r.x + (${x} === null ? r.width / 2 : ${x} < 0 ? r.width + ${x} : ${x}),
+            y: r.y + (${y} === null ? r.height / 2 : ${y} < 0 ? r.height + ${y} : ${y})};})()`);
+        const before = await evaluate('window.extensionClickCount');
+        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await mouse(type, p, {button: 'left', clickCount: 1});
+        const targets = await until('extension popup', async () => {const rows = await popupTargets(); return rows.length ? rows : null;});
+        assert.equal(targets.length, 1);
+        const popup = await cdp.attach(targets[0].targetId);
+        await until('popup content', () => cdp.evaluate(popup, "document.querySelector('h1')?.textContent === 'Extension popup works'"));
+        assert.equal(await evaluate('window.extensionClickCount'), before + 1, 'one native activation per click');
+        if (name === 'left') {
+          await screenshot('extension-padding-click');
+          const {data} = await cdp.send('Page.captureScreenshot', {format: 'png'}, popup);
+          const file = path.join(artifacts, 'extension-popup.png');
+          await writeFile(file, Buffer.from(data, 'base64')); console.log(file);
+        }
+        await cdp.send('Target.closeTarget', {targetId: targets[0].targetId});
+        await until('popup closed', async () => (await popupTargets()).length === 0);
+      });
+    }
+    const clicksBeforeDrag = await evaluate('window.extensionClickCount');
     await drag(`.favorite-tile[data-drag-id="${favoriteId}"]`, `.tab-list [data-tab-id="${news}"]`);
     await until('extension unpinned', async () => JSON.stringify(await favorites()) === JSON.stringify([docs]));
     await until('extension back in the menu', () => evaluate(`!!${element(`.sidebar-menu-extension[data-drag-id="${extensionId}"] webui-browser-extension`)}`));
+    assert.equal(await evaluate('window.extensionClickCount'), clicksBeforeDrag, 'dragging does not activate the extension');
+    assert.equal((await popupTargets()).length, 0, 'dragging does not open a popup');
   });
   await check('dragging a favorite back into the list removes it from Favorites', async () => {
     // Dropping on the divider keeps the tab above it (dropping on a tab's middle would nest it).

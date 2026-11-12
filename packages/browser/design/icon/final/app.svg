@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">Hydra</title>
+  <desc id="desc">The original three slanted sage bars on a warm ivory macOS tile.</desc>
+  <defs>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#253d30" flood-opacity=".18"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#f6f6f2" filter="url(#shadow)"/>
+  <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#ffffff" stroke-width="4" stroke-opacity=".8"/>
+  <g transform="translate(352 292) scale(20) rotate(-15 8 11)" fill="#426a50">
+    <rect y="2.5" width="4" height="17" rx="2"/>
+    <rect x="6" width="4" height="22" rx="2"/>
+    <rect x="12" y="10" width="4" height="12" rx="2"/>
+  </g>
+</svg>

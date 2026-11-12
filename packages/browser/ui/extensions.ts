@@ -57,6 +57,14 @@ export function createExtensionHost(app: HTMLElement & {shadowRoot: ShadowRoot})
   return {
     actions,
     element: (id: string) => known.get(id),
+    /** Forward surrounding tile clicks through Chromium's existing action button. */
+    click(id: string, event: MouseEvent) {
+      const element = known.get(id);
+      // Icon clicks already reached the native button. This also prevents the
+      // forwarded click from activating it again when it bubbles to the tile.
+      if (!element || event.composedPath().includes(element)) return;
+      element.shadowRoot?.querySelector<HTMLElement>('cr-button')?.click();
+    },
     /** Whether the browser can provide extension context menus as data. */
     canReadMenus: () => typeof handler()?.getContextMenu === 'function',
     async menu(id: string) {return ((await handler()?.getContextMenu?.(id))?.items || []).map(toItem);},

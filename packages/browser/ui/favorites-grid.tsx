@@ -79,6 +79,7 @@ export function FavoritesGrid(props: {
           return <div class="favorite-tile" role="listitem" data-drag-id={id} data-drag-surface="favorites"
             classList={{selected: props.selectedId === id, dimmed: props.filtering && !(tab() ? props.matches(tab()!) : false), 'item-drag-source': props.drag.moving().includes(id)}}
             onPointerDown={event => props.drag.start(event, id)} onContextMenu={event => context(event, id)}
+            onClick={event => {if (!tab() && !props.preview && !props.drag.suppress()) props.extensions.click(favoriteExtensionId({id}), event);}}
             // Extension buttons would show Chromium's native menu; show the shell's menu first.
             on:contextmenu={{capture: true, handleEvent: (event: MouseEvent) => {if (!tab()) void props.extensionMenu.open(event, favoriteExtensionId({id}),
               [{label: 'Remove from favorites', run: () => props.unfavorite(id)}]);}}}>

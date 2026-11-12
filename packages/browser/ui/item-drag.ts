@@ -3,23 +3,24 @@ import {folderTree} from './folder-tree';
 import {planMove, moveDescription, type MoveIntent, type MoveState} from './move-plan';
 
 type Box = {left:number; top:number; right:number; bottom:number; width:number; height:number};
-type Slot = {id:string; surface:'sidebar'|'bar'; box:Box; element:HTMLElement};
+type Slot = {id:string; surface:'sidebar'|'bar'|'favorites'|'extensions'; box:Box; element:HTMLElement};
 const inside=(b:Box,x:number,y:number)=>x>=b.left && x<=b.right && y>=b.top && y<=b.bottom;
-const structure=(state:MoveState)=>JSON.stringify([state.tabs.map(t=>[t.id,t.workspaceId,t.parentTabId,t.position]),state.folders.map(f=>[f.id,f.workspaceId,f.position]),state.folderTabs]);
+const structure=(state:MoveState)=>JSON.stringify([state.tabs.map(t=>[t.id,t.workspaceId,t.parentTabId,t.position,t.temporary===1]),state.folders.map(f=>[f.id,f.workspaceId,f.position]),state.folderTabs,(state.favorites||[]).map(f=>[f.id,f.position])]);
 export type ItemDrag = ReturnType<typeof createItemDrag>;
 export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<MoveState>; workspace:Accessor<string>; commit:(intent:MoveIntent)=>Promise<void>; report:(error:unknown)=>void}) {
   const [preview,setPreview]=createSignal<MoveState|null>(null);
   const [active,setActive]=createSignal(false), [pending,setPending]=createSignal(false);
   const [moving,setMoving]=createSignal<string[]>([]), [announcement,setAnnouncement]=createSignal('');
   const [expanded,setExpanded]=createSignal(new Set<string>());
+  // With no favorites, dragging above the first row reveals an in-flow favorites target.
+  const [revealFavorites,setRevealFavorites]=createSignal(false);
   const [keyboard,setKeyboard]=createSignal<{ids:string[]; focusId:string}|null>(null);
   const [keyboardError,setKeyboardError]=createSignal('');
-  let ids:string[]=[], slots:Slot[]=[], base:MoveState|undefined, signature='', target:MoveIntent|undefined;
+  let ids:string[]=[], slots:Slot[]=[], divider:Box|undefined, base:MoveState|undefined, signature='', target:MoveIntent|undefined;
   let pointer:{id:number;x:number;y:number;startX:number;startY:number;offsetX:number;offsetY:number;source:HTMLElement}|undefined;
   let layer:HTMLDivElement|undefined, ghost:HTMLDivElement|undefined, hint:HTMLDivElement|undefined;
   let marked:HTMLElement|undefined, frame=0, suppress=false, hoverId='', hoverSince=0, lastTarget='', focusId='';
   let initialExpanded=new Set<string>(), initialWorkspace='';
-  let workspaceMenu:HTMLElement|undefined;
   const setOpen=(id:string,open:boolean)=>setExpanded(old=>{const next=new Set(old);open?next.add(id):next.delete(id);return next;});
   const animations=new Map<HTMLElement,Animation>();
   const elements=()=>[...options.root().querySelectorAll<HTMLElement>('[data-drag-id][data-drag-surface]')];
@@ -46,6 +47,10 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
     // Cache the unprojected layout; animated rows never determine their own targets.
     const previous=preview(); setPreview(null);
     slots=elements().map(element=>({id:element.dataset.dragId!,surface:element.dataset.dragSurface as Slot['surface'],box:visualBox(element),element}));
+    // The section boundary spans the divider and the New tab row beneath it.
+    const rule=options.root().querySelector<HTMLElement>('[data-section-divider]'),below=options.root().querySelector<HTMLElement>('.tab-list .new-tab');
+    divider=rule?visualBox(rule):undefined;
+    if(divider&&below){const extra=visualBox(below);divider={...divider,bottom:extra.bottom,height:extra.bottom-divider.top};}
     setPreview(previous);
   }
   function clearMarks(){marked?.removeAttribute('data-item-drop');marked=undefined;if(hint)hint.hidden=true;}
@@ -56,9 +61,9 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
   function cleanup(cancelled=false) {
     const old=pointer;pointer=undefined;cancelAnimationFrame(frame);clearMarks();
     if(old && layer?.hasPointerCapture(old.id))layer.releasePointerCapture(old.id);
-    layer?.remove();layer=ghost=hint=undefined;workspaceMenu?.hidePopover();workspaceMenu=undefined;
+    layer?.remove();layer=ghost=hint=undefined;
     animate(()=>{setPreview(null);setMoving([]);if(cancelled)setExpanded(initialExpanded);});
-    setActive(false);setKeyboard(null);target=undefined;base=undefined;lastTarget='';hoverId='';
+    setActive(false);setRevealFavorites(false);setKeyboard(null);target=undefined;base=undefined;lastTarget='';hoverId='';
     setTimeout(()=>{suppress=false;},0);focusMoved();
   }
   async function settleGhost() {
@@ -96,18 +101,42 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
     clone.removeAttribute('data-drag-id');clone.removeAttribute('data-drag-surface');clone.removeAttribute('data-item-id');clone.removeAttribute('data-tab-id');clone.removeAttribute('data-subtab-id');
     clone.style.cssText='';clone.classList.remove('item-drag-source','subtab-row');
     clone.querySelectorAll('.tab-close,.subtab-close,.folder-close,.subtab-toggle,[id]').forEach(node=>{if(node.hasAttribute('id'))node.removeAttribute('id');else node.remove();});
+    // Extension buttons are live Chromium elements; preview them as static icons.
+    const live=[...pointer.source.querySelectorAll<HTMLElement>('webui-browser-extension')];
+    clone.querySelectorAll('webui-browser-extension').forEach((node,i)=>{const icon=document.createElement('icon-from-table') as HTMLElement&{iconHandle?:unknown};icon.iconHandle=(live[i] as unknown as {iconHandle?:unknown})?.iconHandle;icon.className='extension-icon-copy';node.replaceWith(icon);});
     ghost.append(clone);ghost.setAttribute('aria-hidden','true');ghost.inert=true;
     if(ids.length>1){const count=document.createElement('span');count.className='folder-drag-count';count.textContent=`${ids.length} items`;ghost.append(count);}
     hint=document.createElement('div');hint.className='item-drag-hint';hint.setAttribute('role','tooltip');hint.hidden=true;
     layer.append(ghost,hint);options.root().append(layer);layer.showPopover();layer.setPointerCapture(pointer.id);
     layer.addEventListener('lostpointercapture',()=>{if(pointer&&!pending())cancel();});
     setActive(true);setMoving(ids);suppress=true;setAnnouncement(`Moving ${ids.length===1?'item':`${ids.length} items`}. Escape cancels.`);
+    // Drop zones revealed by an active drag (empty Favorites) can shift the list; measure the settled layout.
+    measure();
     frame=requestAnimationFrame(tick);
   }
   function candidate():{intent:MoveIntent;slot?:Slot;center?:boolean;after?:boolean;horizontal?:boolean}|undefined {
     if(!pointer||!base)return;
     const {x,y}=pointer,tree=folderTree(base),workspace=options.workspace();
-    const move=(containerId:string|null,beforeId:string|null,workspaceId=workspace):MoveIntent=>({kind:'move',ids,workspaceId,containerId,beforeId});
+    // Extensions (ids outside the tab tree) only live in favorites.
+    const extension=ids.length===1&&!tree.byId.has(ids[0]);
+    const zone=[...options.root().querySelectorAll<HTMLElement>('[data-favorites-zone]')].find(zone=>inside(zone.getBoundingClientRect(),x,y));
+    if(zone){
+      if(ids.length!==1)return;
+      const tiles=slots.filter(row=>row.surface==='favorites'&&row.id!==ids[0]);
+      const before=tiles.find(row=>y<row.box.top||(y<=row.box.bottom&&x<row.box.left+row.box.width/2));
+      if(!tiles.length){marked=zone;zone.setAttribute('data-item-drop','');}
+      return{intent:{kind:'favorite',id:ids[0],workspaceId:workspace,...(extension?{extension:true}:{}),beforeId:before?.id||null}};
+    }
+    if(extension){
+      const sidebar=options.root().querySelector<HTMLElement>('.sidebar');
+      const favorite=(base.favorites||[]).some(row=>row.id===ids[0]);
+      return favorite&&sidebar&&inside(sidebar.getBoundingClientRect(),x,y)?{intent:{kind:'unfavorite',id:ids[0]}}:undefined;
+    }
+    const move=(containerId:string|null,beforeId:string|null,workspaceId=workspace,temporary?:boolean):MoveIntent=>{
+      // Folders always stay permanent; a drop among temporary tabs appends them above the divider.
+      if(temporary&&!containerId&&ids.some(id=>base!.folders.some(folder=>folder.id===id)))return{kind:'move',ids,workspaceId,containerId,beforeId:null,temporary:false};
+      return{kind:'move',ids,workspaceId,containerId,beforeId,...(temporary===undefined?{}:{temporary})};
+    };
     const bar=options.root().querySelector<HTMLElement>('.subtab-bar');
     if(bar&&inside(bar.getBoundingClientRect(),x,y)){
       const all=slots.filter(row=>row.surface==='bar'),home=all[0];if(!home)return;
@@ -116,19 +145,21 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
       const before=children.find(row=>x<row.box.left+row.box.width/2);
       return{intent:move(home.id,before?.id||null),slot:before||children.at(-1)||home,after:!before,horizontal:true};
     }
-    const trigger=options.root().querySelector<HTMLElement>('.workspace-selector-trigger');
-    if(trigger&&inside(trigger.getBoundingClientRect(),x,y)){
-      workspaceMenu=options.root().querySelector<HTMLElement>('.workspace-selector-menu')||undefined;
-      if(workspaceMenu&&!workspaceMenu.matches(':popover-open')){workspaceMenu.showPopover();layer?.hidePopover();layer?.showPopover();}
-      return;
-    }
     const ws=[...options.root().querySelectorAll<HTMLElement>('[data-workspace-id]')].find(row=>inside(row.getBoundingClientRect(),x,y));
     if(ws){marked=ws;ws.setAttribute('data-item-drop','');return{intent:move(null,null,ws.dataset.workspaceId!),center:true};}
     const list=options.root().querySelector<HTMLElement>('.tab-list');
     if(!list||!inside(list.getBoundingClientRect(),x,y))return;
+    // The divider is a boundary, not a target: just above the line appends to the
+    // kept section, just below it (including the New tab row) starts the temporary one.
+    if(divider&&inside(divider,x,y)){
+      const rule=options.root().querySelector<HTMLElement>('[data-section-divider]')!.getBoundingClientRect();
+      if(y<rule.top+rule.height/2)return{intent:move(null,null,workspace,false)};
+      const first=tree.children(workspace,null).find(row=>!ids.includes(row.id)&&base!.tabs.some(tab=>tab.id===row.id&&tab.temporary===1));
+      return{intent:move(null,first?.id||null,workspace,true)};
+    }
     const sidebar=slots.filter(row=>row.surface==='sidebar');
     const hit=sidebar.find(row=>inside(row.box,x,y)) || (sidebar.length && y<=sidebar.at(-1)!.box.bottom ? sidebar.reduce((nearest,row)=>Math.abs(y-(row.box.top+row.box.height/2))<Math.abs(y-(nearest.box.top+nearest.box.height/2))?row:nearest) : undefined);
-    if(!hit)return{intent:move(null,null)};
+    if(!hit)return{intent:move(null,null,workspace,!divider||y>divider.bottom)};
     const row=tree.byId.get(hit.id);if(!row)return;
     const isFolder=base.folders.some(f=>f.id===row.id),isParent=base.tabs.some(t=>t.id===row.id&&!t.parentTabId);
     if((isFolder||isParent)&&y>hit.box.top+hit.box.height*.25&&y<hit.box.bottom-hit.box.height*.25){return{intent:move(hit.id,null),slot:hit,center:true};}
@@ -138,7 +169,8 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
     const siblings=tree.children(workspace,container).filter(row=>!ids.includes(row.id));
     const index=siblings.findIndex(row=>row.id===anchor),after=y>=hit.box.top+hit.box.height/2;
     const before=after?siblings[index+1]?.id:anchor;
-    return{intent:move(container,before||null),slot:hit,after};
+    const section=container?undefined:hit.element.dataset.section==='temporary';
+    return{intent:move(container,before||null,workspace,section),slot:hit,after};
   }
   function project(intent:MoveIntent|undefined) {
     const key=JSON.stringify(intent);
@@ -154,6 +186,12 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
     if(!pointer||!ghost||!base)return;
     if(structure(options.state())!==signature){cancel();return;}
     ghost.style.transform=`translate(${pointer.x-pointer.offsetX}px,${pointer.y-pointer.offsetY}px)`;
+    if(!revealFavorites()&&ids.length===1&&!options.root().querySelector('.favorites-grid')){
+      const list=options.root().querySelector<HTMLElement>('.tab-list')?.getBoundingClientRect();
+      // Only over the sidebar column (not the subtab bar beside it). Reveal once, then keep it:
+      // it pushes the list down, and the layout must stay put for the rest of the drag.
+      if(list&&pointer.y<list.top&&pointer.x>=list.left&&pointer.x<=list.right){setRevealFavorites(true);measure();}
+    }
     clearMarks();const next=candidate();project(next?.intent);
     if(!target||!next)return;
     if(next.center&&next.slot){marked=elements().find(row=>row.dataset.dragSurface===next.slot!.surface&&row.dataset.dragId===next.slot!.id);marked?.setAttribute('data-item-drop','');}
@@ -208,5 +246,5 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
   const resize=()=>{if(active()&&!pending())cancel();};
   window.addEventListener('pointermove',move,{passive:false});window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',cancel);window.addEventListener('keydown',key,true);window.addEventListener('blur',blur);window.addEventListener('resize',resize);
   onCleanup(()=>{cleanup();for(const animation of animations.values())animation.cancel();window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',finish);window.removeEventListener('pointercancel',cancel);window.removeEventListener('keydown',key,true);window.removeEventListener('blur',blur);window.removeEventListener('resize',resize);});
-  return {start,preview,active,pending,moving,expanded,setOpen,announcement,keyboard,keyboardError,openKeyboard,keyboardPreview,commit,cancel,suppress:()=>suppress};
+  return {start,revealFavorites,preview,active,pending,moving,expanded,setOpen,announcement,keyboard,keyboardError,openKeyboard,keyboardPreview,commit,cancel,suppress:()=>suppress};
 }

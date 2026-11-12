@@ -112,6 +112,9 @@ try {
       for (const tab of hydra.database.snapshot().tabs) {
         if (![${JSON.stringify(web.id)}, ${JSON.stringify(agent.id)}, ${JSON.stringify(board)}].includes(tab.id)) await hydra.workspaces.closeTab(tab.id);
       }
+      // Keep every fixture tab in the permanent section so ordering is one list.
+      const web = hydra.database.snapshot().tabs.find(tab => tab.id === ${JSON.stringify(web.id)});
+      await hydra.database.client.dispatch('putTabs', [{...web, temporary: 0}]);
       await hydra.workspaces.reorderTab(${JSON.stringify(agent.id)}, ${JSON.stringify(web.id)});
     })()`);
     original = [agent.id, web.id, board];
@@ -180,8 +183,8 @@ try {
     await cdp.evaluate(shell, `hydra.workspaces.reorderTab(${JSON.stringify(board)}, ${JSON.stringify(web.id)})`);
     const other = await cdp.evaluate(shell, 'hydra.workspaces.createWorkspace("Reading")');
     await cdp.evaluate(shell, `hydra.workspaces.selectWorkspace(${JSON.stringify(home)})`);
-    await press(agent.id); await move(await point('.workspace-selector-trigger'));
-    await until('workspace dropdown opens during drag', () => cdp.evaluate(shell, `${element('.workspace-selector-menu')}.matches(':popover-open')`));
+    // Workspace pills are always visible drop targets.
+    await press(agent.id);
     const end = await point(`[data-workspace-id="${other.id}"]`);
     await move(end);
     assert.equal(await cdp.evaluate(shell, `${element(`[data-workspace-id="${other.id}"]`)}.hasAttribute('data-item-drop')`), true);

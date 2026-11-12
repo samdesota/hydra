@@ -1,9 +1,10 @@
 import {folders, folderTabs, foldersQuery, folderTabsQuery} from './folder-model';
+import {favorites, favoriteRow, favoritesQuery} from './favorite-model';
 import {readLegacyHue} from './workspace-appearance';
 import {hydb, memoryStorage, storageMutation, type Query} from '@438d/hydb';
 import {hyapp, type GatewayClientTransport} from '@438d/hyapp';
 import {clientCommands, principal, readPolicies, schema, createServerCommands, migrateSnapshot,
-  tabs, tabsQuery, workspaces, workspaceQuery, preferences, preferencesQuery, type Snapshot} from './model';
+  tabs, tabsQuery, workspaces, workspaceQuery, preferences, preferencesQuery, SNAPSHOT_VERSION, type Snapshot} from './model';
 
 export interface Persistence {
   read(): Promise<Snapshot | undefined>;
@@ -43,10 +44,11 @@ async function materialize(snapshot: Snapshot) {
   const storage = await memoryStorage({schema});
   const mutations = [
     ...snapshot.workspaces.map(row => storageMutation.insert(workspaces, row)),
-    ...snapshot.tabs.map(row => storageMutation.insert(tabs, {...row, parentTabId: row.parentTabId ?? null})),
+    ...snapshot.tabs.map(row => storageMutation.insert(tabs, {...row, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null})),
     ...snapshot.folders.map(row => storageMutation.insert(folders, row)),
     ...snapshot.folderTabs.map(row => storageMutation.insert(folderTabs, row)),
     ...snapshot.preferences.map(row => storageMutation.insert(preferences, row)),
+    ...snapshot.favorites.map(row => storageMutation.insert(favorites, row)),
   ];
   if (mutations.length) await storage.commit({expectedVersion: 0, mutations});
   const database = await hydb.database({schema, storage});
@@ -59,7 +61,7 @@ async function materialize(snapshot: Snapshot) {
 // policy-checked commands. Web Locks serialize writers across browser windows.
 // Publish only after durable commit; a failed command/write leaves the old view.
 export async function openRepository(persistence: Persistence, notify = () => {}) {
-  let current: Snapshot = await persistence.read() || {version: 5, revision: 0, workspaces: [], tabs: [], preferences: [], folders: [], folderTabs: []};
+  let current: Snapshot = await persistence.read() || {version: SNAPSHOT_VERSION, revision: 0, workspaces: [], tabs: [], preferences: [], folders: [], folderTabs: [], favorites: []};
   let view = await materialize(current);
   const listeners = new Set<() => void>();
   let tail: Promise<unknown> = Promise.resolve();
@@ -96,10 +98,10 @@ export async function openRepository(persistence: Persistence, notify = () => {}
       try {
         // HyApp checks command contracts and the local profile policy.
         const result = await next.session.dispatch(request.command as keyof ReturnType<typeof createServerCommands>, request.input as never);
-        const snapshot: Snapshot = {version: 5, revision: previous.revision + 1,
+        const snapshot: Snapshot = {version: SNAPSHOT_VERSION, revision: previous.revision + 1,
           workspaces: await next.database.fetch(workspaceQuery), tabs: await next.database.fetch(tabsQuery),
           folders: await next.database.fetch(foldersQuery), folderTabs: await next.database.fetch(folderTabsQuery),
-          preferences: await next.database.fetch(preferencesQuery)};
+          preferences: await next.database.fetch(preferencesQuery), favorites: (await next.database.fetch(favoritesQuery)).map(row => favoriteRow.parse(row))};
         await persistence.write(snapshot);
         await publish(snapshot, next);
         notify();

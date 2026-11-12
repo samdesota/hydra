@@ -62,6 +62,9 @@ async function screenshot(name) {
   await writeFile(path.join(artifacts, `${name}.png`), Buffer.from(data, 'base64'));
 }
 async function open() {
+  // New tab sits under the sidebar divider, which appears once tabs load; click it after it settles.
+  const top = () => evaluate(`${root}.querySelector('.new-tab')?.getBoundingClientRect().top`);
+  await until('New tab settles', async () => {const before = await top(); await new Promise(resolve => setTimeout(resolve, 150)); return before !== undefined && before === await top();});
   await click(`${root}.querySelector('.new-tab')`);
   await until('launcher focused', () => evaluate(`${popup}?.open && ${root}.activeElement === ${input}`));
 }

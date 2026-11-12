@@ -1,6 +1,11 @@
 import type {JSX} from 'solid-js';
-export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'book' | 'more' | 'warning' | 'reload' | 'new-tab' | 'hierarchy' | 'board-add' | 'import';
+export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'book' | 'more' | 'warning' | 'reload' | 'new-tab' | 'hierarchy' | 'board-add' | 'import' | 'menu' | 'history' | 'download' | 'puzzle' | 'pin';
 const paths: Record<IconName, () => JSX.Element> = {
+  menu: () => <path d="M4 7h16M4 12h16M4 17h16"/>,
+  pin: () => <path d="M15 3l6 6-4 2-3 3 .5 4-1.5 1.5-8-8L6.5 6l4 .5 3-3ZM8 16l-5 5"/>,
+  history: () => <><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4v4.5H8"/><path d="M12 8v4l3 2"/></>,
+  download: () => <path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/>,
+  puzzle: () => <path d="M5 8h3.5a2 2 0 1 1 4 0H16v3.5a2 2 0 1 1 0 4V19h-3.5a2 2 0 1 0-4 0H5v-3.5a2 2 0 1 0 0-4Z"/>,
   import: () => <><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 17v4h16v-4"/></>,
   'board-add': () => <><path d="M9 18H3V3h18v7"/><rect x="12" y="13" width="9" height="8" rx="1.5"/><path d="M8 7h5m-2-2 2 2-2 2M7 12h2"/></>,
   hierarchy: () => <><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/></>,

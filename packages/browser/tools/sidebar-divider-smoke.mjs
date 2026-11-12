@@ -56,6 +56,8 @@ try {
     for (const id of previous) await hydra.workspaces.closeTab(id);
   })()`);
   await until('four tabs', () => evaluate(`${root}.querySelectorAll('.tab-row').length === 4 && ${el('.tab-row.selected')}.textContent.includes('Vitality')`));
+  await click('.sidebar-menu-trigger');
+  await until('sidebar menu', () => evaluate(`${el('#hydra-sidebar-menu')}.matches(':popover-open')`));
   await click('.settings-trigger');
   await until('settings', () => evaluate(`${el('#hydra-settings')}.open`));
   assert.equal(await evaluate(`${el('#hydra-settings')}.textContent.includes('Sidebar prototype')`), false);
@@ -69,12 +71,12 @@ try {
   await click('.new-tab');
   await until('new tab opens', () => evaluate(`${el('.new-tab-popup')}.open`));
   await escape();
-  await click('.workspace-selector-trigger');
-  await until('workspace menu', () => evaluate(`${el('.workspace-selector-menu')}.matches(':popover-open')`));
-  await screenshot('divider-workspace-menu');
+  await click('.sidebar-menu-trigger');
+  await until('sidebar menu', () => evaluate(`${el('#hydra-sidebar-menu')}.matches(':popover-open')`));
+  await screenshot('divider-sidebar-menu');
   await escape();
   assert.equal(await evaluate(`${el('.tab-row.selected .tab-select')}.getAttribute('aria-current')`), 'page');
-  console.log('PASS divider themes, selection, workspace menu, new-tab action and simplified settings');
+  console.log('PASS divider themes, selection, sidebar menu, new-tab action and simplified settings');
   // Stress the scroll area and truncation at the supported minimum width.
   await evaluate(`(async () => {
     document.querySelector('webui-browser-app').style.setProperty('--hydra-sidebar','200px');
@@ -84,7 +86,7 @@ try {
     await hydra.database.client.dispatch('putTabs',tabs);
   })()`);
   await until('overflow tabs', () => evaluate(`${root}.querySelectorAll('.tab-row').length === 28`));
-  const bounds = await evaluate(`(() => {const list=${el('.tab-list')}, sidebar=${el('.sidebar')}; list.scrollTop=list.scrollHeight; return {scrolls:list.scrollHeight>list.clientHeight,noOverflow:sidebar.scrollWidth<=sidebar.clientWidth,headerVisible:${el('.workspace-selector-trigger')}.getBoundingClientRect().top>=40};})()`);
+  const bounds = await evaluate(`(() => {const list=${el('.tab-list')}, sidebar=${el('.sidebar')}; list.scrollTop=list.scrollHeight; return {scrolls:list.scrollHeight>list.clientHeight,noOverflow:sidebar.scrollWidth<=sidebar.clientWidth,headerVisible:${el('.sidebar-menu-trigger')}.getBoundingClientRect().top>=0&&${el('.workspace-bar')}.getBoundingClientRect().bottom<=innerHeight};})()`);
   assert.deepEqual(bounds, {scrolls:true,noOverflow:true,headerVisible:true});
   await screenshot('divider-narrow-scrolled');
   console.log('PASS divider at 200px with long names and scrolling');

@@ -49,6 +49,8 @@
     "test:subtabs": "node tools/subtabs-smoke.mjs",
     "test:permissions": "node tools/permission-smoke.mjs",
     "test:tab-folders": "node tools/tab-folders-smoke.mjs",
+    "test:tab-sections": "node tools/tab-sections-smoke.mjs",
+    "test:sidebar-layout": "node tools/sidebar-layout-smoke.mjs",
     "test:epub": "node tools/epub-smoke.mjs"
   }
 }

@@ -95,8 +95,8 @@ test('legacy profiles acquire preferences without losing workspace or tab data',
   assert.deepEqual(repository.snapshot().preferences, []);
   await repository.client.dispatch('setSidebarWidth', 300);
   assert.deepEqual(repository.snapshot().workspaces, [work]);
-  assert.deepEqual(repository.snapshot().tabs, [{...tab, parentTabId: null}]);
-  assert.equal(repository.snapshot().version, 5);
+  assert.deepEqual(repository.snapshot().tabs, [{...tab, parentTabId: null, temporary: null}]);
+  assert.equal(repository.snapshot().version, 7);
   assert.equal(repository.snapshot().revision, 8);
   await repository.close();
   const reopened = await openRepository(storage);
@@ -149,7 +149,7 @@ test('workspace and duplicate-URL tab identities survive reopen', async () => {
   rows.forEach(row => row.title = 'Updated');
   await repository.close();
   const reopened = await openRepository(storage);
-  assert.deepEqual(reopened.snapshot().tabs, rows.map(row => ({...row, parentTabId: null})));
+  assert.deepEqual(reopened.snapshot().tabs, rows.map(row => ({...row, parentTabId: null, temporary: null})));
   assert.equal(reopened.snapshot().workspaces[0].name, 'Renamed');
   await reopened.close();
 });
@@ -258,7 +258,7 @@ test('legacy workspace appearance preserves the old hue once and defaults invali
     const legacy = {version, revision: 5, workspaces: [row], tabs: [], ...(version === 2 ? {preferences: [{id: 'profile', sidebarWidth: 300}]} : {})};
     const migrated = migrateSnapshot(legacy, '145');
     assert.deepEqual(migrated.workspaces, [{...row, emoji: '', hue: 145}]);
-    assert.equal(migrated.version, 5);
+    assert.equal(migrated.version, 7);
     assert.equal(migrated.revision, 5);
     assert.deepEqual(migrateSnapshot(migrated, 300), migrated, 'legacy global hue no longer controls migrated workspaces');
     assert.equal(migrateSnapshot(legacy, 'bad').workspaces[0].hue, 250);
@@ -731,10 +731,10 @@ test('reordering persists first, middle and last positions without changing tab 
   await move(0, null);
   await move(1, 1);
   assert.deepEqual(order(), expected, 'no-op drops retain order');
-  assert.deepEqual(repository.snapshot().tabs.find(tab => tab.id === unrelated.id), {...unrelated, parentTabId: null});
+  assert.deepEqual(repository.snapshot().tabs.find(tab => tab.id === unrelated.id), {...unrelated, parentTabId: null, temporary: null});
   for (const row of rows) {
     const saved = repository.snapshot().tabs.find(tab => tab.id === row.id)!;
-    assert.deepEqual({...saved, position: row.position}, {...row, parentTabId: null});
+    assert.deepEqual({...saved, position: row.position}, {...row, parentTabId: null, temporary: null});
   }
   await repository.close();
   repository = await openRepository(disk.storage);
@@ -836,7 +836,7 @@ test('v3 profiles migrate losslessly and folders preserve membership through met
   const disk = persistence(), home = workspace('Folders');
   const rows = ['First', 'Second', 'Third'].map((title, index) => ({id: crypto.randomUUID(), workspaceId: home.id, title, url: 'about:blank', position: String(index)}));
   const migrated = migrateSnapshot({version: 3, revision: 9, workspaces: [home], tabs: rows, preferences: []});
-  assert.equal(migrated.version, 5); assert.deepEqual(migrated.tabs, rows); assert.deepEqual(migrated.folders, []);
+  assert.equal(migrated.version, 7); assert.deepEqual(migrated.tabs, rows); assert.deepEqual(migrated.folders, []);
   await disk.storage.write(migrated);
   const repo = await openRepository(disk.storage), folder = crypto.randomUUID();
   await repo.client.dispatch('createFolder', {id: folder, workspaceId: home.id, tabIds: [rows[0].id, rows[2].id], name: 'Reading'});
@@ -1137,7 +1137,7 @@ test('version 4 profiles migrate to subtab-aware storage without losing folder s
   const migrated = migrateSnapshot({version: 4, revision: 3, workspaces: [work], preferences: [],
     tabs: [{id, workspaceId: work.id, title: 'Tab', url: 'about:blank', position: '1'}],
     folders: [], folderTabs: []});
-  assert.equal(migrated.version, 5);
+  assert.equal(migrated.version, 7);
   assert.equal(migrated.tabs[0].id, id);
   assert.equal(migrated.tabs[0].parentTabId ?? null, null);
 });
@@ -1306,4 +1306,175 @@ test('failed shared moves roll back every membership and position change', async
   await assert.rejects(repo.client.dispatch('moveItems',{kind:'move',ids:[rows[1].id],workspaceId:home.id,containerId:rows[0].id,beforeId:null}),/Disk full/);
   assert.deepEqual(repo.snapshot(),before);
   await repo.close();
+});
+
+test('sidebar sections: new tabs are temporary, whiteboards permanent, and drops choose a section', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  }});
+  const disk = persistence(), repository = await openRepository(disk.storage);
+  const home = workspace('Home'), other = workspace('Other');
+  await repository.client.dispatch('putWorkspace', home);
+  await repository.client.dispatch('putWorkspace', other);
+  const legacy = {id: crypto.randomUUID(), workspaceId: home.id, url: 'https://kept.example/', title: 'Legacy', position: '0000000000000512'};
+  const elsewhere = {id: crypto.randomUUID(), workspaceId: other.id, url: 'https://other.example/', title: 'Other', position: '1', temporary: 1};
+  await repository.client.dispatch('putTabs', [legacy, elsewhere]);
+  const rows: NativeTab[] = [];
+  const closed: string[] = [];
+  const api: BrowserApi = {changes: new EventTarget(), tabs: {
+    list: () => rows.map(row => ({id: row.nativeId, isActive: row.active})),
+    create: async url => {const id = `native-${rows.length}`; rows.push({id, nativeId: id, local: true, active: false, url: url || '', title: ''}); return {id};},
+    activate: async id => {rows.forEach(row => {row.active = row.nativeId === id;});},
+    close: async id => {closed.push(id); rows.splice(rows.findIndex(row => row.nativeId === id), 1);},
+    navigate: async () => {},
+  }};
+  const bridge = {snapshot: async () => structuredClone(rows), activate: async () => true,
+    bind: async (nativeId: string, id: string) => {const row = rows.find(row => row.nativeId === nativeId)!; row.id = id; return true;}};
+  const errors: unknown[] = [];
+  const controller = await createController(repository, api, bridge, error => errors.push(error));
+  const tab = (id: string) => repository.snapshot().tabs.find(row => row.id === id)!;
+  try {
+    await controller.selectWorkspace(home.id);
+    const page = await controller.createTab('https://page.example/', 'Page');
+    const board = await controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Whiteboard', null, {permanent: true});
+    const child = await controller.createTab('https://child.example/', 'Child', board.id);
+    const linked = crypto.randomUUID();
+    rows.push({id: linked, nativeId: linked, local: true, active: false, url: 'https://linked.example/', title: 'Linked'});
+    await controller.reconcile();
+    assert.equal(tab(page.id).temporary, 1, 'new tabs open in the temporary section');
+    assert.equal(tab(board.id).temporary, 0, 'new whiteboards open in the permanent section');
+    assert.equal(tab(child.id).temporary, 0, 'subtabs share their parent section');
+    assert.equal(tab(linked).temporary, 1, 'native tabs without a source are temporary');
+    assert.equal(tab(legacy.id).temporary, null, 'existing tabs stay permanent');
+
+    // Dragging into the permanent section keeps the tab; the planner and server agree.
+    await controller.moveItems({kind: 'move', ids: [page.id], workspaceId: home.id, containerId: null, beforeId: legacy.id, temporary: false});
+    assert.equal(tab(page.id).temporary, 0);
+    assert.ok(tab(page.id).position < tab(legacy.id).position, 'drops keep their position within the section');
+    await controller.moveItems({kind: 'move', ids: [board.id], workspaceId: home.id, containerId: null, beforeId: null, temporary: true});
+    assert.equal(tab(board.id).temporary, 1);
+    assert.equal(tab(child.id).temporary, 1, 'subtabs follow a parent across the divider');
+    const folder = await controller.createFolder([]);
+    await assert.rejects(controller.moveItems({kind: 'move', ids: [folder], workspaceId: home.id, containerId: null, beforeId: null, temporary: true}), /permanent section/);
+    await controller.moveItems({kind: 'move', ids: [linked], workspaceId: home.id, containerId: folder, beforeId: null});
+    assert.equal(tab(linked).temporary, 0, 'folder contents are permanent');
+    await controller.moveItems({kind: 'move', ids: [linked], workspaceId: home.id, containerId: null, beforeId: null});
+    assert.equal(tab(linked).temporary, 0, 'moves without a section keep the current one');
+
+    // Clear closes the workspace's temporary tabs with their subtabs and nothing else.
+    await controller.clearTemporaryTabs();
+    const remaining = repository.snapshot().tabs.map(row => row.id);
+    assert.deepEqual(remaining.filter(id => [board.id, child.id].includes(id)), [], 'temporary tabs and subtabs close');
+    assert.ok([page.id, legacy.id, linked, elsewhere.id].every(id => remaining.includes(id)), 'permanent and other-workspace tabs stay');
+    assert.deepEqual(errors.map(String), ['Error: Folders stay in the permanent section'], 'only the rejected folder drop reports');
+  } finally {
+    controller.dispose();
+    await repository.close();
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});
+
+test('grouping temporary tabs into a folder moves them to the permanent section', async () => {
+  const {storage} = persistence(), repository = await openRepository(storage);
+  const home = workspace('Home');
+  await repository.client.dispatch('putWorkspace', home);
+  const row = {id: crypto.randomUUID(), workspaceId: home.id, url: 'about:blank', title: 'Temp', position: '1', temporary: 1};
+  await repository.client.dispatch('putTabs', [row]);
+  await repository.client.dispatch('createFolder', {id: crypto.randomUUID(), workspaceId: home.id, tabIds: [row.id], name: 'Folder'});
+  assert.equal(repository.snapshot().tabs[0].temporary, 0);
+  await repository.close();
+});
+
+test('favorites: one list per workspace, planned like moves, and cleaned up on close', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  }});
+  // Version 5 profiles gain an empty favorites list; shared version 6 favorites join a workspace.
+  const legacy = migrateSnapshot({version: 5, revision: 2, workspaces: [], tabs: [], preferences: [], folders: [], folderTabs: []});
+  assert.equal(legacy.version, 7); assert.deepEqual(legacy.favorites, []);
+  const w1 = workspace('One'), w2 = workspace('Two');
+  const shared = {id: crypto.randomUUID(), workspaceId: w2.id, url: 'https://shared.example/', title: 'Shared', position: '1'};
+  const v6 = migrateSnapshot({version: 6, revision: 2, workspaces: [w1, w2], tabs: [shared], preferences: [], folders: [], folderTabs: [],
+    favorites: [{id: shared.id, kind: 'tab', position: '1'}, {id: 'abcdefghijklmnopabcdefghijklmnop', kind: 'extension', position: '2'}]});
+  assert.deepEqual(v6.favorites.map(row => [row.id, row.workspaceId]), [[shared.id, w2.id], [`${w1.id}/abcdefghijklmnopabcdefghijklmnop`, w1.id]]);
+  const disk = persistence(), repository = await openRepository(disk.storage);
+  const home = workspace('Home'), other = workspace('Other');
+  await repository.client.dispatch('putWorkspace', home);
+  await repository.client.dispatch('putWorkspace', other);
+  const rows: NativeTab[] = [];
+  const api: BrowserApi = {changes: new EventTarget(), tabs: {
+    list: () => rows.map(row => ({id: row.nativeId, isActive: row.active})),
+    create: async url => {const id = `native-${rows.length}`; rows.push({id, nativeId: id, local: true, active: false, url: url || '', title: ''}); return {id};},
+    activate: async id => {rows.forEach(row => {row.active = row.nativeId === id;});},
+    close: async id => {rows.splice(rows.findIndex(row => row.nativeId === id), 1);},
+    navigate: async () => {},
+  }};
+  const bridge = {snapshot: async () => structuredClone(rows), activate: async () => true,
+    bind: async (nativeId: string, id: string) => {const row = rows.find(row => row.nativeId === nativeId)!; row.id = id; return true;}};
+  const errors: unknown[] = [];
+  const controller = await createController(repository, api, bridge, error => errors.push(error));
+  const favorites = () => repository.snapshot().favorites.map(row => row.id);
+  try {
+    await controller.selectWorkspace(home.id);
+    const mail = await controller.createTab('https://mail.example/', 'Mail');
+    const docs = await controller.createTab('https://docs.example/', 'Docs');
+    const parent = await controller.createTab('https://parent.example/', 'Parent');
+    await controller.createTab('https://child.example/', 'Child', parent.id);
+    const folder = await controller.createFolder([docs.id]);
+
+    const ext = 'abcdefghijklmnopabcdefghijklmnop';
+    // Favoriting leaves folders and the temporary section; order follows beforeId within the workspace.
+    await controller.moveItems({kind: 'favorite', id: mail.id, workspaceId: home.id, beforeId: null});
+    await controller.moveItems({kind: 'favorite', id: docs.id, workspaceId: home.id, beforeId: mail.id});
+    await controller.moveItems({kind: 'favorite', id: ext, workspaceId: home.id, extension: true, beforeId: null});
+    assert.deepEqual(favorites(), [docs.id, mail.id, `${home.id}/${ext}`]);
+    assert.ok(repository.snapshot().favorites.every(row => row.workspaceId === home.id));
+    assert.equal(repository.snapshot().folderTabs.some(row => row.id === docs.id), false, 'favorites leave their folder');
+    assert.equal(repository.snapshot().tabs.find(row => row.id === mail.id)!.temporary, 0);
+    await assert.rejects(controller.moveItems({kind: 'favorite', id: parent.id, workspaceId: home.id, beforeId: null}), /subtabs/);
+    await assert.rejects(controller.moveItems({kind: 'favorite', id: folder, workspaceId: home.id, beforeId: null}), /Folders/);
+
+    // Another workspace has its own list; the same extension can be a favorite there too.
+    await controller.moveItems({kind: 'favorite', id: ext, workspaceId: other.id, extension: true, beforeId: null});
+    const listFor = (id: string) => repository.snapshot().favorites.filter(row => row.workspaceId === id).sort((a, b) => a.position.localeCompare(b.position)).map(row => row.id);
+    assert.deepEqual(listFor(other.id), [`${other.id}/${ext}`]);
+    assert.deepEqual(listFor(home.id), [docs.id, mail.id, `${home.id}/${ext}`], 'other workspaces keep their favorites');
+    await controller.selectTab(mail.id);
+    assert.equal(controller.state().workspaceId, home.id, 'a favorite tab belongs to its workspace');
+
+    // Dragging a favorite into a workspace list removes it from favorites.
+    await controller.moveItems({kind: 'move', ids: [mail.id], workspaceId: other.id, containerId: null, beforeId: null, temporary: false});
+    assert.deepEqual(listFor(home.id), [docs.id, `${home.id}/${ext}`]);
+    assert.equal(repository.snapshot().tabs.find(row => row.id === mail.id)!.workspaceId, other.id);
+    await controller.moveItems({kind: 'unfavorite', id: `${home.id}/${ext}`});
+    assert.deepEqual(listFor(home.id), [docs.id]);
+
+    // Removing a workspace moves its favorite tabs to the destination's favorites.
+    const spare = await controller.createWorkspace('Spare');
+    const kept = await controller.createTab('https://kept.example/', 'Kept');
+    await controller.moveItems({kind: 'favorite', id: kept.id, workspaceId: spare.id, beforeId: null});
+    await controller.moveItems({kind: 'favorite', id: ext, workspaceId: spare.id, extension: true, beforeId: null});
+    await controller.removeWorkspace(spare.id, home.id);
+    assert.deepEqual(listFor(home.id), [docs.id, kept.id], 'tab favorites follow; extension favorites go');
+
+    // Clear leaves favorites alone; closing a favorite tab removes the favorite.
+    await controller.selectWorkspace(home.id);
+    await controller.clearTemporaryTabs();
+    assert.ok(repository.snapshot().tabs.some(row => row.id === docs.id), 'Clear keeps favorites');
+    await controller.closeTab(docs.id);
+    assert.deepEqual(listFor(home.id), [kept.id]);
+    assert.deepEqual(errors.map(String), ['Error: Tabs with subtabs cannot be favorites', 'Error: Folders cannot be favorites']);
+  } finally {
+    controller.dispose();
+    await repository.close();
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
 });

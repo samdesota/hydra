@@ -215,7 +215,7 @@ try {
   });
 
   await check('HTML menu renders and receives input above a web surface', async () => {
-    for (const selector of ['.workspace-selector-trigger', '[aria-label="New workspace"]']) {
+    for (const selector of ['[aria-label="New workspace"]']) {
       const point = await cdp.evaluate(shell, `(() => {
         const button = document.querySelector('webui-browser-app').shadowRoot.querySelector(${JSON.stringify(selector)});
         const r = button.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2};

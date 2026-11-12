@@ -165,3 +165,71 @@ On macOS, HTTP(S) links delivered by other applications open a frameless workspa
 The chooser commits a tab UUID and workspace to the profile repository before native insertion. Native routing reuses the most recently active Hydra window for that profile, including windows on another desktop; it creates a browser only if none exists. This avoids Chromium's `FindTabbedBrowser` filter, which misses Hydra because `WebUIBrowserWindow::IsOnCurrentWorkspace()` is currently unimplemented. Startup OS requests retain Chromium's existing profile-loading queue.
 
 After rebuilding native patches, run `npm run test:external-links --workspace=@hydra/browser` from the repository root. The isolated headless test exercises the native chooser through a development-only bridge, checks cancellation, keyboard selection, workspace updates, queued duplicates, and window reuse, and captures light/dark screenshots. On macOS, add `-- --os-links` to send real URL Apple Events directly to the isolated test process; add `--cold-start` as well to start without a browser window and verify that choosing a workspace creates one. These tests do not change the system's default-browser registration.
+
+## Measuring development build and startup time
+
+To measure a **forced fresh runtime snapshot without C++ compilation**, run:
+
+```sh
+python3 packages/browser/tools/measure-task-startup.py --repository /absolute/path/to/hydra --packaged
+```
+
+This deliberately forces a new snapshot instead of taking the normal shared-runtime
+reuse path. An existing signed-library cache can reduce its signing time. It uses
+the real task runtime operations: acquire the shared build lock, APFS
+clone the existing runtime dependencies to a new location, release the lock,
+sign the new copy with the repository's configured identity, and write its
+snapshot manifest. It then measures the first launch of that **new copy**, followed
+by a relaunch of the same copy/profile. It never compiles, synchronizes sources,
+or changes the current task/everyday app pointers. It signs only its private copy.
+
+Results and the retained runtime live in `.logs/task-startup-timing-*/`.
+`results.json` separates lock wait, snapshot, signing, manifest creation, and first
+launch, and reports their sum as `freshTaskSeconds` (not including probe setup,
+UI bundling, or browser teardown). Startup has a five-minute deadline per launch.
+`--packaged` uses the native build's bundled UI; omit it to bundle this worktree's
+UI, which requires its dependencies. Both modes use an isolated profile and mock
+Keychain, and default to headless. The runtime is retained for inspection and
+relaunch comparisons; remove that particular artifact directory when finished.
+
+
+Set `HYDRA_TIMINGS=1` on the invoking process (including `npm run factory` for
+Factory's Run app action) to print `HYDRA_TIMING` JSON records to its output.
+For example:
+
+```sh
+HYDRA_TIMINGS=1 npm run browser:update
+HYDRA_TIMINGS=1 npm run browser -- run --dev
+```
+
+Records contain elapsed monotonic seconds, status, and process ID. Stages cover
+build-lock waiting, source synchronization, native commands (including GN,
+preview, compilation/linking, and individual signing commands), runtime snapshot
+copying and validation, aggregate runtime signing, and legacy signature preparation
+and verification. Command records include their arguments and log path. Nested
+stages overlap; do not sum all records. `command.browser` measures the entire
+browser process lifetime, **not startup**. Skipped stages produce no record.
+Signing policy and macOS settings are unchanged.
+
+For comparison, measure only startup of an **already-existing runtime** with:
+
+```sh
+node packages/browser/tools/measure-startup.mjs
+# Use an already-built app's packaged UI, without building this worktree's UI:
+HYDRA_TEST_BINARY=/absolute/path/to/Chromium.app/Contents/MacOS/Chromium \
+  node packages/browser/tools/measure-startup.mjs --packaged
+```
+
+The probe launches headlessly twice in its own profile: first with a fresh profile,
+then reusing that profile. It records time from process spawn to a responsive
+DevTools connection and to Hydra's shell-ready signal in
+`.logs/startup-timing-*/results.json`, alongside browser and CDP logs. Both times
+are cumulative, sampled at roughly 150 ms intervals; they include probe overhead.
+It closes only the browser it starts. `--headed` is available for explicit desktop
+measurements. The default builds this worktree's UI before timing; `--packaged`
+measures the selected binary's bundled UI instead.
+
+These are fresh/reused **profile** measurements, not cold/warm macOS cache tests.
+They use a mock Keychain and do not measure permission prompts or restored user
+sessions. Startup includes macOS loading/validation and Chromium initialization;
+these timings alone cannot attribute delay specifically to macOS validation.

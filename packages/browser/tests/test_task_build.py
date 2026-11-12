@@ -1,5 +1,6 @@
 """Shared compilation queues requests; published runtimes remain independent."""
 import json
+import shutil
 from pathlib import Path
 import sys
 import subprocess
@@ -54,6 +55,60 @@ class TaskBuildTest(unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertTrue(valid_snapshot(first))
         self.assertTrue(valid_snapshot(second))
+
+    def other_worktree(self):
+        worktree = self.repository / 'other-task'
+        shutil.copytree(self.root, worktree / 'packages/browser')
+        return worktree
+
+    def test_identical_tasks_share_runtime_but_keep_profiles_and_ui_separate(self):
+        first = self.prepare()
+        other = self.other_worktree()
+        (other / 'packages/browser/overlay/chrome/browser/resources/webui_browser/hydra/shell.ts').write_text('task UI')
+        launched = []
+        with patch('task_build.prepare', side_effect=AssertionError('must reuse runtime')), patch(
+                'task_build.sign', side_effect=AssertionError('must not sign')):
+            task_build.prepare_task(self.repository, other, on_ready=launched.append)
+        directory, second = task_build.location(self.repository, other)
+        self.assertEqual(first, second)
+        self.assertEqual(launched, [task_build.binary(first)])
+        self.assertEqual(json.loads((directory / 'current.json').read_text())['build'], str(first))
+        one = task_build.launch_command(self.repository, launched[0])
+        two = task_build.launch_command(other, launched[0])
+        self.assertEqual(one[0], two[0])
+        for prefix in ('--user-data-dir=', '--hydra-ui-dir='):
+            self.assertNotEqual(next(a for a in one if a.startswith(prefix)), next(a for a in two if a.startswith(prefix)))
+
+    def test_concurrent_identical_tasks_publish_once(self):
+        other = self.other_worktree()
+        launched, errors = [], []
+        barrier = threading.Barrier(2)
+        def run(worktree):
+            try:
+                barrier.wait()
+                task_build.prepare_task(self.repository, worktree, on_ready=launched.append)
+            except BaseException as error:
+                errors.append(error)
+        with patch('task_build.prepare', side_effect=self.builder) as prepare, patch('task_build.sign') as sign, patch(
+                'task_build_clone.subprocess.check_output', return_value='Hydra.app/\nlibchrome_dll.dylib\n'):
+            threads = [threading.Thread(target=run, args=(worktree,)) for worktree in (self.repository, other)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(5)
+            self.assertFalse(any(t.is_alive() for t in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(launched), 2)
+        self.assertEqual(launched[0], launched[1])
+        prepare.assert_called_once()
+        sign.assert_called_once()
+
+    def test_signer_change_creates_another_runtime(self):
+        first = self.prepare()
+        (self.local / 'signing.json').write_text(json.dumps({'identity': 'A' * 40}))
+        second = self.prepare()
+        self.assertNotEqual(first, second)
+        self.assertTrue(valid_snapshot(first))
 
     def test_signing_failure_and_interruption_never_publish(self):
         with patch('task_build.sign', side_effect=RuntimeError('sign failed')), patch(

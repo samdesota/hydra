@@ -1,4 +1,5 @@
 """Copy-on-write snapshots of completed native builds; never share writable files."""
+from stage_timing import measured
 import ctypes
 import json
 import os
@@ -50,6 +51,7 @@ def runtime_identity(build):
             for p in sorted(root.rglob('*')) if p.is_symlink() or p.is_file()}
 
 
+@measured("runtime.validate-snapshot")
 def valid_snapshot(build):
     try:
         expected = json.loads((build / '.local/snapshot.json').read_text())['files']
@@ -58,6 +60,7 @@ def valid_snapshot(build):
         return False
 
 
+@measured("runtime.snapshot")
 def snapshot(repository, destination):
     """Caller holds the shared build lock until copying completes. Never copy objects/source."""
     repository, destination = repository.resolve(), destination.resolve()

@@ -9,6 +9,7 @@ import subprocess
 import time
 
 from common import built_app
+from stage_timing import stage
 
 RECEIPT_VERSION = 2
 
@@ -33,11 +34,12 @@ def build_lock(local):
     directory = local / 'shared-build'
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / 'lock').open('a') as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print('Another shared build is running; waiting for it.', flush=True)
-            fcntl.flock(handle, fcntl.LOCK_EX)
+        with stage('build.lock-wait', directory=str(directory)):
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print('Another shared build is running; waiting for it.', flush=True)
+                fcntl.flock(handle, fcntl.LOCK_EX)
         try:
             yield
         finally:

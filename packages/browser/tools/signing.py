@@ -1,4 +1,5 @@
 """Persistent, opt-in certificate signing for local macOS builds."""
+from stage_timing import measured, stage
 import json
 import re
 import plistlib
@@ -64,6 +65,7 @@ def refresh_library_links():
         destination.symlink_to(library)
 
 
+@measured("legacy.prepare-signature")
 def sign_if_configured():
     source_app = built_app(OUT)[0]
     if not CONFIG.exists():
@@ -81,9 +83,10 @@ def sign_if_configured():
     fingerprint = hashlib.sha256(json.dumps(source).encode()).hexdigest()
     previous = json.loads(STATE.read_text()) if STATE.exists() else {}
     # UI-only development does not alter the app bundle. Avoid signing it again.
-    verified = subprocess.run(["codesign", "--verify", "--deep", "--strict", "-R",
-                               "=certificate leaf = H\"" + identity + "\"", str(app)],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with stage('legacy.verify-signature'):
+        verified = subprocess.run(["codesign", "--verify", "--deep", "--strict", "-R",
+                                   "=certificate leaf = H\"" + identity + "\"", str(app)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if verified.returncode == 0 and previous == {"source": fingerprint, "identity": identity}:
         refresh_library_links()
         print("Hydra signature is current")

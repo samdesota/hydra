@@ -15,7 +15,7 @@ from shared_build_state import atomic_json, build_lock, source_identity
 from task_build_clone import runtime_identity, snapshot, valid_snapshot
 from task_build_sign import identity as signing_identity, sign
 
-VERSION = 2
+VERSION = 3
 
 
 def location(repository, worktree):
@@ -24,7 +24,7 @@ def location(repository, worktree):
               'signer': signing_identity(repository)}
     generation = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:20]
     directory = repository / '.local/task-builds' / task
-    return directory, directory / 'builds' / generation
+    return directory, repository / '.local/task-runtimes/builds' / generation
 
 
 def binary(build):
@@ -37,11 +37,15 @@ def processes():
 
 def prepare_task(repository, worktree, *, preview=False, allow_large=False, on_ready=lambda path: None):
     directory, build = location(repository, worktree)
-    # Serialize repeated clicks for this task. The shared builder separately queues all tasks.
-    with build_lock(directory / '.local'):
+    # Serialize the task's pointer updates and requests sharing one native generation.
+    # A different generation can sign while the shared builder prepares the next one.
+    with build_lock(directory / '.local'), build_lock(build.parent.parent / 'locks' / build.name):
         if valid_snapshot(build):
-            print('Task runtime is up to date; reusing its isolated snapshot.', flush=True)
+            print('Native runtime is up to date; reusing the immutable runtime shared by matching tasks.', flush=True)
             if not preview:
+                if location(repository, worktree)[1] != build:
+                    raise RuntimeError('Task native inputs changed during preparation; Run app again.')
+                atomic_json(directory / 'current.json', {'build': str(build)})
                 return on_ready(binary(build))
             return
         retry = shlex.join([sys.executable, str(Path(__file__).resolve()), '--repository', str(repository),
@@ -56,7 +60,7 @@ def prepare_task(repository, worktree, *, preview=False, allow_large=False, on_r
             if build.exists():
                 # Completed snapshots are immutable, even if damaged externally.
                 if (build / '.local/snapshot.json').exists():
-                    raise RuntimeError('Task runtime snapshot was modified; close its app and remove that snapshot before retrying.')
+                    raise RuntimeError('Task runtime snapshot was modified; close all apps using that runtime and remove it before retrying.')
                 shutil.rmtree(build)
             print('Copying app runtime dependencies into:', build, flush=True)
             snapshot(repository, build)
@@ -73,6 +77,19 @@ def prepare_task(repository, worktree, *, preview=False, allow_large=False, on_r
             atomic_json(build / '.local/snapshot.json', {'files': runtime_identity(build)})
             atomic_json(directory / 'current.json', {'build': str(build)})
             return on_ready(binary(build))
+
+
+def launch_command(worktree, executable):
+    profile = worktree / '.local/factory-app-profile'
+    options = [str(executable), f'--user-data-dir={profile}',
+               '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
+               f'--hydra-ui-dir={worktree}/.local/ui-dev',
+               '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
+               '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check']
+    runtime = worktree / '.local/agents-worker'
+    if runtime.is_dir():
+        options.append(f'--hydra-agent-runtime={runtime}')
+    return options
 
 
 def main():
@@ -96,15 +113,8 @@ def main():
         if any(f'--user-data-dir={profile}' in line for line in processes()):
             raise RuntimeError('This task’s app is already running. Close its window and Run app again to use the prepared build. Other task apps can stay open.')
         profile.mkdir(parents=True, exist_ok=True)
-        options = [str(executable), f'--user-data-dir={profile}',
-                   '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
-                   f'--hydra-ui-dir={worktree}/.local/ui-dev',
-                   '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
-                   '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check']
-        runtime = worktree / '.local/agents-worker'
-        if runtime.is_dir():
-            options.append(f'--hydra-agent-runtime={runtime}')
-        print('Launching isolated task browser (macOS may validate libraries on first launch)…', flush=True)
+        options = launch_command(worktree, executable)
+        print('Launching task profile from the immutable native runtime (new native versions may need macOS validation)…', flush=True)
         child = subprocess.Popen(options, cwd=worktree)
     try:
         prepare_task(repository, worktree, preview=args.estimate, allow_large=args.allow_large_build, on_ready=launch)

@@ -12,6 +12,7 @@ import time
 from common import APP_LAYOUTS, built_app
 from shared_build_state import (atomic_json, build_lock, checkout_identity, read_receipt,
                                receipt_matches, record_success, require_compatible, source_identity)
+from stage_timing import stage
 from shared_build_sync import synchronize
 from shared_build_plan import estimate, timings
 from shared_build_transaction import Preparation
@@ -19,6 +20,11 @@ from shared_build_transaction import Preparation
 
 def execute(command, cwd, log, timeout=None):
     """Keep logs bounded in Factory; terminate the entire native process tree on cancellation."""
+    with stage('native.command', command=[str(a) for a in command], log=str(log)):
+        return _execute(command, cwd, log, timeout)
+
+
+def _execute(command, cwd, log, timeout=None):
     log.parent.mkdir(parents=True, exist_ok=True)
     print('Build log:', log, flush=True)
     with log.open('w') as output:

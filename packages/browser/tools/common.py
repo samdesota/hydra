@@ -7,6 +7,8 @@ import subprocess
 import sys
 import time
 
+from stage_timing import stage
+
 ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = ROOT.parents[1]
 LOCAL = REPO_ROOT / ".local"
@@ -35,6 +37,11 @@ def environment():
 
 def run(command, *, cwd=ROOT, label="command", env=None):
     """Stream subprocess output to the console and a timestamped log."""
+    with stage('command.' + label):
+        return _run(command, cwd=cwd, label=label, env=env)
+
+
+def _run(command, *, cwd, label, env):
     LOGS.mkdir(exist_ok=True)
     timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     path = LOGS / (timestamp + "-" + label + ".log")

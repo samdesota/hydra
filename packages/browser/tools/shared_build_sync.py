@@ -1,4 +1,5 @@
 """Synchronize owned native inputs without resetting unrelated Chromium edits."""
+from stage_timing import measured
 import json
 import os
 from pathlib import Path
@@ -38,6 +39,7 @@ def patch_texts(repository, root, local, recorded):
     return result
 
 
+@measured("native.synchronize")
 def synchronize(repository, root, local, src, identity):
     state = local / 'applied.json'
     recorded = json.loads(state.read_text())

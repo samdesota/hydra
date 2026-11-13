@@ -3,7 +3,11 @@ import {assetMetadata, type AppAsset, type AppManifest} from './protocol.ts';
 import type {FunctionContracts, FunctionInput, FunctionResult} from './functions.ts';
 export type {AppAsset, AppManifest};
 export {defineFunctions, type FunctionContract, type FunctionContracts, type FunctionInput, type FunctionResult} from './functions.ts';
-export type AppConnection = {manifest: AppManifest; installationId: string; call(operation: string, input?: unknown): Promise<unknown>; subscribe(name: string, receive: (value: unknown) => void, onError?: (error: unknown) => void): () => void};
+// The host stores the app's current route in its tab or card URL. `initial` is
+// the saved route; `report` publishes changes; `follow` receives in-app link
+// clicks and host-initiated navigations. Use HydraRouter rather than this directly.
+export type AppRouteChannel = {initial: string; report(path: string): void; follow(listener: (path: string) => void): () => void};
+export type AppConnection = {manifest: AppManifest; installationId: string; route?: AppRouteChannel; call(operation: string, input?: unknown): Promise<unknown>; subscribe(name: string, receive: (value: unknown) => void, onError?: (error: unknown) => void): () => void};
 declare global {interface Window {hydraAppConnection?: AppConnection}}
 
 // Apps receive a private, bound capability, never a URL or HTTP token.

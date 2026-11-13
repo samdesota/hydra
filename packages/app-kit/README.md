@@ -82,7 +82,8 @@ directory, and select **Install app**. Open the installed app as a tab or, while
 a whiteboard is selected, choose **Add to whiteboard**. The whiteboard context
 menu's **New app** command opens the same picker. App cards support fullscreen.
 Agents create app cards with `kind: "app"`, `content: "hydra-app://<installation-id>"`,
-and geometry. Ordinary browser cards remain for websites.
+and geometry, optionally with an in-app route (`hydra-app://<id>/notes/42`).
+Ordinary browser cards remain for websites.
 
 Rebuild after editing, then select **Update** in the whiteboard’s **New app** picker and supply the bundle path.
 An update preserves the installation ID and data, revokes existing app views,
@@ -104,6 +105,22 @@ files. Apps supply their own widgets; no component library is imposed.
   typed backend functions for third-party APIs, secrets and other work outside a
   database transaction. Handlers receive `{principal, gateway, assets}`.
 * `@hydra/app-kit/solid`: `createGatewayQuery` and `createCommandDispatcher`.
+* `@hydra/app-kit/router`: `HydraRouter`, a `@solidjs/router` `MemoryRouter` whose
+  route is saved in the tab or card URL (`hydra-app://<installation-id>/<route>`).
+
+### Routing
+
+Apps use the ordinary `@solidjs/router` API (`Route`, `A`, `useNavigate`,
+`useParams`, `useSearchParams`) inside `HydraRouter`. The host passes the saved
+route in when the app opens; the app reports each route change over its
+MessagePort; the host validates it as a bounded relative path and stores it in the
+tab URL or card content (debounced, flushed when the view closes). Leaving and
+returning to a tab or whiteboard, or restarting Hydra, reopens the same screen.
+Host-initiated URL changes, such as an agent editing a card's URL, navigate the
+running app without reloading it. App documents have an opaque, non-http origin,
+so the bootstrap turns clicks on links to the app's own paths into route changes;
+`http(s)` links still open browser tabs. `@solidjs/router` is host-supplied like
+`solid-js`; apps must not install their own copy.
 
 HyDB queries and commands always execute through a HyApp gateway in the
 browser-owned worker. The host supplies `{appId, installationId, userId: 'local'}`.
@@ -173,7 +190,7 @@ which are versioned with the source; `node_modules` never is. Agents run
 `npm install` in the working copy (the starter's `.npmrc` disables install
 scripts there). Validation runs `npm ci --ignore-scripts` in the frozen copy
 with Hydra's Node and npm (packaged runtimes ship npm beside Node), links host
-packages (`solid-js`, `zod`, `@438d/*`) into `node_modules`, and rejects apps that
+packages (`solid-js`, `@solidjs/router`, `zod`, `@438d/*`) into `node_modules`, and rejects apps that
 declare them.
 
 Frontend and server code bundle their packages. A server-imported package that

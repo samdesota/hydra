@@ -8,7 +8,8 @@
     ".": "./src/client.ts",
     "./server": "./server/definition.ts",
     "./host": "./server/host.ts",
-    "./solid": "./src/solid.ts"
+    "./solid": "./src/solid.ts",
+    "./router": "./src/router.ts"
   },
   "bin": {
     "hydra-app": "./tools/cli.mjs"
@@ -22,12 +23,13 @@
   "dependencies": {
     "@438d/hyapp": "0.1.3",
     "@438d/hydb": "0.3.0",
-    "solid-js": "1.9.16",
-    "zod": "4.6.5",
-    "esbuild": "0.28.2",
     "@babel/core": "7.29.7",
+    "@solidjs/router": "1.0.1",
     "babel-preset-solid": "1.9.15",
-    "sharp": "^0.34.5"
+    "esbuild": "0.28.2",
+    "sharp": "^0.34.5",
+    "solid-js": "1.9.16",
+    "zod": "4.6.5"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

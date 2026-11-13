@@ -9,12 +9,42 @@ run once; signals are accessor functions. Read signals inside JSX or reactive
 computations, use `For`/`Show` for reactive lists/branches, and register cleanup
 with `onCleanup`. Do not apply React hook or render-cycle assumptions to Solid.
 
-The host supplies the compiler and core dependencies: SolidJS, HyDB, HyApp, Zod
-and AppKit. Always use those host versions. Do not start a dev server, launch
+The host supplies the compiler and core dependencies: SolidJS, `@solidjs/router`,
+HyDB, HyApp, Zod and AppKit. Always use those host versions. Do not start a dev server, launch
 Hydra, or run Hydra repository/browser tests to build an app. Missing imports and
 invalid API usage are reported by `apps_validate`. Apps run in dedicated Hydra
 cards/tabs, without a localhost server. Use AppKit's gateway and asset APIs for
 storage; the renderer has no cookies or `localStorage`.
+
+## Routing
+
+Give every distinct screen its own route with `@solidjs/router`, wrapped in
+`HydraRouter` from `@hydra/app-kit/router`. Hydra saves the current route in the
+app tab or whiteboard card URL (`hydra-app://<installation-id>/notes/42`). When
+the user leaves and comes back, or restarts Hydra, the app reopens on that same
+screen. Selections, open records, tabs and filters the user would expect to
+return to belong in the path or query string. Signals do not survive the app
+being closed. Transient UI state (hover, drafts, open menus) can stay in signals.
+
+```tsx
+import {Route, A, useParams, useNavigate, useSearchParams} from '@solidjs/router';
+import {HydraRouter} from '@hydra/app-kit/router';
+
+render(() => <HydraRouter root={Layout}>
+  <Route path={['/', '/notes/:id']} component={Notes}/>
+  <Route path="/files" component={Files}/>
+  <Route path="*" component={NotFound}/>
+</HydraRouter>, document.getElementById('root')!);
+```
+
+Use the ordinary Solid Router API inside it: `<A href="/notes/42">`, `useNavigate()`,
+`useParams()` and `useSearchParams()`. Plain `<a href="/files">` links to the app's
+own paths also navigate in-app; `http(s)` links still open browser tabs. Do not
+use `Router` or `HashRouter`: the app document has no address bar, and those
+routes would not be saved. Use one route definition with an array of paths when
+a component must stay mounted while a parameter changes, as above. Handle
+routes to records that no longer exist (deleted elsewhere) with a clear fallback.
+A route is at most 2048 characters; keep large state in the database, not the URL.
 
 ## npm packages
 
@@ -26,7 +56,7 @@ checked out and updated with it. Prefer packages that ship TypeScript types.
 If `npm` is not on your PATH, use the command returned by `apps_create` or
 `apps_checkout`. Network access may need approval in sandboxed sessions.
 
-- Never install `solid-js`, `zod`, `@438d/hydb`, `@438d/hyapp` or `@hydra/app-kit`;
+- Never install `solid-js`, `@solidjs/router`, `zod`, `@438d/hydb`, `@438d/hyapp` or `@hydra/app-kit`;
   validation rejects them because a second copy breaks the app.
 - On macOS, Hydra marks files its processes create as quarantined, and Gatekeeper
   blocks native addons (such as sharp's `.node` files) that npm installed in the

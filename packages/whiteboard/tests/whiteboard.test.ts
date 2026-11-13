@@ -69,6 +69,9 @@ test('app cards persist their installation identity and reject website URLs', ()
   assert.deepEqual(parseBoard(serializeBoard(board)), board);
   for (const content of ['http://127.0.0.1:4310', 'https://example.com', 'hydra-app://../escape', 'hydra-app://app-notebook?path=/private'])
     assert.equal(cardSchema.safeParse({...board.cards[0], content}).success, false);
+  // The URL may carry the app's in-app route so the card reopens on that screen.
+  assert.equal(cardSchema.safeParse({...board.cards[0], content: 'hydra-app://app-notebook/notes/42?view=edit'}).success, true);
+  assert.equal(cardSchema.safeParse({...board.cards[0], content: 'hydra-app://app-notebook//evil.example'}).success, false);
 });
 
 test('groups roundtrip, validate membership, and preserve legacy serialization', () => {

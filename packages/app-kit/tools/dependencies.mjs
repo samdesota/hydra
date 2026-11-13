@@ -9,8 +9,8 @@ import {runNpm} from '../server/npm.mjs';
 
 // Hydra supplies these at runtime. A second copy would split Solid reactivity,
 // Zod schema identity and the HyDB gateway, so apps always use the host's.
-export const hostPackages = ['solid-js', 'zod', '@438d/hydb', '@438d/hyapp', '@types/node'];
-const reserved = name => ['solid-js', 'zod'].includes(name) || name.startsWith('@438d/') || name.startsWith('@hydra/');
+export const hostPackages = ['solid-js', '@solidjs/router', 'zod', '@438d/hydb', '@438d/hyapp', '@types/node'];
+const reserved = name => ['solid-js', '@solidjs/router', 'zod'].includes(name) || name.startsWith('@438d/') || name.startsWith('@hydra/');
 const exists = target => access(target).then(() => true, () => false);
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
 const dependencyFields = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];

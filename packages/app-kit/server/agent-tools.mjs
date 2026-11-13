@@ -6,6 +6,7 @@ import {pathToFileURL} from 'node:url';
 import {parseWire, stringifyWire} from '@438d/hyapp/wire';
 import {z} from 'zod';
 import {appEmoji} from '../src/appearance.ts';
+import {appIdFromUrl} from '../src/tabs.ts';
 import {readAppGuides} from './guides.mjs';
 import {readSource, writeSource, copySource} from './source.mjs';
 import {npmCommand} from './npm.mjs';
@@ -69,7 +70,7 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
       async function place(id, cardId) {
         if (!runtime.binding || !mutateCard) return cardId;
         const board = await readBoard(runtime.binding.boardId);
-        const existing = board?.cards.find(card => card.kind === 'app' && (card.id === cardId || card.content === `hydra-app://${id}`));
+        const existing = board?.cards.find(card => card.kind === 'app' && (card.id === cardId || appIdFromUrl(card.content) === id));
         if (existing) return existing.id;
         const self = board?.cards.find(card => card.id === runtime.binding.cardId);
         const result = await mutateCard(runtime.binding, sessionId, {type: 'create', input: {kind: 'app', content: `hydra-app://${id}`, x: (self?.x || 0) + (self?.width || 500) + 40, y: self?.y || 40, width: 900, height: 760}});
@@ -176,7 +177,7 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
         return {applied: true, ...installed, cardId: record.cardId, workspaceId: record.workspaceId, url: `hydra-app://${installed.id}`};
       }
       return {
-        toolset: {name: 'apps', guides: () => readAppGuides(kitDirectory), description: 'Create, check out, validate, preview and publish SolidJS apps with HyDB and assets.', instructions: 'Use apps_update to rename an installed app or set an emoji/image icon without changing app code or data. Use apps_list, then apps_create or apps_checkout. When restartRequired is returned, end this provider turn; Hydra resumes automatically with native editing access. Read and edit only the returned directory using your normal Read/Edit/Write or apply_patch tools. Read app.json, model.ts, server.ts and main.tsx first. Add npm packages with npm install <package> in the working copy and keep package.json and package-lock.json; Hydra already provides solid-js, zod, @438d/hydb, @438d/hyapp and @hydra/app-kit, so never install those. Do not launch Hydra, run repository browser tests, or edit installed packages/data. Use apps_status to review your diff; apps_validate to typecheck/build/test frozen source and exercise fresh/upgrade startup on disposable data; apps_preview to inspect/exercise it; apps_apply with that validationId to publish. Any edit requires revalidation. Preserve app identity, gateway contracts and existing migrations; append migrations for stored data changes. Preview/test data is never published. apps_discard removes a working copy, not the installed app.'},
+        toolset: {name: 'apps', guides: () => readAppGuides(kitDirectory), description: 'Create, check out, validate, preview and publish SolidJS apps with HyDB and assets.', instructions: 'Use apps_update to rename an installed app or set an emoji/image icon without changing app code or data. Use apps_list, then apps_create or apps_checkout. When restartRequired is returned, end this provider turn; Hydra resumes automatically with native editing access. Read and edit only the returned directory using your normal Read/Edit/Write or apply_patch tools. Read app.json, model.ts, server.ts and main.tsx first. Give every distinct screen a route with HydraRouter from @hydra/app-kit/router so Hydra restores it. Add npm packages with npm install <package> in the working copy and keep package.json and package-lock.json; Hydra already provides solid-js, @solidjs/router, zod, @438d/hydb, @438d/hyapp and @hydra/app-kit, so never install those. Do not launch Hydra, run repository browser tests, or edit installed packages/data. Use apps_status to review your diff; apps_validate to typecheck/build/test frozen source and exercise fresh/upgrade startup on disposable data; apps_preview to inspect/exercise it; apps_apply with that validationId to publish. Any edit requires revalidation. Preserve app identity, gateway contracts and existing migrations; append migrations for stored data changes. Preview/test data is never published. apps_discard removes a working copy, not the installed app.'},
         get restartRequested() {return pending;}, acknowledgeWorkspace() {pending = false;},
         async workspaceFolders() {return Promise.all((await all()).map(editable));},
         tools: definitions.map(([name, description, schema]) => ({name: 'apps_' + name, description, inputSchema: z.toJSONSchema(schema)})),

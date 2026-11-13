@@ -2,6 +2,7 @@ import {codexTransport} from './codex-transport.mjs';
 import {codexSessions} from './codex-sessions.mjs';
 import {autoReviewEvent} from './codex-auto-review.mjs';
 import {codexApproval} from './codex-approval.mjs';
+import {codexToolText} from './tool-text.mjs';
 
 export function codexAdapter(connect = codexTransport, options) {
   const pool = codexSessions(connect, options);
@@ -80,11 +81,9 @@ export function codexAdapter(connect = codexTransport, options) {
             let kind = 'tool', text = item.type;
             if (item.type === 'agentMessage') {kind = item.phase === 'final_answer' ? 'answer' : 'commentary'; text = item.text; if (method === 'item/completed') candidate = item;}
             else if (item.type === 'reasoning') {kind = 'thinking'; text = (item.summary || []).join('\n\n');}
-            else if (item.type === 'commandExecution') text = `Command · ${item.command}`;
-            else if (item.type === 'mcpToolCall') text = `${item.server} · ${item.tool}`;
-            else if (item.type === 'fileChange') text = `Changed ${item.changes.length} files`;
+            else text = codexToolText(item);
             if (kind === 'tool') candidate = undefined;
-            yield {type: 'item', id: item.id, kind, text: kind === 'tool' ? text.slice(0, 240) : text,
+            yield {type: 'item', id: item.id, kind, text,
               status: item.status || (method === 'item/completed' ? 'completed' : 'running'), ...(kind === 'tool' ? {payload: item} : {})};
           } else if (method === 'turn/completed') {
             if (params.turn.id !== turn.id) continue;

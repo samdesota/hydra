@@ -150,6 +150,23 @@ events. Finishing a turn collapses work and releases its frontend details.
 Historical work expands lazily; tool payloads remain independently collapsed.
 Thinking is only the reasoning exposed by the provider.
 
+A new session is titled by the first line of its first prompt, then by a short
+generated title (`server/titles.mjs`) from the same small model as spelling
+(Settings → Models; Claude Haiku by default). The prompt is sent as data in an
+isolated, tool-free request; failures keep the first line. The title arrives as
+a `session` event and renames the tab or whiteboard conversation card. Test
+browsers set `HYDRA_AGENT_TITLES=off`, so they never call a live model.
+
+Work renders as steps (`src/tool-activity.ts`): a step is one thought and the
+tool calls it led to, titled by the thought's heading (Codex) or first sentence
+(Claude) and summarized with counts and target chips ("Read 2 files, ran a
+command"). Empty thinking never splits a step; consecutive thoughts merge;
+commentary and reviews end a step; adjacent read/search/list-only steps merge.
+Steps start collapsed; the live step's heading shimmers and updates in place. Adapters write tool text as a
+label plus `verb\ttarget[\t+a -d]` detail lines (`adapters/tool-text.mjs`), so
+steps are described without loading payloads; Codex shell commands use its
+parsed command actions to count reads and searches as exploring.
+
 ## Verification
 
 Run `npm run test --workspace=@hydra/agents`, `npm run test --workspace=@hydra/browser`,

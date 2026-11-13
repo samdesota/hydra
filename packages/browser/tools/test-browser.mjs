@@ -32,7 +32,8 @@ console.log(`Browser tests: ${headless ? 'headless' : 'headed'} (${browserBinary
 // Spawn a test browser that cannot outlive this process: a detached watchdog terminates it
 // if this process exits or is killed without closing it.
 export function spawnBrowser(args, options = {}, binary = browserBinary) {
-  const child = spawn(binary, args, options);
+  // Test browsers never call live models for conversation titles.
+  const child = spawn(binary, args, {...options, env: {HYDRA_AGENT_TITLES: 'off', ...(options.env || process.env)}});
   child.once('spawn', () => {
     spawn(process.execPath, [path.join(tools, 'browser-watchdog.mjs'), String(process.pid), String(child.pid)],
       {detached: true, stdio: 'ignore'}).unref();

@@ -1,5 +1,6 @@
 import {Show, createEffect, createSignal} from 'solid-js';
 import {loadApproval} from './approval';
+import {Chevron} from './chevron';
 import type {Work} from './types';
 type ReviewPayload = {action: Record<string, unknown>; review: {rationale?: string; riskLevel?: string; userAuthorization?: string}};
 export function AutoReview(props: {item: Work; sessionId: string}) {
@@ -15,7 +16,7 @@ export function AutoReview(props: {item: Work; sessionId: string}) {
   createEffect(() => {if (open() && props.item.payload) void load();});
   return <section class="automatic-review" aria-label="Automatic approval review" data-review-status={props.item.status}>
     <button type="button" class="tool-heading" aria-expanded={open()} onClick={() => setOpen(!open())}>
-      <span>{open() ? '⌄' : '›'}</span><span class="tool-label" classList={{'is-active': props.item.status === 'inProgress'}}>{props.item.text}</span>
+      <Chevron/><span class="tool-label activity-text" classList={{'is-active': props.item.status === 'inProgress'}}>{props.item.text}</span>
     </button>
     <Show when={open()}><div class="tool-output">
       <Show when={value()}>{data => <>

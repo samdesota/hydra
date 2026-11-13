@@ -105,26 +105,26 @@ try {
     await until('stopped approval', () => evaluate(`${el('.turn-interrupted')}?.textContent === 'You interrupted the agent'`));
     console.log('PASS: scoped before/after preview and one-click approval layout in embedded whiteboard');
   } else if (process.argv.includes('--cancel')) {
-    await until('live work', () => evaluate(`!!${el('.tool-group-heading')} && !!${el('.work-summary')}`));
-    await click('.tool-group-heading');
+    await until('live work', () => evaluate(`!!${el('.step-heading')} && !!${el('.step-title')}`));
+    await click('.step-heading');
     await click('.tool-heading');
     await until('tool output', () => evaluate(`${el('.tool-output pre')}?.textContent.length > 0`));
     const before = await evaluate(`${el('.tool-output pre')}.textContent`);
     await screenshot('before-interruption');
-    await click('.composer button');
+    await click('.composer [aria-label="Stop"]');
     await until('cancelled', () => evaluate(`${el('.turn-interrupted')}?.textContent === 'You interrupted the agent'`));
     const checkCancelled = async () => {
       assert.equal(await evaluate(`${el('.work-heading')}.getAttribute('aria-expanded')`), 'true');
       assert.ok(await evaluate(`${el('.work-timeline')}.textContent.includes('Reading the note')`));
-      assert.equal(await evaluate(`${el('.work-summary')}.textContent`), 'Checking the nearby note and mockup.');
+      assert.equal(await evaluate(`${el('.step-title')}.textContent`), 'Checking the nearby note and mockup.');
       assert.equal(await evaluate(`!!${el('.turn-error')} || !!${el('.is-active')}`), false);
       assert.equal(await evaluate(`${el('.turn-interrupted')}.previousElementSibling.className`), 'work-timeline');
     };
     await checkCancelled();
     assert.equal(await evaluate(`${el('.tool-output pre')}.textContent`), before);
     await screenshot('after-interruption-expanded-output');
-    await evaluate(`${el('.tool-group-heading')}.scrollIntoView({block: 'center'})`);
-    await click('.tool-group-heading');
+    await evaluate(`${el('.step-heading')}.scrollIntoView({block: 'center'})`);
+    await click('.step-heading');
     await until('tool group collapsed', () => evaluate(`!${el('.tool-output')}`));
     await evaluate(`${el('.work-heading')}.scrollIntoView({block: 'start'})`);
     await screenshot('after-interruption');
@@ -135,12 +135,12 @@ try {
     await stop(); await start();
     await until('restored board', () => evaluate('hydra.whiteboards.snapshot().length > 0'));
     await evaluate(`hydra.workspaces.selectTab(hydra.database.snapshot().tabs.find(t => t.url === 'hydra-whiteboard://${id}').id)`);
-    await until('reopened cancelled history', () => evaluate(`!!${el('.turn-interrupted')} && !!${el('.work-summary')}`));
+    await until('reopened cancelled history', () => evaluate(`!!${el('.turn-interrupted')} && !!${el('.step-title')}`));
     await checkCancelled();
     await screenshot('reopened-interruption');
     console.log('PASS: cancellation retains activity, expanded tool output and summary; reopened history stays visible');
   } else {
-  await until('live work', () => evaluate(`${el('.work-timeline')}?.textContent.includes('read_whiteboard_card')`)); await screenshot('03-reading-whiteboard');
+  await until('live work', () => evaluate(`${el('.work-timeline')}?.textContent.includes('Read the board')`)); await screenshot('03-reading-whiteboard');
   await writeFile(path.join(artifacts, 'release'), 'ready');
   await until('answer', () => evaluate(`${el('.final-response')}?.textContent.includes('Launch on Friday')`));
   await checkMarkdownTable(code => evaluate(`(() => {const root = ${root}; ${code}})()`));
@@ -158,7 +158,7 @@ try {
   };
   const tabCount = () => evaluate('hydra.database.snapshot().tabs.length');
   const tabsBefore = await tabCount();
-  await until('turn finished', () => evaluate(`${el('.composer button')}?.textContent.includes('Send')`));
+  await until('turn finished', () => evaluate(`!!${el('.composer [aria-label="Send"]')}`));
   await click('.wb-conversation-content');
   await revealLink();
   const options = link;

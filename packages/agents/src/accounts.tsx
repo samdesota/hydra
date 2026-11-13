@@ -1,4 +1,4 @@
-import {For, Show, createSignal, onCleanup} from 'solid-js';
+import {For, Show, createEffect, createSignal, on, onCleanup} from 'solid-js';
 import {api} from './client';
 import {Dialog} from '../../browser/ui/design-system/components';
 import {Icon} from '../../browser/ui/design-system/icons';
@@ -7,7 +7,16 @@ import {ConversationLink} from './conversation-link';
 type Account = {id: string; email: string; state: string};
 type Snapshot = {configured: boolean; connecting: boolean; authorizationUrl?: string; error: string; accounts: Account[]};
 export function Accounts(props: {selected: string[]; change: (ids: string[]) => void | Promise<void>}) {
-  const [open, setOpen] = createSignal(false), [state, setState] = createSignal<Snapshot>();
+  const [open, setOpen] = createSignal(false);
+  return <div class="accounts-control">
+    <button class="integrations-trigger" type="button" aria-haspopup="dialog" aria-expanded={open()} onClick={() => setOpen(true)}><Icon name="grid" size={15}/>Integrations<Show when={props.selected.length}><span class="integration-count">{props.selected.length}</span></Show></button>
+    <AccountsDialog open={open()} onClose={() => setOpen(false)} selected={props.selected} change={props.change}/>
+  </div>;
+}
+// The integrations dialog on its own, for controls that open it from a menu.
+export function AccountsDialog(props: {open: boolean; onClose: () => void; selected: string[]; change: (ids: string[]) => void | Promise<void>}) {
+  const open = () => props.open;
+  const [state, setState] = createSignal<Snapshot>();
   const [error, setError] = createSignal(''), [busy, setBusy] = createSignal(false), [clientPath, setClientPath] = createSignal('');
   const [authUrl, setAuthUrl] = createSignal('');
   let timer: ReturnType<typeof setTimeout> | undefined, disposed = false;
@@ -24,11 +33,10 @@ export function Accounts(props: {selected: string[]; change: (ids: string[]) => 
     setBusy(true); setError('');
     try {await run(); await refresh();} catch (error) {setError(String(error));} finally {setBusy(false);}
   }
-  function close() {setOpen(false); clearTimeout(timer);}
-  function show() {setOpen(true); void refresh();}
+  function close() {props.onClose(); clearTimeout(timer);}
+  createEffect(on(open, value => {if (value) void refresh(); else clearTimeout(timer);}));
   onCleanup(() => {disposed = true; clearTimeout(timer);});
-  return <div class="accounts-control">
-    <button class="integrations-trigger" type="button" aria-haspopup="dialog" aria-expanded={open()} onClick={show}><Icon name="grid" size={15}/>Integrations<Show when={props.selected.length}><span class="integration-count">{props.selected.length}</span></Show></button>
+  return <>
     <Dialog open={open()} onClose={close} title="Integrations" description="Choose which accounts this conversation can use.">
     <Show when={open()}><section class="accounts-panel" aria-label="Google Workspace accounts">
       <div class="integration-provider"><span class="integration-provider-icon"><Icon name="globe" size={22}/></span><div><h3>Google Workspace</h3><p>Gmail <span class="integration-access">Read-only</span></p></div></div>
@@ -63,5 +71,5 @@ export function Accounts(props: {selected: string[]; change: (ids: string[]) => 
       <p class="integration-privacy">Retrieved mail is shared with your selected model and saved in this conversation.</p>
       <Show when={error() || state()?.error}><p class="error" role="alert">{error() || state()?.error}</p></Show>
     </section></Show></Dialog>
-  </div>;
+  </>;
 }

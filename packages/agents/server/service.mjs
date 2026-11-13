@@ -12,12 +12,13 @@ import {EventEmitter} from 'node:events';
 import {z} from 'zod';
 import {hydb} from '@438d/hydb';
 import {sessions, turns, work, events, sessionBoards, sessionApprovals} from './store.mjs';
+import {fallbackTitle} from './titles.mjs';
 
 const reviewerInput = z.object({approvalsReviewer: z.enum(['user', 'auto_review'])}).strict();
 const promptInput = z.object({id: z.uuid(), prompt: z.string().trim().min(1).max(100000)});
 const sessionInput = promptInput.extend({sessionId: z.uuid(), provider: z.enum(['codex', 'anthropic', 'open']),
   approvalsReviewer: z.enum(['user', 'auto_review']).default('user'), model: z.string().trim().max(200), connectionIds: z.array(z.uuid()).max(16).default([]), folders: z.array(z.string().min(1).max(4096)).max(16), whiteboard: z.object({boardId: z.uuid(), cardId: z.uuid()}).strict().optional()});
-export async function createService(store, adapters, readBoard = async () => undefined, mutateCard, boardFiles, connectors, localIntegrations = []) {
+export async function createService(store, adapters, readBoard = async () => undefined, mutateCard, boardFiles, connectors, localIntegrations = [], titles) {
   const integrationRegistry = createIntegrationRegistry([...(connectors ? [connectors] : []), ...localIntegrations]);
   const notifications = new EventEmitter(); notifications.setMaxListeners(0);
   const running = new Map();
@@ -30,6 +31,28 @@ export async function createService(store, adapters, readBoard = async () => und
     await tx.insert(events, {id: `${sessionId}-${sequence}`, sessionId, sequence, data});
   }
   const approvals = approvalRegistry(store, publish, notifications);
+  // A model-made title replaces the first-line title once it arrives, unless the
+  // title changed meanwhile. Failures keep the first line; nothing is retried.
+  const titling = new Set();
+  function retitle(sessionId, prompt, fallback) {
+    if (!titles) return;
+    const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 30000);
+    const entry = {abort, done: (async () => {
+      try {
+        const title = await titles(prompt, abort.signal);
+        if (closing || !title || title === fallback) return;
+        const changed = await store.transact(async tx => {
+          const current = await tx.get(sessions, [sessionId]);
+          if (!current || current.title !== fallback) return false;
+          await tx.update(sessions, [sessionId], {title});
+          await publish(tx, sessionId, {type: 'session', title});
+          return true;
+        });
+        if (changed) notifications.emit(sessionId);
+      } catch {} finally {clearTimeout(timer); titling.delete(entry);}
+    })()};
+    titling.add(entry);
+  }
   async function finish(sessionId, turnId, status, error = '', final = '', finalItemId = '') {
     await approvals.clear(turnId);
     await store.transact(async tx => {
@@ -202,13 +225,14 @@ export async function createService(store, adapters, readBoard = async () => und
         }
         if (input.provider === 'open' && !input.model) throw new Error('Enter the open model name.');
         session = {id: input.sessionId, hostId: 'local', provider: input.provider, model: input.model, folders,
-          title: input.prompt.slice(0, 80), createdAt: Date.now(), cursor: 0, turnCount: 0, activeTurn: '', resumeId: ''};
+          title: fallbackTitle(input.prompt), createdAt: Date.now(), cursor: 0, turnCount: 0, activeTurn: '', resumeId: ''};
         await store.transact(async tx => {
           await tx.insert(sessions, session);
           await tx.insert(sessionApprovals, {id: session.id, reviewer: input.approvalsReviewer});
           if (connectors) await connectors.saveGrants(session.id, input.connectionIds, tx);
           if (input.whiteboard) await tx.insert(sessionBoards, {id: session.id, ...input.whiteboard});
         });
+        retitle(session.id, input.prompt, session.title);
       }
       await startTurn(session, input);
       return store.get(sessions, session.id);
@@ -220,7 +244,8 @@ export async function createService(store, adapters, readBoard = async () => und
       return startTurn(session, promptInput.parse(value));
     }),
     cancel(id) {running.get(id)?.abort.abort();},
-    async close() {closing = true; for (const entry of running.values()) entry.abort.abort();
+    async close() {closing = true; for (const entry of [...running.values(), ...titling]) entry.abort.abort();
+      await Promise.all([...titling].map(entry => entry.done));
       await Promise.all([...running.values()].map(entry => entry.done)); await tail;
       await Promise.all(Object.values(adapters).map(adapter => adapter.close?.()));},
   };

@@ -1,3 +1,4 @@
+import {stackPanes} from './panes';
 import {For, Show, createEffect, createMemo, createSignal} from 'solid-js';
 import {Dialog, Button} from './design-system';
 import {folderTree} from './folder-tree';
@@ -14,7 +15,8 @@ export function ItemMoveDialog(props:{drag:ItemDrag;state:()=>MoveState}) {
     const temporaryRow=(id:string)=>{const tab=props.state().tabs.find(tab=>tab.id===id);return !!tab&&isTemporary(tab);};
     const [destination,setDestination]=createSignal(JSON.stringify(initialParent?[source()?.workspaceId,initialParent]:[source()?.workspaceId,null,temporaryRow(session.focusId)]));
     function toIntent(value:string,beforeId:string):MoveIntent{
-      const [workspaceId,containerId,temporary]=JSON.parse(value);
+      const [workspaceId,containerId,temporary,pane]=JSON.parse(value);
+      if(pane !== undefined) return {kind:'pane',ids:session.ids,parentId:containerId,pane,beforeId:beforeId||null};
       return{kind:'move',ids:session.ids,workspaceId,containerId,beforeId:beforeId||null,...(containerId?{}:{temporary:!!temporary})};
     }
     const siblings=tree().children(source()!.workspaceId,initialParent).filter(row=>initialParent||temporaryRow(row.id)===temporaryRow(session.focusId));
@@ -27,10 +29,15 @@ export function ItemMoveDialog(props:{drag:ItemDrag;state:()=>MoveState}) {
         {value:JSON.stringify([workspace.id,null,true]),label:`${workspace.name} / Temporary`},
         ...[...state.folders,...state.tabs.filter(tab=>!tab.parentTabId)].filter(row=>row.workspaceId===workspace.id).map(row=>({value:JSON.stringify([workspace.id,row.id]),label:[workspace.name,...tree().ancestors(row.id).filter((id):id is string=>!!id).reverse().map(id=>{const ancestor=tree().byId.get(id)!;return 'name' in ancestor?ancestor.name:ancestor.title||'Untitled tab';}),'name' in row?row.name:row.title||'Untitled tab'].join(' / ')})),
       ]);
+      for (const parent of state.tabs.filter(tab=>!tab.parentTabId)) {
+        const panes=stackPanes(state.tabs,parent.id);
+        if(panes.length>1) panes.forEach((pane,index)=>candidates.push({value:JSON.stringify([parent.workspaceId,parent.id,null,pane.id]),label:`${parent.title || 'Untitled stack'} / Pane ${index+1}`}));
+      }
       return candidates.filter(row=>{try{planMove(state,toIntent(row.value,''));return true;}catch{return false;}});
     });
     const positions=()=>{
-      const [workspace,container,temporary]=JSON.parse(destination());
+      const [workspace,container,temporary,pane]=JSON.parse(destination());
+      if(pane !== undefined) return (stackPanes(props.state().tabs,container).find(row=>row.id===pane)?.tabs || []).filter(tab=>!session.ids.includes(tab.id));
       const moving=new Set(session.ids.flatMap(id=>[...tree().subtree(id)]));
       return tree().children(workspace,container).filter(row=>!moving.has(row.id)&&(container||temporaryRow(row.id)===temporary));
     };

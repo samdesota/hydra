@@ -172,15 +172,15 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .subtab-bar { position: absolute; top: 0; -webkit-app-region: no-drag; left: var(--hydra-sidebar); right: 0; height: 36px; display: flex; align-items: center; gap: 0; padding: 0; pointer-events: auto; background: var(--ds-canvas); border-bottom: 1px solid var(--ds-border); z-index: 5; }
 .subtab-list { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: thin; height: 100%; }
 .subtab { position: relative; display: flex; align-items: center; gap: 4px; padding: 0 10px; flex-shrink: 0; min-width: 120px; max-width: 220px; box-sizing: border-box; border-right: 1px solid var(--ds-border); color: var(--ds-text-secondary); font-size: 13px; }
-.subtab:hover { background: var(--ds-surface); color: var(--ds-text); }
-.subtab.active { background: var(--ds-accent-soft); color: var(--ds-text); border-right-color: color-mix(in oklch, var(--ds-border) 50%, var(--ds-border-strong)); box-shadow: inset 1px 0 color-mix(in oklch, var(--ds-border) 50%, var(--ds-border-strong)); }
+.subtab:hover { --subtab-action-bg: var(--ds-surface); background: var(--ds-surface); color: var(--ds-text); }
+.subtab.active { --subtab-action-bg: var(--ds-accent-soft); background: var(--ds-accent-soft); color: var(--ds-text); border-right-color: color-mix(in oklch, var(--ds-border) 50%, var(--ds-border-strong)); box-shadow: inset 1px 0 color-mix(in oklch, var(--ds-border) 50%, var(--ds-border-strong)); }
 .subtab > [role="tab"] { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; height: 100%; background: transparent; border: 0; color: inherit; font: inherit; padding: 0; cursor: pointer; }
 .subtab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .subtab-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 16px; width: 16px; height: 16px; }
 .subtab-icon .ds-icon, .subtab-icon .tab-favicon, .subtab-icon .whiteboard-emoji { width: 16px; height: 16px; flex-basis: 16px; font-size: 16px; }
 .subtab-close, .subtab-close-slot { display: grid; place-items: center; flex: 0 0 16px; width: 16px; height: 20px; padding: 0; margin: 0; border: 0; background: transparent; color: var(--ds-text-muted); }
 .subtab-close { opacity: 0; pointer-events: none; cursor: pointer; }
-.subtab:hover .subtab-close, .subtab:focus-within .subtab-close { opacity: 1; pointer-events: auto; }
+.subtab.actions-hover .subtab-close, .subtab:focus-within .subtab-close { opacity: 1; pointer-events: auto; }
 .subtab-close:hover { color: var(--ds-text); }
 .subtab-close:focus-visible { outline: 2px solid var(--ds-focus); }
 .subtab > [role="tab"]:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: -2px; }
@@ -420,3 +420,29 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
   .tab-working, .tab-unread, .tab-activity .tab-close { transition: none; }
   .tab-working-ring { animation: none; }
 }
+
+/* Each stack pane owns its tab strip and navigation controls. */
+.pane-bars { position: absolute; top: 0; left: var(--hydra-sidebar); right: 0; display: grid; pointer-events: none; z-index: 5; }
+.pane-bar-column { position: relative; min-width: 0; }
+.pane-bar-column + .pane-bar-column { border-left: 1px solid var(--ds-border-strong); }
+.pane-bars .subtab-bar { position: relative; inset: auto; width: 100%; }
+.pane-bars .navigation-bar { position: relative; inset: auto !important; width: 100%; background: var(--ds-canvas); }
+.pane-bars .subtab-list { flex: 1; }
+.pane-bars .subtab-bar:not(.pane-focused) { opacity: .72; filter: saturate(.65); }
+.subtab-split { display: grid; place-items: center; flex: 0 0 18px; width: 18px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--ds-text-muted); cursor: pointer; }
+.subtab-split:disabled { visibility: hidden; }
+.subtab-split:hover { color: var(--ds-text); }
+.subtab-split:focus-visible { outline: 2px solid var(--ds-focus); }
+.pane-internal { position: absolute; top: 0; bottom: 0; overflow: hidden; pointer-events: auto; background: var(--ds-pane); }
+:host([hydra-subtabs]) .pane-internal { top: 36px; }
+#hydra-shell .pane-internal .whiteboard-host, #hydra-shell .pane-internal .agent-host, #hydra-shell .pane-internal .app-host, #hydra-shell .pane-internal .integration-host { inset: 0; }
+.pane-internal + .pane-internal { border-left: 1px solid var(--ds-border-strong); }
+.item-drag-hint.pane-drop-line { width: 3px; padding: 0; border: 0; border-radius: 2px; background: var(--ds-accent); }
+.subtab-bar[data-pane-id] .subtab-home { position: relative; }
+.subtab-split-caret { flex-basis: 12px; width: 12px; }
+.split-tab-menu { position: fixed; position-anchor: auto; position-try-fallbacks: none; inset: auto; margin: 0; width: 160px; box-sizing: border-box; }
+
+.subtab-split-overlay { position: absolute; right: 30px; top: 0; height: 100%; display: flex; align-items: center; padding-left: 18px; background: linear-gradient(to right, transparent, var(--subtab-action-bg, var(--ds-canvas)) 18px); opacity: 0; pointer-events: none; }
+.subtab.actions-hover .subtab-split-overlay, .subtab:focus-within .subtab-split-overlay, .subtab-split-overlay[data-open] { opacity: 1; }
+.subtab.actions-hover .subtab-split-overlay button, .subtab:focus-within .subtab-split-overlay button, .subtab-split-overlay[data-open] button { pointer-events: auto; }
+.subtab-split-overlay[data-disabled] { display: none; }

@@ -15,6 +15,8 @@ export const tabs = hydb.table('tabs', {
   id: id().primaryKey(), workspaceId: id().notNull().references(() => workspaces.id),
   url: text().notNull(), title: text().notNull(), position: text().notNull(),
   parentTabId: text(),
+  // Missing pane means the original single pane; panePosition leaves sidebar order independent.
+  pane: integer(), panePosition: text(),
   // 1 marks a tab in the temporary section; legacy rows without it are permanent.
   temporary: integer(),
 }, columns => [index('tabs_workspace').on(columns.workspaceId)]);
@@ -31,7 +33,7 @@ export const schema = hydb.schema({workspaces, tabs, preferences, folders, folde
 export const workspaceQuery = hydb.query(workspaces).orderBy(row => row.position.asc()).many();
 export const tabsQuery = hydb.query(tabs).orderBy(row => row.position.asc()).many();
 const legacyWorkspaceRow = z.object({id: z.uuid(), name: z.string().trim().min(1).max(100), position: z.string()});
-export const tabRow = z.object({id: z.uuid(), workspaceId: z.uuid(), url: z.string(), title: z.string(), position: z.string(), parentTabId: z.uuid().nullable().optional(), temporary: z.number().int().min(0).max(1).nullable().optional()});
+export const tabRow = z.object({id: z.uuid(), workspaceId: z.uuid(), url: z.string(), title: z.string(), position: z.string(), parentTabId: z.uuid().nullable().optional(), pane: z.number().int().nonnegative().nullable().optional(), panePosition: z.string().nullable().optional(), temporary: z.number().int().min(0).max(1).nullable().optional()});
 export const isTemporary = (tab: Pick<SavedTab, 'temporary'>) => tab.temporary === 1;
 export const appearanceInput = z.object({
   emoji: z.string().max(64).refine(isWorkspaceEmoji, 'Choose a single emoji or the default icon'),
@@ -217,9 +219,9 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
       if ((row.parentTabId || (existing && existing.workspaceId !== row.workspaceId)) && await transaction.get(folderTabs, [row.id])) await transaction.delete(folderTabs, [row.id]);
       // Favorites belong to one workspace; a favorite tab moved elsewhere joins that list instead.
       if (existing && existing.workspaceId !== row.workspaceId && await transaction.get(favorites, [row.id])) await transaction.delete(favorites, [row.id]);
-      const {id: key, ...values} = {...row, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null};
+      const {id: key, ...values} = {...row, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null, pane: row.pane ?? null, panePosition: row.panePosition ?? null};
       if (await transaction.get(tabs, [key])) await transaction.update(tabs, [key], values);
-      else await transaction.insert(tabs, {...row, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null});
+      else await transaction.insert(tabs, {...row, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null, pane: row.pane ?? null, panePosition: row.panePosition ?? null});
     }
   }}),
   placeTab: factory.define({input: inputs.placeTab, async server({transaction}, input) {

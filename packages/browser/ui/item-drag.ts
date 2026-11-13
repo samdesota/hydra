@@ -5,7 +5,7 @@ import {planMove, moveDescription, type MoveIntent, type MoveState} from './move
 type Box = {left:number; top:number; right:number; bottom:number; width:number; height:number};
 type Slot = {id:string; surface:'sidebar'|'bar'|'favorites'|'extensions'; box:Box; element:HTMLElement};
 const inside=(b:Box,x:number,y:number)=>x>=b.left && x<=b.right && y>=b.top && y<=b.bottom;
-const structure=(state:MoveState)=>JSON.stringify([state.tabs.map(t=>[t.id,t.workspaceId,t.parentTabId,t.position,t.temporary===1]),state.folders.map(f=>[f.id,f.workspaceId,f.position]),state.folderTabs,(state.favorites||[]).map(f=>[f.id,f.position])]);
+const structure=(state:MoveState)=>JSON.stringify([state.tabs.map(t=>[t.id,t.workspaceId,t.parentTabId,t.position,t.pane,t.panePosition,t.temporary===1]),state.folders.map(f=>[f.id,f.workspaceId,f.position]),state.folderTabs,(state.favorites||[]).map(f=>[f.id,f.position])]);
 export type ItemDrag = ReturnType<typeof createItemDrag>;
 export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<MoveState>; workspace:Accessor<string>; commit:(intent:MoveIntent)=>Promise<void>; report:(error:unknown)=>void}) {
   const [preview,setPreview]=createSignal<MoveState|null>(null);
@@ -17,6 +17,7 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
   const [keyboard,setKeyboard]=createSignal<{ids:string[]; focusId:string}|null>(null);
   const [keyboardError,setKeyboardError]=createSignal('');
   let ids:string[]=[], slots:Slot[]=[], divider:Box|undefined, base:MoveState|undefined, signature='', target:MoveIntent|undefined;
+  let paneTargets: {box:Box; parentId:string; pane:number; slots:Slot[]}[] = [];
   let pointer:{id:number;x:number;y:number;startX:number;startY:number;offsetX:number;offsetY:number;source:HTMLElement}|undefined;
   let layer:HTMLDivElement|undefined, ghost:HTMLDivElement|undefined, hint:HTMLDivElement|undefined;
   let marked:HTMLElement|undefined, frame=0, suppress=false, hoverId='', hoverSince=0, lastTarget='', focusId='';
@@ -47,6 +48,7 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
     // Cache the unprojected layout; animated rows never determine their own targets.
     const previous=preview(); setPreview(null);
     slots=elements().map(element=>({id:element.dataset.dragId!,surface:element.dataset.dragSurface as Slot['surface'],box:visualBox(element),element}));
+    paneTargets=[...options.root().querySelectorAll<HTMLElement>('.subtab-bar[data-pane-id][data-parent-id]')].map(bar=>({box:visualBox(bar),parentId:bar.dataset.parentId!,pane:Number(bar.dataset.paneId),slots:slots.filter(slot=>slot.surface==='bar'&&bar.contains(slot.element))}));
     // The section boundary spans the divider and the New tab row beneath it.
     const rule=options.root().querySelector<HTMLElement>('[data-section-divider]'),below=options.root().querySelector<HTMLElement>('.tab-list .new-tab');
     divider=rule?visualBox(rule):undefined;
@@ -87,7 +89,7 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
   }
   function start(event:PointerEvent,id:string,selected:string[]=[id]) {
     suppress=false;
-    if(event.button!==0 || !event.isPrimary || pending() || active() || event.metaKey || event.ctrlKey || event.shiftKey || (event.target as Element).closest('input,textarea,.tab-close,.subtab-close,.folder-close,.subtab-toggle'))return;
+    if(event.button!==0 || !event.isPrimary || pending() || active() || event.metaKey || event.ctrlKey || event.shiftKey || (event.target as Element).closest('input,textarea,.tab-close,.subtab-close,.subtab-split,.folder-close,.subtab-toggle'))return;
     begin(selected.includes(id)?selected:[id],id);
     const source=event.currentTarget as HTMLElement,r=source.getBoundingClientRect();
     pointer={id:event.pointerId,x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,offsetX:event.clientX-r.left,offsetY:event.clientY-r.top,source};
@@ -100,7 +102,7 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
     const clone=pointer.source.cloneNode(true) as HTMLElement;
     clone.removeAttribute('data-drag-id');clone.removeAttribute('data-drag-surface');clone.removeAttribute('data-item-id');clone.removeAttribute('data-tab-id');clone.removeAttribute('data-subtab-id');
     clone.style.cssText='';clone.classList.remove('item-drag-source','subtab-row');
-    clone.querySelectorAll('.tab-close,.subtab-close,.folder-close,.subtab-toggle,[id]').forEach(node=>{if(node.hasAttribute('id'))node.removeAttribute('id');else node.remove();});
+    clone.querySelectorAll('.tab-close,.subtab-close,.subtab-split,.folder-close,.subtab-toggle,[id]').forEach(node=>{if(node.hasAttribute('id'))node.removeAttribute('id');else node.remove();});
     // Extension buttons are live Chromium elements; preview them as static icons.
     const live=[...pointer.source.querySelectorAll<HTMLElement>('webui-browser-extension')];
     clone.querySelectorAll('webui-browser-extension').forEach((node,i)=>{const icon=document.createElement('icon-from-table') as HTMLElement&{iconHandle?:unknown};icon.iconHandle=(live[i] as unknown as {iconHandle?:unknown})?.iconHandle;icon.className='extension-icon-copy';node.replaceWith(icon);});
@@ -137,13 +139,10 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
       if(temporary&&!containerId&&ids.some(id=>base!.folders.some(folder=>folder.id===id)))return{kind:'move',ids,workspaceId,containerId,beforeId:null,temporary:false};
       return{kind:'move',ids,workspaceId,containerId,beforeId,...(temporary===undefined?{}:{temporary})};
     };
-    const bar=options.root().querySelector<HTMLElement>('.subtab-bar');
-    if(bar&&inside(bar.getBoundingClientRect(),x,y)){
-      const all=slots.filter(row=>row.surface==='bar'),home=all[0];if(!home)return;
-      if(ids.length===1&&base.tabs.find(t=>t.id===ids[0])?.parentTabId===home.id&&x<home.box.right){return{intent:{kind:'promote',id:ids[0],parentId:home.id},slot:home,horizontal:true};}
-      const children=all.slice(1).filter(row=>!ids.includes(row.id));
-      const before=children.find(row=>x<row.box.left+row.box.width/2);
-      return{intent:move(home.id,before?.id||null),slot:before||children.at(-1)||home,after:!before,horizontal:true};
+    const paneTarget=paneTargets.find(pane=>inside(pane.box,x,y));
+    if(paneTarget){
+      const children=paneTarget.slots.filter(row=>!ids.includes(row.id)),before=children.find(row=>x<row.box.left+row.box.width/2);
+      return {intent:{kind:'pane',ids,parentId:paneTarget.parentId,pane:paneTarget.pane,beforeId:before?.id||null},slot:before||children.at(-1)||paneTarget.slots[0],after:!before,horizontal:true};
     }
     const ws=[...options.root().querySelectorAll<HTMLElement>('[data-workspace-id]')].find(row=>inside(row.getBoundingClientRect(),x,y));
     if(ws){marked=ws;ws.setAttribute('data-item-drop','');return{intent:move(null,null,ws.dataset.workspaceId!),center:true};}
@@ -162,7 +161,10 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
     if(!hit)return{intent:move(null,null,workspace,!divider||y>divider.bottom)};
     const row=tree.byId.get(hit.id);if(!row)return;
     const isFolder=base.folders.some(f=>f.id===row.id),isParent=base.tabs.some(t=>t.id===row.id&&!t.parentTabId);
-    if((isFolder||isParent)&&y>hit.box.top+hit.box.height*.25&&y<hit.box.bottom-hit.box.height*.25){return{intent:move(hit.id,null),slot:hit,center:true};}
+    if((isFolder||isParent)&&y>hit.box.top+hit.box.height*.25&&y<hit.box.bottom-hit.box.height*.25){
+      if(isParent&&ids.length===1&&base.tabs.find(tab=>tab.id===ids[0])?.parentTabId===hit.id){return{intent:{kind:'promote',id:ids[0],parentId:hit.id},slot:hit,center:true};}
+      return{intent:move(hit.id,null),slot:hit,center:true};
+    }
     // Indentation distinguishes inserting after a container from inserting in it.
     let container=tree.parent(hit.id),anchor=hit.id;
     while(container){const ancestor=sidebar.find(row=>row.id===container);if(!ancestor||x>=ancestor.box.left+16)break;anchor=container;container=tree.parent(container);}
@@ -195,7 +197,8 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
     clearMarks();const next=candidate();project(next?.intent);
     if(!target||!next)return;
     if(next.center&&next.slot){marked=elements().find(row=>row.dataset.dragSurface===next.slot!.surface&&row.dataset.dragId===next.slot!.id);marked?.setAttribute('data-item-drop','');}
-    if(target.kind==='promote'&&hint){hint.textContent='Make parent';hint.style.cssText=`left:${Math.max(8,pointer.x-pointer.offsetX)}px;top:${pointer.y+28}px`;hint.hidden=false;}
+    if(target.kind==='pane'&&hint&&next.slot){const b=next.slot.box;hint.textContent='';hint.className='item-drag-hint pane-drop-line';hint.style.cssText=`left:${next.after?b.right:b.left}px;top:${b.top}px;height:${b.height}px`;hint.hidden=false;}
+    if(target.kind==='promote'&&hint){hint.className='item-drag-hint';hint.textContent='Make parent';hint.style.cssText=`left:${Math.max(8,pointer.x-pointer.offsetX)}px;top:${pointer.y+28}px`;hint.hidden=false;}
     const hover=next.center&&next.slot?next.slot.id:'';
     if(hover!==hoverId){hoverId=hover;hoverSince=performance.now();}
     if(hover&&!expanded().has(hover)&&performance.now()-hoverSince>650){
@@ -204,8 +207,8 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
   }
   function scroll(){
     if(!pointer)return;
-    const list=options.root().querySelector<HTMLElement>('.tab-list'),bar=options.root().querySelector<HTMLElement>('.subtab-list');
-    for(const [element,horizontal] of [[list,false],[bar,true]] as const){
+    const list=options.root().querySelector<HTMLElement>('.tab-list'),bars=[...options.root().querySelectorAll<HTMLElement>('.subtab-list')];
+    for(const [element,horizontal] of [[list,false] as const,...bars.map(bar=>[bar,true] as const)]){
       if(!element)continue;const b=element.getBoundingClientRect();if(!inside(b,pointer.x,pointer.y))continue;
       const position=horizontal?pointer.x:pointer.y,start=horizontal?b.left:b.top,end=horizontal?b.right:b.bottom;
       const delta=position<start+28?-8:position>end-28?8:0;if(!delta)continue;
@@ -219,11 +222,12 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
   async function commit(){
     if(!target||pending())return;
     const intent=target;
-    const bar=options.root().querySelector<HTMLElement>('.subtab-bar');
+    const bar=[...options.root().querySelectorAll<HTMLElement>('.subtab-bar')].find(bar=>pointer&&inside(bar.getBoundingClientRect(),pointer.x,pointer.y));
     const reorderInBar=!!(pointer&&bar&&pointer.source.dataset.dragSurface==='bar'&&inside(bar.getBoundingClientRect(),pointer.x,pointer.y));
     setPending(true);cancelAnimationFrame(frame);
     try{
       await options.commit(intent);
+      if(intent.kind==='promote'&&initialExpanded.has(intent.parentId))setOpen(intent.id,true);
       if(!reorderInBar){
         const tree=folderTree(options.state());setExpanded(old=>new Set([...old,...tree.ancestors(focusId).filter((id):id is string=>!!id)]));
       }

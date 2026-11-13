@@ -44,7 +44,7 @@ async function materialize(snapshot: Snapshot) {
   const storage = await memoryStorage({schema});
   const mutations = [
     ...snapshot.workspaces.map(row => storageMutation.insert(workspaces, row)),
-    ...snapshot.tabs.map(row => storageMutation.insert(tabs, {...row, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null})),
+    ...snapshot.tabs.map(row => storageMutation.insert(tabs, {...row, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null, pane: row.pane ?? null, panePosition: row.panePosition ?? null})),
     ...snapshot.folders.map(row => storageMutation.insert(folders, row)),
     ...snapshot.folderTabs.map(row => storageMutation.insert(folderTabs, row)),
     ...snapshot.preferences.map(row => storageMutation.insert(preferences, row)),
@@ -99,7 +99,7 @@ export async function openRepository(persistence: Persistence, notify = () => {}
         // HyApp checks command contracts and the local profile policy.
         const result = await next.session.dispatch(request.command as keyof ReturnType<typeof createServerCommands>, request.input as never);
         const snapshot: Snapshot = {version: SNAPSHOT_VERSION, revision: previous.revision + 1,
-          workspaces: await next.database.fetch(workspaceQuery), tabs: await next.database.fetch(tabsQuery),
+          workspaces: await next.database.fetch(workspaceQuery), tabs: (await next.database.fetch(tabsQuery)).map(({pane, panePosition, ...row}) => ({...row, ...(pane == null ? {} : {pane}), ...(panePosition == null ? {} : {panePosition})})),
           folders: await next.database.fetch(foldersQuery), folderTabs: await next.database.fetch(folderTabsQuery),
           preferences: await next.database.fetch(preferencesQuery), favorites: (await next.database.fetch(favoritesQuery)).map(row => favoriteRow.parse(row))};
         await persistence.write(snapshot);

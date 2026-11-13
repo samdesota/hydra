@@ -1,3 +1,4 @@
+import {destinationPane, stackId, paneId, stackPanes} from './panes';
 import {appIdFromUrl} from '../../app-kit/src/tabs';
 import type {MoveIntent} from './move-plan';
 import {folderTree} from './folder-tree';
@@ -107,6 +108,7 @@ export async function createController(
       const row: SavedTab = {id, workspaceId: source?.workspaceId || workspaceId,
         url: tab.url || 'about:blank', title: tab.title || 'New tab', position,
         parentTabId: parent && parent.id !== id ? parent.id : null,
+        ...(source ? {pane: destinationPane([...known.values()], source.id)} : {}),
         // New native tabs are temporary unless they join a permanent tab group.
         temporary: parent && parent.id !== id ? (isTemporary(parent) ? 1 : 0) : 1};
       position = nextPosition([{position}]);
@@ -123,7 +125,8 @@ export async function createController(
     // Absence at startup is not closure: native session restore can still be
     // running, or the saved tab may simply have no local instance yet.
     const selectedBefore = selections[workspaceId];
-    const parentBefore = state.tabs.find(tab => tab.id === selectedBefore)?.parentTabId;
+    const selectedRow = state.tabs.find(tab => tab.id === selectedBefore);
+    const parentBefore = selectedRow?.parentTabId;
     const removed = [...new Set([...closed, ...[...previous].filter(id => !native.some(row => row.id === id))])];
     if (removed.length) await repository.client.dispatch('removeTabs', removed);
     const savedTabs = repository.snapshot().tabs;
@@ -138,8 +141,10 @@ export async function createController(
       // delayed beforeunload closes observed by the change listener or polling.
       lastActive = active?.id || '';
       const remaining = savedTabs.filter(tab => tab.workspaceId === workspaceId);
+      const samePane = selectedRow && stackPanes(state.tabs, selectedBefore).length > 1 ? remaining.filter(tab => stackId(tab) === stackId(selectedRow) && paneId(tab) === paneId(selectedRow)) : [];
+      const paneFallback = (history[workspaceId] || []).map(id => samePane.find(tab => tab.id === id)).find(Boolean) || samePane[0];
       const target = remaining.find(tab => tab.id === selectedBefore) || (removed.includes(selectedBefore)
-        ? remaining.find(tab => tab.id === parentBefore) || (history[workspaceId] || []).map(id => remaining.find(tab => tab.id === id)).find(Boolean) || remaining[0]
+        ? paneFallback || remaining.find(tab => tab.id === parentBefore) || (history[workspaceId] || []).map(id => remaining.find(tab => tab.id === id)).find(Boolean) || remaining[0]
         : undefined);
       // A native fallback can finish closing between this snapshot and select.
       // Never recreate it just because the second snapshot no longer finds it.
@@ -212,12 +217,36 @@ export async function createController(
   return {
     changes,
     // `switching`: a workspace switch was announced before its native tab finished activating.
-    state: () => ({workspaceId, selectedId: selections[workspaceId] || '', native: [...native], switching}),
+    state: () => ({workspaceId, selectedId: selections[workspaceId] || '', native: [...native], switching, recentIds: [...(history[workspaceId] || [])]}),
     /** The tab each workspace last had selected (for previews of other workspaces). */
     selectionFor: (id: string) => selections[id] || '',
     idle: () => tail,
     reconcile: () => queued(reconcile),
     selectTab: (id: string) => queued(() => select(id)),
+    // Surface focus already activates Chromium; reflect it without activating again.
+    focusNativeTab: (nativeId: string) => {
+      const instance = native.find(tab => tab.nativeId === nativeId && tab.local);
+      const tab = instance && repository.snapshot().tabs.find(tab => tab.id === instance.id);
+      if (!tab || selections[workspaceId] === tab.id) return;
+      workspaceId = tab.workspaceId; selections[workspaceId] = tab.id; remember();
+    },
+    splitTab: (id: string, direction: 'left' | 'right' = 'left') => queued(async () => {
+      await repository.client.dispatch('moveItems', {kind: 'split', id, direction});
+      await select(id);
+    }),
+    ensureVisibleTabs: (ids: string[]) => queued(async () => {
+      const selected = selections[workspaceId];
+      const instances = await bridge.snapshot();
+      let restored = false;
+      for (const id of ids) {
+        const tab = repository.snapshot().tabs.find(tab => tab.id === id);
+        if (!tab || isInternalTab(tab.url) || instances.some(row => row.id === id)) continue;
+        const created = await api.tabs.create(tab.url);
+        if (!await bridge.bind(created.id, id)) {await api.tabs.close(created.id); throw new Error('Could not restore pane tab');}
+        restored = true;
+      }
+      if (restored && selected) await select(selected);
+    }),
     selectWorkspace: (id: string) => queued(async () => {
       const state = repository.snapshot();
       if (!state.workspaces.some(row => row.id === id)) throw new Error('Workspace no longer exists');
@@ -273,11 +302,13 @@ export async function createController(
       if (existing) await api.tabs.close(existing.nativeId);
     }),
     // New tabs open in the temporary section; `permanent` (whiteboards) skips it.
-    // Subtabs always share their parent's section.
-    createTab: (url = 'chrome://newtab/', title = 'New tab', parentTabId: string | null = null, {permanent = false} = {}) => queued(async () => {
-      const state = repository.snapshot(), parent = state.tabs.find(tab => tab.id === parentTabId);
+    // Subtabs share their parent's section; pane plus buttons explicitly stay in the source pane.
+    createTab: (url = 'chrome://newtab/', title = 'New tab', parentTabId: string | null = null, {permanent = false, inSourcePane = false} = {}) => queued(async () => {
+      const state = repository.snapshot(), source = state.tabs.find(tab => tab.id === parentTabId);
+      const parent = source && state.tabs.find(tab => tab.id === stackId(source));
+      parentTabId = parent?.id || null;
       const temporary = parent ? isTemporary(parent) : !permanent;
-      const row: SavedTab = {id: crypto.randomUUID(), workspaceId, url, title, parentTabId, temporary: temporary ? 1 : 0, position: nextPosition([...state.tabs, ...state.folders])};
+      const row: SavedTab = {id: crypto.randomUUID(), workspaceId: parent?.workspaceId || workspaceId, url, title, parentTabId, ...(source ? {pane: inSourcePane ? paneId(source) : destinationPane(state.tabs, source.id)} : {}), temporary: temporary ? 1 : 0, position: nextPosition([...state.tabs, ...state.folders])};
       await repository.client.dispatch('putTabs', [row]);
       await select(row.id);
       return row;

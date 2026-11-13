@@ -61,7 +61,10 @@ const popup = `${root}.querySelector('.new-tab-popup')`;
 const input = `${popup}.querySelector('textarea')`;
 const evaluate = code => cdp.evaluate(shell, code);
 async function click(expression) {
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   const point = await evaluate(`(() => {const r = (${expression}).getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+  await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',...point},shell);
+  if (await evaluate(`(${expression}).matches('.subtab-split,.subtab-close')`)) await until('hover controls visible',()=>evaluate(`getComputedStyle((${expression}).closest('.subtab-split-overlay') || (${expression})).opacity==='1'`));
   for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'left', clickCount:1,...point}, shell);
 }
 async function key(key, code = key, extra = {}) {
@@ -132,7 +135,9 @@ try {
     for (const [id, modifiers] of [['cmd-link', 4], ['blank-link', 0], ['script-link', 0]]) {
       await evaluate(`hydra.workspaces.selectTab(${JSON.stringify(childTab.id)})`);
       const point = await cdp.evaluate(page, `(() => {const r=document.getElementById(${JSON.stringify(id)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
-      for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type,button:'left',clickCount:1,modifiers,...point}, page);
+      await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',...point},shell);
+  if (await evaluate(`(${expression}).matches('.subtab-split,.subtab-close')`)) await until('hover controls visible',()=>evaluate(`getComputedStyle((${expression}).closest('.subtab-split-overlay') || (${expression})).opacity==='1'`));
+  for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type,button:'left',clickCount:1,modifiers,...point}, page);
       const opened = await until(`${id} becomes a subtab (requires rebuilt native source metadata)`, () => evaluate(`hydra.database.snapshot().tabs.find(t=>t.url===${JSON.stringify(new URL('/'+id, fixtureUrl).href)} && t.parentTabId===${JSON.stringify(board.id)})`));
       if (modifiers) assert.equal(await evaluate('hydra.workspaces.state().selectedId'), childTab.id, 'Cmd-click remains background');
       else await until('foreground page selected', () => evaluate(`hydra.workspaces.state().selectedId===${JSON.stringify(opened.id)}`));
@@ -154,7 +159,7 @@ try {
   await screenshot('tab-bar-rest');
   const tabPoint = await evaluate(`(() => {const r=${root}.querySelector('.subtab:nth-child(2)').getBoundingClientRect();return {x:r.x+20,y:r.y+r.height/2}})()`);
   await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',...tabPoint}, shell);
-  assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('.subtab-close')).opacity`), '1');
+  await until('close appears after hover intent',()=>evaluate(`getComputedStyle(${root}.querySelector('.subtab-close')).opacity==='1'`));
   const spacing = await evaluate(`[...${root}.querySelectorAll('.subtab-list > .subtab')].map(tab => {const r=tab.getBoundingClientRect(),icon=tab.querySelector('.subtab-icon').getBoundingClientRect(),end=(tab.querySelector('.subtab-close, .subtab-close-slot')).getBoundingClientRect();return {left:icon.left-r.left,right:r.right-end.right}})`);
   assert.ok(spacing.every(tab => tab.left===10 && tab.right===11), 'each tab has equal side padding');
   const closePoint = await evaluate(`(() => {const r=${root}.querySelector('.subtab-close').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
@@ -178,10 +183,7 @@ try {
       assert.ok(Math.abs(ghost.top-(points.to.y-ghost.height/2))<1, 'drag preserves vertical grab offset without jumping down');
       await screenshot('horizontal-drag');
     }
-    if (await evaluate(`!!${root}.querySelector('.item-drag-hint:not([hidden])')`)) {
-      assert.equal(await evaluate(`${root}.querySelector('[role="tooltip"]')?.textContent`), 'Make parent');
-      await screenshot('make-parent-tooltip');
-    }
+    assert.equal(await evaluate(`${root}.querySelector('[role="tooltip"]')?.textContent`), '', 'strip drop never offers promotion');
     await cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',clickCount:1,...points.to}, shell);
     await until('move committed',()=>evaluate(`!${root}.querySelector('.item-drag-layer')`));
   }
@@ -190,17 +192,32 @@ try {
   await dragHorizontal(extra.id, childTab.id, true);
   assert.deepEqual(await sidebarExpansion(),expansionBeforeReorder,'horizontal reorder preserves sidebar expansion');
   await until('child order saved', async () => JSON.stringify(await order())===JSON.stringify([board.id,extra.id,childTab.id]));
-  const savedChildren = await evaluate(`hydra.database.snapshot().tabs.filter(t=>t.parentTabId===${JSON.stringify(board.id)}).map(t=>t.id)`);
-  assert.deepEqual(savedChildren, [extra.id,childTab.id]);
-  await dragHorizontal(board.id, childTab.id);
-  assert.deepEqual(await order(), [board.id,extra.id,childTab.id], 'home cannot be dragged');
   await dragHorizontal(childTab.id, board.id);
-  await until('drop on home promotes child', async () => JSON.stringify(await order())===JSON.stringify([childTab.id,board.id,extra.id]));
+  await until('first position reorders without promotion', async () => JSON.stringify(await order())===JSON.stringify([childTab.id,board.id,extra.id]));
+  assert.equal(await evaluate(`hydra.database.snapshot().tabs.find(t=>t.id===${JSON.stringify(childTab.id)}).parentTabId`), board.id);
+  await dragHorizontal(board.id, childTab.id);
+  await until('home can reorder normally', async () => JSON.stringify(await order())===JSON.stringify([board.id,childTab.id,extra.id]));
+  async function makeParent(id, parentId, cancel = false) {
+    await settled();
+    await evaluate(`${root}.querySelector('[data-tab-id="${parentId}"] .subtab-toggle[aria-expanded="false"]')?.click()`);
+    const points=await evaluate(`(() => {const a=${root}.querySelector('[data-tab-id="${id}"]').getBoundingClientRect(),b=${root}.querySelector('[data-tab-id="${parentId}"]').getBoundingClientRect();return {from:{x:a.left+80,y:a.top+a.height/2},to:{x:b.left+80,y:b.top+b.height/2}}})()`);
+    await cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...points.from},shell);
+    await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:points.from.x+9,y:points.from.y},shell);
+    await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,...points.to},shell);
+    await until('make parent tooltip',()=>evaluate(`${root}.querySelector('[role="tooltip"]:not([hidden])')?.textContent==='Make parent'`));
+    await screenshot(cancel?'make-parent-cancel':id===childTab.id?'make-parent-tooltip':'restore-parent-tooltip');
+    if(cancel) await key('Escape');
+    await cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...points.to},shell);
+    await settled();
+    assert.equal(await evaluate(`hydra.database.snapshot().tabs.find(t=>t.id===${JSON.stringify(id)}).parentTabId`),cancel?parentId:null);
+  }
+  await makeParent(childTab.id,board.id,true);
+  await makeParent(childTab.id,board.id);
   assert.equal(await evaluate(`hydra.database.snapshot().tabs.find(t=>t.id===${JSON.stringify(board.id)}).parentTabId`), childTab.id);
   assert.equal(await evaluate(`hydra.database.snapshot().tabs.find(t=>t.id===${JSON.stringify(extra.id)}).parentTabId`), childTab.id);
+  assert.equal(await evaluate(`${root}.querySelector('[data-tab-id="${childTab.id}"] .subtab-toggle').getAttribute('aria-expanded')`), 'true', 'promoted stack stays expanded');
   await screenshot('promoted-parent');
-  await dragHorizontal(board.id, childTab.id);
-  await until('restore board parent by dragging', async () => JSON.stringify(await order())===JSON.stringify([board.id,childTab.id,extra.id]));
+  await makeParent(board.id,childTab.id);
   await screenshot('horizontal-reordered');
   const dropFolder = await evaluate(`hydra.workspaces.createFolder([])`);
   const otherParent = await evaluate(`hydra.database.snapshot().tabs.find(t=>!t.parentTabId && t.id!==${JSON.stringify(board.id)}).id`);
@@ -239,7 +256,7 @@ try {
   await cdp.send('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',clickCount:1,...incoming.from}, shell);
   await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',button:'left',buttons:1,x:incoming.from.x+9,y:incoming.from.y}, shell);
   await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',button:'left',buttons:1,...incoming.to}, shell);
-  assert.equal(await evaluate(`!!${root}.querySelector('.item-drag-hint:not([hidden])')`), false, 'horizontal stack drop has no tooltip');
+  assert.equal(await evaluate(`${root}.querySelector('[role="tooltip"]')?.textContent`), '', 'horizontal stack drop has no promotion tooltip');
   await screenshot('sidebar-into-stack');
   await cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',clickCount:1,...incoming.to}, shell);
   await until('sidebar tab joins stack', () => evaluate(`hydra.database.snapshot().tabs.find(t=>t.id===${JSON.stringify(extra.id)}).parentTabId===${JSON.stringify(board.id)}`));
@@ -248,15 +265,6 @@ try {
 
   await settled();
   await evaluate(`${root}.querySelector('[data-tab-id="${board.id}"] .subtab-toggle[aria-expanded="true"]')?.click()`);
-  const hoverExpand=await evaluate(`(() => {const a=${root}.querySelector('[data-subtab-id="${extra.id}"]').getBoundingClientRect(),b=${root}.querySelector('[data-tab-id="${board.id}"]').getBoundingClientRect();return {from:{x:a.left+35,y:a.top+a.height/2},to:{x:b.left+80,y:b.top+b.height/2}}})()`);
-  await cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...hoverExpand.from},shell);
-  await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,...hoverExpand.to},shell);
-  await until('hover expands parent',()=>evaluate(`${root}.querySelector('[data-tab-id="${board.id}"] .subtab-toggle').getAttribute('aria-expanded')==='true'`));
-  await screenshot('hover-expanded-parent');
-  await key('Escape');
-  await cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...hoverExpand.to},shell);
-  await settled();
-  assert.equal(await evaluate(`${root}.querySelector('[data-tab-id="${board.id}"] .subtab-toggle').getAttribute('aria-expanded')`),'false','cancel restores expansion');
   await evaluate(`hydra.workspaces.removeFolder(${JSON.stringify(dropFolder)},false)`);
 
   await evaluate(`hydra.workspaces.closeTab(${JSON.stringify(extra.id)})`);

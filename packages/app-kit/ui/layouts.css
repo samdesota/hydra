@@ -25,6 +25,8 @@
 .ds-navbar { display: flex; align-items: center; gap: var(--ds-space-2); padding: 0 var(--ds-space-2) 0 var(--ds-space-3); border-bottom: 1px solid var(--ds-border); background: transparent; flex-shrink: 0; }
 .ds-navbar-items { display: flex; gap: var(--ds-space-1); flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .ds-navbar-items::-webkit-scrollbar { display: none; }
+/* Fade the trailing edge so a clipped item reads as "scroll for more". */
+.ds-navbar-items { mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); padding-right: 16px; }
 .ds-navbar-actions { display: flex; align-items: center; gap: var(--ds-space-1); flex-shrink: 0; }
 .ds-navbar-item { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 var(--ds-space-2); border: 0; background: transparent; color: var(--ds-text-secondary); font: inherit; font-size: var(--ds-text-md); white-space: nowrap; text-decoration: none; cursor: pointer; flex-shrink: 0; }
 .ds-navbar-item::after { content: ''; position: absolute; left: var(--ds-space-2); right: var(--ds-space-2); bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: transparent; transition: background var(--ds-motion); }

@@ -1,5 +1,5 @@
 import {createEffect, createMemo, createSignal, For, Show, type JSX} from 'solid-js';
-import {Icon} from './icons.tsx';
+import {Icon} from './foundation/icons.tsx';
 
 export type SortDirection = 'asc' | 'desc';
 export type TableSort = {key: string; direction: SortDirection};

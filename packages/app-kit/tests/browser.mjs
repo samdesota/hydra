@@ -188,6 +188,15 @@ try {
   await until('saved note', () => cdp.evaluate(frame, "document.querySelector('[role=status]')?.textContent === 'Saved' && document.querySelector('nav[aria-label=Notes]')?.textContent.includes('dedicated')"));
   // The starter's server function recounts after the live query changes.
   await until('server function stats', () => cdp.evaluate(frame, "document.querySelector('.stats')?.textContent === '18 words across 1 note'"));
+  // Paper alignment in the starter: nav pill, note stats and note rows share the edge line.
+  const edges = await cdp.evaluate(frame, `(() => {const left = selector => Math.round(document.querySelector(selector).getBoundingClientRect().left);
+    return {pill: left('.ds-navbar-item'), stats: left('.stats'), row: left('nav[aria-label=Notes] .ds-list-row')};})()`);
+  assert.ok(edges.pill === edges.stats && edges.stats === edges.row, 'starter edges align: ' + JSON.stringify(edges));
+  // The app tab's bar shares the app's edge line: its icon starts where the first nav pill does.
+  const barEdge = await cdp.evaluate(shell, `(() => {const view = ${element('.app-view')}.getBoundingClientRect().left;
+    return Math.round(${element('.app-toolbar')}.firstElementChild.getBoundingClientRect().left - view);})()`);
+  assert.equal(barEdge, edges.pill, 'app tab bar aligns with the app');
+  assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element('.app-toolbar')}).borderBottomWidth`), '0px', 'no rule between the tab bar and the app');
   // Saving a new note moves to its route, and the tab URL records it.
   const noteRoute = await until('note route saved in tab URL', async () => {const url = await appTabUrl(saved.id); return /^hydra-app:\/\/app-[a-z0-9-]+\/notes\/[0-9a-f-]{36}$/.test(url) && url.slice(saved.url.length);});
   await click(frame, section('Files'));
@@ -207,7 +216,7 @@ try {
   await until('app tab closed', async () => !(await cdp.send('Target.getTargets')).targetInfos.some(t => t.type === 'iframe' && t.url.startsWith('chrome-untrusted://hydra-app/')));
   await cdp.evaluate(shell, `hydra.workspaces.selectTab(${JSON.stringify(saved.id)})`);
   frame = await appFrame("/No web server/.test(document.querySelector('textarea')?.value || '')");
-  assert.equal(await cdp.evaluate(frame, "document.querySelector('nav[aria-label=Notes] a[aria-current]')?.textContent"), 'A dedicated place for ideas');
+  assert.equal(await cdp.evaluate(frame, "document.querySelector('nav[aria-label=Notes] a[aria-current] .ds-list-title')?.textContent"), 'A dedicated place for ideas');
   await shot('10-app-tab-route-restored');
   await click(frame, section('Files'));
   await until('files route saved before restart', async () => await appTabUrl(saved.id) === saved.url + '/files');
@@ -235,8 +244,8 @@ try {
   assert.equal(board.cards[0].kind, 'app'); assert.equal(board.cards[0].content, saved.url, 'new cards open at the app root');
   const cardContent = () => cdp.evaluate(shell, `hydra.whiteboards.snapshot().find(board=>board.id===${JSON.stringify(boardId)}).cards[0].content`);
   assert.equal(await cdp.evaluate(shell, `!!${element('.wb-browser-surface')}`), false);
-  // A narrow card shows the note list first; New opens the editor.
-  await click(frame, "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'New')");
+  // A narrow card shows the note list first; New note opens the editor.
+  await click(frame, "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'New note')");
   await until('card editor', () => cdp.evaluate(frame, "document.querySelector('[name=title]')?.getBoundingClientRect().width > 0"));
   await fill(frame, "document.querySelector('[name=title]')", 'Unsaved card draft');
   await cdp.evaluate(shell, `hydra.whiteboards.client.dispatch('change', {type:'patchCard', id:${JSON.stringify(boardId)}, cardId:${JSON.stringify(board.cards[0].id)}, patch:{width:920}})`);

@@ -1,4 +1,5 @@
-@import './tokens.css';
+/* Tokens are shared with the app UI kit: one palette for Hydra and its apps. */
+@import '../../../app-kit/ui/foundation/tokens.css';
 :where([class^="ds-"], [class*=" ds-"]), :where([class^="ds-"], [class*=" ds-"]) * { box-sizing: border-box; }
 .ds-button, .ds-input, .ds-segmented, .ds-nav-item, .ds-switch, .ds-dialog { font: inherit; }
 .ds-button, .ds-icon, .ds-avatar, .ds-badge { flex-shrink: 0; }

@@ -23,8 +23,8 @@ body { background: var(--ds-canvas); color: var(--ds-text); font: var(--ds-text-
 .g-frame { margin: 0; flex-shrink: 0; }
 .g-frame figcaption { margin: 0 0 8px 2px; font: 11px var(--ds-mono); color: var(--ds-text-muted); }
 /* transform makes the viewport the containing block for fixed toasts. */
-.g-window { border: 1px solid var(--ds-border-strong); border-radius: var(--ds-radius-lg); overflow: hidden; box-shadow: var(--ds-shadow-lg); background: var(--ds-pane); color: var(--ds-text); }
-.g-hostbar { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; background: var(--ds-surface-muted); border-bottom: 1px solid var(--ds-border); font-size: 11px; color: var(--ds-text-secondary); }
+.g-window { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-lg); overflow: hidden; box-shadow: var(--ds-shadow-lg); background: var(--ds-pane); color: var(--ds-text); }
+.g-hostbar { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; background: var(--ds-pane); font-size: 11px; color: var(--ds-text-secondary); }
 .g-hostbar strong { flex: 1; font-weight: 500; }
 .g-hostbar-controls { color: var(--ds-text-muted); letter-spacing: 4px; }
 .g-viewport { transform: translateZ(0); background: var(--ds-pane); }

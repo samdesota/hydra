@@ -115,6 +115,35 @@ try {
   await captureMain(page, path.join(artifacts, '15-pages-switched.png'));
   console.log(path.join(artifacts, '15-pages-switched.png'));
   console.log('Nav bar: each frame switches pages independently.');
+  // List + detail: focus the search field (outline only, no fill).
+  await cdp.evaluate(page, `location.hash = 'split?theme=light&widths=360,800'`);
+  await until('split ready for search', () => cdp.evaluate(page, "document.querySelectorAll('.g-frame .ds-split').length === 2"));
+  const searchPoint = await cdp.evaluate(page, `(() => {const input = document.querySelectorAll('.g-frame')[1].querySelector('.ds-actionbar input');
+    const r = input.getBoundingClientRect(); return {x: r.x + 20, y: r.y + r.height / 2};})()`);
+  for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, ...searchPoint}, page);
+  const search = await cdp.evaluate(page, `(() => {const input = document.querySelectorAll('.g-frame')[1].querySelector('.ds-actionbar input'), style = getComputedStyle(input);
+    const resting = getComputedStyle(document.querySelector('.g-frame .ds-actionbar input'));
+    return {focused: document.activeElement === input, focusFill: style.backgroundColor, restingFill: resting.backgroundColor, outline: style.boxShadow};})()`);
+  if (!search.focused || !/rgba\(0, 0, 0, 0\)|transparent/.test(search.restingFill) || !/rgba\(0, 0, 0, 0\)|transparent/.test(search.focusFill) || search.outline === 'none')
+    throw new Error('Search field: ' + JSON.stringify(search));
+  const {data: searchShot} = await cdp.send('Page.captureScreenshot', {format: 'png'}, page);
+  await (await import('node:fs/promises')).writeFile(path.join(artifacts, '30-split-search-focus.png'), Buffer.from(searchShot, 'base64'));
+  console.log(path.join(artifacts, '30-split-search-focus.png'));
+  console.log('Search: no fill at rest or focused; outline while focused.');
+  // Alignment: shaded shapes share one edge line; text shares one text line.
+  for (const width of [360, 640]) {
+    await cdp.evaluate(page, `location.hash = 'pages?theme=light&widths=${width}'`);
+    await until('pages ready', () => cdp.evaluate(page, "document.querySelectorAll('.g-frame .ds-navbar').length === 1"));
+    await cdp.evaluate(page, "document.querySelector('.g-frame .ds-navbar-item[data-value=overview]').click()");
+    const lines = await cdp.evaluate(page, `(() => {
+      const frame = document.querySelector('.g-frame'), left = element => Math.round(element.getBoundingClientRect().left);
+      return {pill: left(frame.querySelector('.ds-navbar-item')), card: left(frame.querySelector('.ds-card')), row: left(frame.querySelector('.ds-list-row')),
+        pillText: left(frame.querySelector('.ds-navbar-item > span')), label: left(frame.querySelector('.ds-section-heading h2')), rowText: left(frame.querySelector('.ds-list-icon'))};
+    })()`);
+    if (new Set([lines.pill, lines.card, lines.row]).size !== 1 || new Set([lines.pillText, lines.label, lines.rowText]).size !== 1)
+      throw new Error(`Alignment at ${width}px: ` + JSON.stringify(lines));
+    console.log(`Alignment ${width}px: shapes at ${lines.pill}px, text at +${lines.pillText - lines.pill}px`);
+  }
   // Interaction: sort by quantity, select two rows (bulk bar appears), and check
   // that the compact frame hides low-priority columns.
   await cdp.evaluate(page, `location.hash = 'table?theme=light&widths=360,800'`);

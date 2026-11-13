@@ -21,7 +21,7 @@ async function start() {
     const notes = createGatewayQuery(app.client, noteQuery);
     const [error, setError] = createSignal('');
     const [busy, setBusy] = createSignal(false);
-    const [status, setStatus] = createSignal('Ready');
+    const [status, setStatus] = createSignal('');
     // Recount on the server whenever the live note list changes.
     const [stats] = createResource(() => notes.data(), () => app.call('noteStats', {}));
     let disposed = false;
@@ -45,8 +45,8 @@ async function start() {
     }
 
     // One route for every notes path, so the editor stays mounted while the id
-    // changes. `/` lists notes (and shows a new-note editor when there is room);
-    // `/new` and `/notes/:id` open the editor.
+    // changes. `/` lists notes (and opens a blank note beside the list when
+    // there is room); `/new` and `/notes/:id` open the editor.
     function Notes() {
       const params = useParams<{id?: string}>();
       const location = useLocation();
@@ -61,36 +61,40 @@ async function start() {
         if (id && id === adopted) return;
         adopted = undefined;
         if (previous && previous[0] === id && (previous[1] || !saved)) return;
-        setTitle(saved?.title ?? ''); setBody(saved?.body ?? ''); setStatus('Ready');
+        setTitle(saved?.title ?? ''); setBody(saved?.body ?? ''); setStatus('');
       }));
+      const edit = (set: (value: string) => void) => (event: {currentTarget: {value: string}}) => {set(event.currentTarget.value); setStatus('Unsaved changes');};
+      const preview = (text: string) => text.split('\n').find(line => line.trim())?.trim() || 'No additional text';
       const missing = () => !!params.id && !notes.loading() && !note();
-      const list = <>
-        <ActionBar>
-          <Show when={stats()}>{value => <span class="ds-muted stats">{value().words} {value().words === 1 ? 'word' : 'words'} across {value().notes} {value().notes === 1 ? 'note' : 'notes'}</span>}</Show>
-          <Spacer/><Button size="sm" variant="ghost" onClick={() => navigate('/new')}><Icon name="plus" size={14}/>New</Button>
-        </ActionBar>
-        <Content>
-          <Show when={!notes.loading()} fallback={<p class="ds-muted">Loading notes…</p>}>
-            <Show when={notes.data()?.length} fallback={<EmptyState icon="note" title="No notes yet" description="Your first idea starts here."/>}>
-              <nav aria-label="Notes"><ListGroup><For each={notes.data()}>{item => <ListRow href={`/notes/${item.id}`} title={item.title} selected={item.id === params.id}/>}</For></ListGroup></nav>
-            </Show>
+      const list = <Content>
+        <div class="new-note"><ListGroup><ListRow icon="plus" title="New note" selected={location.pathname === '/new'} onClick={() => navigate('/new')}/></ListGroup></div>
+        <Show when={!notes.loading()} fallback={<p class="ds-muted stats">Loading notes…</p>}>
+          <Show when={notes.data()?.length} fallback={<EmptyState icon="note" title="No notes yet" description="Your first idea starts here."/>}>
+            <nav aria-label="Notes"><ListGroup><For each={notes.data()}>{item =>
+              <ListRow href={`/notes/${item.id}`} title={item.title} subtitle={preview(item.body)} selected={item.id === params.id}/>}</For></ListGroup></nav>
           </Show>
-        </Content>
-      </>;
+        </Show>
+        {/* Counted by a server function whenever the live list changes. */}
+        <Show when={stats()}>{value => <p class="ds-muted stats">{value().words} {value().words === 1 ? 'word' : 'words'} across {value().notes} {value().notes === 1 ? 'note' : 'notes'}</p>}</Show>
+      </Content>;
+      // The note is a page, not a form: a serif title and the body as plain
+      // writing space, with save status and actions in a slim bar above.
       const editor = <Show when={!missing()} fallback={<EmptyState icon="note" title="Note not found" description="It may have been deleted."><Button size="sm" onClick={() => navigate('/new')}>Write a new note</Button></EmptyState>}>
-        <FormSheet heading={<>{params.id ? 'Edit note' : 'New note'} <span class="status ds-muted" role="status">{status()}</span></>}
-          onSubmit={event => {event.preventDefault(); void run(async () => {
-            const id = params.id || crypto.randomUUID();
-            await app.client.dispatch('saveNote', {id, title: title(), body: body()});
-            if (!params.id) {adopted = id; navigate(`/notes/${id}`, {replace: true});}
-          }, 'Saved');}}
-          footer={<>
-            <Show when={params.id}>{id => <Button variant="ghost" disabled={busy()} onClick={() => void run(async () => {await app.client.dispatch('deleteNote', {id: id()}); navigate('/');}, 'Deleted')}>Delete note</Button>}</Show>
-            <Button variant="primary" type="submit" disabled={busy() || !title().trim()}>Save note</Button>
-          </>}>
-          <Field label="Title">{field => <Input {...field} name="title" placeholder="What’s on your mind?" required maxLength={120} value={title()} onInput={event => setTitle(event.currentTarget.value)}/>}</Field>
-          <Field label="Note">{field => <Textarea {...field} name="body" rows={10} placeholder="Make room for an idea…" maxLength={20000} value={body()} onInput={event => setBody(event.currentTarget.value)}/>}</Field>
-        </FormSheet>
+        <form class="note" onSubmit={event => {event.preventDefault(); void run(async () => {
+          const id = params.id || crypto.randomUUID();
+          await app.client.dispatch('saveNote', {id, title: title(), body: body()});
+          if (!params.id) {adopted = id; navigate(`/notes/${id}`, {replace: true});}
+        }, 'Saved');}}>
+          <ActionBar>
+            <span class="status ds-muted" role="status">{status() || (params.id ? '' : 'New note')}</span><Spacer/>
+            <Show when={params.id}>{id => <IconButton size="sm" variant="ghost" icon="trash" label="Delete note" disabled={busy()} onClick={() => void run(async () => {await app.client.dispatch('deleteNote', {id: id()}); navigate('/');}, 'Deleted')}/>}</Show>
+            <Button size="sm" variant="primary" type="submit" disabled={busy() || !title().trim()}>Save</Button>
+          </ActionBar>
+          <Content width="readable">
+            <input class="note-title" name="title" aria-label="Title" placeholder="Untitled" required maxLength={120} autocomplete="off" value={title()} onInput={edit(setTitle)}/>
+            <textarea class="note-body" name="body" aria-label="Note" placeholder="Start writing…" maxLength={20000} value={body()} onInput={edit(setBody)}/>
+          </Content>
+        </form>
       </Show>;
       return <SplitView list={list} detail={editor} showDetail={location.pathname !== '/'} onBack={() => navigate('/')} backLabel="Notes"/>;
     }
@@ -99,25 +103,29 @@ async function start() {
       const [assets, setAssets] = createSignal<AppAsset[]>([]);
       const [preview, setPreview] = createSignal('');
       void app.assets.list().then(value => {if (!disposed) setAssets(value);}).catch(cause => setError(String(cause)));
-      return <Content width="readable"><Stack gap={5}>
-        <Section title="Workspace files" description="Keep references and inspiration close." actions={<label class="ds-button ds-button--primary ds-button--sm upload"><Icon name="plus" size={14}/>Add a file<input type="file" aria-label="Add a file" disabled={busy()} onChange={event => {
-          const file = event.currentTarget.files?.[0]; event.currentTarget.value = '';
-          if (file) void run(async () => {await app.assets.upload(file, file.name); setAssets(await app.assets.list());}, 'File uploaded');
-        }}/></label>}>
-          <Show when={assets().length} fallback={<Card><EmptyState icon="folder" title="No files yet" description="Add an image, document, or anything you want to keep."/></Card>}>
+      return <>
+        <ActionBar>
+          <span class="ds-muted count">{assets().length} {assets().length === 1 ? 'file' : 'files'}</span><Spacer/>
+          <label class="ds-button ds-button--secondary ds-button--sm upload"><Icon name="plus" size={14}/>Add file<input type="file" aria-label="Add a file" disabled={busy()} onChange={event => {
+            const file = event.currentTarget.files?.[0]; event.currentTarget.value = '';
+            if (file) void run(async () => {await app.assets.upload(file, file.name); setAssets(await app.assets.list());}, 'File uploaded');
+          }}/></label>
+        </ActionBar>
+        <Content><Stack gap={5}>
+          <Show when={assets().length} fallback={<EmptyState icon="folder" title="No files yet" description="Keep references and inspiration next to your notes."/>}>
             <ListGroup label="Files"><For each={assets()}>{asset => <ListRow icon="note" title={asset.name} subtitle={`${Math.max(1, Math.ceil(asset.byteSize / 1024))} KB`} trailing={<Row gap={1}>
               <Button size="sm" variant="ghost" disabled={busy()} onClick={() => void run(async () => {
                 const blob = await app.assets.read(asset.id);
                 setPreview(blob.type.startsWith('text/') || blob.type === 'application/json' ? (await blob.text()).slice(0, 20000) : `${asset.name}: ${blob.size} bytes · ${blob.type}`);
-              }, 'File opened')}>Inspect</Button>
+              }, 'File opened')}>Open</Button>
               <IconButton size="sm" variant="ghost" icon="trash" label={`Remove ${asset.name}`} disabled={busy()} onClick={() => void run(async () => {await app.assets.remove(asset.id); setAssets(await app.assets.list());}, 'File removed')}/>
             </Row>}/>}</For></ListGroup>
           </Show>
-        </Section>
-        <Show when={preview()}><Section title="File contents" actions={<Button size="sm" variant="ghost" onClick={() => setPreview('')}>Close</Button>}>
-          <Card><pre class="preview">{preview()}</pre></Card>
-        </Section></Show>
-      </Stack></Content>;
+          <Show when={preview()}><Section title="Preview" actions={<Button size="sm" variant="ghost" onClick={() => setPreview('')}>Close</Button>}>
+            <Card><pre class="preview">{preview()}</pre></Card>
+          </Section></Show>
+        </Stack></Content>
+      </>;
     }
 
     return <HydraRouter root={Shell}>

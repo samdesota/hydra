@@ -97,15 +97,38 @@ that: kit layouts respond to the app's own width with container queries
 (compact < 480px, regular 480–719px, wide ≥ 720px), not the window width.
 
 **Theme.** Hydra sets `data-theme="light|dark"` and the workspace hue
-(`--ds-hue`) on the app's `<html>`, and updates them live. Kit components follow
-automatically. In app CSS, use tokens, never fixed colours: surfaces
-`--ds-app-bg` (the app background), `--ds-pane`, `--ds-canvas`, `--ds-surface`, `--ds-surface-muted`,
-`--ds-surface-hover`; text `--ds-text`, `--ds-text-secondary`, `--ds-text-muted`;
-`--ds-border`, `--ds-border-strong`; `--ds-accent`, `--ds-accent-soft`,
-`--ds-accent-text`, `--ds-on-accent`; status `--ds-success|warning|danger`
-with `-soft` backgrounds; spacing `--ds-space-1…12` (4px steps); radii
-`--ds-radius-sm|md|lg|xl`; `--ds-font`, `--ds-mono`, `--ds-text-xs|sm|md|lg`.
+(`--ds-hue`) on the app's `<html>`, and updates them live. The tokens are the
+same ones Hydra itself uses, so kit components match the browser. In app CSS,
+use tokens, never fixed colours:
+
+- Paper: `--ds-app-bg` (the sheet; the whole app background), `--ds-wash` and
+  `--ds-wash-strong` (soft shading for shapes, hover and selection).
+- Text: `--ds-text`, `--ds-text-secondary`, `--ds-text-muted`; accent
+  `--ds-accent`, `--ds-accent-text`, `--ds-on-accent`, `--ds-accent-soft`;
+  status `--ds-success|warning|danger` with `-soft` backgrounds.
+- Layout: `--ds-edge` (the page's edge line), `--ds-inset` (12px text inset),
+  spacing `--ds-space-1…12` (4px steps), radii `--ds-radius-sm|md|lg|xl`.
+- Type: `--ds-font`, `--ds-serif` (display headings), `--ds-mono`,
+  `--ds-text-xs|sm|md|lg`.
+
 For canvas or chart code, read `document.documentElement.dataset.theme`.
+
+**Design language: paper.** An app is one sheet of paper. There are no borders,
+dividers or differently coloured regions; structure comes from whitespace,
+type and soft washes:
+
+- Never paint sidebars, headers, toolbars, footers or panes a different colour,
+  and do not add rules between them. Hydra already frames the app.
+- Shapes that need a surface (inputs, cards, stat tiles, selected or hovered
+  rows, the current nav item) use a wash, not an outline or shadow.
+- Alignment has two lines. Every shape with a background starts on the edge
+  line (`--ds-edge` from the app side); text sits `--ds-inset` (12px) in, both
+  inside shapes and for plain text such as section labels and row titles. Kit
+  components already follow this; in custom CSS use `padding-inline:
+  var(--ds-edge)` for regions and `var(--ds-inset)` for text inside shapes.
+- Hierarchy: `.ds-title` and form/toolbar titles use the serif; `Section`
+  titles are small tracked labels; body text stays sans.
+- Tables are banded (a faint tint on alternate rows). Do not add borders.
 
 **Hydra's title bar.** Hydra always shows the app's name and icon in a title bar
 directly above the app (the tab toolbar or the whiteboard card header). Do not
@@ -148,18 +171,14 @@ import {AppShell, NavBar, ActionBar, Spacer, Content, Section, ListGroup, ListRo
 | --- | --- |
 | `AppShell`, `NavBar`, `ActionBar`, `Spacer`, `Content`, `Stack`, `Row`, `Section`, `Toolbar` | Screen frame, page tabs (`actions`), screen controls, scrolling body, spacing; `Toolbar` only for sub-screens (`onBack`, `actions`) |
 | `SplitView`, `CardGrid`, `Tile`, `FormSheet`, `FieldRow` | Responsive layouts |
-| `ListGroup`, `ListRow` | Inset lists and settings rows; rows take `href`, `onClick`, `icon`, `leading`, `trailing`, `meta`, `selected`, `chevron` |
-| `Table`, `TableColumn` | Sorting, selection, clickable rows, `density`, `variant`, `fill`, `footer`, `empty`. Columns: `cell`, `sortValue`, `align`, `width`, `truncate`, `hideBelow: 480 \| 720`. Below 480px `narrow="scroll"` (first column pinned) or `"stack"` (rows become cards) |
+| `ListGroup`, `ListRow` | Lists and settings rows (no frame or dividers; rows shade on hover/selection); rows take `href`, `onClick`, `icon`, `leading`, `trailing`, `meta`, `selected`, `chevron` |
+| `Table`, `TableColumn` | Banded rows, sorting, selection, clickable rows, `density`, `fill`, `footer`, `empty`. Columns: `cell`, `sortValue`, `align`, `width`, `truncate`, `hideBelow: 480 \| 720`. Below 480px `narrow="scroll"` (first column pinned) or `"stack"` (rows become cards) |
 | `Button`, `IconButton`, `Badge`, `Avatar`, `Icon` | `variant: primary \| secondary \| ghost \| danger`, `size: sm \| md \| lg`, badge `tone`; `IconName` lists icons |
 | `Field`, `Input`, `Textarea`, `Select`, `Checkbox`, `Switch`, `Segmented` | Forms. `Field` passes `id`/aria props to its child function: `<Field label="Name">{field => <Input {...field}/>}</Field>` |
 | `Banner`, `Toast`, `Dialog`, `EmptyState`, `Card`, `Divider`, `NavItem` | Feedback, overlays, empty/error states, surfaces |
 
-Rules: keep one background colour for the whole app (`--ds-app-bg`, set by
-`AppShell`). Hydra already frames the app with its own panes, so never paint
-sidebars, headers, toolbars or footers a different colour; separate regions
-with `--ds-border` lines and spacing instead. Raised surfaces (`Card`,
-`ListGroup`, inputs, tables in `card` variant) are for content, not layout
-regions. Keep the default UI density; prefer `ghost` buttons in toolbars and one
+Rules: follow the paper rules above; keep the default spacing (do not tighten
+rows or margins); prefer `ghost` buttons in toolbars and one
 `primary` action per view; give icon-only controls a `label`; show loading,
 empty and error states (`EmptyState`, `Banner tone="danger"`); avoid fixed
 widths over 320px and horizontal page scrolling; check compact widths (a

@@ -1,5 +1,5 @@
 import {For, Show, createEffect, createUniqueId, onCleanup, splitProps, type JSX} from 'solid-js';
-import {Icon, type IconName} from './icons.tsx';
+import {Icon, type IconName} from './foundation/icons.tsx';
 
 type ButtonProps = JSX.ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger'; size?: 'sm' | 'md' | 'lg'; loading?: boolean;

@@ -117,19 +117,30 @@ files, built with the app UI kit.
 
 ### UI kit
 
-`@hydra/app-kit/ui` (sources in `ui/`) provides tokens, components and layouts
-derived from the shell design system, sized for sidebar panes and whiteboard
-cards. Layouts use container queries on the app's width. `AppFrame` sends the
-shell's resolved theme and workspace hue with the connect message and again
-when they change; the bootstrap sets `data-theme` and `--ds-hue` on the app
-document, so kit components (and app CSS using `--ds-*` tokens) follow Hydra
-live. Outside Hydra the tokens fall back to `prefers-color-scheme`.
+`@hydra/app-kit/ui` (sources in `ui/`) is the app design system: components,
+layouts and a table in the "paper" design language (one sheet, no borders or
+dividers, whitespace and soft washes for structure, a two-line alignment
+system), sized for sidebar panes and whiteboard cards. Layouts use container
+queries on the app's width.
+
+Tokens and icons are shared with the browser shell: `ui/foundation/tokens.css`
+and `ui/foundation/icons.tsx` are the single source, and
+`packages/browser/ui/design-system` imports them. Components stay separate:
+the shell's are dense browser chrome; the kit's are what agent-built apps
+depend on and must not change with shell refactors. `paper.css` layers the
+paper look over the base components.
+
+`AppFrame` sends the shell's resolved theme and workspace hue with the connect
+message and again when they change; the bootstrap sets `data-theme` and
+`--ds-hue` on the app document, so the kit (and app CSS using `--ds-*` tokens)
+follows Hydra live.
 
 Review it in the sandbox: `npm run design --workspace=@hydra/app-kit`
 (http://127.0.0.1:4317/) renders every component and layout at 360–800px in
-both themes. `node packages/app-kit/tools/design-screenshots.mjs` (after
-`npm run design:build`) captures it in headless Hydra and checks split view,
-nav bar and table behaviour.
+both themes, framed by a mock Hydra title bar. `node
+packages/app-kit/tools/design-screenshots.mjs` (after `npm run design:build`)
+captures it in headless Hydra and checks split view, nav bar, table, search
+field and alignment behaviour.
 
 ### Routing
 

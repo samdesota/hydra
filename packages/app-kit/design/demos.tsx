@@ -80,7 +80,7 @@ export function Components() {
         <Row><Button onClick={() => setDialog(true)}>Open dialog</Button><Button onClick={() => setToast('Note archived')}>Show toast</Button></Row>
       </Section>
       <Section title="Surfaces">
-        <Card><div style={{padding: '16px'}}><p class="ds-heading">Card</p><p class="ds-muted">A plain raised surface.</p></div></Card>
+        <Card><div style={{padding: 'var(--ds-space-3) var(--ds-inset, 16px)'}}><p class="ds-heading">Card</p><p class="ds-muted">A plain raised surface.</p></div></Card>
         <Card><EmptyState icon="note" title="No notes yet" description="Notes you create here appear on the whiteboard."><Button variant="primary" size="sm">New note</Button></EmptyState></Card>
         <Divider/>
       </Section>
@@ -241,7 +241,7 @@ export function MultiPage() {
     <Show when={page()} keyed>{current => <Content>
       <Show when={current === 'overview'}><Stack gap={5}>
         <CardGrid min={120}><For each={[['4', 'Open tasks'], ['12', 'Files'], ['3', 'People']]}>{([value, label]) =>
-          <Card><div style={{padding: '12px 14px'}}><p class="ds-title">{value}</p><p class="ds-muted">{label}</p></div></Card>}</For></CardGrid>
+          <Card><div style={{padding: 'var(--ds-space-3) var(--ds-inset, 14px)'}}><p class="ds-title">{value}</p><p class="ds-muted">{label}</p></div></Card>}</For></CardGrid>
         <Section title="Recent"><ListGroup>
           <ListRow icon="note" title="Planting plan" subtitle="Edited 2h ago" chevron onClick={() => setPage('files')}/>
           <ListRow icon="check" title="Order soil" subtitle="Due tomorrow" chevron onClick={() => setPage('tasks')}/>

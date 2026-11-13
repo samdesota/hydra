@@ -1,5 +1,5 @@
 import {For, Show, createEffect, splitProps, type JSX} from 'solid-js';
-import {Icon, type IconName} from './icons.tsx';
+import {Icon, type IconName} from './foundation/icons.tsx';
 import {IconButton} from './components.tsx';
 
 // Layouts respond to the app's own width (container queries), not the window:

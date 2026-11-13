@@ -1,4 +1,4 @@
-import tokens from './design-system/tokens.css';
+import tokens from '../../app-kit/ui/foundation/tokens.css';
 import {readThemeMode} from './design-system/theme';
 import {normalizeHue, readLegacyHue} from './workspace-appearance';
 

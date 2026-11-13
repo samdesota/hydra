@@ -3,5 +3,5 @@ import './styles.css';
 export * from './components.tsx';
 export * from './layouts.tsx';
 export * from './table.tsx';
-export * from './icons.tsx';
+export * from './foundation/icons.tsx';
 export * from './theme.ts';

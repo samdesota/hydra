@@ -13,7 +13,7 @@ npm run test:browser
 
 These run headlessly and print their artifact directories: `.logs/smoke-*` and `.logs/workspaces-*`. They save PNGs, `results.json`, browser logs, and DevTools events. Inspect the PNGs with the agent's image-viewing tool before reporting visual success. Skipped checks are not passes.
 
-The native binary defaults to `.local/chromium/src/out/Hydra/Hydra.app/Contents/MacOS/Hydra`. In a worktree without a build, set `HYDRA_TEST_BINARY` to the absolute path of an existing Hydra executable. Development runs bundle this worktree's UI. An existing binary can validate UI-only changes if its native API is compatible; native changes require rebuilding that binary. `--packaged` uses the binary's bundled UI, which may be older than the worktree.
+The native binary is an immutable snapshot of the shared build (`.local/chromium/src/out/Hydra` in the main checkout), created or reused under `.local/test-runtimes/` on launch, so test browsers never block shared rebuilds. The first run after a shared rebuild spends about a minute creating and validating the new snapshot; later runs reuse it. This also works from task worktrees. Set `HYDRA_TEST_BINARY` to the absolute path of another Hydra executable to override it; never launch the shared `out/Hydra` binary directly. Development runs bundle this worktree's UI. An existing binary can validate UI-only changes if its native API is compatible; native changes require rebuilding the shared build first. `--packaged` uses the binary's bundled UI, which may be older than the worktree.
 
 ## Custom interaction and screenshots
 
@@ -23,13 +23,12 @@ Save the following as `.logs/headless-example.mjs` **relative to the repository 
 
 ```javascript
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {CDP, until} from '../packages/browser/tools/cdp.mjs';
 import {repoRoot} from '../packages/browser/tools/paths.mjs';
-import {browserBinary, displayArgs} from '../packages/browser/tools/test-browser.mjs';
+import {displayArgs, spawnBrowser} from '../packages/browser/tools/test-browser.mjs';
 
 const logRoot = path.join(repoRoot, '.logs');
 await mkdir(logRoot, {recursive: true});
@@ -38,7 +37,8 @@ const profile = path.join(artifacts, 'profile');
 await mkdir(profile);
 const browserLog = createWriteStream(path.join(artifacts, 'browser.log'));
 const events = createWriteStream(path.join(artifacts, 'cdp.jsonl'));
-const child = spawn(browserBinary, [
+// spawnBrowser terminates the browser if this script dies before closing it.
+const child = spawnBrowser([
   ...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
   '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
   '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
@@ -149,6 +149,6 @@ Direct page input is useful for manipulating page content, but does not test she
 
 Do not activate the macOS app or use the native screenshot picker for headless evidence. `--headed` explicitly enables windows when desktop behavior is needed. The native capture-shortcut check is skipped headlessly; extension popups, side panels, and fullscreen remain covered. Headless `--pause-on-failure` is rejected because there is no visible window to close.
 
-If startup fails, inspect `browser.log`, the binary path, and `DevToolsActivePort`. Missing controls in `--packaged` mode may indicate stale bundled UI. A sandbox that prevents launching Chromium or binding localhost can block the run; use the environment's approval flow when available, never claim an unrun check passed. Close only the test process you spawned, and retain screenshots/logs for review.
+If startup fails, inspect `browser.log`, the binary path, and `DevToolsActivePort`. Missing controls in `--packaged` mode may indicate stale bundled UI. A sandbox that prevents launching Chromium or binding localhost can block the run; use the environment's approval flow when available, never claim an unrun check passed. Close only the test process you spawned, and retain screenshots/logs for review. Always launch through `spawnBrowser`; if a harness is killed, its watchdog stops the browser within a few seconds.
 
 Native permission popup regression: `npm run test:permissions --workspace=@hydra/browser -- --headed`. This test requires desktop mode because headless Chromium automatically denies these requests. It uses an isolated profile and localhost pages, checks automatic notification and simulated-camera requests, and closes its test browser. The saved CDP screenshots capture the shell; native popup creation is verified through Chromium’s permission-prompt histogram.

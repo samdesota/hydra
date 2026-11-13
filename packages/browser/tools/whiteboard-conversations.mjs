@@ -2,14 +2,13 @@ import {checkTabSpinner} from './tab-spinner-check.mjs';
 import {checkFullscreen} from './whiteboard-fullscreen-check.mjs';
 import {checkMarkdownTable} from '../../agents/tests/conversation-browser.mjs';
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdir, mkdtemp, readFile, writeFile, chmod, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {CDP, until} from './cdp.mjs';
 import {repoRoot} from './paths.mjs';
-import {browserBinary, displayArgs} from './test-browser.mjs';
+import {displayArgs, spawnBrowser} from './test-browser.mjs';
 import './ui.mjs';
 import {viewerFixture} from './whiteboard-viewer-fixture.mjs';
 await mkdir(path.join(repoRoot, '.logs'), {recursive: true});
@@ -24,7 +23,7 @@ let child, exited, cdp, shell;
 const viewer = await viewerFixture();
 async function start() {
   await rm(path.join(profile, 'DevToolsActivePort'), {force: true});
-  child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
+  child = spawnBrowser([...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
     '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl', '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
     `--hydra-ui-dir=${path.join(repoRoot, '.local/ui-dev')}`, '--restore-last-session', '--no-first-run', '--no-default-browser-check',
     '--use-mock-keychain', '--enable-logging=stderr', '--window-size=1440,1000', 'about:blank'],

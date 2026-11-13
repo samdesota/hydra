@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdir, mkdtemp, readFile, writeFile, chmod} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {CDP, until} from '../../browser/tools/cdp.mjs';
-import {browserBinary, displayArgs} from '../../browser/tools/test-browser.mjs';
+import {displayArgs, spawnBrowser} from '../../browser/tools/test-browser.mjs';
 import {checkBatchApprovals} from './batch-approval-browser.mjs';
 import {checkAutoApprovals} from './auto-approval-browser.mjs';
 import {checkAccounts} from './accounts-browser.mjs';
@@ -52,7 +51,7 @@ emit({type:'turn.completed',usage:{input_tokens:1,output_tokens:1}});
 `); await chmod(executable, 0o755);
 const browserLog = createWriteStream(path.join(artifacts, 'browser.log'));
 const events = createWriteStream(path.join(artifacts, 'cdp.jsonl'));
-const child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
+const child = spawnBrowser([...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
   '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
   '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
   `--hydra-ui-dir=${path.join(root, '.local/ui-dev')}`, '--no-first-run', '--no-default-browser-check',

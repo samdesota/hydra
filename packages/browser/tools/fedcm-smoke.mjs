@@ -1,13 +1,12 @@
 // Exercise the native FedCM bubble in Hydra's SurfaceEmbed shell.
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {CDP, until} from './cdp.mjs';
 import {repoRoot} from './paths.mjs';
-import {browserBinary, displayArgs} from './test-browser.mjs';
+import {displayArgs, spawnBrowser} from './test-browser.mjs';
 await import('./ui.mjs');
 const artifacts = await mkdtemp(path.join(repoRoot, '.logs/fedcm-'));
 const events = createWriteStream(path.join(artifacts, 'events.jsonl'));
@@ -27,7 +26,7 @@ const server = http.createServer((req, res) => {
 await new Promise(resolve => server.listen(0, resolve));
 idp = `http://127.0.0.1:${server.address().port}`;
 const rp = `http://localhost:${server.address().port}`;
-const child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${artifacts}/profile`, '--remote-debugging-port=0', '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl,FedCmWithoutWellKnownEnforcement', '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2', `--hydra-ui-dir=${repoRoot}/.local/ui-dev`, '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--enable-logging=stderr', 'about:blank'], {stdio: ['ignore', 'pipe', 'pipe']});
+const child = spawnBrowser([...displayArgs, `--user-data-dir=${artifacts}/profile`, '--remote-debugging-port=0', '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl,FedCmWithoutWellKnownEnforcement', '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2', `--hydra-ui-dir=${repoRoot}/.local/ui-dev`, '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--enable-logging=stderr', 'about:blank'], {stdio: ['ignore', 'pipe', 'pipe']});
 child.stdout.pipe(output, {end: false}); child.stderr.pipe(output, {end: false});
 const exited = new Promise(resolve => child.once('close', resolve));
 let cdp, dialog;

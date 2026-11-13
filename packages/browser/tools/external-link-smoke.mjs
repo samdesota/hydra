@@ -1,13 +1,13 @@
 // Exercise the real native frameless chooser in an isolated headless Hydra.
 import assert from 'node:assert/strict';
-import {spawn, execFileSync} from 'node:child_process';
+import {execFileSync} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import {CDP, until} from './cdp.mjs';
 import {repoRoot} from './paths.mjs';
-import {browserBinary, displayArgs} from './test-browser.mjs';
+import {displayArgs, spawnBrowser} from './test-browser.mjs';
 import './ui.mjs';
 
 await mkdir(path.join(repoRoot, '.logs'), {recursive: true});
@@ -28,7 +28,7 @@ if (coldStart && !osLinks) throw new Error('--cold-start requires --os-links');
 const sender = path.join(artifacts, 'send-external-link');
 if (osLinks) execFileSync('/usr/bin/clang', ['-fobjc-arc', '-framework', 'Foundation',
   path.join(repoRoot, 'packages/browser/tools/send-external-link.m'), '-o', sender]);
-const child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`,
+const child = spawnBrowser([...displayArgs, `--user-data-dir=${profile}`,
   '--remote-debugging-port=0', '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
   '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
   `--hydra-ui-dir=${path.join(repoRoot, '.local/ui-dev')}`, '--no-first-run',

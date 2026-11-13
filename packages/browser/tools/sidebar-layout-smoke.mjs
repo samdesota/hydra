@@ -2,13 +2,12 @@
 // filtering, favorites (tabs and extensions), the divider/New tab row, and
 // workspace pills. Runs the real Hydra shell with the test extension loaded.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {CDP, until} from './cdp.mjs';
 import {root as packageRoot, repoRoot} from './paths.mjs';
-import {browserBinary, displayArgs} from './test-browser.mjs';
+import {displayArgs, spawnBrowser} from './test-browser.mjs';
 import './ui.mjs';
 const logRoot = path.join(repoRoot, '.logs');
 await mkdir(logRoot, {recursive: true});
@@ -21,7 +20,7 @@ const extension = path.join(packageRoot, 'tests/extension');
 const root = "document.querySelector('webui-browser-app').shadowRoot";
 const element = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
 const results = [];
-const child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
+const child = spawnBrowser([...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
   '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
   '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
   `--hydra-ui-dir=${path.join(repoRoot, '.local/ui-dev')}`,

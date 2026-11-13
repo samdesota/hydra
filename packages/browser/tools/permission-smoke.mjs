@@ -1,13 +1,12 @@
 // Exercise native permission bubbles in Hydra's toolbar-less window.
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {CDP, until} from './cdp.mjs';
 import {repoRoot} from './paths.mjs';
-import {browserBinary, displayArgs, headless} from './test-browser.mjs';
+import {displayArgs, headless, spawnBrowser} from './test-browser.mjs';
 if (headless) throw new Error('Use --headed for this test: headless Chromium denies permission requests without displaying native bubbles.');
 await import('./ui.mjs');
 const artifacts = await mkdtemp(path.join(repoRoot, '.logs/permissions-'));
@@ -19,7 +18,7 @@ const server = http.createServer((req, res) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
-const child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${artifacts}/profile`, '--remote-debugging-port=0',
+const child = spawnBrowser([...displayArgs, `--user-data-dir=${artifacts}/profile`, '--remote-debugging-port=0',
   '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
   '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
   `--hydra-ui-dir=${repoRoot}/.local/ui-dev`, '--no-first-run', '--no-default-browser-check',

@@ -1,11 +1,12 @@
 // Render the editable SVG at each macOS icon size, then package it with iconutil.
-// Run on macOS with HYDRA_TEST_BINARY pointing to an existing Hydra executable.
-import {spawn, execFileSync} from 'node:child_process';
+// Run on macOS; uses a snapshot of the shared build unless HYDRA_TEST_BINARY names an executable.
+import {execFileSync} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdir, mkdtemp, readFile, writeFile, copyFile} from 'node:fs/promises';
 import path from 'node:path';
 import {CDP, until} from './cdp.mjs';
-import {root, repoRoot, builtBinary} from './paths.mjs';
+import {root, repoRoot} from './paths.mjs';
+import {spawnBrowser} from './test-browser.mjs';
 
 if (process.platform !== 'darwin') throw new Error('Icon generation requires macOS iconutil.');
 const source = path.join(root, 'design/icon/final/app.svg');
@@ -18,7 +19,7 @@ await mkdir(iconset);
 const profile = path.join(directory, 'profile');
 const log = createWriteStream(path.join(directory, 'browser.log'));
 const events = createWriteStream(path.join(directory, 'cdp.jsonl'));
-const child = spawn(process.env.HYDRA_TEST_BINARY || builtBinary(), [
+const child = spawnBrowser([
   '--headless', `--user-data-dir=${profile}`, '--remote-debugging-port=0',
   '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', 'about:blank',
 ], {stdio: ['ignore', 'pipe', 'pipe']});

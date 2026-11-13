@@ -194,7 +194,7 @@ class SharedBuildTest(unittest.TestCase):
     @patch('shared_build.require_compatible')
     def test_does_not_rebuild_under_running_browser(self, compatible, running):
         with patch('shared_build.execute', return_value='../../clang++ -c a.cc -o a.o\nBuild Succeeded: 1 steps') as execute:
-            with self.assertRaisesRegex(RuntimeError, 'legacy Hydra app'):
+            with self.assertRaisesRegex(RuntimeError, 'running directly from the shared Chromium output'):
                 shared_build.prepare(self.repository, self.repository)
             self.assertEqual(execute.call_count, 3)
 

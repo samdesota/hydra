@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdir, readFile, writeFile, rm} from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import {repoRoot} from './paths.mjs';
 import {CDP, until} from './cdp.mjs';
-import {headless, displayArgs, browserBinary} from './test-browser.mjs';
+import {headless, displayArgs, spawnBrowser} from './test-browser.mjs';
 import './ui.mjs';
 const stamp = new Date().toISOString().replaceAll(':', '-');
 const logs = path.join(repoRoot, '.logs', 'tab-lifecycle-' + stamp);
@@ -31,7 +30,7 @@ async function check(name, action) {
 }
 async function start(urls = []) {
   await rm(path.join(profile,'DevToolsActivePort'),{force:true});
-  child=spawn(browserBinary,[
+  child=spawnBrowser([
     ...displayArgs,
     `--user-data-dir=${profile}`,'--remote-debugging-port=0','--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
     '--no-first-run','--no-default-browser-check','--use-mock-keychain','--enable-logging=stderr',

@@ -2,13 +2,12 @@
 // shell and worker. HYDRA_LEGACY_INDEXEDDB may name a whiteboard-only copied
 // origin directory; the source is read-only and never used as a browser profile.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {cp, mkdir, mkdtemp, readFile, writeFile, rm, readdir} from 'node:fs/promises';
 import path from 'node:path';
 import {CDP, until} from './cdp.mjs';
 import {repoRoot} from './paths.mjs';
-import {browserBinary, displayArgs} from './test-browser.mjs';
+import {displayArgs, spawnBrowser} from './test-browser.mjs';
 import './ui.mjs';
 
 await mkdir(path.join(repoRoot, '.logs'), {recursive: true});
@@ -27,7 +26,7 @@ let child, exited, cdp, shell;
 const results = [];
 async function start(fixture = false) {
   await rm(path.join(profile, 'DevToolsActivePort'), {force: true});
-  child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
+  child = spawnBrowser([...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
     '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
     '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
     `--hydra-ui-dir=${fixture ? fixtureUi : path.join(repoRoot, '.local/ui-dev')}`,

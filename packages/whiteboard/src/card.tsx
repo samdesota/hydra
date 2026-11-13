@@ -226,7 +226,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
         <button aria-label="Delete card" onClick={props.onDelete}>×</button></Show>
       </div>
     </div></Show>
-    <Show when={props.card.kind === 'conversation'}><span class="wb-conversation-label">Conversation<Show when={!props.readonly && props.conversation && props.card.sessionId}> · Hold ⌘ to pan or zoom the board</Show></span></Show>
+    <Show when={props.card.kind === 'conversation'}><span class="wb-conversation-label" title={props.card.content || 'Conversation'}>{props.card.content || 'Conversation'}</span></Show>
     <Show when={props.card.kind === 'app'}><span class="wb-conversation-label" title={appName()}>{props.appIcon?.(props.card.content)}{appName() || 'App'}</span></Show>
     <div class="wb-card-content">
       <Show when={props.card.kind === 'integration'}><div class="wb-integration-content">

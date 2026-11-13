@@ -5,22 +5,26 @@ import {ConversationLinkContext} from './conversation-link';
 import {For, Show, createSignal, onCleanup, onMount} from 'solid-js';
 import {createStore, reconcile} from 'solid-js/store';
 import {api, watch} from './client';
-import {Accounts} from './accounts';
+import {AccountsDialog} from './accounts';
+import {MoreMenu} from './more-menu';
+import {Icon} from '../../browser/ui/design-system/icons';
 import {Setup} from './setup';
 import {TurnView} from './turn';
 import {ApprovalGroup} from './approval-group';
 import {readDraft, writeDraft} from './draft';
 import type {Session, Turn, Work, WhiteboardContext} from './types';
 
-function Conversation(props: {id: string; newSession?: () => void; title: (title: string) => void; embedded?: boolean; beforeSend?: () => Promise<void>}) {
+const providerNames: Record<string, string> = {codex: 'Codex', anthropic: 'Claude', open: 'Ollama'};
+const basename = (folder: string) => folder.split('/').filter(Boolean).at(-1) || folder;
+function Conversation(props: {id: string; title: (title: string) => void; embedded?: boolean; beforeSend?: () => Promise<void>}) {
   const [state, setState] = createStore<{session?: Session; turns: Turn[]; work: Record<string, Work[]>}>({turns: [], work: {}});
   const [changingMode, setChangingMode] = createSignal(false);
-  const [error, setError] = createSignal(''), [connection, setConnection] = createSignal('Connecting…');
+  const [error, setError] = createSignal('');
   const [prompt, updatePrompt] = createSignal(readDraft(props.id)), [sending, setSending] = createSignal(false), [older, setOlder] = createSignal(false);
   function setPrompt(value: string) {updatePrompt(value); writeDraft(props.id, value);}
   const pendingApprovals = () => state.turns.filter(turn => turn.status === 'running').flatMap(turn =>
     (state.work[turn.id] || []).filter(item => item.kind === 'approval' && item.status === 'pending'));
-  const [accountIds, setAccountIds] = createSignal<string[]>([]);
+  const [accountIds, setAccountIds] = createSignal<string[]>([]), [integrations, setIntegrations] = createSignal(false);
   async function changeAccounts(connectionIds: string[]) {await api(`/sessions/${props.id}/accounts`, {connectionIds}); setAccountIds(connectionIds);}
   const [workErrors, setWorkErrors] = createStore<Record<string, string>>({});
   const [moreWork, setMoreWork] = createStore<Record<string, boolean>>({});
@@ -54,7 +58,6 @@ function Conversation(props: {id: string; newSession?: () => void; title: (title
   async function stream() {
     if (abort.signal.aborted) return;
     try {
-      setConnection('Live');
       await watch(props.id, cursor, abort.signal, event => {
         if (event.sequence <= cursor) return;
         if (event.type === 'turn') {
@@ -63,10 +66,11 @@ function Conversation(props: {id: string; newSession?: () => void; title: (title
             setState('work', event.turn.id, []); pages.delete(event.turn.id); setMoreWork(event.turn.id, false);
           }
         }
+        else if (event.type === 'session') {setState('session', 'title', event.title); props.title(event.title);}
         else mergeWork(event.item.turnId, [event.item]);
         cursor = event.sequence; follow();
       });
-    } catch (error) {if (!abort.signal.aborted) setConnection('Reconnecting…');}
+    } catch {}
     if (!abort.signal.aborted) retry = setTimeout(stream, 1500);
   }
   async function load() {
@@ -113,7 +117,6 @@ function Conversation(props: {id: string; newSession?: () => void; title: (title
   onMount(() => {scrollRoot()?.addEventListener('scroll', trackScroll, {passive: true}); contentResize.observe(container.querySelector('.transcript-content')!); void load();});
   onCleanup(() => {abort.abort(); clearTimeout(retry); contentResize.disconnect(); scrollRoot()?.removeEventListener('scroll', trackScroll);});
   return <div class="conversation" ref={container}>
-    <header><div><strong>{state.session?.title || 'Agent session'}</strong><span>{state.session?.provider}{state.session?.model ? ' · ' + state.session.model : ''} · {state.session?.folders.length ? state.session.folders.join(', ') : 'No working folder'}</span></div><small class="connection" role="status">{connection()}</small><Show when={props.newSession}><button type="button" onClick={props.newSession}>New session</button></Show></header>
     <main class="transcript"><div class="transcript-content"><Show when={older()}><button class="subtle" onClick={loadOlder}>Load earlier turns</button></Show>
       <For each={state.turns}>{turn => <TurnView turn={turn} sessionId={props.id} work={state.work[turn.id] || []}
         load={() => loadWork(turn.id, !!pages.has(turn.id) && !!moreWork[turn.id])} more={!!moreWork[turn.id]} error={workErrors[turn.id] || ''}/>}</For>
@@ -121,14 +124,27 @@ function Conversation(props: {id: string; newSession?: () => void; title: (title
     </div></main>
     <footer><Show when={pendingApprovals().length} fallback={<form class="composer" onSubmit={send}><SpellingTextarea aria-label="Message agent" placeholder="Follow up with your agent…" rows={2} value={prompt()} onInput={e => setPrompt(e.currentTarget.value)}
       onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e);}}/>
-      <div><div class="composer-context"><Accounts selected={accountIds()} change={changeAccounts}/><Show when={state.session?.provider === 'codex'}><ApprovalMode value={state.session?.approvalsReviewer || 'user'} disabled={active() || sending() || changingMode()} onChange={changeApprovalMode}/></Show></div><span class="muted composer-status">{active() ? 'Agent is working' : '⌘ Enter to send'}</span><Show when={active()} fallback={<button class="primary" disabled={sending() || !prompt().trim()}>Send ↑</button>}><button type="button" onClick={stop}>Stop ■</button></Show></div>
+      <div class="composer-bar">
+        <div class="pill-group" role="group" aria-label="Model and approvals">
+          <span class="pill" title={`${providerNames[state.session?.provider || ''] || state.session?.provider || 'Agent'} model. Chosen when the session starts.`}>{state.session?.model || 'Default model'}</span>
+          <Show when={state.session?.provider === 'codex'}><ApprovalMode compact value={state.session?.approvalsReviewer || 'user'} disabled={active() || sending() || changingMode()} onChange={changeApprovalMode}/></Show>
+        </div>
+        <Show when={state.session?.folders.length}><div class="pill-group" role="group" aria-label="Working folders">
+          <span class="pill" title={state.session!.folders.join('\n')}><Icon name="folder" size={14}/>{basename(state.session!.folders[0])}<Show when={state.session!.folders.length > 1}><small>+{state.session!.folders.length - 1}</small></Show></span>
+        </div></Show>
+        <MoreMenu label="More options" items={[{label: 'Integrations', icon: 'grid', detail: accountIds().length ? `${accountIds().length} on` : undefined, onSelect: () => setIntegrations(true)}]}/>
+        <span class="composer-status">{active() ? 'Agent is working' : '⌘ Enter to send'}</span>
+        <Show when={active()} fallback={<button class="primary send-button" aria-label="Send" title="Send" disabled={sending() || !prompt().trim()}><Icon name="arrow" class="point-up" size={16}/></button>}>
+          <button type="button" class="send-button stop-button" aria-label="Stop" title="Stop" onClick={stop}><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="2"/></svg></button>
+        </Show>
+      </div>
     </form>}>
       <div class="approval-dock"><div class="approval-dock-content"><ApprovalGroup sessionId={props.id} items={pendingApprovals()} stop={stop}/></div>
       </div>
-    </Show></footer>
+    </Show><div class="accounts-control"><AccountsDialog open={integrations()} onClose={() => setIntegrations(false)} selected={accountIds()} change={changeAccounts}/></div></footer>
   </div>;
 }
-export function AgentView(props: {openLink?: (url: string) => void; id: string; newSession?: () => void; title: (title: string) => void; open: (id: string) => void; whiteboard?: WhiteboardContext; beforeSend?: () => Promise<void>}) {
+export function AgentView(props: {openLink?: (url: string) => void; id: string; title: (title: string) => void; open: (id: string) => void; whiteboard?: WhiteboardContext; beforeSend?: () => Promise<void>}) {
   const [exists, setExists] = createSignal(false), [ready, setReady] = createSignal(false), [error, setError] = createSignal('');
   async function load() {
     try {await api(`/sessions/${props.id}`); setExists(true); setReady(true); setError('');}
@@ -138,7 +154,7 @@ export function AgentView(props: {openLink?: (url: string) => void; id: string; 
   return <ConversationLinkContext.Provider value={props.openLink}><div class="agent-app" classList={{'agent-embedded': !!props.whiteboard}}><Show when={error()}><p role="alert" class="error">{error()}</p><button onClick={load}>Retry worker connection</button></Show>
     <Show when={ready()} fallback={<p class="muted">Connecting to the browser worker…</p>}>
       <Show when={exists()} fallback={<Setup id={props.id} whiteboard={props.whiteboard} beforeSend={props.beforeSend} open={props.open} created={session => {props.title(session.title); setExists(true);}}/>}>
-        <Conversation id={props.id} embedded={!!props.whiteboard} beforeSend={props.beforeSend} newSession={props.newSession} title={props.title}/>
+        <Conversation id={props.id} embedded={!!props.whiteboard} beforeSend={props.beforeSend} title={props.title}/>
       </Show>
     </Show></div></ConversationLinkContext.Provider>;
 }

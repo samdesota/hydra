@@ -1,3 +1,4 @@
+import {claudeToolText} from './tool-text.mjs';
 export function anthropicAdapter(query, fork = async (...args) => (await import('@anthropic-ai/claude-agent-sdk')).forkSession(...args)) {
   return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'tokens', approvals: false},
     async duplicate({session}) {
@@ -49,7 +50,7 @@ export function anthropicAdapter(query, fork = async (...args) => (await import(
               const id = `${message.message.id}-${index}`;
               if (block.type === 'tool_use') {
                 tools.set(block.id, block);
-                yield {type: 'item', id: block.id, kind: 'tool', text: block.name, status: 'running', payload: {input: block.input}};
+                yield {type: 'item', id: block.id, kind: 'tool', text: claudeToolText(block.name, block.input), status: 'running', payload: {input: block.input}};
               } else if (block.type === 'text' || block.type === 'thinking') {
                 if (block.type === 'text') lastTextId = id;
                 yield {type: 'item', id, kind: block.type === 'text' ? 'commentary' : 'thinking', text: block.text || block.thinking, status: 'completed'};
@@ -58,7 +59,7 @@ export function anthropicAdapter(query, fork = async (...args) => (await import(
           }
           if (message.type === 'user' && Array.isArray(message.message.content)) {
             for (const block of message.message.content) if (block.type === 'tool_result') {
-              yield {type: 'item', id: block.tool_use_id, kind: 'tool', text: tools.get(block.tool_use_id)?.name || 'Tool result',
+              yield {type: 'item', id: block.tool_use_id, kind: 'tool', text: tools.has(block.tool_use_id) ? claudeToolText(tools.get(block.tool_use_id).name, tools.get(block.tool_use_id).input) : 'Tool result',
                 status: block.is_error ? 'failed' : 'completed', payload: {input: tools.get(block.tool_use_id)?.input, result: block.content}};
             }
           }

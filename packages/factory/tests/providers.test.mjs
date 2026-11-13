@@ -4,7 +4,7 @@ import {mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
-import {sessionArgs} from '../server/providers.mjs';
+import {sessionArgs, codexPermissions} from '../server/providers.mjs';
 import {createClaudeRuntime, claudeEvent, claudeConversation} from '../server/claude-runtime.mjs';
 import {createGenerationThread} from '../server/generation-thread.mjs';
 import {trustArgs, writableRootArgs} from '../server/agent-runtime.mjs';
@@ -27,7 +27,14 @@ test('provider launch arguments retain Codex and restrict Claude planning until 
   assert.ok(!implementation.includes('--dangerously-skip-permissions'));
   // The Codex TUI connects with --remote, which rejects --add-dir; the app-server grants the inbox.
   const codex = sessionArgs({...options, runtimeArgs: ['--remote', 'ws://127.0.0.1:1'], kind: 'implement', threadId: 'retained', inbox: '/inbox'});
-  assert.ok(!codex.includes('--add-dir')); assert.ok(codex.includes('workspace-write'));
+  assert.ok(!codex.includes('--add-dir'));
+  // Resuming through --remote rejects permission overrides; the runtime applies them instead.
+  assert.equal(codex[0], 'resume'); assert.ok(!codex.includes('--sandbox')); assert.ok(!codex.includes('--ask-for-approval'));
+  assert.deepEqual(codexPermissions('implement'), {sandbox: 'workspace-write', approvalPolicy: 'on-request'});
+  assert.deepEqual(codexPermissions('plan'), {sandbox: 'read-only', approvalPolicy: 'never'});
+  assert.deepEqual(codexPermissions(), codexPermissions('plan'));
+  const fresh = sessionArgs({...options, runtimeArgs: ['--remote', 'ws://127.0.0.1:1']});
+  assert.equal(fresh[fresh.indexOf('--sandbox') + 1], 'read-only'); assert.equal(fresh[fresh.indexOf('--ask-for-approval') + 1], 'never');
 });
 
 test('Codex app-server grants extra writable roots through config', () => {

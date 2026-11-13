@@ -7,7 +7,7 @@ export type TrackpadFrame = {timestamp?: number; command: boolean; cancelled: bo
 // Keep this gain constant throughout and between gestures; never infer it from
 // separately delivered wheel callbacks. Positive gain follows the fingers.
 const panGain = 6.5;
-const zoomDeadZone = .3;
+const zoomDeadZone = .15;
 // Milliseconds for a coast to lose about 63% of its speed.
 export const coastTime = 325;
 
@@ -62,7 +62,7 @@ export function trackpadGesture() {
       samples = [...samples.filter(sample => time - sample.time <= flingWindow), {...translation, time}];
       const ratio = distance / initial.distance;
       // A continuous dead zone, not a latched mode switch: only separation
-      // beyond +/-30% contributes zoom. Returning inside restores initial zoom.
+      // beyond +/-15% contributes zoom. Returning inside restores initial zoom.
       const scale = ratio > 1 + zoomDeadZone ? ratio / (1 + zoomDeadZone)
         : ratio < 1 - zoomDeadZone ? ratio / (1 - zoomDeadZone) : 1;
       return transformViewport(initial.view, scale, initial.anchor, translation);

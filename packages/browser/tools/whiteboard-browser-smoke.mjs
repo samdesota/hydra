@@ -234,6 +234,18 @@ try {
     assert.equal(await evaluate('visualViewport.scale'), shellScale);
     await click('[aria-label="Whiteboard title"]');
   });
+  await check('pinch over shell chrome never zooms the shell', async () => {
+    const before = await viewportState();
+    const shellScale = await evaluate('visualViewport.scale');
+    for (const selector of ['#hydra-sidebar', '.wb-toolbar']) {
+      const p = await point(selector);
+      await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...p}, shell);
+      await cdp.send('Input.synthesizePinchGesture', {...p, scaleFactor:1.5, relativeSpeed:400, gestureSourceType:'mouse'}, shell);
+      assert.equal(await evaluate('visualViewport.scale'), shellScale, `pinch over ${selector} must not zoom the shell`);
+    }
+    assert.deepEqual(await viewportState(), before, 'unmodified pinch must not change the board');
+    await screenshot('shell-chrome-pinch');
+  });
   await check('Command pinch over focused page zooms only the board; release restores page input', async () => {
     await pageClick('input');
     const before = await viewportState();

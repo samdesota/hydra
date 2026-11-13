@@ -62,6 +62,10 @@ import {Button, Dialog, Field, HuePicker, Icon, IconButton, Input, Segmented, Se
 
 window.addEventListener('error', event => diagnostic('error', {message: event.message}));
 window.addEventListener('unhandledrejection', event => diagnostic('rejection', {message: String(event.reason?.stack || event.reason)}));
+// Chromium reports touchpad pinch as ctrl+wheel and zooms the whole shell
+// viewport unless cancelled. Cancel only the default so canvas and image-viewer
+// handlers still receive the event; embedded pages zoom in their own viewport.
+window.addEventListener('wheel', event => {if (event.ctrlKey) event.preventDefault();}, {capture: true, passive: false});
 
 async function start() {
   prepareStartupTheme();

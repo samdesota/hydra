@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {cp, mkdir, readFile, readdir, rename, rm, symlink, writeFile, access} from 'node:fs/promises';
+import {cp, mkdir, readFile, readdir, rename, rm, symlink, writeFile, access, lstat} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseWire, stringifyWire} from '@438d/hyapp/wire';
@@ -81,6 +81,15 @@ export async function createAppService(directory: string, notify: (event: {capab
   async function runtime(record: z.infer<typeof recordSchema>) {
     let value = runtimes.get(record.id);
     if (!value) {
+      // Installed links may point to a previous packaged worker. HyDB schemas
+      // use module-local symbols, so app and host must load the same copy.
+      const dependencies = path.join(packagePath(record), 'node_modules');
+      const info = await lstat(dependencies).catch(error => {if (error.code === 'ENOENT') return undefined; throw error;});
+      if (!info || info.isSymbolicLink()) {
+        // Unlink the directory itself; never modify the old runtime through it.
+        await rm(dependencies, {force: true});
+        await symlink(modules, dependencies);
+      } else await linkHostPackages(dependencies, modules);
       await checkNative(record);
       const {default: definition} = await import(pathToFileURL(path.join(packagePath(record), 'server.mjs')).href);
       value = await openApp({definition, manifest: record.manifest, directory: path.join(directory, 'instances'), installationId: record.id, ai: options.ai});

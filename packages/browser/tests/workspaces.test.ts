@@ -1325,10 +1325,17 @@ test('page-opened native tabs join their source group without changing backgroun
     await controller.promoteSubtab(child, parent.id);
     await controller.reconcile();
     assert.equal(repository.snapshot().tabs.find(tab => tab.id === child)?.parentTabId, null, 'source metadata never overwrites an existing relationship');
+    await controller.splitTab(child);
+    const openerPane = repository.snapshot().tabs.find(tab => tab.id === grandchild)?.pane;
     const later = crypto.randomUUID(); rows.push(native(later, false, grandchild));
     await controller.reconcile();
     state = repository.snapshot();
     assert.equal(state.tabs.find(tab => tab.id === later)?.parentTabId, child, 'links follow the current parent after promotion');
+    assert.equal(state.tabs.find(tab => tab.id === later)?.pane, openerPane, 'rightmost background opener stays in its pane');
+    const fromLeft = crypto.randomUUID(); rows.push(native(fromLeft, false, child));
+    await controller.reconcile();
+    assert.equal(repository.snapshot().tabs.find(tab => tab.id === fromLeft)?.pane, openerPane, 'left opener routes right independently of focus');
+    assert.equal(controller.state().selectedId, child, 'background pane opens retain focus');
     const reopened = await openRepository(disk.storage);
     assert.equal(reopened.snapshot().tabs.find(tab => tab.id === later)?.parentTabId, child);
     await reopened.close();
@@ -1592,4 +1599,90 @@ test('favorites: one list per workspace, planned like moves, and cleaned up on c
     if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
     else Reflect.deleteProperty(globalThis, 'sessionStorage');
   }
+});
+
+test('stack splits persist, route one pane right, and collapse empty panes after moves and closes', async () => {
+  const {stackPanes, destinationPane} = await import('../ui/panes');
+  await withCloseFixture(async f => {
+    const parent = f.ids[0];
+    const child = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Notes', parent);
+    const last = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Details', parent);
+    const grouped = () => stackPanes(f.repository.snapshot().tabs, parent).map(pane => pane.tabs.map(tab => tab.id));
+    f.controller.focusNativeTab('1:0');
+    assert.equal(f.controller.state().selectedId, parent, 'native focus replaces internal selection even when the native tab was already active');
+    await f.controller.splitTab(child.id);
+    assert.deepEqual(grouped(), [[child.id], [parent, last.id]]);
+    assert.equal(destinationPane(f.repository.snapshot().tabs, child.id), 1);
+    const local = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'From plus', child.id, {inSourcePane:true});
+    assert.equal(local.pane, 0, 'explicit plus context keeps creation in the source pane');
+    assert.equal(local.parentTabId, parent);
+    await f.controller.closeTab(local.id);
+    const opened = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Opened right', child.id);
+    assert.equal(opened.parentTabId, parent);
+    assert.equal(opened.pane, 1);
+    await f.controller.splitTab(last.id);
+    assert.deepEqual(grouped(), [[child.id], [last.id], [parent, opened.id]]);
+    assert.equal(destinationPane(f.repository.snapshot().tabs, child.id), 1, 'immediate right, not rightmost');
+    assert.equal(destinationPane(f.repository.snapshot().tabs, parent), 2, 'rightmost remains current');
+    await f.controller.moveItems({kind:'pane', ids:[parent], parentId:parent, pane:0, beforeId:child.id});
+    assert.deepEqual(grouped(), [[parent, child.id], [last.id], [opened.id]], 'home moves without its children');
+    await f.controller.moveItems({kind:'pane', ids:[opened.id], parentId:parent, pane:0, beforeId:null});
+    assert.deepEqual(grouped(), [[parent, child.id, opened.id], [last.id]], 'last tab leaving collapses its pane');
+    await f.restart();
+    assert.deepEqual(grouped(), [[parent, child.id, opened.id], [last.id]]);
+    await f.controller.closeTab(last.id);
+    assert.deepEqual(grouped(), [[parent, child.id, opened.id]]);
+    await f.controller.promoteSubtab(child.id, parent);
+    assert.deepEqual(stackPanes(f.repository.snapshot().tabs, child.id)[0].tabs.map(tab => tab.id), [parent, child.id, opened.id], 'promotion preserves pane order');
+  });
+});
+
+test('pane drag preview matches commit and rejects stale destinations atomically', async () => {
+  const {planMove} = await import('../ui/move-plan');
+  await withCloseFixture(async f => {
+    const parent=f.ids[0];
+    const child=await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Notes', parent);
+    await f.controller.splitTab(parent);
+    const before=f.repository.snapshot(), copy=structuredClone(before);
+    const intent={kind:'pane' as const, ids:[f.ids[1]], parentId:parent, pane:1, beforeId:child.id};
+    const preview=planMove(before,intent);
+    await f.controller.moveItems(intent);
+    assert.deepEqual(before,copy);
+    const sort=(tabs:typeof preview.tabs)=>[...tabs].sort((a,b)=>a.id.localeCompare(b.id));
+    assert.deepEqual(sort(preview.tabs),sort(f.repository.snapshot().tabs));
+    const unchanged=f.repository.snapshot();
+    for(const invalid of [{...intent,pane:99},{...intent,beforeId:f.foreign}]) await assert.rejects(f.repository.client.dispatch('moveItems',invalid));
+    assert.deepEqual(f.repository.snapshot(),unchanged);
+  });
+});
+
+
+test('sidebar reordering preserves the home tab slot in a reordered pane', async () => {
+  const {stackPanes} = await import('../ui/panes');
+  await withCloseFixture(async f => {
+    const parent = f.ids[0];
+    const first = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'First', parent);
+    const last = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Last', parent);
+    await f.controller.moveItems({kind:'pane', ids:[first.id], parentId:parent, pane:0, beforeId:parent});
+    await f.controller.moveItems({kind:'move', ids:[last.id], workspaceId:first.workspaceId, containerId:parent, beforeId:first.id});
+    assert.deepEqual(stackPanes(f.repository.snapshot().tabs,parent)[0].tabs.map(tab=>tab.id), [last.id,parent,first.id]);
+    assert.equal(f.repository.snapshot().tabs.find(tab=>tab.id===parent)?.parentTabId, null);
+  });
+});
+
+
+test('split right isolates the chosen tab after its siblings and preserves neighboring panes', async () => {
+  const {stackPanes} = await import('../ui/panes');
+  await withCloseFixture(async f => {
+    const parent = f.ids[0];
+    const first = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'First', parent);
+    const last = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Last', parent);
+    await f.controller.splitTab(last.id, 'right');
+    const panes = () => stackPanes(f.repository.snapshot().tabs,parent).map(pane=>pane.tabs.map(tab=>tab.id));
+    assert.deepEqual(panes(), [[parent,first.id],[last.id]]);
+    await f.controller.splitTab(parent, 'right');
+    assert.deepEqual(panes(), [[first.id],[parent],[last.id]]);
+    await f.restart();
+    assert.deepEqual(panes(), [[first.id],[parent],[last.id]]);
+  });
 });

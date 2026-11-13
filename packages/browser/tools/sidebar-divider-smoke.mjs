@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {CDP, until} from './cdp.mjs';
 import {repoRoot} from './paths.mjs';
-import {browserBinary, displayArgs} from './test-browser.mjs';
+import {displayArgs, spawnBrowser} from './test-browser.mjs';
 import './ui.mjs';
 
 await mkdir(path.join(repoRoot, '.logs'), {recursive: true});
@@ -14,7 +13,7 @@ console.log('Artifacts:', artifacts);
 const log = createWriteStream(path.join(artifacts, 'browser.log'));
 const events = createWriteStream(path.join(artifacts, 'cdp.jsonl'));
 const profile = path.join(artifacts, 'profile');
-const child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
+const child = spawnBrowser([...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
   '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
   '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
   `--hydra-ui-dir=${path.join(repoRoot, '.local/ui-dev')}`, '--no-first-run', '--no-default-browser-check',

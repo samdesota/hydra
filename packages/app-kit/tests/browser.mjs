@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import http from 'node:http';
 import {mkdir, mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
@@ -7,7 +6,7 @@ import path from 'node:path';
 import {buildApp} from '../tools/build.mjs';
 import {CDP, until} from '../../browser/tools/cdp.mjs';
 import {repoRoot} from '../../browser/tools/paths.mjs';
-import {browserBinary, displayArgs} from '../../browser/tools/test-browser.mjs';
+import {displayArgs, spawnBrowser} from '../../browser/tools/test-browser.mjs';
 import '../../browser/tools/ui.mjs';
 await mkdir(path.join(repoRoot, '.logs'), {recursive: true});
 const artifacts = await mkdtemp(path.join(repoRoot, '.logs/app-kit-'));
@@ -28,7 +27,7 @@ const root = "document.querySelector('webui-browser-app').shadowRoot";
 const element = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
 async function start() {
   await rm(path.join(profile, 'DevToolsActivePort'), {force: true});
-  child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
+  child = spawnBrowser([...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
     '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
     '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
     `--hydra-ui-dir=${path.join(repoRoot, '.local/ui-dev')}`, '--no-first-run', '--no-default-browser-check',

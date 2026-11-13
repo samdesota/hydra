@@ -1,16 +1,16 @@
 // Exercise this worktree's UI against real Chromium favicon data.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
-import {builtBinary, root, repoRoot} from './paths.mjs';
+import {root, repoRoot} from './paths.mjs';
+import {browserBinary, spawnBrowser, testBinary} from './test-browser.mjs';
 import {CDP, until} from './cdp.mjs';
 import './ui.mjs';
 
 const option = name => process.argv[process.argv.indexOf(name) + 1];
-const binary = process.argv.includes('--binary') ? option('--binary') : builtBinary();
+const binary = process.argv.includes('--binary') ? testBinary(option('--binary')) : browserBinary;
 const extension = process.argv.includes('--one-password') ? option('--one-password') : path.join(root, 'tests/extension');
 const logs = path.join(repoRoot, '.logs', 'favicons-' + Date.now());
 const profile = path.join(logs, 'profile');
@@ -35,13 +35,13 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
 const origin = `http://127.0.0.1:${server.address().port}`;
-const child = spawn(binary, [`--user-data-dir=${profile}`, '--remote-debugging-port=0',
+const child = spawnBrowser([`--user-data-dir=${profile}`, '--remote-debugging-port=0',
   '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
   '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
   `--hydra-ui-dir=${path.join(repoRoot, '.local/ui-dev')}`,
   `--load-extension=${extension}`, `--disable-extensions-except=${extension}`,
   '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--window-size=1200,850', 'about:blank'],
-{stdio: ['ignore', 'pipe', 'pipe']});
+{stdio: ['ignore', 'pipe', 'pipe']}, binary);
 child.stdout.pipe(output); child.stderr.pipe(output);
 let launchError, cdp, shell;
 child.on('error', error => { launchError = error; });

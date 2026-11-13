@@ -105,7 +105,8 @@ def prepare(repository, worktree, budget=180, allow_large=False, preview=False, 
             execute([src / 'buildtools/mac/gn', 'gen', 'out/Hydra'], src,
                     repository / '.logs' / (stamp + '-shared-build-gn.log'), timeout=60)
             command = [local / 'depot_tools/autoninja', '-C', 'out/Hydra', '--fast_local']
-            output = execute([*command, '-n', 'chrome'], src, log, timeout=60)
+            # Siso goes --quiet under agent env, hiding the steps the estimate parses.
+            output = execute([*command, '-n', '--quiet=false', 'chrome'], src, log, timeout=60)
             plan = estimate(output, history, budget)
             atomic_json(local / 'shared-build/last-plan.json', {**plan, 'worktree': str(worktree), 'log': str(log)})
             if not plan['steps']:
@@ -127,7 +128,7 @@ def prepare(repository, worktree, budget=180, allow_large=False, preview=False, 
                                     '--worktree', str(worktree), '--allow-large-build'])
                 raise RuntimeError(f'This build is large or uncertain; automatic limit is {budget}s. No app was launched. To build explicitly:\n{retry}')
             if running_browser(repository):
-                raise RuntimeError('A legacy Hydra app is using the shared Chromium output or Library/Caches/Hydra/Development. Quit that app before rebuilding. Apps launched from task or everyday snapshots can stay open.')
+                raise RuntimeError('A Hydra process is running directly from the shared Chromium output (.local/chromium/src/out/Hydra) or Library/Caches/Hydra/Development. Quit it before rebuilding; `pgrep -fl out/Hydra/` lists them. Apps launched from task or everyday snapshots and test browsers from .local/test-runtimes can stay open.')
             (local / 'shared-build/success.json').unlink(missing_ok=True)
             # From here onward compilation may modify outputs: never restore an old receipt.
             preparation.keep = True

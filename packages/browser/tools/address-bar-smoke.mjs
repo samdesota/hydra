@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import {spawn, execFileSync} from 'node:child_process';
+import {execFileSync} from 'node:child_process';
 import {createServer as createSecureServer} from 'node:https';
 import {createWriteStream} from 'node:fs';
 import {mkdir, mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {CDP, until} from './cdp.mjs';
 import {repoRoot} from './paths.mjs';
-import {browserBinary, displayArgs} from './test-browser.mjs';
+import {displayArgs, spawnBrowser} from './test-browser.mjs';
 import './ui.mjs';
 import {createServer} from 'node:http';
 const logRoot = path.join(repoRoot, '.logs');
@@ -38,7 +38,7 @@ await new Promise(resolve => searchServer.listen(0, '127.0.0.1', resolve));
 const results = [];
 async function start() {
   await rm(path.join(profile, 'DevToolsActivePort'), {force: true});
-  child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
+  child = spawnBrowser([...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
     '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
     '--ignore-certificate-errors', '--no-proxy-server', '--disable-quic', `--host-resolver-rules=MAP www.google.com 127.0.0.1:${searchServer.address().port}`,
     '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',

@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Capture the design sandbox in an isolated headless Hydra. Build it first
 // (`npm run design:build`). Writes PNGs to <repo>/.logs/app-kit-design-*.
-import {spawn} from 'node:child_process';
 import {createReadStream, createWriteStream} from 'node:fs';
 import {mkdir, mkdtemp, readFile, stat} from 'node:fs/promises';
 import {createServer} from 'node:http';
@@ -9,7 +8,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import {CDP, until} from '../../browser/tools/cdp.mjs';
 import {repoRoot} from '../../browser/tools/paths.mjs';
-import {browserBinary, displayArgs} from '../../browser/tools/test-browser.mjs';
+import {displayArgs, spawnBrowser} from '../../browser/tools/test-browser.mjs';
 
 const site = path.join(repoRoot, '.local/app-kit-design');
 const shots = [
@@ -43,7 +42,7 @@ const profile = path.join(artifacts, 'profile');
 await mkdir(profile);
 const browserLog = createWriteStream(path.join(artifacts, 'browser.log'));
 const events = createWriteStream(path.join(artifacts, 'cdp.jsonl'));
-const child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
+const child = spawnBrowser([...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
   '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl', '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
   '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--enable-logging=stderr', '--window-size=1600,1000', 'about:blank'],
 {stdio: ['ignore', 'pipe', 'pipe']});

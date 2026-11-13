@@ -1,13 +1,13 @@
 // End-to-end checks against the actual macOS Chromium app, never a mock shell.
 import assert from 'node:assert/strict';
-import {spawn, execFileSync} from 'node:child_process';
+import {execFileSync} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {cp, mkdir, readFile, writeFile} from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import {root, repoRoot} from './paths.mjs';
 import {CDP, until} from './cdp.mjs';
-import {headless, displayArgs, browserBinary} from './test-browser.mjs';
+import {headless, displayArgs, spawnBrowser} from './test-browser.mjs';
 
 const development = !process.argv.includes('--packaged');
 const skipNativeFocus = process.argv.includes('--skip-native-focus');
@@ -45,7 +45,7 @@ const server = http.createServer((request, response) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const extension = path.join(root, 'tests/extension');
-const child = spawn(browserBinary, [
+const child = spawnBrowser([
   ...displayArgs,
   `--user-data-dir=${profile}`, '--remote-debugging-port=0',
   '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',

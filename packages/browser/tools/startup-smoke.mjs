@@ -1,12 +1,11 @@
 // Hold the shell stylesheet to exercise the interval after upstream UI renders.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {repoRoot} from './paths.mjs';
 import {CDP, until} from './cdp.mjs';
-import {browserBinary, displayArgs} from './test-browser.mjs';
+import {displayArgs, spawnBrowser} from './test-browser.mjs';
 if (!process.argv.includes('--packaged')) await import('./ui.mjs');
 const artifacts = path.join(repoRoot, '.logs', `startup-${Date.now()}`);
 await mkdir(artifacts, {recursive: true});
@@ -14,7 +13,7 @@ const profile = path.join(artifacts, 'profile');
 const log = createWriteStream(path.join(artifacts, 'browser.log'));
 const events = createWriteStream(path.join(artifacts, 'cdp.jsonl'));
 console.log('Artifacts:', artifacts);
-const child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`,
+const child = spawnBrowser([...displayArgs, `--user-data-dir=${profile}`,
   '--remote-debugging-port=0', '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
   '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--window-size=1200,850',
   ...(!process.argv.includes('--packaged') ? ['--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',

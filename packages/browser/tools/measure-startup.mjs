@@ -1,5 +1,4 @@
 // Measure an isolated launch twice: fresh profile, then the same profile reused.
-import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import path from 'node:path';
@@ -7,7 +6,7 @@ import {performance} from 'node:perf_hooks';
 import {CDP} from './cdp.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {repoRoot} from './paths.mjs';
-import {browserBinary, displayArgs} from './test-browser.mjs';
+import {browserBinary, displayArgs, spawnBrowser} from './test-browser.mjs';
 
 const timeoutSeconds = Number(process.env.HYDRA_STARTUP_TIMEOUT_SECONDS || 60);
 if (!Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0 || timeoutSeconds > 1800) {
@@ -31,7 +30,7 @@ for (const scenario of ['fresh-profile', 'reused-profile']) {
   const log = createWriteStream(path.join(artifacts, `${scenario}.log`));
   const events = createWriteStream(path.join(artifacts, `${scenario}-cdp.jsonl`));
   const started = performance.now();
-  const child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`,
+  const child = spawnBrowser([...displayArgs, `--user-data-dir=${profile}`,
     '--remote-debugging-port=0', '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
     '--no-first-run', '--no-default-browser-check', '--use-mock-keychain',
     ...(!packaged ? ['--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',

@@ -37,6 +37,7 @@
     "design": "node tools/design-system.mjs",
     "design:build": "node tools/design-system.mjs --build",
     "test:templates": "node --test tests/solid-trusted.test.mjs",
+    "test:harness": "node --test tests/browser-watchdog.test.mjs",
     "test:external-links": "node tools/external-link-smoke.mjs",
     "test:whiteboard-browsers": "node tools/whiteboard-browser-smoke.mjs",
     "test:whiteboard-emoji": "node tools/whiteboard-emoji-smoke.mjs",

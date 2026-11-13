@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import {layoutMindmap} from '../../whiteboard/src/mindmap.ts';
-import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdir, mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {CDP, until} from './cdp.mjs';
 import {repoRoot} from './paths.mjs';
-import {browserBinary, displayArgs} from './test-browser.mjs';
+import {displayArgs, spawnBrowser} from './test-browser.mjs';
 import './ui.mjs';
 import {viewerFixture} from './whiteboard-viewer-fixture.mjs';
 const logRoot = path.join(repoRoot, '.logs');
@@ -22,7 +21,7 @@ let launches = 0;
 const results = [];
 async function start() {
   await rm(path.join(profile, 'DevToolsActivePort'), {force: true});
-  child = spawn(browserBinary, [...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
+  child = spawnBrowser([...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
     '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
     '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
     `--hydra-ui-dir=${path.join(repoRoot, '.local/ui-dev')}`, '--restore-last-session',

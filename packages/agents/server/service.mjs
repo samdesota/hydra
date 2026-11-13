@@ -61,8 +61,10 @@ export async function createService(store, adapters, readBoard = async () => und
       const whiteboard = binding ? await whiteboardContext(readBoard, binding, session.id, mutateCard, boardFiles && {
         import: input => boardFiles.importFile(binding, session.id, input, folders, abort.signal),
         read: assetId => boardFiles.readFile(binding.boardId, assetId),
+        path: boardFiles.filePath && (assetId => boardFiles.filePath(binding.boardId, assetId)),
         readCards: boardFiles.readCards && (ids => boardFiles.readCards(binding.boardId, ids)),
         remove: assetId => boardFiles.removeFile(binding, session.id, assetId),
+        workspace: await realpath(workspace),
       }) : undefined;
       if (whiteboard) whiteboard.overview += '\nWritable session workspace (also authorized for local imports): ' + JSON.stringify(await realpath(workspace));
       if (whiteboard && session.provider === 'anthropic') {bridge = await openWhiteboardMcp(whiteboard); whiteboard.mcp = bridge.config;}

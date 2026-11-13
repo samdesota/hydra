@@ -6,6 +6,8 @@ import solidTrusted from './solid-trusted.mjs';
 import {watch} from 'node:fs';
 import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
 import path from 'node:path';
+import {createRequire} from 'node:module';
+const require = createRequire(import.meta.url);
 import {root, repoRoot} from './paths.mjs';
 import {prepareWorker} from '../../agents/tools/build.mjs';
 const source = path.join(root, 'overlay/chrome/browser/resources/webui_browser/hydra');
@@ -24,6 +26,19 @@ export async function buildUi() {
     loader: {'.css': 'text'},
     plugins: [{name: 'solid', setup(builder) {
       builder.onResolve({filter: /^hydra:static-html$/}, () => ({path: path.join(root, 'tools/solid-trusted-runtime.mjs')}));
+      // The PDF reader runs in an isolated frame; ship its bundle and pdf.js's
+      // worker as text so the shell can hand them to that frame.
+      builder.onResolve({filter: /^hydra:pdf-runtime$/}, () => ({path: 'pdf-runtime', namespace: 'hydra-pdf'}));
+      builder.onLoad({filter: /.*/, namespace: 'hydra-pdf'}, async () => {
+        const reader = path.join(root, '../whiteboard/src/pdf-frame.ts');
+        const bundled = await build({absWorkingDir: root, entryPoints: [reader], bundle: true, write: false, metafile: true, format: 'iife', platform: 'browser', target: 'chrome140', minify: true, legalComments: 'none', logLevel: 'error'});
+        // Opaque-origin frames cannot start module workers from blob URLs, so the
+        // worker is rebundled as a classic script. pdf.js starts itself in a worker.
+        const workerFile = require.resolve('pdfjs-dist/build/pdf.worker.mjs', {paths: [path.join(root, '../whiteboard')]});
+        const worker = await build({entryPoints: [workerFile], bundle: true, write: false, format: 'iife', platform: 'browser', target: 'chrome140', minify: true, legalComments: 'none', logLevel: 'error'});
+        return {contents: `export const runtime = ${JSON.stringify(bundled.outputFiles[0].text)};\nexport const worker = ${JSON.stringify(worker.outputFiles[0].text)};`, loader: 'js',
+          watchFiles: [workerFile, ...Object.keys(bundled.metafile.inputs).map(file => path.resolve(root, file))]};
+      });
       builder.onResolve({filter: /^\.\/(api|layout)\.js$/}, args => {
         if (args.importer === path.join(root, 'ui/main.tsx')) return {path: args.path, external: true};
       });

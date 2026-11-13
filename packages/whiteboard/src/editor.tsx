@@ -10,7 +10,8 @@ import type {Change} from './schema';
 import {GroupDeleteDialog, CardMenu} from './group-controls';
 import {WhiteboardLinks} from './link-menu';
 import {FileImage} from './file-image';
-import {MAX_FILE_BYTES, type FileResolver} from './files';
+import {formatBytes, MAX_FILE_BYTES, MAX_PDF_BYTES, type FileRangeReader, type FileResolver, type FileUrlResolver} from './files';
+import {isPdf} from './pdf-position';
 import {pointerDrag} from './pointer-drag';
 import {nativeTrackpad} from './trackpad';
 import {commandShield} from './command-shield';
@@ -26,7 +27,7 @@ export type ConversationRenderer = (card: Card, boardId: string) => JSX.Element;
 export type AppRenderer = (props: {url: string; onName: (name: string) => void; onNavigate: (url: string) => void}) => JSX.Element;
 export type BrowserRenderer = (props: {card: Accessor<Card>; active: Accessor<boolean>; onNavigate: (url: string) => void}) => JSX.Element;
 type Placement = {x: number; y: number; width?: number; height?: number};
-export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; resolveFile?: FileResolver; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; chooseApp?: () => void; previewSource?: (code: string) => string;
+export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; resolveFile?: FileResolver; readFileRange?: FileRangeReader; fileUrl?: FileUrlResolver; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; chooseApp?: () => void; previewSource?: (code: string) => string;
   initialViewport?: Viewport; onViewportChange?: (viewport: Viewport) => void;
   onPasteSelection?: (value: BoardClipboard, position: {x: number; y: number}) => Promise<string[]>;
   onChange?: (change: Change) => Promise<void>;
@@ -318,9 +319,9 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
         <Show when={!props.readonly && props.icon} fallback={<Show when={props.board.emoji}><span class="wb-emoji">{props.board.emoji}</span></Show>}>{render => render()({value: () => props.board.emoji || '', onChange: emoji => {void change({type: 'setEmoji', id: props.board.id, emoji});}})}</Show>
         <Show when={!props.readonly} fallback={<strong>{props.board.title}</strong>}><input aria-label="Whiteboard title" value={props.board.title} maxLength={100}
           onChange={event => { const title = event.currentTarget.value.trim(); if (title) props.onRename?.(title); else event.currentTarget.value = props.board.title; }}/></Show></div>
-      <Show when={!props.readonly}><input class="wb-file" ref={upload} type="file" accept="image/png,image/jpeg,image/gif,image/webp" aria-label="Upload image" onChange={event => {
+      <Show when={!props.readonly}><input class="wb-file" ref={upload} type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.pdf" aria-label="Upload image or PDF" onChange={event => {
         const file = event.currentTarget.files?.[0];
-        if (file && imageCard) void insertImages(imageCard, [file]); else if (file) props.onImage?.(file, imagePosition || center());
+        if (file && imageCard && !isPdf(file)) void insertImages(imageCard, [file]); else if (file) props.onImage?.(file, imagePosition || center());
         event.currentTarget.value = '';
       }}/></Show>
       <div class="wb-toolbar-end"><Show when={!props.readonly && selectedIds().length}><span class="wb-status">{selectedIds().length} selected</span><Show when={selectedGroups().length}><button onClick={() => {for (const group of selectedGroups()) void change({type: 'removeGroup', id: props.board.id, groupId: group.id});}}>Ungroup</button></Show></Show><div class="wb-zoom" role="group" aria-label="Canvas zoom"><button aria-label="Zoom out" onClick={() => zoomTo(zoom() / 1.2)}>−</button><button aria-label="Reset view" onClick={() => batch(() => {setZoom(1); setPan({x: 0, y: 0});})}>{Math.round(zoom() * 100)}%</button><button aria-label="Zoom in" onClick={() => zoomTo(zoom() * 1.2)}>＋</button></div><Show when={props.readonly || (props.status && props.status !== 'Saved locally')}><span class="wb-status" role="status">{props.readonly ? 'Read only' : props.status}</span></Show><button onClick={exportBoard}>Export</button></div>
@@ -372,10 +373,10 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
         clearDrop();
         if (props.readonly) return; event.preventDefault(); const rect = viewport.getBoundingClientRect();
         const id = markdownCard(event), files = [...event.dataTransfer?.files || []];
-        if (id && files.length) {void insertImages(id, files, markdownEditors.get(id)!.previewDrop({x: event.clientX, y: event.clientY})); markdownEditors.get(id)!.previewDrop(); return;}
+        if (id && files.length && !files.some(isPdf)) {void insertImages(id, files, markdownEditors.get(id)!.previewDrop({x: event.clientX, y: event.clientY})); markdownEditors.get(id)!.previewDrop(); return;}
         const file = files[0]; if (file) props.onImage?.(file, {x: (event.clientX - rect.left - pan().x) / zoom(), y: (event.clientY - rect.top - pan().y) / zoom()});
       }}>
-      <Show when={!props.board.cards.length}><div class="wb-welcome"><span>ROOM FOR YOUR NEXT IDEA</span><h1>Start anywhere.</h1><p>Double-click to write a thought. Right-click to add a card, or drop an image anywhere.</p></div></Show>
+      <Show when={!props.board.cards.length}><div class="wb-welcome"><span>ROOM FOR YOUR NEXT IDEA</span><h1>Start anywhere.</h1><p>Double-click to write a thought. Right-click to add a card, or drop an image or PDF anywhere.</p></div></Show>
       <Show when={placing()}><div popover="manual" class="wb-placement-input" ref={element => {
         const rect = viewport.getBoundingClientRect();
         Object.assign(element.style, {left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`});
@@ -394,7 +395,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
             }}/></Show><Show when={!props.readonly}><button class="wb-group-delete" aria-label="Delete group" title="Delete group" onClick={() => setDeleteGroup(group.id)}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6"/></svg></button></Show></div>
           </div>;
         }}</For>
-        <For each={props.board.cards.map(card => card.id)}>{id => <BoardCard card={displayedCard(props.board.cards.find(card => card.id === id)!)} selected={selectedIds().includes(id) && !selectedGroups().some(group => group.id === selectedGroup() && group.cardIds.includes(id))}
+        <For each={props.board.cards.map(card => card.id)}>{id => <BoardCard readFileRange={props.readFileRange} fileUrl={props.fileUrl} card={displayedCard(props.board.cards.find(card => card.id === id)!)} selected={selectedIds().includes(id) && !selectedGroups().some(group => group.id === selectedGroup() && group.cardIds.includes(id))}
           onMarkdownImageDrag={props.onChange && !fullscreen() ? extractImage : undefined}
           onMarkdownImages={files => void insertImages(id, files)} onMarkdownReady={controls => {if (controls) markdownEditors.set(id, controls); else markdownEditors.delete(id);}}
           fullscreen={fullscreen() === id} obscured={!!fullscreen() && fullscreen() !== id}
@@ -421,7 +422,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       items[(current + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
     }}>
       <button role="menuitem" onClick={() => {menu.hidePopover(); props.onAdd?.('markdown', menuPosition());}}>Markdown card</button>
-      <button role="menuitem" onClick={() => {menu.hidePopover(); imageCard = undefined; imagePosition = menuPosition(); upload.click();}}>Image card</button>
+      <button role="menuitem" onClick={() => {menu.hidePopover(); imageCard = undefined; imagePosition = menuPosition(); upload.click();}}>Image or PDF card</button>
       <button role="menuitem" onClick={() => {menu.hidePopover(); props.onAdd?.('mindmap', menuPosition());}}>New mindmap</button>
       <button role="menuitem" onClick={() => {menu.hidePopover(); props.onAdd?.('code', menuPosition());}}>Code card</button>
       <Show when={props.browser}><button role="menuitem" onClick={() => {menu.hidePopover(); beginPlacement('browser');}}>New Web Pane</button></Show>
@@ -458,19 +459,27 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; che
     void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), kind, width: 340, height: 300, ...position, ...(kind === 'conversation' ? {sessionId: crypto.randomUUID()} : {}),
       content: kind === 'mindmap' ? JSON.stringify(newMindmap()) : kind === 'code' ? sampleCode : kind === 'browser' ? url || 'about:blank' : ''}}).catch(() => {});
   }
-  async function upload(file: File) {
-    if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type) || file.size > MAX_FILE_BYTES) throw new Error('Choose a PNG, JPEG, GIF or WebP image under 20 MiB.');
+  async function upload(file: File, pdf = false) {
+    // The native channel moves raw bytes; the base64 fallback keeps the original limit.
+    const native = props.repository.native, pdfLimit = native ? MAX_PDF_BYTES : MAX_FILE_BYTES;
+    if (pdf ? file.size > pdfLimit : !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type) || file.size > MAX_FILE_BYTES)
+      throw new Error(pdf ? `Choose a PDF under ${formatBytes(pdfLimit)}.` : 'Choose a PNG, JPEG, GIF or WebP image under 20 MiB.');
+    const name = file.name.slice(0, 300) || (pdf ? 'Document.pdf' : 'Pasted image');
+    if (native) return props.repository.uploadBlob(props.id, name, file);
     const data = await new Promise<string>((resolve, reject) => {const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file);});
-    return props.repository.uploadFile(props.id, file.name.slice(0, 300) || 'Pasted image', data.slice(data.indexOf(',') + 1));
+    return props.repository.uploadFile(props.id, name, data.slice(data.indexOf(',') + 1));
   }
+  // Dropped or chosen files become image cards, or PDF cards opened at page 1.
   async function image(file: File, position: {x: number; y: number}) {
     try {
-      const asset = await upload(file);
-      await change({type: 'putCard', id: props.id, asset, card: {id: crypto.randomUUID(), kind: 'image', ...position, width: 340, height: 300, content: file.name, assetId: asset.id}});
+      const pdf = isPdf(file), asset = await upload(file, pdf);
+      await change({type: 'putCard', id: props.id, asset, card: pdf
+        ? {id: crypto.randomUUID(), kind: 'pdf', ...position, width: 520, height: 680, content: '', assetId: asset.id}
+        : {id: crypto.randomUUID(), kind: 'image', ...position, width: 340, height: 300, content: file.name, assetId: asset.id}});
     } catch (cause) { report(cause); }
   }
   return <><Show when={board()} fallback={<div class="wb-missing">{storageError() || 'This whiteboard could not be found.'}<Show when={storageError()}><button onClick={() => {void props.repository.refresh().catch(report);}}>Retry storage connection</button></Show></div>}>{value =>
-    <Whiteboard chooseApp={props.chooseApp} checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} conversation={props.conversation} browser={props.browser} integration={props.integration} app={props.app} appIcon={props.appIcon} manageApp={props.manageApp} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} uploadImage={upload} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
+    <Whiteboard chooseApp={props.chooseApp} checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} readFileRange={(assetId, offset, length) => props.repository.readFileRange(props.id, assetId, offset, length)} fileUrl={props.repository.native ? assetId => props.repository.fileUrl(props.id, assetId) : undefined} conversation={props.conversation} browser={props.browser} integration={props.integration} app={props.app} appIcon={props.appIcon} manageApp={props.manageApp} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} uploadImage={upload} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
       onPasteSelection={async (value, position) => {
         setError(''); setPending(count => count + 1);
         try {return await props.repository.pasteSelection(props.id, value, position);}

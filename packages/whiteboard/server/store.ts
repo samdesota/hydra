@@ -1,8 +1,9 @@
 import {pasteSelection, type DuplicateConversations} from './clipboard.ts';
 import path from 'node:path';
+import {readdir, rm, stat} from 'node:fs/promises';
 import {fileStore} from './file-store.ts';
 import {importSource} from './file-import.ts';
-import {MAX_BOARD_BYTES, storedFileSchema} from '../src/files.ts';
+import {formatBytes, MAX_BOARD_BYTES, fileRangeSchema, storedFileSchema, type StoredFile} from '../src/files.ts';
 import {hydb} from '@438d/hydb';
 import {openNodeStorage} from '@438d/hydb/node';
 import {hyapp} from '@438d/hyapp';
@@ -14,6 +15,7 @@ import {changeBoard} from './change.ts';
 import {boards, placements, receipts, schema, principal, writePolicies, readPolicies, changeSchema, applyChange, snapshotSchema} from '../src/schema.ts';
 import {agentMutationSchema, cardSchema, boardSchema} from '../src/model.ts';
 import {addMarkdownImage} from '../src/markdown-image.ts';
+import {pdfPositionContent} from '../src/pdf-position.ts';
 
 async function digest(value: string) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
@@ -53,7 +55,7 @@ const registry = hyapp.commandRegistry({
       if (mutation.type === 'putFile') {
         resultId = mutation.input.id;
         const total = board.assets.reduce((sum, asset) => sum + ('byteSize' in asset ? asset.byteSize : Math.ceil(asset.data.length * .75)), 0);
-        if (total + mutation.input.byteSize > MAX_BOARD_BYTES) throw new Error('Whiteboard file quota exceeded (100 MiB)');
+        if (total + mutation.input.byteSize > MAX_BOARD_BYTES) throw new Error(`Whiteboard file quota exceeded (${formatBytes(MAX_BOARD_BYTES)})`);
         change = {type: 'putAsset' as const, id: boardId, asset: mutation.input};
       } else if (mutation.type === 'removeFile') {
         resultId = mutation.input.id;
@@ -79,9 +81,13 @@ const registry = hyapp.commandRegistry({
         if (card.kind === 'conversation') throw new Error('Conversation cards cannot be edited by whiteboard tools.');
         if (mutation.type === 'delete') change = {type: 'removeCard' as const, id: boardId, cardId: resultId};
         else if (mutation.input.asset || mutation.input.assetId) {
-          if (card.kind !== 'image') throw new Error('Only image cards accept assets.');
+          if (card.kind !== 'image' && card.kind !== 'pdf') throw new Error('Only image and PDF cards accept assets.');
+          if (card.kind === 'pdf' && mutation.input.asset) throw new Error('PDF cards require an imported PDF assetId.');
           const asset = mutation.input.asset ? {...mutation.input.asset, id: crypto.randomUUID()} : undefined;
-          change = {type: 'putCard' as const, id: boardId, card: {...card, ...mutation.input.patch, assetId: asset?.id || mutation.input.assetId}, asset};
+          const assetId = asset?.id || mutation.input.assetId;
+          // A different document starts at its first page unless the caller supplies a position.
+          const reset = card.kind === 'pdf' && assetId !== card.assetId && mutation.input.patch.content === undefined ? {content: pdfPositionContent({page: 1, offset: 0})} : {};
+          change = {type: 'putCard' as const, id: boardId, card: {...card, ...reset, ...mutation.input.patch, assetId}, asset};
         } else change = {type: 'patchCard' as const, id: boardId, cardId: resultId, patch: mutation.input.patch};
       }
       const next = applyChange(board, change);
@@ -109,7 +115,10 @@ const registry = hyapp.commandRegistry({
 const syncInput = z.object({epoch: z.uuid(), sequence: z.number().int().nonnegative()}).optional();
 
 export async function openBoardStore(directory: string, duplicateConversations?: DuplicateConversations) {
-  const files = fileStore(path.join(directory, 'files'));
+  const files = fileStore(path.join(directory, 'files')), staging = path.join(directory, 'staging');
+  // Staged uploads are consumed immediately; anything older was abandoned.
+  for (const entry of await readdir(staging).catch(() => [] as string[]))
+    if (Date.now() - (await stat(path.join(staging, entry)).catch(() => undefined))?.mtimeMs! > 86_400_000) await rm(path.join(staging, entry), {force: true});
   const storage = await openNodeStorage({schema, directory, migrations});
   const database = await hydb.database({schema, storage});
   const session = hyapp.gateway({database, principal, registry, readPolicies}).forPrincipal({scope: 'profile'});
@@ -130,6 +139,20 @@ export async function openBoardStore(directory: string, duplicateConversations?:
     if (!asset) throw new Error('File not found on this whiteboard');
     return asset.data || files.read(boardId, storedFileSchema.parse(asset));
   }
+  // Stored (non-inline) files only: lets local consumers copy bytes without base64.
+  async function filePath(boardId: string, assetId: string) {
+    await live.ready();
+    const asset = live.readAsset(z.uuid().parse(boardId), z.uuid().parse(assetId));
+    if (!asset) throw new Error('File not found on this whiteboard');
+    return asset.data ? undefined : files.path(boardId, storedFileSchema.parse(asset));
+  }
+  async function readFileRange(boardId: string, assetId: string, offset: number, length: number) {
+    await live.ready();
+    const asset = live.readAsset(z.uuid().parse(boardId), z.uuid().parse(assetId));
+    if (!asset) throw new Error('File not found on this whiteboard');
+    if (asset.data) return Buffer.from(asset.data.slice(asset.data.indexOf(',') + 1), 'base64').subarray(offset, offset + length);
+    return files.readRange(boardId, storedFileSchema.parse(asset), offset, length);
+  }
   async function mutateCard(binding: {boardId: string; cardId: string}, sessionId: string, mutation: unknown) {
     const result = await session.dispatch('agentChange', {boardId: binding.boardId, cardId: binding.cardId, sessionId, mutation: agentMutationSchema.parse(mutation)});
     await live.ready();
@@ -142,7 +165,7 @@ export async function openBoardStore(directory: string, duplicateConversations?:
     const result = fileTail.then(operation); fileTail = result.then(() => {}, () => {}); return result;
   }
   return {
-    database, session, readFile, readCard,
+    database, session, readFile, readFileRange, filePath, readCard,
     async readCards(boardId: string, cardIds: string[]) {
       await live.ready(); z.uuid().parse(boardId);
       return cardIds.map(id => structuredClone(live.readCard(boardId, z.uuid().parse(id))));
@@ -173,7 +196,7 @@ export async function openBoardStore(directory: string, duplicateConversations?:
     },
     readBoard, mutateCard,
     async request(value: unknown) {
-      const input = z.object({type: z.enum(['sync', 'dispatch', 'import', 'migration', 'file', 'uploadFile', 'importBoard', 'pasteSelection']), input: z.unknown().optional()}).parse(value);
+      const input = z.object({type: z.enum(['sync', 'dispatch', 'import', 'migration', 'file', 'uploadFile', 'importBoard', 'pasteSelection', 'fileRange', 'uploadStaged']), input: z.unknown().optional()}).parse(value);
       if (input.type === 'pasteSelection') return serializeFile(async () => {
         const ids = await pasteSelection(input.input, {files, readBoard, readFile, duplicateConversations, commit: change => session.dispatch('change', change)});
         await live.ready(); return ids;
@@ -182,19 +205,36 @@ export async function openBoardStore(directory: string, duplicateConversations?:
         const {boardId, assetId} = z.object({boardId: z.uuid(), assetId: z.uuid()}).parse(input.input);
         return readFile(boardId, assetId);
       }
-      if (input.type === 'uploadFile') return serializeFile(async () => {
-        const value = z.object({boardId: z.uuid(), name: z.string().min(1).max(300), data: z.string().max(28_000_000)}).parse(input.input);
-        const board = await readBoard(value.boardId);
+      if (input.type === 'fileRange') {
+        const {boardId, assetId, offset, length} = fileRangeSchema.parse(input.input);
+        return (await readFileRange(boardId, assetId, offset, length)).toString('base64');
+      }
+      // Small files arrive as base64; large ones are staged as raw bytes by the browser first.
+      async function addUpload(boardId: string, byteSize: number, store: (boardId: string) => Promise<StoredFile>) {
+        const board = await readBoard(boardId);
         if (!board) throw new Error('Whiteboard not found');
-        const bytes = Buffer.from(value.data, 'base64');
-        if (board.assets.reduce((sum, asset) => sum + ('byteSize' in asset ? asset.byteSize : Math.ceil(asset.data.length * .75)), bytes.length) > MAX_BOARD_BYTES) throw new Error('Whiteboard file quota exceeded (100 MiB)');
-        const asset = await files.put(board.id, bytes, value.name);
+        if (board.assets.reduce((sum, asset) => sum + ('byteSize' in asset ? asset.byteSize : Math.ceil(asset.data.length * .75)), byteSize) > MAX_BOARD_BYTES) throw new Error(`Whiteboard file quota exceeded (${formatBytes(MAX_BOARD_BYTES)})`);
+        const asset = await store(board.id);
         try {await session.dispatch('change', {type: 'putAsset', id: board.id, asset});}
         catch (error) {
           if (!(await readBoard(board.id))?.assets.some(value => 'sha256' in value && value.sha256 === asset.sha256)) await files.remove(board.id, asset.sha256);
           throw error;
         }
         await live.ready(); return asset;
+      }
+      if (input.type === 'uploadFile') return serializeFile(async () => {
+        const value = z.object({boardId: z.uuid(), name: z.string().min(1).max(300), data: z.string().max(28_000_000)}).parse(input.input);
+        const bytes = Buffer.from(value.data, 'base64');
+        return addUpload(value.boardId, bytes.length, boardId => files.put(boardId, bytes, value.name));
+      });
+      if (input.type === 'uploadStaged') return serializeFile(async () => {
+        const value = z.object({boardId: z.uuid(), name: z.string().min(1).max(300), uploadId: z.uuid(), byteSize: z.number().int().positive()}).strict().parse(input.input);
+        const staged = path.join(staging, value.uploadId);
+        try {
+          const size = (await stat(staged)).size;
+          if (size !== value.byteSize) throw new Error('The upload was incomplete. Please try again.');
+          return await addUpload(value.boardId, size, boardId => files.adopt(boardId, staged, value.name));
+        } finally {await rm(staged, {force: true});}
       });
       if (input.type === 'importBoard') return serializeFile(async () => {
         const board = boardSchema.parse(input.input); board.id = crypto.randomUUID();
@@ -207,7 +247,7 @@ export async function openBoardStore(directory: string, duplicateConversations?:
             const match = /^data:([^;]+);base64,([A-Za-z0-9+/]+=*)$/.exec(asset.data);
             if (!match) throw new Error('Invalid portable file');
             const bytes = Buffer.from(match[2], 'base64'); total += bytes.length;
-            if (total > MAX_BOARD_BYTES) throw new Error('Whiteboard file quota exceeded (100 MiB)');
+            if (total > MAX_BOARD_BYTES) throw new Error(`Whiteboard file quota exceeded (${formatBytes(MAX_BOARD_BYTES)})`);
             const saved = await files.put(board.id, bytes, asset.name);
             if (match[1] !== saved.mimeType || 'sha256' in asset && (asset.sha256 !== saved.sha256 || asset.byteSize !== saved.byteSize)) throw new Error('Portable file failed integrity check');
             board.assets[index] = {...saved, id: asset.id};

@@ -35,6 +35,7 @@ import {connect, diagnostic} from './api.js';
 // @ts-ignore Local Chromium adapter
 import {createLayout} from './layout.js';
 import {createController, type NativeTab} from './controller';
+import {tabFaviconUrl} from './tab-icon-spec';
 import {openBrowserPersistence, openRepository} from './repository';
 import {tabsQuery, workspaceQuery, type Workspace, type SavedTab} from './model';
 import {CaptureWidget} from '../../factory/widget/capture-widget';
@@ -182,7 +183,7 @@ async function start() {
     function openNewTab(parent: string | null = null) {setNewTabParent(parent); setNewTabOpen(true);}
     const boardTitle = (url: string) => { if (appIdFromUrl(url)) return installedApp(url)?.manifest.name; boardRevision(); const id = boardIdFromUrl(url); return id ? whiteboards.title(id) : undefined; };
     const iconContext = {appIcon: (id: string) => installedApps()?.find(app => app.id === id)?.icon, boardEmoji: (id: string) => {boardRevision(); return whiteboards.summary(id)?.emoji;}};
-    const renderTabIcon = (tab: SavedTab) => <TabIcon url={tab.url} favicon={selection().native.find(native => native.id === tab.id)?.faviconUrl}/>;
+    const renderTabIcon = (tab: SavedTab) => <TabIcon url={tab.url} favicon={tabFaviconUrl(tab.url, selection().native.find(native => native.id === tab.id)?.faviconUrl)}/>;
     const selectedBoard = () => boardIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
     async function createWhiteboard(parentTabId: string | null = null) {
       const id = crypto.randomUUID();
@@ -389,7 +390,7 @@ async function start() {
       <Show when={selectedAppTab()} keyed>{tabId => <Show when={appTab(tabId)?.id} keyed>{id => <div class="app-host"><div class="app-toolbar"><TabIcon url={appUrl(id)}/><strong>{installedApp(appUrl(id))?.manifest.name || 'App'}</strong><Button size="sm" variant="ghost" onClick={() => manageApp(appUrl(id))}>Manage app</Button></div><div class="app-view"><AppFrame id={id} route={appTab(tabId)?.route} onRoute={route => saveAppRoute(tabId, id, route)} rpc={appRpc} events={appEvents} previewSource={appSource} openLink={url => act(() => controller.createTab(url, 'New tab', groupOrigin()))}/></div></div>}</Show>}</Show>
       <SidebarResizer host={app} initialWidth={repository.snapshot().preferences.find(row => row.id === 'profile')?.sidebarWidth}
         save={width => act(() => repository.client.dispatch('setSidebarWidth', width))}/>
-      <Show when={newTabOpen()}><NewTabPopup chooseCurrentParent={() => setNewTabParent(activeParent()?.id ?? null)} parents={visibleTabs().filter(tab => !tab.parentTabId).map(tab => ({id: tab.id, title: boardTitle(tab.url) || tab.title, url: tab.url, faviconUrl: selection().native.find(native => native.id === tab.id)?.faviconUrl}))} parent={newTabParent()} setParent={setNewTabParent} close={() => setNewTabOpen(false)} navigate={(url, title) => controller.createTab(url, title || 'New tab', newTabParent())} whiteboard={() => createWhiteboard(newTabParent())} agent={id => openAgent(id, newTabParent())}
+      <Show when={newTabOpen()}><NewTabPopup chooseCurrentParent={() => setNewTabParent(activeParent()?.id ?? null)} parents={visibleTabs().filter(tab => !tab.parentTabId).map(tab => ({id: tab.id, title: boardTitle(tab.url) || tab.title, url: tab.url, faviconUrl: tabFaviconUrl(tab.url, selection().native.find(native => native.id === tab.id)?.faviconUrl)}))} parent={newTabParent()} setParent={setNewTabParent} close={() => setNewTabOpen(false)} navigate={(url, title) => controller.createTab(url, title || 'New tab', newTabParent())} whiteboard={() => createWhiteboard(newTabParent())} agent={id => openAgent(id, newTabParent())}
         search={searchAddresses}/></Show>
       <div class="empty-state" classList={{"has-whiteboard": !!selectedBoard(), "has-agent": !!selectedAgent(), "has-integration": !!selectedInternal(), "has-app": !!selectedApp()}}><div class="ds-empty"><h3>Nothing here yet</h3></div></div>
       <Show when={!editing() && !removing() && (error() || workspaces.error() || tabs.error())}><div class="error" role="alert">{error() || String(workspaces.error() || tabs.error())}</div></Show>

@@ -51,3 +51,12 @@ export function tabIconSpec(url: string, context: {boardEmoji?: (id: string) => 
   if (book) return {type: 'book', id: book};
   return {type: 'glyph', name: actionIcons.agent};
 }
+
+/**
+ * The icon for a saved tab: its live native icon when loaded, otherwise the
+ * profile's stored icon, so restored tabs keep their icons after a restart
+ * without loading their pages.
+ */
+export function tabFaviconUrl(url: string, live?: string) {
+  return live || storedFaviconUrl(url);
+}

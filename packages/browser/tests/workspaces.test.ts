@@ -6,7 +6,7 @@ import {openRepository, type Persistence} from '../ui/repository';
 import {migrateSnapshot, snapshotSchema, type Snapshot} from '../ui/model';
 import {createController, type BrowserApi, type NativeTab} from '../ui/controller';
 import {createTabFaviconCache} from '../ui/tab-favicon-state';
-import {storedFaviconUrl, tabIconSpec} from '../ui/tab-icon-spec';
+import {storedFaviconUrl, tabFaviconUrl, tabIconSpec} from '../ui/tab-icon-spec';
 
 test('one resolver picks the icon for every kind of tab', () => {
   assert.deepEqual(tabIconSpec('hydra-app://notes'), {type: 'glyph', name: 'layers'});
@@ -30,6 +30,13 @@ test('history and bookmark rows use the profile favicon store, never a remote fa
   assert.equal(src.searchParams.get('allowGoogleServerFallback'), '0');
   assert.equal(src.searchParams.get('forceEmptyDefaultFavicon'), '1');
   assert.equal(storedFaviconUrl('hydra-books://library'), undefined);
+});
+
+test('unloaded saved tabs fall back to the stored favicon after a restart', () => {
+  assert.equal(tabFaviconUrl('https://example.com/', 'data:live'), 'data:live');
+  assert.equal(tabFaviconUrl('https://example.com/'), storedFaviconUrl('https://example.com/'));
+  assert.equal(tabFaviconUrl('chrome://newtab/'), undefined);
+  assert.equal(tabFaviconUrl('hydra-books://library'), undefined);
 });
 
 test('same-site navigation retains the last real favicon until its replacement arrives', () => {

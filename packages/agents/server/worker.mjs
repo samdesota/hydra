@@ -9,6 +9,8 @@ import readline from 'node:readline';
 import {openStore} from './store.mjs';
 import {createService} from './service.mjs';
 import {createRequests} from './requests.mjs';
+import {createModelSettings} from './model-settings.mjs';
+import {createModelClient} from './model-client.mjs';
 import {createConnectors} from './connectors/service.mjs';
 import {adapters} from '../adapters/index.mjs';
 import {openAgentEpubLibrary} from '../../epub/server/library.mjs';
@@ -26,16 +28,18 @@ const boardRequest = createBoardBridge(value => boardStore.request(value));
 // the existing serialized request/response socket. No network listener is used.
 const appEvents = process.env.HYDRA_APP_EVENTS_FD ? createWriteStream('', {fd: Number(process.env.HYDRA_APP_EVENTS_FD)}) : undefined;
 appEvents?.on('error', () => {void close();});
+const modelSettings = createModelSettings(store.directory);
+// Apps reach the user's configured models through an OpenAI-compatible fetch.
 const apps = await createAppService(path.join(directory, 'apps'), event => {
   if (!appEvents) throw new Error('This browser needs the app subscription event bridge. Rebuild Hydra.');
   appEvents.write(JSON.stringify(event) + '\n');
-});
+}, {ai: {fetch: createModelClient(modelSettings).fetch}});
 const appRequest = createBoardBridge(value => apps.request(value), '/apps');
 const connectors = await createConnectors(store);
 const epubLibrary = await openAgentEpubLibrary(path.join(directory, 'epubs'));
 const appTools = createAppTools({directory: path.join(directory, 'apps'), kitDirectory: fileURLToPath(new URL('./app-kit', import.meta.url)), apps, readBoard: boardStore.readBoard, mutateCard: boardStore.mutateCard});
 service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard, boardStore, connectors, [epubLibrary, appTools]);
-const request = createRequests(store, service, epubLibrary);
+const request = createRequests(store, service, epubLibrary, modelSettings);
 let closing = false;
 async function close() {
   if (closing) return;

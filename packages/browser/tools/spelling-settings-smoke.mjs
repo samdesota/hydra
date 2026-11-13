@@ -85,6 +85,20 @@ try {
     assert.equal(await cdp.evaluate(shell, `${root}.querySelector('input[type=password]').value`), '');
     await capture('connect-provider');
   });
+  await check('models chooses the default app model from connected models', async () => {
+    const trigger = `${root}.querySelector('[aria-label="Default app model"][data-select-trigger]')`;
+    await until('apps model picker', () => cdp.evaluate(shell, `!!${trigger}`));
+    assert.equal(await cdp.evaluate(shell, `${trigger}.textContent.includes('Claude Sonnet')`), true);
+    await cdp.evaluate(shell, `[...${root}.querySelectorAll('.model-connection-form button')].find(node=>node.textContent==='Cancel')?.click()`);
+    await cdp.evaluate(shell, `${root}.querySelector('[aria-label="Apps model"]').scrollIntoView({block:'end'})`);
+    await capture('apps-model');
+    await cdp.evaluate(shell, `${trigger}.click()`);
+    await capture('apps-model-picker');
+    await cdp.evaluate(shell, `[...${root}.querySelectorAll('[role=option]')].find(node=>node.textContent.includes('google/flash')).click()`);
+    await until('saved apps model', () => cdp.evaluate(shell, `${root}.querySelector('.settings-feedback')?.textContent === 'Saved'`));
+    assert.equal(await cdp.evaluate(shell, `${trigger}.textContent.includes('google/flash')`), true);
+    await capture('apps-model-selected');
+  });
   await check('formatting uses shared models with no credential fields', async () => {
     await tab('Formatting');
     assert.equal(await cdp.evaluate(shell, `${root}.querySelectorAll('.settings-content input[type=password]').length`), 0);
@@ -105,6 +119,7 @@ try {
     await cdp.evaluate(shell, `[...${root}.querySelectorAll('.model-connection')].find(node=>node.textContent.includes('OpenRouter')).querySelector('button').click()`);
     await cdp.evaluate(shell, `[...${root}.querySelectorAll('.model-connection-form button')].find(node=>node.textContent==='Disconnect').click()`);
     await until('disconnected', () => cdp.evaluate(shell, `[...${root}.querySelectorAll('.model-connection')].find(node=>node.textContent.includes('OpenRouter')).textContent.includes('Not connected')`));
+    assert.equal(await cdp.evaluate(shell, `${root}.querySelector('[aria-label="Default app model"][data-select-trigger]').textContent.includes('Claude Sonnet')`), true, 'disconnect resets the app model');
     await tab('Formatting');
     assert.equal(await cdp.evaluate(shell, `${root}.querySelector('[data-select-trigger]').textContent.includes('Claude Haiku')`), true);
   });

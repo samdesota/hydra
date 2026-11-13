@@ -124,3 +124,116 @@ test('failed publication restores the registry and pre-migration data, and journ
   assert.equal((await service.request({type: 'list'}))[0].revision, app.revision);
   await service.request({type: 'open', id: app.id});
 });
+
+test('streaming functions deliver batches by notify-then-read without holding the request queue', async t => {
+  const {cp, writeFile} = await import('node:fs/promises');
+  const {streamLimits} = await import('../server/service.ts');
+  const directory = await mkdtemp(path.join(root, '.logs/app-stream-'));
+  const events = [], aiRequests = [];
+  // A fake AI endpoint: the service passes it to every function as ctx.ai.
+  const ai = {fetch: async (url, init) => {aiRequests.push({url: String(url), body: JSON.parse(init.body)}); return Response.json({choices: [{message: {content: 'Hydra AI reply'}}]});}};
+  const service = await createAppService(directory, event => {if (event.capability) events.push(event);}, {ai});
+  t.after(async () => {await service.close(); await rm(directory, {recursive: true, force: true});});
+  // Build a private copy: other test files build the shared starter concurrently.
+  const kit = path.join(root, 'packages/app-kit'), source = path.join(directory, 'source');
+  await cp(path.join(kit, 'starter'), source, {recursive: true, filter: file => !/[\\/](\.hydra|node_modules)$/.test(file)});
+  const built = await buildApp(source);
+  // Replace the bundle's server with the starter plus streaming functions.
+  await writeFile(path.join(built.output, 'server.mjs'), `
+import {z} from 'zod';
+import definition from ${JSON.stringify(path.join(kit, 'starter/server.ts'))};
+import {implementFunctions} from ${JSON.stringify(path.join(kit, 'server/definition.ts'))};
+const state = globalThis.streamTest = {aborted: 0, release: undefined};
+export default {...definition, functions: implementFunctions({
+  count: {input: z.object({n: z.number().int()}), chunk: z.object({i: z.number()}), output: z.object({total: z.number()})},
+  wait: {input: z.object({}), chunk: z.string()},
+  fail: {input: z.object({}), chunk: z.string()},
+  flood: {input: z.object({}), chunk: z.string()},
+  ask: {input: z.object({question: z.string()}), chunk: z.string()},
+  plain: {input: z.object({}), output: z.string()},
+}, {
+  async *count(_context, {n}) {for (let i = 0; i < n; i++) {await new Promise(resolve => setTimeout(resolve, 2)); yield {i};} return {total: n};},
+  async *wait({signal}) {
+    yield 'started';
+    await new Promise(resolve => {state.release = resolve; signal.addEventListener('abort', () => {state.aborted++; resolve();}, {once: true});});
+    signal.throwIfAborted(); yield 'released';
+  },
+  async *fail() {yield 'before'; throw new Error('Handler failed');},
+  async *flood() {for (let i = 0; i < 1000; i++) {yield 'x'.repeat(100); await new Promise(resolve => setImmediate(resolve));}},
+  async *ask({ai}, {question}) {
+    const response = await ai.fetch('https://hydra.invalid/v1/chat/completions', {method: 'POST', body: JSON.stringify({model: 'default', messages: [{role: 'user', content: question}]})});
+    yield (await response.json()).choices[0].message.content;
+  },
+  plain() {return 'ok';},
+})};`);
+  const app = await service.request({type: 'install', directory: built.output});
+  const view = await service.request({type: 'open', id: app.id});
+  const call = async (operation, input, target = view) => parseWire(await service.request({type: 'call', capability: target.capability, operation, input: stringifyWire(input)}));
+  const waitFor = async (condition, message = 'condition') => {
+    for (let i = 0; i < 400 && !condition(); i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.ok(condition(), message);
+  };
+  // Drain a stream the way the shell does: read once per notification.
+  const collect = async subscription => {
+    const chunks = [];
+    for (;;) {
+      await waitFor(() => events.some(event => event.subscription === subscription), 'stream notification');
+      events.splice(0, events.length, ...events.filter(event => event.subscription !== subscription));
+      const batch = await call('subscription.read', {subscription});
+      chunks.push(...batch.chunks);
+      if (batch.done) return {...batch, chunks};
+    }
+  };
+
+  assert.equal(await call('stream', {subscription: 1, name: 'count', input: {n: 3}}), null);
+  assert.deepEqual(await collect(1), {chunks: [{i: 0}, {i: 1}, {i: 2}], done: true, result: {total: 3}});
+  await assert.rejects(call('subscription.read', {subscription: 1}), /closed/, 'finished streams release their subscription');
+
+  // A running stream does not block other requests on the same service.
+  await call('stream', {subscription: 2, name: 'wait', input: {}});
+  await waitFor(() => globalThis.streamTest?.release, 'handler running');
+  const row = {id: randomUUID(), title: 'While streaming', body: ''};
+  await call('dispatch', {command: 'saveNote', input: row});
+  assert.deepEqual(await call('fetch', {name: 'notes'}), [row]);
+  assert.equal(await call('call', {name: 'plain', input: {}}), 'ok');
+  globalThis.streamTest.release();
+  assert.deepEqual((await collect(2)).chunks, ['started', 'released']);
+
+  // Unsubscribing and closing the view both abort the handler.
+  await call('stream', {subscription: 3, name: 'wait', input: {}});
+  await waitFor(() => events.some(event => event.subscription === 3));
+  await call('unsubscribe', {subscription: 3});
+  await waitFor(() => globalThis.streamTest.aborted === 1, 'unsubscribe aborts');
+  const other = await service.request({type: 'open', id: app.id});
+  await call('stream', {subscription: 1, name: 'wait', input: {}}, other);
+  await waitFor(() => events.some(event => event.capability === other.capability));
+  await service.request({type: 'close', capability: other.capability});
+  await waitFor(() => globalThis.streamTest.aborted === 2, 'closing the view aborts');
+
+  // Validation happens before anything runs; handler errors end the stream.
+  await assert.rejects(call('stream', {subscription: 4, name: 'missing', input: {}}), /Unknown app function/);
+  await assert.rejects(call('stream', {subscription: 4, name: 'plain', input: {}}), /not a streaming function/);
+  await assert.rejects(call('stream', {subscription: 4, name: 'count', input: {n: 'x'}}), /Invalid input for count/);
+  await assert.rejects(call('call', {name: 'count', input: {n: 1}}), /is a streaming function/);
+  await call('stream', {subscription: 4, name: 'fail', input: {}});
+  assert.deepEqual(await collect(4), {chunks: ['before'], done: true, error: 'Handler failed'});
+
+  // Functions reach Hydra's AI endpoint through ctx.ai.
+  await call('stream', {subscription: 5, name: 'ask', input: {question: 'Hello?'}});
+  assert.deepEqual((await collect(5)).chunks, ['Hydra AI reply']);
+  assert.equal(aiRequests[0].body.messages[0].content, 'Hello?');
+
+  // Limits: concurrent streams per view, and unread output.
+  for (let i = 10; i < 10 + streamLimits.perView; i++) await call('stream', {subscription: i, name: 'wait', input: {}});
+  await assert.rejects(call('stream', {subscription: 99, name: 'wait', input: {}}), /Too many running streams/);
+  for (let i = 10; i < 10 + streamLimits.perView; i++) await call('unsubscribe', {subscription: i});
+  const previous = streamLimits.bufferBytes; streamLimits.bufferBytes = 2000;
+  try {
+    await call('stream', {subscription: 6, name: 'flood', input: {}});
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const batch = await call('subscription.read', {subscription: 6});
+    assert.equal(batch.done, true);
+    assert.match(batch.error, /not being read/);
+    assert.ok(batch.chunks.length < 25);
+  } finally {streamLimits.bufferBytes = previous;}
+});

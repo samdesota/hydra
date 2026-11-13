@@ -4,11 +4,13 @@ import {hydb} from '@438d/hydb';
 import {openNodeStorage} from '@438d/hydb/node';
 import {hyapp} from '@438d/hyapp';
 import {appPrincipal, identifier, type AppManifest} from '../src/protocol.ts';
-import type {AppDefinition, FunctionContext} from './definition.ts';
+import type {AppAI, AppDefinition, FunctionContext} from './definition.ts';
 import {openAssets} from './assets.ts';
+import type {FunctionContract} from '../src/functions.ts';
 
+const unavailableAI: AppAI = {fetch: async () => new Response(JSON.stringify({error: {message: 'AI models are not available in this Hydra host.', type: 'unavailable'}}), {status: 503, headers: {'content-type': 'application/json'}})};
 // Only the browser-owned worker opens this runtime. There is no HTTP listener.
-export async function openApp(options: {manifest: AppManifest; definition: AppDefinition; directory: string; installationId: string}) {
+export async function openApp(options: {manifest: AppManifest; definition: AppDefinition; directory: string; installationId: string; ai?: AppAI}) {
   const installationId = identifier.parse(options.installationId);
   const directory = path.join(options.directory, installationId);
   await mkdir(directory, {recursive: true});
@@ -28,15 +30,58 @@ export async function openApp(options: {manifest: AppManifest; definition: AppDe
     const principal = appPrincipal.parse({appId: options.manifest.id, installationId, userId: 'local'});
     const gateway = hyapp.gateway({database, principal: options.definition.principal, registry: options.definition.commands, readPolicies: options.definition.readPolicies});
     const session = gateway.forPrincipal(principal);
-    const context: FunctionContext = {principal, gateway: session, assets: {
+    const ai = options.ai ?? unavailableAI;
+    const appAssets: FunctionContext['assets'] = {
       list: () => assets.list(principal),
       upload: (bytes, name, mimeType) => assets.upload(principal, Buffer.from(bytes), name, mimeType),
       read: id => assets.read(principal, id),
       remove: id => assets.remove(principal, id),
-    }};
+    };
     let closed = false;
     const subscriptions = new Set<() => void>();
+    // Every function run gets its own signal; closing the app aborts them all.
+    const running = new Set<AbortController>();
+    async function run<T>(signal: AbortSignal | undefined, action: (context: FunctionContext) => Promise<T>) {
+      const controller = new AbortController(), abort = () => controller.abort(signal?.reason);
+      if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once: true});
+      running.add(controller);
+      try {return await action({principal, gateway: session, assets: appAssets, signal: controller.signal, ai});}
+      finally {running.delete(controller); signal?.removeEventListener('abort', abort);}
+    }
+    function lookup(name: unknown, streaming: boolean) {
+      const functions = options.definition.functions;
+      if (typeof name !== 'string' || !functions || !Object.hasOwn(functions.contracts, name) || !Object.hasOwn(functions.handlers, name)) throw new Error('Unknown app function');
+      const contract = functions.contracts[name]!;
+      if (streaming && !contract.chunk) throw new Error(`${name} is not a streaming function; use call`);
+      if (!streaming && contract.chunk) throw new Error(`${name} is a streaming function; use stream`);
+      return {contract, handler: functions.handlers[name]!};
+    }
+    function parseInput(name: string, contract: FunctionContract, input: unknown) {
+      const parsed = contract.input.safeParse(input);
+      if (!parsed.success) throw new Error(`Invalid input for ${name}: ${parsed.error.message}`);
+      return parsed.data;
+    }
     return {
+      // Runs a streaming function. Chunks are validated before `emit`; resolves
+      // with the validated return value. Aborting `signal` stops the generator.
+      // Unknown names and invalid input throw synchronously, before anything runs.
+      stream(name: string, input: unknown, emit: (chunk: unknown) => void, signal?: AbortSignal): Promise<unknown> {
+        if (closed) throw new Error('App is closed');
+        const {contract, handler} = lookup(name, true), parsed = parseInput(name, contract, input);
+        return run(signal, async context => {
+          const iterator = (handler(context, parsed) as AsyncIterable<unknown>)[Symbol.asyncIterator]();
+          let finished = false;
+          try {
+            for (;;) {
+              context.signal.throwIfAborted();
+              const step = await iterator.next();
+              context.signal.throwIfAborted();
+              if (step.done) {finished = true; return contract.output ? contract.output.parse(step.value) : step.value ?? null;}
+              emit(contract.chunk!.parse(step.value));
+            }
+          } finally {if (!finished) void Promise.resolve(iterator.return?.()).catch(() => {});}
+        });
+      },
       subscribe(name: string, receive: (value: unknown) => void) {
         if (closed) throw new Error('App is closed');
         if (!Object.hasOwn(options.definition.reads, name)) throw new Error('Unknown app read');
@@ -55,12 +100,8 @@ export async function openApp(options: {manifest: AppManifest; definition: AppDe
           return {result: await session.dispatch(input.command, input.input)};
         }
         if (operation === 'call') {
-          const functions = options.definition.functions;
-          if (typeof input?.name !== 'string' || !functions || !Object.hasOwn(functions.contracts, input.name) || !Object.hasOwn(functions.handlers, input.name)) throw new Error('Unknown app function');
-          const contract = functions.contracts[input.name]!;
-          const parsed = contract.input.safeParse(input.input);
-          if (!parsed.success) throw new Error(`Invalid input for ${input.name}: ${parsed.error.message}`);
-          const result = await functions.handlers[input.name]!(context, parsed.data);
+          const {contract, handler} = lookup(input?.name, false), parsed = parseInput(input.name, contract, input.input);
+          const result = await run(undefined, async context => handler(context, parsed));
           return contract.output ? contract.output.parse(result) : result ?? null;
         }
         if (operation === 'assets.list') return assets.list(principal);
@@ -73,7 +114,7 @@ export async function openApp(options: {manifest: AppManifest; definition: AppDe
         if (operation === 'assets.remove') {await assets.remove(principal, input?.id); return null;}
         throw new Error('Unknown app operation');
       },
-      async close() {if (closed) return; closed = true; for (const stop of subscriptions) stop(); try {await database!.close();} finally {await release();}},
+      async close() {if (closed) return; closed = true; for (const stop of subscriptions) stop(); for (const controller of running) controller.abort(new Error('App closed')); try {await database!.close();} finally {await release();}},
     };
   } catch (error) {try {await database?.close();} finally {await release();} throw error;}
 }

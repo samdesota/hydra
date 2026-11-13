@@ -8,11 +8,22 @@ const key = z.string().trim().min(1).max(4096);
 const selection = z.object({provider: modelProvider, model: z.string().trim().min(1).max(200)}).strict();
 const model = z.object({id: z.string(), name: z.string()});
 const keys = z.object({gemini: key.optional(), openrouter: key.optional()}).strict();
-const schema = z.object({keys, spelling: selection, catalogs: z.object({gemini: z.array(model).optional(), openrouter: z.array(model).optional()}).strict()}).strict();
+const schema = z.object({keys, spelling: selection, apps: selection.optional(), catalogs: z.object({gemini: z.array(model).optional(), openrouter: z.array(model).optional()}).strict()}).strict();
 const legacy = selection.extend({keys});
 const names = {anthropic: 'Claude', gemini: 'Google Gemini', openrouter: 'OpenRouter'};
 const claudeModels = [{id: 'haiku', name: 'Claude Haiku'}, {id: 'sonnet', name: 'Claude Sonnet'}, {id: 'opus', name: 'Claude Opus'}];
 const defaultSpelling = {provider: 'anthropic', model: 'haiku'};
+// AppKit apps' "default" model. Apps may also request any connected model.
+export const defaultAppsModel = {provider: 'anthropic', model: 'sonnet'};
+// Public settings: selections and model catalogs, never keys.
+export function publicSettings(value) {
+  const apps = value.apps || defaultAppsModel;
+  return {spelling: value.spelling, apps, connections: Object.entries(names).map(([provider, name]) => {
+    const models = provider === 'anthropic' ? [...claudeModels] : [...(value.catalogs[provider] || [])];
+    for (const chosen of [value.spelling, apps]) if (chosen.provider === provider && !models.some(m => m.id === chosen.model)) models.unshift({id: chosen.model, name: chosen.model});
+    return {provider, name, connected: provider === 'anthropic' || !!value.keys[provider], models};
+  })};
+}
 export function createModelSettings(directory, fetcher = fetch) {
   const file = () => path.join(directory, 'model-settings.json');
   const oldFile = () => path.join(directory, 'spelling-settings.json');
@@ -30,28 +41,25 @@ export function createModelSettings(directory, fetcher = fetch) {
       await write(value); await unlink(oldFile()).catch(error => {if (error.code !== 'ENOENT') throw error;}); return value;
     } catch (error) {if (error.code === 'ENOENT') return {keys: {}, spelling: defaultSpelling, catalogs: {}}; throw new Error('Could not migrate model settings.');}
   }
-  function publicValue(value) {
-    return {spelling: value.spelling, connections: Object.entries(names).map(([provider, name]) => {
-      const models = provider === 'anthropic' ? [...claudeModels] : [...(value.catalogs[provider] || [])];
-      if (value.spelling.provider === provider && !models.some(m => m.id === value.spelling.model)) models.unshift({id: value.spelling.model, name: value.spelling.model});
-      return {provider, name, connected: provider === 'anthropic' || !!value.keys[provider], models};
-    })};
+  const publicValue = publicSettings;
+  async function select(feature, body) {
+    const chosen = selection.parse(body), value = await read();
+    const connection = publicValue(value).connections.find(c => c.provider === chosen.provider);
+    if (!connection.connected || !connection.models.some(m => m.id === chosen.model)) throw new Error('Connect this model in Models first.');
+    value[feature] = chosen; await write(value); return publicValue(value);
   }
   return {
     read,
     async get() {return publicValue(await read());},
-    async selectSpelling(body) {
-      const chosen = selection.parse(body), value = await read();
-      const connection = publicValue(value).connections.find(c => c.provider === chosen.provider);
-      if (!connection.connected || !connection.models.some(m => m.id === chosen.model)) throw new Error('Connect this model in Models first.');
-      value.spelling = chosen; await write(value); return publicValue(value);
-    },
+    selectSpelling: body => select('spelling', body),
+    selectApps: body => select('apps', body),
     async connection(body) {
       const change = z.object({provider: z.enum(['gemini', 'openrouter']), action: z.enum(['connect', 'refresh', 'disconnect']), apiKey: key.optional()}).strict().parse(body);
       const value = await read();
       if (change.action === 'disconnect') {
         delete value.keys[change.provider]; delete value.catalogs[change.provider];
         if (value.spelling.provider === change.provider) value.spelling = defaultSpelling;
+        if (value.apps?.provider === change.provider) delete value.apps;
       } else {
         const apiKey = change.apiKey || value.keys[change.provider];
         if (!apiKey) throw new Error('Enter an API key to connect.');

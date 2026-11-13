@@ -132,7 +132,7 @@ export const functions = defineFunctions({ // from '@hydra/app-kit'
 ```
 
 Implement it in `server.ts` with `functions: implementFunctions(functions, {...})`
-from `@hydra/app-kit/server`. Each handler receives `({principal, gateway, assets}, input)`.
+from `@hydra/app-kit/server`. Each handler receives `({principal, gateway, assets, signal, ai}, input)`.
 `gateway.fetch(query)` and `gateway.dispatch(command, input)` apply the app's
 policies; `assets` reads and stores this installation's files. Handlers run
 outside database transactions, so do network work first, then dispatch a command.
@@ -140,6 +140,64 @@ Call it from the frontend with `connectApp({commands, reads, functions})` and
 `await app.call('lookup', {query})`. Inputs and declared outputs are validated
 on the server. Calls time out after about 30 seconds. Commands remain the only
 way to write data atomically; do not make network requests inside commands.
+
+### Streaming functions
+
+Give a contract a `chunk` schema to stream results while the work continues
+(long generations, progress, partial results). Implement it as an async
+generator: `yield` chunks, optionally `return` the declared `output`.
+
+```ts
+// model.ts
+export const functions = defineFunctions({
+  summarize: {input: z.object({text: z.string()}), chunk: z.string(), output: z.object({words: z.number()})},
+});
+// server.ts
+async *summarize({signal}, {text}) {
+  for (const word of text.split(' ')) {signal.throwIfAborted(); yield word;}
+  return {words: text.split(' ').length};
+},
+```
+
+In the frontend, `const run = app.stream('summarize', {text})` returns an async
+iterable (`for await (const chunk of run)`) with `run.result` and `run.cancel()`.
+Breaking out of the loop, `cancel()`, closing the view or updating the app aborts
+the handler's `signal`; pass it to `fetch` and other cancellable work. In Solid,
+`createFunctionStream()` from `@hydra/app-kit/solid` gives `chunks()`, `result()`,
+`error()` and `running()` signals; call `.start(app.stream(...))`. Streams return
+at once and have no 30-second limit (they stop after 15 minutes). Each view runs
+at most 8; output the app is not reading is capped. Chunks are validated.
+Use `call` for quick request/response functions.
+
+### AI models
+
+Server functions can use the AI models the user connected in Hydra (Claude,
+Google Gemini, OpenRouter) through `ai.fetch`, an OpenAI Chat Completions
+endpoint. Credentials never reach the app. Use the `openai` npm package
+(`npm install openai` in the working copy) and stream into a streaming function:
+
+```ts
+import OpenAI from 'openai';
+async *ask({ai, signal}, {question}) {
+  const openai = new OpenAI({baseURL: 'https://hydra.invalid/v1', apiKey: 'unused', fetch: ai.fetch});
+  const stream = await openai.chat.completions.create({model: 'default', stream: true,
+    messages: [{role: 'system', content: 'Answer briefly.'}, {role: 'user', content: question}]}, {signal});
+  for await (const part of stream) {const text = part.choices[0]?.delta?.content; if (text) yield text;}
+},
+```
+
+Use `model: "default"` (the user's Apps model, chosen in Settings › Models)
+unless the user asks for a specific model; `openai.models.list()` returns the
+connected ids, such as `anthropic/haiku` or `openrouter/<vendor>/<model>`.
+Supported fields: `messages` (system, developer, user and assistant with text
+content), `stream`, `stream_options`, `max_tokens`/`max_completion_tokens`,
+`temperature`, `top_p`, `stop`, `seed`, penalties and `response_format`
+(`json_object`, `json_schema`). Tools, images and other fields are rejected with
+a 400 error. Claude ignores sampling and stop fields and follows `response_format`
+by instruction, so validate JSON output. Requests use the user's provider
+accounts and may be billed: call models only for actions the user starts, never
+in loops or on every render. Other OpenAI-compatible clients (for example the AI
+SDK's `@ai-sdk/openai-compatible`) also work with `fetch: ai.fetch`.
 
 Links work normally: clicking an `http(s)` link or calling `window.open(url)`
 opens it in a new Hydra browser tab. The app itself never navigates away.
@@ -166,7 +224,8 @@ opens it in a new Hydra browser tab. The app itself never navigates away.
    validate again. No tests means none were run, not proof of behavior.
 6. `apps_preview({workspaceId, validationId})` exposes a disposable app view and
    visible UI diagnostics. Its `operation` can also exercise `fetch`, `dispatch`,
-   `call` (`{name, input}` for server functions) and the `assets.*` APIs with `input`. Preview writes never affect live data.
+   `call` (`{name, input}` for server functions), `stream` (`{name, input}` for
+   streaming functions; returns all chunks and the result) and the `assets.*` APIs with `input`. Preview writes never affect live data.
    Do not claim visual verification when no preview is visible; these diagnostics
    are not screenshots or a complete interaction test.
 7. `apps_apply({workspaceId, validationId})` publishes the exact validated source,

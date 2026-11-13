@@ -9,6 +9,7 @@ import {appIconSchema, appIconInput, type AppIcon, type AppAppearance} from '../
 import {normalizeAppIcon} from './icon.ts';
 import {copySource} from './source.mjs';
 import {openApp} from './host.ts';
+import type {AppAI} from './definition.ts';
 import {clearQuarantine, linkHostPackages} from '../tools/dependencies.mjs';
 import {runNpm} from './npm.mjs';
 
@@ -24,12 +25,17 @@ const requestSchema = z.discriminatedUnion('type', [
 ]);
 // Requests come exclusively from the privileged shell through the native pipe.
 // App renderers never receive this API or their capability's bearer token.
-export async function createAppService(directory: string, notify: (event: {capability?: string; subscription?: number; refresh?: boolean; appId?: string; appearance?: AppAppearance}) => void = () => {}) {
+// Streaming function limits. Output the app has not read yet is buffered here;
+// a stream whose reader stops draining it is stopped rather than growing forever.
+export const streamLimits = {perView: 8, bufferBytes: 4 * 1024 * 1024, maxDurationMs: 15 * 60 * 1000};
+export async function createAppService(directory: string, notify: (event: {capability?: string; subscription?: number; refresh?: boolean; appId?: string; appearance?: AppAppearance}) => void = () => {}, options: {ai?: AppAI} = {}) {
   const records = new Map<string, z.infer<typeof recordSchema>>();
   const runtimes = new Map<string, Awaited<ReturnType<typeof openApp>>>();
   const capabilities = new Map<string, {id: string; touched: number}>();
   const previews = new Map<string, {text: string; controls: unknown[]; errors: string[]; updatedAt: number}>();
-  type Subscription = {stop: () => void; value?: string; dirty: boolean};
+  // Live queries keep their latest value. Streams (`read` set) hand over and
+  // clear their buffered batch on each read, and finish after the final batch.
+  type Subscription = {stop: () => void; value?: string; dirty: boolean; read?: () => {value: string; finished: boolean}; stream?: boolean};
   const subscriptions = new Map<string, Map<number, Subscription>>();
   function revoke(capability: string) {
     for (const entry of subscriptions.get(capability)?.values() ?? []) entry.stop();
@@ -77,7 +83,7 @@ export async function createAppService(directory: string, notify: (event: {capab
     if (!value) {
       await checkNative(record);
       const {default: definition} = await import(pathToFileURL(path.join(packagePath(record), 'server.mjs')).href);
-      value = await openApp({definition, manifest: record.manifest, directory: path.join(directory, 'instances'), installationId: record.id});
+      value = await openApp({definition, manifest: record.manifest, directory: path.join(directory, 'instances'), installationId: record.id, ai: options.ai});
       runtimes.set(record.id, value);
     }
     return value;
@@ -175,7 +181,7 @@ export async function createAppService(directory: string, notify: (event: {capab
       const value = z.object({text: z.string().max(12000), controls: z.array(z.object({tag: z.string().max(20), name: z.string().max(200), label: z.string().max(200)})).max(80), errors: z.array(z.string().max(1000)).max(10)}).strict().parse(args);
       previews.set(input.capability, {...value, updatedAt: Date.now()}); return stringifyWire(null);
     }
-    if (['subscribe', 'unsubscribe', 'subscription.read'].includes(input.operation)) {
+    if (['subscribe', 'unsubscribe', 'subscription.read', 'stream'].includes(input.operation)) {
       if (!Number.isSafeInteger(args?.subscription) || args.subscription < 1) throw new Error('Invalid subscription');
       let views = subscriptions.get(input.capability);
       if (!views) {views = new Map(); subscriptions.set(input.capability, views);}
@@ -184,9 +190,44 @@ export async function createAppService(directory: string, notify: (event: {capab
       if (input.operation === 'subscription.read') {
         if (!previous) throw new Error('Subscription closed');
         previous.dirty = false;
+        if (previous.read) {
+          const batch = previous.read();
+          if (batch.finished) views.delete(args.subscription);
+          return batch.value;
+        }
         return previous.value ?? stringifyWire(null);
       }
       if (previous || views.size >= 64) throw new Error('Too many or duplicate app subscriptions');
+      if (input.operation === 'stream') {
+        if ([...views.values()].filter(entry => entry.stream).length >= streamLimits.perView) throw new Error(`Too many running streams; at most ${streamLimits.perView} per app view`);
+        // Start the function and return at once: the worker's request queue is
+        // never held while it runs. Batches arrive by notify-then-read.
+        const controller = new AbortController(), capability = input.capability, subscription = args.subscription;
+        let chunks: unknown[] = [], bytes = 0, done = false, result: unknown, error: string | undefined;
+        const signal = () => {if (!entry.dirty) {entry.dirty = true; notify({capability, subscription});}};
+        const entry: Subscription = {dirty: false, stream: true, stop: () => controller.abort(new Error('Stream cancelled')), read() {
+          const value = stringifyWire({chunks, done, ...(done && !error ? {result} : {}), ...(error ? {error} : {})});
+          chunks = []; bytes = 0; return {value, finished: done};
+        }};
+        const running = host.stream(args.name, args.input, chunk => {
+          if (done) return;
+          bytes += stringifyWire(chunk).length;
+          if (bytes > streamLimits.bufferBytes) {controller.abort(new Error('Stream output is not being read; stopped')); return;}
+          chunks.push(chunk); signal();
+        }, controller.signal);
+        views.set(subscription, entry);
+        const timer = setTimeout(() => controller.abort(new Error('Stream exceeded its time limit')), streamLimits.maxDurationMs); timer.unref?.();
+        void running.then(value => {result = value;}, (failure: unknown) => {
+          error = failure instanceof Error ? failure.message : String(failure);
+        }).finally(() => {
+          clearTimeout(timer);
+          if (controller.signal.aborted && !error) error = controller.signal.reason instanceof Error ? controller.signal.reason.message : 'Stream cancelled';
+          done = true;
+          // A cancelled stream's view no longer listens; do not notify it.
+          if (views!.get(subscription) === entry) signal();
+        });
+        return stringifyWire(null);
+      }
       if (typeof args.name !== 'string') throw new Error('Invalid app read');
       const entry: Subscription = {stop: () => {}, dirty: false};
       views.set(args.subscription, entry);

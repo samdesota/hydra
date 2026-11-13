@@ -1,13 +1,17 @@
 import {hyapp, type CommandRegistry, type GatewayReadRegistry, type GatewayClientTransport} from '@438d/hyapp';
 import {assetMetadata, type AppAsset, type AppManifest} from './protocol.ts';
-import type {FunctionContracts, FunctionInput, FunctionResult} from './functions.ts';
+import type {FunctionChunk, FunctionContracts, FunctionInput, FunctionResult, FunctionStream, StreamingFunctionName} from './functions.ts';
 export type {AppAsset, AppManifest};
-export {defineFunctions, type FunctionContract, type FunctionContracts, type FunctionInput, type FunctionResult} from './functions.ts';
+export {defineFunctions, type FunctionContract, type FunctionContracts, type FunctionInput, type FunctionResult, type FunctionChunk, type FunctionStream, type StreamingFunctionName} from './functions.ts';
 // The host stores the app's current route in its tab or card URL. `initial` is
 // the saved route; `report` publishes changes; `follow` receives in-app link
 // clicks and host-initiated navigations. Use HydraRouter rather than this directly.
 export type AppRouteChannel = {initial: string; report(path: string): void; follow(listener: (path: string) => void): () => void};
-export type AppConnection = {manifest: AppManifest; installationId: string; route?: AppRouteChannel; call(operation: string, input?: unknown): Promise<unknown>; subscribe(name: string, receive: (value: unknown) => void, onError?: (error: unknown) => void): () => void};
+// One delivery from a running streaming function: chunks produced since the
+// previous batch. The last batch has `done` with the `result` or an `error`.
+export type StreamBatch = {chunks: unknown[]; done: boolean; result?: unknown; error?: string};
+export type AppConnection = {manifest: AppManifest; installationId: string; route?: AppRouteChannel; call(operation: string, input?: unknown): Promise<unknown>; subscribe(name: string, receive: (value: unknown) => void, onError?: (error: unknown) => void): () => void;
+  stream?(name: string, input: unknown, receive: (batch: StreamBatch) => void, onError?: (error: unknown) => void): () => void};
 declare global {interface Window {hydraAppConnection?: AppConnection}}
 
 // Apps receive a private, bound capability, never a URL or HTTP token.
@@ -31,7 +35,13 @@ export async function connectApp<const Registry extends CommandRegistry, const F
   async function call<const Name extends Extract<keyof Functions, string>>(name: Name, input: FunctionInput<Functions[Name]>): Promise<FunctionResult<Functions[Name]>> {
     return await connection!.call('call', {name, input}) as FunctionResult<Functions[Name]>;
   }
-  return {client, call, manifest: connection.manifest, installationId: connection.installationId, assets: {
+  // Starts a streaming server function (a contract with `chunk`). Iterate the
+  // result with `for await`; breaking out or calling cancel() stops the handler.
+  function stream<const Name extends StreamingFunctionName<Functions>>(name: Name, input: FunctionInput<Functions[Name]>): FunctionStream<FunctionChunk<Functions[Name]>, FunctionResult<Functions[Name]>> {
+    if (!connection!.stream) throw new Error('This Hydra host does not support streaming functions');
+    return createStream((receive, onError) => connection!.stream!(name, input, receive, onError)) as FunctionStream<FunctionChunk<Functions[Name]>, FunctionResult<Functions[Name]>>;
+  }
+  return {client, call, stream, manifest: connection.manifest, installationId: connection.installationId, assets: {
     async list(): Promise<AppAsset[]> {return assetMetadata.array().parse(await connection.call('assets.list'));},
     async upload(file: Blob, name: string): Promise<AppAsset> {
       const bytes = new Uint8Array(await file.arrayBuffer()); let binary = '';
@@ -44,4 +54,40 @@ export async function connectApp<const Registry extends CommandRegistry, const F
     },
     async remove(id: string): Promise<void> {await connection.call('assets.remove', {id});},
   }};
+}
+
+// Adapts batch delivery to an async iterator plus a result promise.
+export function createStream(start: (receive: (batch: StreamBatch) => void, onError: (error: unknown) => void) => () => void): FunctionStream<unknown> {
+  const queue: unknown[] = [];
+  let waiter: {resolve: (step: IteratorResult<unknown>) => void; reject: (error: unknown) => void} | undefined;
+  let finished = false, cancelled = false, failure: unknown, settle!: {resolve: (value: unknown) => void; reject: (error: unknown) => void};
+  const result = new Promise<unknown>((resolve, reject) => {settle = {resolve, reject};});
+  result.catch(() => {}); // Callers that only iterate need not observe the result.
+  const finish = (error?: unknown, value?: unknown) => {
+    if (finished) return; finished = true; failure = error;
+    if (error === undefined) settle.resolve(value); else settle.reject(error);
+    const pending = waiter; waiter = undefined;
+    if (pending && !queue.length) error === undefined || cancelled ? pending.resolve({value: undefined, done: true}) : pending.reject(error);
+  };
+  const stop = start(batch => {
+    if (finished) return;
+    for (const chunk of batch.chunks) {
+      if (waiter) {const pending = waiter; waiter = undefined; pending.resolve({value: chunk, done: false});}
+      else queue.push(chunk);
+    }
+    if (batch.done) finish(batch.error === undefined ? undefined : new Error(batch.error), batch.result);
+  }, error => finish(error ?? new Error('Stream failed')));
+  // Cancelling ends iteration normally; `result` rejects with "Stream cancelled".
+  const cancel = () => {if (finished) return; cancelled = true; stop(); finish(new Error('Stream cancelled'));};
+  return {
+    result, cancel,
+    [Symbol.asyncIterator]() {return {
+      next() {
+        if (queue.length) return Promise.resolve({value: queue.shift(), done: false});
+        if (finished) return failure === undefined || cancelled ? Promise.resolve({value: undefined, done: true}) : Promise.reject(failure);
+        return new Promise((resolve, reject) => {waiter = {resolve, reject};});
+      },
+      return() {cancel(); queue.length = 0; return Promise.resolve({value: undefined, done: true});},
+    };},
+  };
 }

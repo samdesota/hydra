@@ -1,7 +1,24 @@
 import {For, Show, createSignal} from 'solid-js';
 import {Button, Field, Input} from '../../browser/ui/design-system';
+import {MenuSelect} from '../../browser/ui/design-system/menu-select';
 export type ModelConnection = {provider: string; name: string; connected: boolean; models: {id: string; name: string}[]};
-export type ModelSettingsValue = {spelling: {provider: string; model: string}; connections: ModelConnection[]};
+export type ModelSettingsValue = {spelling: {provider: string; model: string}; apps: {provider: string; model: string}; connections: ModelConnection[]};
+// Options for a model picker: every model of every connected provider.
+export function modelOptions(connections: ModelConnection[]) {
+  return connections.filter(connection => connection.connected).flatMap(connection => connection.models.map(model => ({value: JSON.stringify([connection.provider, model.id]), label: model.name, description: model.id === model.name ? undefined : model.id, group: connection.name})));
+}
+// The model AppKit apps get when they request "default".
+export function AppsModelSettings(props: {settings: ModelSettingsValue; busy: boolean; select(value: {provider: string; model: string}): void}) {
+  return <section aria-label="Apps model" class="apps-model-settings">
+    <h3>Apps</h3><p class="settings-description">Apps you build can use these connected models. Keys stay in Hydra.</p>
+    <div class="formatting-model-row"><div><strong>Default app model</strong><p class="settings-note">Used unless an app asks for a specific connected model.</p></div>
+      <MenuSelect label="Default app model" disabled={props.busy} value={JSON.stringify([props.settings.apps.provider, props.settings.apps.model])}
+        options={modelOptions(props.settings.connections)}
+        onChange={value => {const [provider, model] = JSON.parse(value); props.select({provider, model});}}
+        searchPlaceholder="Search models…"/>
+    </div>
+  </section>;
+}
 export function ModelConnections(props: {connections: ModelConnection[]; busy: boolean; update(body: unknown): Promise<boolean>}) {
   const [editing, setEditing] = createSignal('');
   const [key, setKey] = createSignal('');
@@ -24,7 +41,7 @@ export function ModelConnections(props: {connections: ModelConnection[]; busy: b
           <Button size="sm" variant="ghost" disabled={props.busy} onClick={() => {setEditing(''); setKey('');}}>Cancel</Button>
         </div>
         <p class="settings-note">API usage is billed by the provider. Keys stay in this browser profile.</p>
-        <Show when={connection.connected}><p class="settings-note">Disconnecting switches any spelling selection from this provider back to Claude Haiku.</p></Show>
+        <Show when={connection.connected}><p class="settings-note">Disconnecting switches spelling back to Claude Haiku and apps back to Claude Sonnet if they use this provider.</p></Show>
       </form></Show>
     </div>}</For></div>
   </section>;

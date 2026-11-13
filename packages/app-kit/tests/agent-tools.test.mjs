@@ -10,9 +10,9 @@ import {prepareWorker} from '../../agents/tools/build.mjs';
 import {createAppService} from '../server/service.ts';
 import {parseWire, stringifyWire} from '@438d/hyapp/wire';
 const kitDirectory = fileURLToPath(new URL('..', import.meta.url));
-async function fixture(t, packaged = false) {
+async function fixture(t, packaged = false, options = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), 'app-workspaces-'));
-  const apps = await createAppService(path.join(directory, 'profile'));
+  const apps = await createAppService(path.join(directory, 'profile'), undefined, options);
   t.after(async () => {await apps.close(); await rm(directory, {recursive: true, force: true});});
   if (packaged) await prepareWorker(path.join(directory, 'runtime'));
   const cards = [{id: randomUUID(), x: 0, y: 0, width: 500}];
@@ -107,4 +107,37 @@ test('agent sets an app image only from authorized working folders', async t => 
   await symlink(outside, path.join(copy.directory, 'linked.png'));
   assert.match((await call('update', {installationId: installed.id, icon: {type: 'image', imageFile: outside}})).error, /authorized folders/);
   assert.match((await call('update', {installationId: installed.id, icon: {type: 'image', imageFile: path.join(copy.directory, 'linked.png')}})).error, /authorized folders/);
+});
+
+test('an app streams Hydra AI output from a server function, typechecked and previewed by the agent', async t => {
+  const requests = [];
+  // Fake OpenAI-compatible endpoint standing in for Hydra's model client.
+  const ai = {fetch: async (url, init) => {
+    requests.push({url: String(url), body: JSON.parse(init.body)});
+    const events = ['Hel', 'lo'].map(content => `data: ${JSON.stringify({choices: [{index: 0, delta: {content}}]})}\n\n`).join('') + 'data: [DONE]\n\n';
+    return new Response(events, {headers: {'content-type': 'text/event-stream'}});
+  }};
+  const {call} = await fixture(t, false, {ai});
+  const created = await call('create', {app: 'asker', name: 'Asker'}), args = {workspaceId: created.workspaceId};
+  const model = path.join(created.directory, 'model.ts'), server = path.join(created.directory, 'server.ts');
+  await writeFile(model, (await readFile(model, 'utf8')).replace('export const functions = defineFunctions({', `export const functions = defineFunctions({
+  ask: {input: z.object({question: z.string()}), chunk: z.string(), output: z.object({parts: z.number()})},`));
+  await writeFile(server, (await readFile(server, 'utf8')).replace('functions: implementFunctions(functions, {', `functions: implementFunctions(functions, {
+    async *ask({ai, signal}, {question}) {
+      const response = await ai.fetch('https://hydra.invalid/v1/chat/completions', {method: 'POST', signal, headers: {'content-type': 'application/json'},
+        body: JSON.stringify({model: 'default', stream: true, messages: [{role: 'user', content: question}]})});
+      let parts = 0;
+      for (const line of (await response.text()).split('\\n')) {
+        if (!line.startsWith('data: ') || line === 'data: [DONE]') continue;
+        const content: string | undefined = JSON.parse(line.slice(6)).choices[0]?.delta?.content;
+        if (content) {parts++; yield content;}
+      }
+      return {parts};
+    },`));
+  const valid = await call('validate', args); assert.ok(valid.validationId, JSON.stringify(valid));
+  const streamed = await call('preview', {...args, validationId: valid.validationId, operation: 'stream', input: {name: 'ask', input: {question: 'Greet me'}}});
+  assert.deepEqual(streamed.chunks, ['Hel', 'lo'], JSON.stringify(streamed));
+  assert.deepEqual(streamed.result, {parts: 2});
+  assert.equal(requests[0].body.model, 'default');
+  assert.equal(requests[0].body.messages[0].content, 'Greet me');
 });

@@ -1,6 +1,6 @@
 import {parseWire, stringifyWire} from '@438d/hyapp/wire';
 import type {AppManifest} from './protocol.ts';
-import type {AppConnection, AppRouteChannel} from './client.ts';
+import type {AppConnection, AppRouteChannel, StreamBatch} from './client.ts';
 import {appRoute} from './tabs.ts';
 export function portConnection(port: MessagePort, manifest: AppManifest, installationId: string, initialRoute?: unknown): AppConnection & {navigate(path: unknown): void} {
   let sequence = 0;
@@ -35,6 +35,22 @@ export function portConnection(port: MessagePort, manifest: AppManifest, install
       return () => {
         if (!subscriptions.delete(subscription)) return;
         void connection.call('unsubscribe', {subscription}).catch(error => onError?.(error));
+      };
+    },
+    // Streams reuse subscription delivery: each notification carries a batch of
+    // chunks; the final batch (done) releases the listener.
+    stream(name, input, receive, onError) {
+      const subscription = ++sequence;
+      subscriptions.set(subscription, {onError, receive(value) {
+        if ((value as StreamBatch)?.done) subscriptions.delete(subscription);
+        receive(value as StreamBatch);
+      }});
+      void connection.call('stream', {subscription, name, input}).catch(error => {
+        if (subscriptions.delete(subscription)) onError?.(error);
+      });
+      return () => {
+        if (!subscriptions.delete(subscription)) return;
+        void connection.call('unsubscribe', {subscription}).catch(() => {});
       };
     }, call(operation, input) {
     if (pending.size >= 64) return Promise.reject(new Error('Too many pending app requests'));

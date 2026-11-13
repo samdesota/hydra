@@ -9,8 +9,7 @@ import {discoverProviders} from './providers.mjs';
 
 // Host-neutral request contract. Local transport is a private browser-owned pipe;
 // a future authenticated remote transport can implement the same requests.
-export function createRequests(store, service, epubLibrary) {
-  const modelSettings = createModelSettings(store.directory);
+export function createRequests(store, service, epubLibrary, modelSettings = createModelSettings(store.directory)) {
   const spelling = createSpellingJobs(configuredSpelling(modelSettings));
   const publicSession = async ({resumeId, ...session}) => ({...session, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user'});
   return async function request({path: route, body}) {
@@ -25,6 +24,7 @@ export function createRequests(store, service, epubLibrary) {
     if (url.pathname === '/model-settings' && body === undefined) return modelSettings.get();
     if (url.pathname === '/model-settings/connection') return modelSettings.connection(body);
     if (url.pathname === '/spelling-settings') return modelSettings.selectSpelling(body);
+    if (url.pathname === '/apps-model-settings') return modelSettings.selectApps(body);
     if (url.pathname === '/spelling' || url.pathname.startsWith('/spelling/')) return spelling({path: url.pathname, body});
     if (parts[0] === 'accounts' && service.connectors) return service.connectors.request(parts.slice(1), body);
     if (parts[0] === 'epubs' && epubLibrary) return epubLibrary.request(parts.slice(1), body, url);

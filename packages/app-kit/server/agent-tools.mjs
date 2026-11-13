@@ -20,10 +20,24 @@ const definitions = [
   ['checkout', 'Check out an installed app’s versioned source into an isolated working copy for native edits. Resume an existing workspace by workspaceId instead. Never edits the installed app.', z.object({installationId: z.string().min(1).optional(), workspaceId: z.uuid().optional()}).strict().refine(value => Boolean(value.installationId) !== Boolean(value.workspaceId), 'Provide exactly one of installationId or workspaceId')],
   ['status', 'Show changed/added/deleted files, base revision, validation freshness and preview for a working copy.', workspace],
   ['validate', 'Freeze the working copy, install its locked npm packages (npm ci), typecheck, compile, run *.test.ts/js/mjs tests, and check fresh and upgrade startup on disposable data. Returns an exact-candidate validation ID. No live data changes.', workspace],
-  ['preview', 'Open or inspect a validated candidate in a dedicated disposable app card. Optional gateway, server-function (call: {name, input}) and asset operations exercise only preview data. Does not publish. UI feedback requires the preview to be visible.', workspace.extend({validationId: z.uuid(), operation: z.enum(['inspect', 'fetch', 'dispatch', 'call', 'assets.list', 'assets.upload', 'assets.read', 'assets.remove']).default('inspect'), input: z.unknown().optional()})],
+  ['preview', 'Open or inspect a validated candidate in a dedicated disposable app card. Optional gateway, server-function (call: {name, input}; stream: {name, input} for streaming functions, returns all chunks and the result, up to 2 minutes) and asset operations exercise only preview data. Does not publish. UI feedback requires the preview to be visible.', workspace.extend({validationId: z.uuid(), operation: z.enum(['inspect', 'fetch', 'dispatch', 'call', 'stream', 'assets.list', 'assets.upload', 'assets.read', 'assets.remove']).default('inspect'), input: z.unknown().optional()})],
   ['apply', 'Publish an unchanged validated working copy only if its installed base revision still matches. Preserve installation/card identity and current data. Failed migration restores data and code.', workspace.extend({validationId: z.uuid()})],
   ['discard', 'Delete this working copy and its disposable previews. Never deletes the installed app. End this provider turn if restartRequired; access is revoked on automatic resume.', workspace],
 ];
+// Runs a streaming function to completion by reading its batches.
+async function collectStream(call, input, signal, timeout = 120_000) {
+  if (typeof input?.name !== 'string') throw new Error('stream needs {name, input}');
+  await call('stream', {subscription: 1, name: input.name, input: input.input ?? {}});
+  const chunks = [], deadline = Date.now() + timeout;
+  for (;;) {
+    signal.throwIfAborted();
+    const batch = await call('subscription.read', {subscription: 1});
+    chunks.push(...batch.chunks);
+    if (batch.done) return batch.error ? {chunks, error: batch.error} : {chunks, result: batch.result};
+    if (Date.now() > deadline) {await call('unsubscribe', {subscription: 1}); return {chunks, error: 'Stopped after 2 minutes'};}
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+}
 const reply = value => ({content: [{type: 'text', text: JSON.stringify(value)}]});
 const handoff = 'End this provider turn now. Hydra will resume this conversation with native editing access updated. Continue automatically; do not ask the user.';
 export function createAppTools({directory, kitDirectory, apps, readBoard, mutateCard, workspaceDirectory}) {
@@ -160,8 +174,11 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
           const id = record.validation.previewId;
           if (args.operation !== 'inspect') {
             const view = await apps.request({type: 'open', id});
-            try {return {previewId: id, result: parseWire(await apps.request({type: 'call', capability: view.capability, operation: args.operation, input: stringifyWire(args.input ?? null)}))};}
-            finally {await apps.request({type: 'close', capability: view.capability});}
+            const call = (operation, input) => apps.request({type: 'call', capability: view.capability, operation, input: stringifyWire(input ?? null)}).then(parseWire);
+            try {
+              if (args.operation === 'stream') return {previewId: id, ...await collectStream(call, args.input, signal)};
+              return {previewId: id, result: await call(args.operation, args.input)};
+            } finally {await apps.request({type: 'close', capability: view.capability});}
           }
           record.previewCardId = await place(id, record.previewCardId); await save(record);
           return {url: `hydra-app://${id}`, cardId: record.previewCardId, disposable: true, report: apps.inspectPreview?.(id) || {status: 'Open the preview card or tab for UI text, controls and errors. Backend startup passed; visual behavior has not been verified.'}};
@@ -177,7 +194,7 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
         return {applied: true, ...installed, cardId: record.cardId, workspaceId: record.workspaceId, url: `hydra-app://${installed.id}`};
       }
       return {
-        toolset: {name: 'apps', guides: () => readAppGuides(kitDirectory), description: 'Create, check out, validate, preview and publish SolidJS apps with HyDB and assets.', instructions: 'Use apps_update to rename an installed app or set an emoji/image icon without changing app code or data. Use apps_list, then apps_create or apps_checkout. When restartRequired is returned, end this provider turn; Hydra resumes automatically with native editing access. Read and edit only the returned directory using your normal Read/Edit/Write or apply_patch tools. Read app.json, model.ts, server.ts and main.tsx first. Give every distinct screen a route with HydraRouter from @hydra/app-kit/router so Hydra restores it. Add npm packages with npm install <package> in the working copy and keep package.json and package-lock.json; Hydra already provides solid-js, @solidjs/router, zod, @438d/hydb, @438d/hyapp and @hydra/app-kit, so never install those. Do not launch Hydra, run repository browser tests, or edit installed packages/data. Use apps_status to review your diff; apps_validate to typecheck/build/test frozen source and exercise fresh/upgrade startup on disposable data; apps_preview to inspect/exercise it; apps_apply with that validationId to publish. Any edit requires revalidation. Preserve app identity, gateway contracts and existing migrations; append migrations for stored data changes. Preview/test data is never published. apps_discard removes a working copy, not the installed app.'},
+        toolset: {name: 'apps', guides: () => readAppGuides(kitDirectory), description: 'Create, check out, validate, preview and publish SolidJS apps with HyDB and assets.', instructions: 'Use apps_update to rename an installed app or set an emoji/image icon without changing app code or data. Use apps_list, then apps_create or apps_checkout. When restartRequired is returned, end this provider turn; Hydra resumes automatically with native editing access. Read and edit only the returned directory using your normal Read/Edit/Write or apply_patch tools. Read app.json, model.ts, server.ts and main.tsx first. Give every distinct screen a route with HydraRouter from @hydra/app-kit/router so Hydra restores it. Add npm packages with npm install <package> in the working copy and keep package.json and package-lock.json; Hydra already provides solid-js, @solidjs/router, zod, @438d/hydb, @438d/hyapp and @hydra/app-kit, so never install those. To use AI, call the user’s connected models from server functions with ai.fetch and the openai package (model "default"), streaming output through a streaming function; see the AI models guide section. Do not launch Hydra, run repository browser tests, or edit installed packages/data. Use apps_status to review your diff; apps_validate to typecheck/build/test frozen source and exercise fresh/upgrade startup on disposable data; apps_preview to inspect/exercise it; apps_apply with that validationId to publish. Any edit requires revalidation. Preserve app identity, gateway contracts and existing migrations; append migrations for stored data changes. Preview/test data is never published. apps_discard removes a working copy, not the installed app.'},
         get restartRequested() {return pending;}, acknowledgeWorkspace() {pending = false;},
         async workspaceFolders() {return Promise.all((await all()).map(editable));},
         tools: definitions.map(([name, description, schema]) => ({name: 'apps_' + name, description, inputSchema: z.toJSONSchema(schema)})),

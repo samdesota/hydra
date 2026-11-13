@@ -41,6 +41,9 @@ test('shared connections validate keys, persist catalogs, and restrict feature s
     assert.deepEqual(connected.connections.find(c => c.provider === 'gemini').models, [{id: 'test-flash', name: 'Test Flash'}]);
     await settings.selectSpelling({provider: 'gemini', model: 'test-flash'});
     await assert.rejects(settings.selectSpelling({provider: 'gemini', model: 'unknown'}));
+    assert.deepEqual((await settings.get()).apps, {provider: 'anthropic', model: 'sonnet'});
+    assert.deepEqual((await settings.selectApps({provider: 'gemini', model: 'test-flash'})).apps, {provider: 'gemini', model: 'test-flash'});
+    await assert.rejects(settings.selectApps({provider: 'openrouter', model: 'test-flash'}));
     rejected = true;
     await assert.rejects(settings.connection({provider: 'gemini', action: 'connect', apiKey: 'bad-key'}));
     assert.equal((await settings.read()).keys.gemini, 'secret-test-key');
@@ -48,6 +51,7 @@ test('shared connections validate keys, persist catalogs, and restrict feature s
     assert.deepEqual((await createModelSettings(directory).get()).spelling, {provider: 'gemini', model: 'test-flash'});
     const disconnected = await settings.connection({provider: 'gemini', action: 'disconnect'});
     assert.deepEqual(disconnected.spelling, {provider: 'anthropic', model: 'haiku'});
+    assert.deepEqual(disconnected.apps, {provider: 'anthropic', model: 'sonnet'});
     assert.equal(disconnected.connections.find(c => c.provider === 'gemini').connected, false);
     assert.deepEqual((await settings.read()).keys, {});
   } finally {await rm(directory, {recursive: true, force: true});}

@@ -146,3 +146,38 @@ test('server functions validate input and output and use the policy-checked gate
   await assert.rejects(custom.host.call('call', {name: 'broken', input: {}}));
   await assert.rejects(custom.host.call('call', {name: 'noteStats', input: {}}), /Unknown app function/);
 });
+test('streaming functions validate chunks and output, abort on close, and receive ctx.ai', async t => {
+  const f = await fixture(t);
+  const contracts = {
+    words: {input: z.object({text: z.string()}), chunk: z.string().min(1), output: z.object({count: z.number()})},
+    badChunk: {input: z.object({}), chunk: z.string()},
+    badOutput: {input: z.object({}), chunk: z.string(), output: z.number()},
+    hang: {input: z.object({}), chunk: z.string()},
+    aiStatus: {input: z.object({}), output: z.number()},
+  };
+  let aborted = false;
+  const handlers = {
+    async *words(_context, {text}) {const words = text.split(' '); for (const word of words) yield word; return {count: words.length};},
+    async *badChunk() {yield 42;},
+    async *badOutput() {yield 'ok'; return 'not a number';},
+    async *hang({signal}) {yield 'waiting'; await new Promise(resolve => signal.addEventListener('abort', () => {aborted = true; resolve();}));},
+    async aiStatus({ai}) {return (await ai.fetch('https://hydra.invalid/v1/models')).status;},
+  };
+  const a = await f.open({definition: {...definition, functions: implementFunctions(contracts, handlers)}});
+  const chunks = [];
+  assert.deepEqual(await a.host.stream('words', {text: 'one two three'}, chunk => chunks.push(chunk)), {count: 3});
+  assert.deepEqual(chunks, ['one', 'two', 'three']);
+  await assert.rejects(a.host.stream('badChunk', {}, () => {}));
+  await assert.rejects(a.host.stream('badOutput', {}, () => {}));
+  assert.throws(() => a.host.stream('aiStatus', {}, () => {}), /not a streaming function/);
+  // Without a configured provider, ctx.ai answers 503 instead of failing to load.
+  assert.equal(await a.host.call('call', {name: 'aiStatus', input: {}}), 503);
+  const hanging = assert.rejects(a.host.stream('hang', {}, () => {}), /App closed/);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await a.host.close();
+  await hanging;
+  assert.equal(aborted, true);
+  const ai = {fetch: async () => new Response('{}', {status: 200})};
+  const withAI = await f.open({definition: {...definition, functions: implementFunctions(contracts, handlers)}, ai});
+  assert.equal(await withAI.host.call('call', {name: 'aiStatus', input: {}}), 200);
+});

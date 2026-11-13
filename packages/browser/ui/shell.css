@@ -232,6 +232,7 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .model-connection-form { padding: 0 0 18px; }
 .model-connection-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .settings-note { color: var(--ds-text-secondary); font-size: 12px; line-height: 1.5; margin: 8px 0 0; }
+.apps-model-settings { border-top: 1px solid var(--ds-border); margin-top: 8px; padding-top: 24px; }
 .formatting-model-row { display: grid; grid-template-columns: 1fr; gap: 16px; margin-bottom: 18px; }
 .formatting-model-row .ds-menu-select { width: min(320px, 100%); }
 .formatting-model-row .ds-menu-select-trigger { width: 100%; justify-content: space-between; border: 1px solid var(--ds-border); border-radius: 6px; padding: 9px 10px; background: var(--ds-surface); color: var(--ds-text); }

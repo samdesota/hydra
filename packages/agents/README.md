@@ -115,6 +115,11 @@ is bounded and never starts a model turn; disconnected/unavailable providers
 are omitted. The connection panel explains how to sign in and refreshes this
 list. No credentials or account details are returned to the renderer.
 
+Settings › Models also chooses the **Default app model**. AppKit server functions
+reach connected models through an in-process OpenAI Chat Completions `fetch`
+(`server/model-client.mjs`); see `packages/app-kit/README.md`. Spelling and apps
+share its provider request helper.
+
 Credentials, provider checkpoints, and filesystem access stay in the worker.
 The same worker now hosts the whiteboard HyDB store under `Agents/whiteboards`;
 whiteboard commands and synchronization use `/whiteboards/*` requests on the

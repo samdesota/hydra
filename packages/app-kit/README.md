@@ -41,11 +41,11 @@ automatic restart/resume mechanism. Editing and testing do not publish changes.
 | `apps_checkout` | `{installationId}` or `{workspaceId}` | Check out versioned source or resume a working copy. |
 | `apps_status` | `{workspaceId}` | Report changed files, base revision, and validation freshness. |
 | `apps_validate` | `{workspaceId}` | Freeze, typecheck, build, run app tests, and check fresh/upgrade startup. |
-| `apps_preview` | `{workspaceId, validationId, operation?, input?}` | Open/inspect a disposable preview or exercise its gateway. |
+| `apps_preview` | `{workspaceId, validationId, operation?, input?}` | Open/inspect a disposable preview or exercise its gateway, functions and streams. |
 | `apps_apply` | `{workspaceId, validationId}` | Publish the unchanged validated candidate against its expected base. |
 | `apps_discard` | `{workspaceId}` | Remove the copy/preview and revoke access; keep the installation. |
 
-Preview operations: `inspect` (default), `fetch`, `dispatch`, `assets.list`,
+Preview operations: `inspect` (default), `fetch`, `dispatch`, `call`, `stream`, `assets.list`,
 `assets.upload`, `assets.read`, `assets.remove`. UI reports require an open view;
 they are not screenshots or a full visual test. App tests are `*.test.ts/js/mjs`
 files run with a host-owned toolchain; arbitrary package scripts are not invoked.
@@ -104,7 +104,13 @@ files. Apps supply their own widgets; no component library is imposed.
 * `defineFunctions` (shared `model.ts`) and `implementFunctions` (`server.ts`):
   typed backend functions for third-party APIs, secrets and other work outside a
   database transaction. Handlers receive `{principal, gateway, assets}`.
-* `@hydra/app-kit/solid`: `createGatewayQuery` and `createCommandDispatcher`.
+* Streaming functions: a contract with a `chunk` schema and an async-generator
+  handler. `app.stream(name, input)` returns an async iterable with `result`
+  and `cancel()`. Handlers receive an abort `signal`.
+* `ai.fetch` in function handlers: an OpenAI Chat Completions endpoint over the
+  user's connected models (see below).
+* `@hydra/app-kit/solid`: `createGatewayQuery`, `createCommandDispatcher` and
+  `createFunctionStream`.
 * `@hydra/app-kit/router`: `HydraRouter`, a `@solidjs/router` `MemoryRouter` whose
   route is saved in the tab or card URL (`hydra-app://<installation-id>/<route>`).
 
@@ -132,6 +138,28 @@ Migrations use HyDB's ordered `defineMigration`, `ddl` and `data` APIs. The star
 includes a title-only-to-note-body migration with backfill. Do not rewrite
 published migrations. Failed updates restore the pre-migration data and keep
 the previous code revision; recovery journals cover interrupted publication.
+
+## Streaming and AI models
+
+A `stream` operation starts the function and returns at once, so a long
+generation never holds the worker's serialized request pipe. The host buffers
+validated chunks per view and uses the live-query path: it notifies the shell
+over the event pipe, and the shell reads the batch accumulated since the last
+read (`subscription.read`) and posts it to the app's port. The final batch
+carries the result or error. Unsubscribing, closing the view, updating the app
+or shutdown aborts the handler's signal. Limits (`streamLimits` in
+`server/service.ts`): 8 running streams per view, 4 MiB of unread output, and
+15 minutes per stream.
+
+Function handlers get `ai.fetch`, supplied by the agent worker
+(`packages/agents/server/model-client.mjs`). It implements
+`POST /v1/chat/completions` (streaming and not) and `GET /v1/models` in-process;
+there is no network listener. Model ids are `default` (Settings › Models ›
+Default app model) or `<provider>/<model>` for any connected model. Gemini and
+OpenRouter requests pass through with the stored API key; Claude requests use
+the existing sign-in through the Agent SDK and are translated to the same
+response format. Unsupported request fields fail with 400. Hosts without a
+model client answer 503. The guide shows agents how to use the `openai` package.
 
 ## Isolation and storage
 

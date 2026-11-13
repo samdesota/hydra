@@ -1,4 +1,5 @@
 import {outputChunk} from './terminal-stream.mjs';
+import {createTerminalMirror} from './terminal-snapshot.mjs';
 import {connectSessionHost} from './session-host-client.mjs';
 import {providerExecutable, providerName, sessionArgs} from './providers.mjs';
 import {captureTree, pinTree} from './change-snapshot.mjs';
@@ -16,7 +17,7 @@ const active = state => ['starting', 'running'].includes(state);
 export async function createSessionService(store, directory, {launch = spawn, repository = repoRoot, startRuntime = createAgentRuntime, reviewService, persistent = launch === spawn && startRuntime === createAgentRuntime, connectHost = connectSessionHost} = {}) {
   const folder = path.join(directory, 'sessions');
   await mkdir(folder, {recursive: true});
-  const processes = new Map(), terminalListeners = new Map();
+  const processes = new Map(), terminalListeners = new Map(), terminalMirrors = new Map();
   let queue = Promise.resolve(), closing = false;
   const serial = operation => {const next = queue.then(operation); queue = next.catch(() => {}); return next;};
   const rows = () => store.database.fetch(sessionQuery);
@@ -205,10 +206,14 @@ export async function createSessionService(store, directory, {launch = spawn, re
       const current = () => processes.get(id) || {log: saved, cols: 100, rows: 30, finished: true};
       const listeners = terminalListeners.get(id) || new Set();
       terminalListeners.set(id, listeners); listeners.add(notify);
+      // The mirror lives only while a terminal is attached.
+      const mirror = terminalMirrors.get(id) || createTerminalMirror();
+      terminalMirrors.set(id, mirror);
       return {
         state: () => {const entry = current(); return {length: entry.log.length, cols: entry.cols, rows: entry.rows, finished: entry.finished};},
         read: offset => outputChunk(current().log, offset),
-        close: () => {listeners.delete(notify); if (!listeners.size) terminalListeners.delete(id);},
+        snapshot: () => mirror.snapshot(current()),
+        close: () => {listeners.delete(notify); if (!listeners.size) {terminalListeners.delete(id); terminalMirrors.get(id)?.dispose(); terminalMirrors.delete(id);}},
       };
     },
     async attach(id, listener) {

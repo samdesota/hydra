@@ -368,7 +368,9 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .apps-panel small { display: block; opacity: .65; }
 .apps-panel form { display: grid; gap: 12px; }
 .app-host { display: flex; flex-direction: column; }
-.app-toolbar { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 12px; background: var(--ds-pane); border-bottom: 1px solid var(--ds-border); }
+/* The app tab's bar is part of the app's sheet: same colour, no rule, and padded to
+   the app kit's edge line (24px) so the icon and Manage app line up with the app below. */
+.app-toolbar { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 24px 0; background: var(--ds-pane); }
 .app-toolbar strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .app-view { flex: 1; min-height: 0; }
 .app-icon-image { object-fit: contain; border-radius: 4px; }

@@ -2,6 +2,7 @@ import {parseWire, stringifyWire} from '@438d/hyapp/wire';
 import type {AppManifest} from './protocol.ts';
 import type {AppConnection, AppRouteChannel, StreamBatch} from './client.ts';
 import {appRoute} from './tabs.ts';
+import {applyHostTheme} from './host-theme.ts';
 export function portConnection(port: MessagePort, manifest: AppManifest, installationId: string, initialRoute?: unknown): AppConnection & {navigate(path: unknown): void} {
   let sequence = 0;
   const routeListeners = new Set<(path: string) => void>();
@@ -13,6 +14,7 @@ export function portConnection(port: MessagePort, manifest: AppManifest, install
   const subscriptions = new Map<number, {receive: (value: unknown) => void; onError?: (error: unknown) => void}>();
   port.onmessage = event => {
     if (event.data?.type === 'navigate') {navigate(event.data.path); return;}
+    if (event.data?.type === 'theme') {applyHostTheme(event.data.theme); return;}
     if (event.data?.subscription !== undefined) {
       const listener = subscriptions.get(event.data.subscription); if (!listener) return;
       if (event.data.error) listener.onError?.(new Error(event.data.error));

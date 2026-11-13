@@ -15,6 +15,7 @@ export function resolutionOptions(kitDirectory) {
     '@hydra/app-kit/server': path.join(kitDirectory, 'server/definition.ts'),
     '@hydra/app-kit/solid': path.join(kitDirectory, 'src/solid.ts'),
     '@hydra/app-kit/router': path.join(kitDirectory, 'src/router.ts'),
+    '@hydra/app-kit/ui': path.join(kitDirectory, 'ui/index.ts'),
     '@hydra/app-kit': path.join(kitDirectory, 'src/client.ts'),
   }};
 }

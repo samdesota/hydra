@@ -1,0 +1,73 @@
+/* Table. The wrapper is a size container so columns and narrow modes follow the
+   table's own width: hideBelow-480/720 columns drop out, and below 480px the
+   table either scrolls sideways (first column pinned) or stacks rows as cards. */
+.ds-table-wrap { container: ds-table / inline-size; display: flex; flex-direction: column; min-width: 0; color: var(--ds-text); }
+.ds-table-wrap--card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-lg); overflow: hidden; }
+.ds-table-wrap--fill { flex: 1; min-height: 0; }
+.ds-table-scroll { overflow-x: auto; min-height: 0; }
+.ds-table-wrap--fill > .ds-table-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; }
+.ds-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--ds-text-md); font-variant-numeric: tabular-nums; table-layout: auto; }
+.ds-table th, .ds-table td { padding: 0 var(--ds-space-3); text-align: left; vertical-align: middle; border-bottom: 1px solid var(--ds-border); background: var(--ds-surface); }
+.ds-table-wrap--plain .ds-table th, .ds-table-wrap--plain .ds-table td { background: var(--ds-app-bg, var(--ds-pane)); }
+.ds-table tbody tr:last-child td { border-bottom: 0; }
+.ds-table-wrap--plain .ds-table tbody tr:last-child td { border-bottom: 1px solid var(--ds-border); }
+.ds-table td { height: 44px; white-space: nowrap; }
+.ds-table--compact .ds-table td { height: 32px; font-size: var(--ds-text-sm); }
+.ds-table th { height: 36px; position: sticky; top: 0; z-index: 1; background: var(--ds-surface); color: var(--ds-text-muted); font-size: var(--ds-text-xs); font-weight: 500; white-space: nowrap; }
+.ds-table--compact .ds-table th { height: 30px; }
+.ds-table th:first-child, .ds-table td:first-child { padding-left: var(--ds-space-4); }
+.ds-table th:last-child, .ds-table td:last-child { padding-right: var(--ds-space-4); }
+.ds-td--end { text-align: right !important; }
+.ds-td--center { text-align: center !important; }
+.ds-td--truncate .ds-td-value { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-table td.ds-td--truncate { max-width: 0; }
+.ds-table .ds-td--select { width: 40px; padding: 0 0 0 var(--ds-space-4); }
+.ds-table .ds-td--select + th, .ds-table .ds-td--select + td { padding-left: var(--ds-space-3); }
+.ds-th-sort { display: inline-flex; align-items: center; gap: 4px; margin: 0 -6px; padding: 4px 6px; border: 0; border-radius: var(--ds-radius-sm); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.ds-th-sort:hover { background: var(--ds-surface-hover); color: var(--ds-text); }
+.ds-th-sort:focus-visible { outline: 1px solid var(--ds-focus); }
+.ds-td--end .ds-th-sort { flex-direction: row-reverse; }
+.ds-sort-icon { display: inline-grid; opacity: 0; transform: rotate(90deg); transition: transform var(--ds-motion), opacity var(--ds-motion); }
+.ds-th-sort:hover .ds-sort-icon { opacity: .5; }
+.ds-sort-icon[data-direction] { opacity: 1; color: var(--ds-accent-text); }
+.ds-sort-icon[data-direction="asc"] { transform: rotate(-90deg); }
+th[aria-sort="ascending"], th[aria-sort="descending"] { color: var(--ds-text); }
+.ds-table--clickable tbody tr { cursor: pointer; }
+.ds-table--clickable tbody tr:hover td, .ds-table tbody tr[aria-selected="true"]:hover td { background: var(--ds-surface-hover); }
+.ds-table tbody tr:focus-visible { outline: 1px solid var(--ds-focus); outline-offset: -1px; }
+.ds-table tbody tr[aria-selected="true"] td, .ds-table tbody tr[data-active] td { background: var(--ds-accent-soft); }
+.ds-table-empty { padding: var(--ds-space-8) var(--ds-space-4); text-align: center; }
+.ds-table-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-3); min-height: 40px; padding: var(--ds-space-1) var(--ds-space-4); border-top: 1px solid var(--ds-border); color: var(--ds-text-muted); font-size: var(--ds-text-sm); flex-shrink: 0; }
+
+@container ds-table (width < 720px) { .ds-table .ds-hide-below-720, .ds-table col.ds-hide-below-720 { display: none; } }
+@container ds-table (width < 480px) {
+  .ds-table .ds-hide-below-480, .ds-table col.ds-hide-below-480 { display: none; }
+  .ds-table th:first-child, .ds-table td:first-child { padding-left: var(--ds-space-3); }
+  .ds-table th:last-child, .ds-table td:last-child { padding-right: var(--ds-space-3); }
+  /* Scroll: keep the grid, pin the first data column. */
+  .ds-table--narrow-scroll .ds-table { width: max-content; min-width: 100%; }
+  .ds-table--narrow-scroll .ds-table :is(th, td):first-child { position: sticky; left: 0; z-index: 2; box-shadow: 1px 0 0 var(--ds-border); }
+  .ds-table--narrow-scroll.ds-table--selectable .ds-table :is(th, td):first-child { box-shadow: none; }
+  .ds-table--narrow-scroll.ds-table--selectable .ds-table :is(th, td):nth-child(2) { position: sticky; left: 40px; z-index: 2; box-shadow: 1px 0 0 var(--ds-border); }
+  .ds-table--narrow-scroll .ds-table th:first-child, .ds-table--narrow-scroll.ds-table--selectable .ds-table th:nth-child(2) { z-index: 3; }
+  .ds-table--narrow-scroll .ds-table col { width: auto !important; }
+  .ds-table--narrow-scroll .ds-table td.ds-td--truncate { max-width: 180px; }
+  /* Stack: each row becomes a card of label/value pairs. */
+  .ds-table--narrow-stack .ds-table, .ds-table--narrow-stack .ds-table tbody { display: block; }
+  .ds-table--narrow-stack .ds-table thead, .ds-table--narrow-stack .ds-table colgroup { display: none; }
+  .ds-table--narrow-stack .ds-table tr { position: relative; display: grid; gap: 2px; padding: var(--ds-space-3); border-bottom: 1px solid var(--ds-border); background: var(--ds-surface); }
+  .ds-table-wrap--plain.ds-table--narrow-stack .ds-table tr { background: var(--ds-app-bg, var(--ds-pane)); }
+  .ds-table--narrow-stack .ds-table tbody tr:last-child { border-bottom: 0; }
+  .ds-table--narrow-stack .ds-table td { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-3); height: auto; min-height: 24px; padding: 0 !important; border: 0; background: transparent !important; text-align: right !important; max-width: none; }
+  .ds-table--narrow-stack .ds-table td::before { content: attr(data-label); color: var(--ds-text-muted); font-size: var(--ds-text-xs); text-align: left; flex-shrink: 0; }
+  .ds-table--narrow-stack .ds-table td .ds-td-value { min-width: 0; }
+  /* First column reads as the card title. */
+  .ds-table--narrow-stack .ds-table td:not(.ds-td--select):is(:first-child, .ds-td--select + td) { justify-content: flex-start; margin-bottom: 4px; font-weight: 500; text-align: left !important; }
+  .ds-table--narrow-stack .ds-table td:not(.ds-td--select):is(:first-child, .ds-td--select + td)::before { display: none; }
+  .ds-table--narrow-stack.ds-table--selectable .ds-table tr { padding-left: 40px; }
+  .ds-table--narrow-stack .ds-table td.ds-td--select { position: absolute; left: var(--ds-space-3); top: var(--ds-space-3); min-height: 22px; }
+  .ds-table--narrow-stack .ds-table td.ds-td--select::before { display: none; }
+  .ds-table--narrow-stack .ds-table tr[aria-selected="true"], .ds-table--narrow-stack .ds-table tr[data-active] { background: var(--ds-accent-soft); }
+  .ds-table--narrow-stack.ds-table--clickable .ds-table tr:hover { background: var(--ds-surface-hover); }
+}
+.ds-table td .ds-row { flex-wrap: nowrap; }

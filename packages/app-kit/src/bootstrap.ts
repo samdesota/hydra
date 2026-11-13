@@ -2,11 +2,13 @@ import {portConnection} from './port.ts';
 import {reportPreview} from './preview.ts';
 import {enableAppForms} from './forms.ts';
 import {enableAppLinks} from './links.ts';
+import {applyHostTheme} from './host-theme.ts';
 // This entry is prepended to each app bundle, inside its opaque-origin frame.
 addEventListener('message', function receive(event: MessageEvent) {
   if (event.source !== parent || event.data?.type !== 'hydra-app-connect' || !event.ports[0]) return;
   removeEventListener('message', receive);
   enableAppForms();
+  applyHostTheme(event.data.theme);
   const port = event.ports[0];
   const connection = portConnection(port, event.data.manifest, event.data.id, event.data.route);
   // In-app links become route changes for HydraRouter; web links open tabs.

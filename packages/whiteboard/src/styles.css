@@ -222,4 +222,6 @@
 .wb-mindmap-root textarea { field-sizing: content; height: auto; min-height: 20px; overflow: hidden; }
 
 .wb-app-card > .wb-card-content { padding-top: 28px; overflow: hidden; }
+/* App cards share the canvas colour so the card's top bar and the app (paper) read as one sheet. */
+.wb-app-card { background: var(--wb-bg); }
 .wb-app-content { height: 100%; cursor: auto; }

@@ -1,0 +1,51 @@
+/* Sandbox chrome only; nothing here ships in the kit. */
+html, body, #root { height: 100%; margin: 0; }
+body { background: var(--ds-canvas); color: var(--ds-text); font: var(--ds-text-md)/1.5 var(--ds-font); -webkit-font-smoothing: antialiased; }
+.g-page { display: grid; grid-template-columns: 200px 1fr; height: 100%; }
+.g-nav { padding: 18px 12px; border-right: 1px solid var(--ds-border); overflow: auto; }
+.g-brand { display: grid; padding: 0 8px 18px; }
+.g-brand span { font-size: var(--ds-text-xs); color: var(--ds-text-muted); }
+.g-nav h2 { margin: 14px 8px 6px; font-size: var(--ds-text-xs); font-weight: 600; color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .6px; }
+.g-nav button { display: block; width: 100%; padding: 7px 8px; border: 0; border-radius: var(--ds-radius-sm); background: transparent; color: var(--ds-text-secondary); font: inherit; text-align: left; cursor: pointer; }
+.g-nav button:hover { background: var(--ds-surface-hover); }
+.g-nav button[aria-current="page"] { background: var(--ds-accent-soft); color: var(--ds-accent-text); font-weight: 500; }
+.g-main { min-width: 0; overflow: auto; background: var(--ds-pane); }
+.g-controls { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 16px 24px; background: var(--ds-pane); border-bottom: 1px solid var(--ds-border); }
+.g-controls h1 { margin: 0; font-size: 17px; font-weight: 600; }
+.g-controls p { margin: 2px 0 0; max-width: 560px; color: var(--ds-text-secondary); font-size: var(--ds-text-sm); }
+.g-control-row { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.g-hue { display: flex; align-items: center; gap: 8px; font-size: var(--ds-text-sm); color: var(--ds-text-secondary); }
+.g-hue input { width: 110px; accent-color: oklch(.6 .12 var(--ds-hue)); }
+.g-hue output { font: 11px var(--ds-mono); width: 24px; }
+.g-widths { display: flex; gap: 12px; }
+.g-frames { display: grid; gap: 28px; padding: 24px; }
+.g-frame-row { display: flex; align-items: flex-start; gap: 24px; }
+.g-frame { margin: 0; flex-shrink: 0; }
+.g-frame figcaption { margin: 0 0 8px 2px; font: 11px var(--ds-mono); color: var(--ds-text-muted); }
+/* transform makes the viewport the containing block for fixed toasts. */
+.g-window { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-lg); overflow: hidden; box-shadow: var(--ds-shadow-lg); background: var(--ds-pane); color: var(--ds-text); }
+.g-hostbar { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; background: var(--ds-pane); font-size: 11px; color: var(--ds-text-secondary); }
+.g-hostbar strong { flex: 1; font-weight: 500; }
+.g-hostbar-controls { color: var(--ds-text-muted); letter-spacing: 4px; }
+.g-viewport { transform: translateZ(0); background: var(--ds-pane); }
+.g-viewport > .ds-app { height: 100%; }
+
+/* Foundations helpers */
+.g-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.g-swatch { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.g-swatch span { width: 26px; height: 26px; flex-shrink: 0; border-radius: var(--ds-radius-sm); border: 1px solid var(--ds-border); }
+.g-swatch code { font: 10.5px var(--ds-mono); color: var(--ds-text-secondary); overflow: hidden; text-overflow: ellipsis; }
+.g-radius { width: 52px; height: 40px; display: grid; place-items: center; background: var(--ds-accent-soft); color: var(--ds-accent-text); font-size: var(--ds-text-xs); }
+.g-space { height: 20px; background: var(--ds-accent); border-radius: 2px; }
+.g-skeleton { display: block; height: 10px; margin: 3px 0; border-radius: 5px; background: var(--ds-surface-hover); }
+/* Used by tools/design-screenshots.mjs while stitching captures. */
+.g-capture .g-page { grid-template-columns: 1fr; }
+.g-capture .g-nav { display: none; }
+.g-capture .g-controls { position: static; }
+.g-capture .g-main { scrollbar-width: none; }
+
+/* Table demos */
+.g-selection-count { flex: 1; font-weight: 500; }
+.g-cell-stack { display: grid; min-width: 0; line-height: 1.35; }
+.g-cell-stack > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-code { font: 11px var(--ds-mono); color: var(--ds-text-secondary); }

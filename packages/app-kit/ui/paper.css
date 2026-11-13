@@ -1,0 +1,143 @@
+/* Paper: the kit's design language, layered over the base components.
+   One bright sheet, no rules or outlines between regions; hierarchy comes from
+   whitespace, type and soft tonal washes (like pencil shading). Alignment: shapes
+   with a background start on the edge line (--ds-edge); text sits --ds-inset in. */
+.ds-app {
+  /* The sheet is Hydra's canvas colour (whiteboard, library), so apps sit flush in it. */
+  --ds-app-bg: var(--ds-pane);
+  --ds-wash: color-mix(in oklch, var(--ds-text) 4.5%, transparent);
+  --ds-wash-strong: color-mix(in oklch, var(--ds-text) 8%, transparent);
+  --ds-serif: "New York", "Iowan Old Style", ui-serif, Charter, Georgia, serif;
+  /* Alignment: shaded shapes start on the edge line; text sits one inset in. */
+  --ds-edge: var(--ds-space-4);
+  --ds-inset: var(--ds-space-3);
+  letter-spacing: -.003em;
+}
+@container ds-app (width >= 480px) { .ds-app > * { --ds-edge: var(--ds-space-6); } }
+
+/* Type: serif display, small tracked labels. */
+.ds-app :is(.ds-title, .ds-form-heading h2, .ds-toolbar-title h1, .ds-empty h3, .ds-dialog-heading h2) { font-family: var(--ds-serif); font-weight: 500; letter-spacing: -.01em; }
+.ds-app .ds-title { font-size: 26px; line-height: 1.15; }
+.ds-app .ds-heading { font-weight: 600; }
+.ds-app .ds-section { gap: var(--ds-space-2); }
+.ds-app .ds-section-heading { padding: 0 var(--ds-inset); }
+.ds-app .ds-section-heading h2 { font-size: 10.5px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--ds-text-muted); }
+.ds-app .ds-prose { font-size: 15px; line-height: 1.75; }
+
+/* Frame regions: no rules, more air. */
+.ds-app :is(.ds-toolbar, .ds-navbar, .ds-actionbar, .ds-form-footer) { border: 0; }
+.ds-app .ds-toolbar { min-height: 56px; padding: var(--ds-space-3) var(--ds-edge) var(--ds-space-1) calc(var(--ds-edge) + var(--ds-inset)); }
+.ds-app .ds-toolbar:has(> .ds-icon-button:first-child) { padding-left: var(--ds-edge); }
+.ds-app .ds-toolbar-title h1 { font-size: 21px; }
+.ds-app .ds-content-inner:not(.ds-content-inner--flush) { padding: var(--ds-space-4) var(--ds-edge) var(--ds-space-8); }
+.ds-app .ds-actionbar { min-height: 0; padding: var(--ds-space-3) var(--ds-edge) 0; }
+
+/* Nav bar: words, with a soft pill for the current page. */
+.ds-app .ds-navbar { padding: var(--ds-space-3) calc(var(--ds-edge) - var(--ds-space-1)) 0 var(--ds-edge); }
+.ds-app .ds-navbar-items { gap: 2px; }
+.ds-app .ds-navbar-item { height: 32px; padding: 0 var(--ds-inset); border-radius: 999px; color: var(--ds-text-muted); }
+.ds-app .ds-navbar-item::after { display: none; }
+.ds-app .ds-navbar-item:hover { background: var(--ds-wash); }
+.ds-app .ds-navbar-item[aria-current="page"] { background: var(--ds-wash-strong); color: var(--ds-text); }
+.ds-app .ds-navbar-item > .ds-icon { display: none; }
+
+/* Controls: filled washes instead of outlines. */
+.ds-app .ds-input { border-color: transparent; background: var(--ds-wash); border-radius: 10px; }
+.ds-app .ds-input:hover { border-color: transparent; background: var(--ds-wash-strong); }
+.ds-app .ds-input:focus-visible { background: var(--ds-app-bg); outline: 1.5px solid var(--ds-accent); outline-offset: 0; }
+.ds-app .ds-input[aria-invalid="true"] { border-color: transparent; box-shadow: inset 0 0 0 1.5px var(--ds-danger); }
+.ds-app .ds-actionbar .ds-input-wrap .ds-input, .ds-app .ds-actionbar .ds-select { border-radius: 999px; }
+.ds-app .ds-field > label { font-size: var(--ds-text-sm); color: var(--ds-text-secondary); }
+.ds-app .ds-button { border-radius: 999px; }
+.ds-app .ds-button--secondary { border-color: transparent; background: var(--ds-wash); box-shadow: none; }
+.ds-app .ds-button--secondary:hover { border-color: transparent; background: var(--ds-wash-strong); }
+.ds-app .ds-icon-button { border-radius: 50%; }
+.ds-app .ds-segmented { border: 0; background: var(--ds-wash); border-radius: 999px; }
+.ds-app .ds-segmented button { border-radius: 999px; }
+.ds-app .ds-segmented button[aria-checked="true"] { background: var(--ds-app-bg); box-shadow: 0 1px 3px oklch(.2 .02 var(--ds-hue) / .12); }
+.ds-app .ds-switch { border-color: transparent; background: var(--ds-wash-strong); }
+.ds-app .ds-switch[aria-checked="true"] { background: var(--ds-accent); }
+
+/* Lists: no frame, no dividers; rows are shaded only when hovered or chosen. */
+.ds-app .ds-list { border: 0; border-radius: 0; background: transparent; overflow: visible; display: grid; gap: 2px; }
+.ds-app .ds-list-item + .ds-list-item { border-top: 0; }
+.ds-app .ds-list-row { min-height: 44px; padding: var(--ds-space-1) var(--ds-inset); gap: var(--ds-space-3); border-radius: 12px; }
+.ds-app .ds-list-row--action:hover { background: var(--ds-wash); }
+.ds-app .ds-list-row:is([aria-current="true"], [aria-current="page"]) { background: var(--ds-wash-strong); }
+.ds-app .ds-list-row:is([aria-current="true"], [aria-current="page"]) .ds-list-title { color: var(--ds-text); }
+.ds-app .ds-list-icon { background: transparent; color: var(--ds-text-muted); width: 20px; }
+.ds-app .ds-list-title { font-weight: 500; }
+
+/* List + detail: the gutter is the divider. */
+.ds-app .ds-split-list { border-right: 0; }
+.ds-app .ds-split-inner { column-gap: var(--ds-space-4); }
+.ds-app .ds-split-list .ds-content-inner:not(.ds-content-inner--flush) { padding-top: var(--ds-space-2); }
+
+/* Surfaces: tonal blocks, no outlines or shadows. */
+.ds-app .ds-card { border: 0; box-shadow: none; background: var(--ds-wash); border-radius: 16px; }
+.ds-app .ds-empty-icon { border: 0; background: var(--ds-wash); border-radius: 50%; }
+.ds-app .ds-divider { border-top-color: transparent; height: var(--ds-space-4); }
+.ds-app .ds-banner { border-radius: 14px; padding: var(--ds-space-3) var(--ds-inset); }
+.ds-app .ds-banner--neutral { background: var(--ds-wash); }
+.ds-app .ds-dialog { border: 0; border-radius: 22px; }
+.ds-app .ds-toast { border: 0; border-radius: 999px; }
+
+/* Tiles: an image on the page with a caption, not a framed card. */
+.ds-app .ds-grid { gap: var(--ds-space-5) var(--ds-space-4); }
+.ds-app .ds-tile { border: 0; box-shadow: none; background: transparent; overflow: visible; }
+.ds-app .ds-tile-media { border: 0; border-radius: 14px; }
+.ds-app .ds-tile-body { padding: var(--ds-space-2) 0 0; }
+.ds-app .ds-tile--action:hover .ds-tile-media { filter: brightness(1.04) saturate(1.05); }
+.ds-app .ds-tile--action:hover { border-color: transparent; }
+
+/* Forms: one column of fields on the sheet; actions float at the bottom. */
+.ds-app .ds-form-body { gap: var(--ds-space-6); padding: var(--ds-space-5) var(--ds-edge); }
+.ds-app :is(.ds-form-heading, .ds-field > label, .ds-field-hint, .ds-field-error, .ds-form-body > .ds-switch-row) { padding-left: var(--ds-inset); }
+.ds-app .ds-form-body > .ds-switch-row { padding-right: var(--ds-inset); }
+
+.ds-app .ds-form-heading h2 { font-size: 24px; }
+.ds-app .ds-form-footer { padding: var(--ds-space-3) var(--ds-edge) var(--ds-space-4); background: linear-gradient(to top, var(--ds-app-bg) 70%, transparent); }
+
+/* Tables: no rules. Quiet tracked headers; rows shade on hover/selection. */
+.ds-app .ds-table-wrap--card { border: 0; border-radius: 0; background: transparent; }
+.ds-app .ds-table-wrap .ds-table :is(th, td) { border-bottom: 0; background: var(--ds-app-bg); box-shadow: none !important; }
+.ds-app .ds-table-wrap .ds-table th { height: 34px; font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ds-text-muted); }
+.ds-app .ds-table-wrap .ds-table td { height: 48px; }
+.ds-app .ds-table-wrap.ds-table--compact .ds-table td { height: 36px; }
+.ds-app .ds-table-wrap .ds-table :is(th, td):first-child { padding-left: var(--ds-inset); }
+.ds-app .ds-table-wrap .ds-table :is(th, td):last-child { padding-right: var(--ds-inset); }
+/* A full-height table sits on the edge line like everything else. */
+/* A full-height table sits on the edge line like everything else. */
+.ds-app .ds-table-wrap--fill > .ds-table-scroll { padding-inline: var(--ds-edge); }
+
+
+.ds-app .ds-table-wrap .ds-table tbody td:first-child { border-radius: 12px 0 0 12px; }
+.ds-app .ds-table-wrap .ds-table tbody td:last-child { border-radius: 0 12px 12px 0; }
+.ds-app .ds-table-wrap.ds-table--clickable .ds-table tbody tr:hover td,
+.ds-app .ds-table-wrap .ds-table tbody tr:hover td { background: color-mix(in oklch, var(--ds-text) 4%, var(--ds-app-bg)); }
+.ds-app .ds-table-wrap .ds-table tbody tr:is([aria-selected="true"], [data-active]) td { background: color-mix(in oklch, var(--ds-accent) 12%, var(--ds-app-bg)); }
+.ds-app .ds-table-footer { border-top: 0; padding: var(--ds-space-2) calc(var(--ds-edge) + var(--ds-inset)) var(--ds-space-3); }
+.ds-app .ds-content .ds-table-footer { padding-inline: var(--ds-inset); }
+.ds-app .ds-table--narrow-stack .ds-table tr { border-bottom: 0; border-radius: 14px; }
+@container ds-table (width < 480px) {
+  .ds-app .ds-table-wrap.ds-table--narrow-stack .ds-table tr { background: var(--ds-wash); margin-bottom: var(--ds-space-2); }
+  .ds-app .ds-table-wrap.ds-table--narrow-stack .ds-table td { background: transparent; }
+}
+.ds-app .ds-table-wrap .ds-table tbody tr td { border-bottom: 0; }
+
+/* List + detail: a quiet search field (no fill; a subtle outline while focused)
+   and roomier rows. */
+.ds-app .ds-split-list .ds-actionbar .ds-input,
+.ds-app .ds-split-list .ds-actionbar .ds-input:hover { background: transparent; }
+.ds-app .ds-split-list .ds-actionbar .ds-input:focus-visible { background: transparent; outline: 0; box-shadow: inset 0 0 0 1px var(--ds-border-strong); }
+.ds-app .ds-split-list .ds-list-row { padding-block: 10px; }
+
+/* Tables: banded rows. No lines; every other row carries a faint tint and rows
+   read as rounded bands. */
+.ds-app .ds-table-wrap .ds-table tbody tr:nth-child(even) td { background: color-mix(in oklch, var(--ds-text) 3%, var(--ds-app-bg)); }
+.ds-app .ds-table-wrap .ds-table tbody tr:hover td { background: color-mix(in oklch, var(--ds-text) 6.5%, var(--ds-app-bg)); }
+.ds-app .ds-table-wrap .ds-table th { height: 30px; }
+.ds-app .ds-table-wrap .ds-table tbody tr:is([aria-selected="true"], [data-active]) td { background: color-mix(in oklch, var(--ds-accent) 12%, var(--ds-app-bg)); }
+@container ds-table (width < 480px) {
+  .ds-app .ds-table-wrap.ds-table--narrow-stack .ds-table :is(th, td) { border: 0; background: transparent; border-radius: 0 !important; }
+}

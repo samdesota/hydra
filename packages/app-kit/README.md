@@ -93,7 +93,7 @@ Installing the same bundle again creates an independent installation.
 ## App authoring
 
 The starter includes editable Solid components, styles, notes and workspace
-files. Apps supply their own widgets; no component library is imposed.
+files, built with the app UI kit.
 
 * `app.json`: stable package identity, version, frontend and server entries.
 * `model.ts`: tables, named read registry and client command contracts.
@@ -111,8 +111,36 @@ files. Apps supply their own widgets; no component library is imposed.
   user's connected models (see below).
 * `@hydra/app-kit/solid`: `createGatewayQuery`, `createCommandDispatcher` and
   `createFunctionStream`.
+* `@hydra/app-kit/ui`: Hydra's app design system (see below).
 * `@hydra/app-kit/router`: `HydraRouter`, a `@solidjs/router` `MemoryRouter` whose
   route is saved in the tab or card URL (`hydra-app://<installation-id>/<route>`).
+
+### UI kit
+
+`@hydra/app-kit/ui` (sources in `ui/`) is the app design system: components,
+layouts and a table in the "paper" design language (one sheet, no borders or
+dividers, whitespace and soft washes for structure, a two-line alignment
+system), sized for sidebar panes and whiteboard cards. Layouts use container
+queries on the app's width.
+
+Tokens and icons are shared with the browser shell: `ui/foundation/tokens.css`
+and `ui/foundation/icons.tsx` are the single source, and
+`packages/browser/ui/design-system` imports them. Components stay separate:
+the shell's are dense browser chrome; the kit's are what agent-built apps
+depend on and must not change with shell refactors. `paper.css` layers the
+paper look over the base components.
+
+`AppFrame` sends the shell's resolved theme and workspace hue with the connect
+message and again when they change; the bootstrap sets `data-theme` and
+`--ds-hue` on the app document, so the kit (and app CSS using `--ds-*` tokens)
+follows Hydra live.
+
+Review it in the sandbox: `npm run design --workspace=@hydra/app-kit`
+(http://127.0.0.1:4317/) renders every component and layout at 360–800px in
+both themes, framed by a mock Hydra title bar. `node
+packages/app-kit/tools/design-screenshots.mjs` (after `npm run design:build`)
+captures it in headless Hydra and checks split view, nav bar, table, search
+field and alignment behaviour.
 
 ### Routing
 

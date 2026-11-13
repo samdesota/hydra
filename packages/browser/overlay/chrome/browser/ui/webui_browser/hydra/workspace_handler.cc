@@ -2,6 +2,7 @@
 #include "chrome/browser/ui/webui_browser/hydra/workspace_handler.h"
 #include "chrome/browser/ui/webui_browser/hydra/launcher_handler.h"
 #include "chrome/browser/ui/webui_browser/hydra/agent_worker.h"
+#include "chrome/browser/ui/webui_browser/hydra/app_preview_host.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/ui/webui_browser/hydra/whiteboard_links.h"
 #include "ui/display/screen.h"
@@ -38,14 +39,18 @@ AgentWorker::AgentWorker(base::FilePath profile,
                          base::RepeatingCallback<void(std::string)> event)
     : profile_(std::move(profile)), event_(std::move(event)) {}
 AgentWorker::~AgentWorker() { Stop(); }
-AgentWorkerOwner::AgentWorkerOwner(Profile* profile) {
+AgentWorkerOwner::AgentWorkerOwner(Profile* profile) : profile_(profile) {
   worker = base::SequenceBound<AgentWorker>(
       base::ThreadPool::CreateSequencedTaskRunner(
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
            base::TaskShutdownBehavior::BLOCK_SHUTDOWN}),
       profile->GetPath(), base::BindPostTaskToCurrentDefault(base::BindRepeating(
           [](base::WeakPtr<AgentWorkerOwner> owner, std::string event) {
-            if (owner) owner->events.Notify(event);
+            if (!owner) return;
+            // The worker asks for its hidden app preview renderer.
+            if (event.find("\"previewHost\"") != std::string::npos)
+              WakeAppPreviewHost(owner->profile_);
+            owner->events.Notify(event);
           }, weak_factory_.GetWeakPtr())));
 }
 AgentWorkerOwner::~AgentWorkerOwner() = default;

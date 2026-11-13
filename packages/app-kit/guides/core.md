@@ -414,12 +414,33 @@ opens it in a new Hydra browser tab. The app itself never navigates away.
    consistent copy of the existing database/assets. It returns a validation ID.
    Tests must leave source unchanged. Fix diagnostics in the working copy and
    validate again. No tests means none were run, not proof of behavior.
-6. `apps_preview({workspaceId, validationId})` exposes a disposable app view and
-   visible UI diagnostics. Its `operation` can also exercise `fetch`, `dispatch`,
-   `call` (`{name, input}` for server functions), `stream` (`{name, input}` for
-   streaming functions; returns all chunks and the result) and the `assets.*` APIs with `input`. Preview writes never affect live data.
-   Do not claim visual verification when no preview is visible; these diagnostics
-   are not screenshots or a complete interaction test.
+6. `apps_preview({workspaceId, validationId})` renders the candidate in Hydra's
+   hidden preview renderer. The user never sees it and it is not placed on the
+   whiteboard; each working copy keeps one preview that every validation updates
+   in place (with fresh disposable data). Its route, size, theme and UI state (an
+   open dialog, typed text) persist between calls, even while other previews run,
+   until `reset: true`, a new validation reloads it, or a long idle period frees
+   the renderer. If `apps_validate` fails, the preview stays so `apps_logs` can show
+   the failure, but `apps_preview` needs a passing validation again.
+   - `inspect` (default) returns the visible text, controls and UI errors.
+   - `screenshot` returns a PNG of the app. **Look at screenshots** to check layout,
+     spacing, clipping and both themes before publishing; pass `width`/`height`
+     (starts at 900 × 760 and keeps the last size; try a narrow 360 too), `route` and `theme`.
+   - `click` (`target`), `type` (`target`, `text`, `submit?`) and `press` (`key`)
+     drive the running preview. `target` is a CSS selector or the control's visible
+     text or label. Add `screenshot: true` to capture the result. `reset: true`
+     reopens the app from scratch.
+   - `fetch`, `dispatch`, `call` (`{name, input}` for server functions), `stream`
+     (`{name, input}` for streaming functions; returns all chunks and the result)
+     and the `assets.*` APIs exercise the backend with `input`.
+   Preview writes never affect live data. Report what you verified visually; text
+   reports alone are not visual verification.
+   `apps_logs({workspaceId})` returns the preview's console output and errors;
+   `apps_logs({installationId})` returns a live app's. Filter with `target`:
+   `backend` (server code console, failed commands/functions, startup and
+   migration errors), `frontend` (the app document's console and uncaught
+   errors; a live app reports these only while a card or tab shows it) or `all`.
+   Pass the returned `next` as `since` to read only new entries.
 7. `apps_apply({workspaceId, validationId})` publishes the exact validated source,
    only if the source and installed base still match. Any edit needs revalidation.
    A stale base needs a fresh checkout, deliberate patch reconciliation and new

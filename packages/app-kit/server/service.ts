@@ -12,6 +12,7 @@ import {openApp} from './host.ts';
 import type {AppAI} from './definition.ts';
 import {clearQuarantine, linkHostPackages} from '../tools/dependencies.mjs';
 import {runNpm} from './npm.mjs';
+import {createAppLogs, type LogQuery} from './logs.ts';
 
 export type InstalledApp = {id: string; manifest: AppManifest; icon?: AppIcon};
 const recordSchema = z.object({id: identifier, manifest: manifestSchema, revision: z.uuid(), preview: z.boolean().optional(), displayName: z.string().trim().min(1).max(100).optional(), icon: appIconSchema.optional()});
@@ -22,13 +23,20 @@ const requestSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('open'), id: identifier}),
   z.object({type: z.literal('close'), capability: z.uuid()}),
   z.object({type: z.literal('call'), capability: z.uuid(), operation: z.string().max(100), input: z.string().max(32 * 1024 * 1024)}),
+  // The hidden preview renderer (a privileged shell page) pulls queued commands and posts results.
+  z.object({type: z.literal('previewHost.next')}).strict(),
+  z.object({type: z.literal('previewHost.result'), id: z.uuid(), result: z.unknown().optional(), error: z.string().max(4000).optional()}).strict(),
 ]);
+const logReport = z.object({entries: z.array(z.object({level: z.enum(['debug', 'info', 'warn', 'error']), message: z.string().max(8000), time: z.number().optional()}).strict()).max(50)}).strict();
+export type PreviewHostCommand = {app: string; route?: string; width?: number; height?: number; theme?: 'light' | 'dark'; reset?: boolean; capture?: boolean;
+  act?: {type: 'click' | 'type' | 'press'; target?: string; text?: string; key?: string; submit?: boolean}};
+type AppEventNotice = {capability?: string; subscription?: number; refresh?: boolean; appId?: string; appearance?: AppAppearance; previewHost?: boolean; previewClosed?: string};
 // Requests come exclusively from the privileged shell through the native pipe.
 // App renderers never receive this API or their capability's bearer token.
 // Streaming function limits. Output the app has not read yet is buffered here;
 // a stream whose reader stops draining it is stopped rather than growing forever.
 export const streamLimits = {perView: 8, bufferBytes: 4 * 1024 * 1024, maxDurationMs: 15 * 60 * 1000};
-export async function createAppService(directory: string, notify: (event: {capability?: string; subscription?: number; refresh?: boolean; appId?: string; appearance?: AppAppearance}) => void = () => {}, options: {ai?: AppAI} = {}) {
+export async function createAppService(directory: string, notify: (event: AppEventNotice) => void = () => {}, options: {ai?: AppAI; previewHostTimeouts?: {pickup: number; total: number}} = {}) {
   const records = new Map<string, z.infer<typeof recordSchema>>();
   const runtimes = new Map<string, Awaited<ReturnType<typeof openApp>>>();
   const capabilities = new Map<string, {id: string; touched: number}>();
@@ -37,6 +45,12 @@ export async function createAppService(directory: string, notify: (event: {capab
   // clear their buffered batch on each read, and finish after the final batch.
   type Subscription = {stop: () => void; value?: string; dirty: boolean; read?: () => {value: string; finished: boolean}; stream?: boolean};
   const subscriptions = new Map<string, Map<number, Subscription>>();
+  const logs = createAppLogs();
+  // Commands for the hidden preview renderer. Hydra's browser keeps an offscreen
+  // shell page that renders previews; it is woken by an event and pulls work.
+  const hostQueue: {id: string; command: PreviewHostCommand}[] = [];
+  const hostWaiting = new Map<string, {resolve: (value: unknown) => void; reject: (error: Error) => void; picked: () => void}>();
+  const hostTimeouts = options.previewHostTimeouts ?? {pickup: 15_000, total: 90_000};
   function revoke(capability: string) {
     for (const entry of subscriptions.get(capability)?.values() ?? []) entry.stop();
     subscriptions.delete(capability); previews.delete(capability); capabilities.delete(capability);
@@ -91,8 +105,12 @@ export async function createAppService(directory: string, notify: (event: {capab
         await symlink(modules, dependencies);
       } else await linkHostPackages(dependencies, modules);
       await checkNative(record);
-      const {default: definition} = await import(pathToFileURL(path.join(packagePath(record), 'server.mjs')).href);
-      value = await openApp({definition, manifest: record.manifest, directory: path.join(directory, 'instances'), installationId: record.id, ai: options.ai});
+      try {
+        value = await logs.capture(record.id, async () => {
+          const {default: definition} = await import(pathToFileURL(path.join(packagePath(record), 'server.mjs')).href);
+          return openApp({definition, manifest: record.manifest, directory: path.join(directory, 'instances'), installationId: record.id, ai: options.ai});
+        });
+      } catch (error) {logs.add(record.id, 'backend', 'error', `App startup failed: ${errorText(error)}`); throw error;}
       runtimes.set(record.id, value);
     }
     return value;
@@ -162,7 +180,10 @@ export async function createAppService(directory: string, notify: (event: {capab
           if (hadData) await cp(backup, instance, {recursive: true});
           await rm(journal, {force: true});
         }
-        await rm(destination, {recursive: true, force: true}); throw error;
+        await rm(destination, {recursive: true, force: true});
+        // A new preview never got an identity; let preview() report its output.
+        if (input.preview && !previous && error instanceof Error) Object.assign(error, {attemptedId: record.id});
+        throw error;
       } finally {
         // Leave a journal intact if restoration itself failed; startup retries it.
         if (committed) await rm(journal, {force: true});
@@ -181,15 +202,31 @@ export async function createAppService(directory: string, notify: (event: {capab
       return {...publicRecord(record), code, css, capability, bootstrap: await readFile(path.join(packagePath(record), 'bootstrap.js'), 'utf8')};
     }
     if (input.type === 'close') {revoke(input.capability); return null;}
+    if (input.type === 'previewHost.next') {
+      const commands = hostQueue.splice(0);
+      for (const {id} of commands) hostWaiting.get(id)?.picked();
+      return commands;
+    }
+    if (input.type === 'previewHost.result') {
+      const waiting = hostWaiting.get(input.id); if (!waiting) return null;
+      if (input.error !== undefined) waiting.reject(new Error(input.error)); else waiting.resolve(input.result ?? null);
+      return null;
+    }
     const binding = capabilities.get(input.capability);
     if (!binding) throw new Error('App view expired or was updated. Reopen the app.');
     binding.touched = Date.now();
     const record = records.get(binding.id)!;
-    const host = await runtime(record), args = parseWire(input.input) as any;
+    const args = parseWire(input.input) as any;
     if (input.operation === 'preview.report') {
       const value = z.object({text: z.string().max(12000), controls: z.array(z.object({tag: z.string().max(20), name: z.string().max(200), label: z.string().max(200)})).max(80), errors: z.array(z.string().max(1000)).max(10)}).strict().parse(args);
       previews.set(input.capability, {...value, updatedAt: Date.now()}); return stringifyWire(null);
     }
+    if (input.operation === 'logs.report') {
+      for (const entry of logReport.parse(args).entries) logs.add(record.id, 'frontend', entry.level, entry.message);
+      return stringifyWire(null);
+    }
+    const host = await runtime(record);
+    return logs.capture(record.id, async () => {
     if (['subscribe', 'unsubscribe', 'subscription.read', 'stream'].includes(input.operation)) {
       if (!Number.isSafeInteger(args?.subscription) || args.subscription < 1) throw new Error('Invalid subscription');
       let views = subscriptions.get(input.capability);
@@ -228,6 +265,7 @@ export async function createAppService(directory: string, notify: (event: {capab
         const timer = setTimeout(() => controller.abort(new Error('Stream exceeded its time limit')), streamLimits.maxDurationMs); timer.unref?.();
         void running.then(value => {result = value;}, (failure: unknown) => {
           error = failure instanceof Error ? failure.message : String(failure);
+          if (!controller.signal.aborted) logs.add(record.id, 'backend', 'error', `stream ${args.name} failed: ${errorText(failure)}`);
         }).finally(() => {
           clearTimeout(timer);
           if (controller.signal.aborted && !error) error = controller.signal.reason instanceof Error ? controller.signal.reason.message : 'Stream cancelled';
@@ -248,8 +286,15 @@ export async function createAppService(directory: string, notify: (event: {capab
       } catch (error) {views.delete(args.subscription); throw error;}
       return stringifyWire(null);
     }
-    return stringifyWire(await host.call(input.operation, args));
+    try {return stringifyWire(await host.call(input.operation, args));}
+    catch (error) {
+      const name = typeof args?.name === 'string' ? ` ${args.name}` : typeof args?.command === 'string' ? ` ${args.command}` : '';
+      logs.add(record.id, 'backend', 'error', `${input.operation}${name} failed: ${errorText(error)}`);
+      throw error;
+    }
+    });
   }
+  function errorText(error: unknown) {return error instanceof Error ? error.stack || error.message : String(error);}
   function serial<T>(action: () => Promise<T>): Promise<T> {const result = tail.then(action); tail = result.catch(() => {}); return result;}
   async function pause(id: string) {
     const keys = [...capabilities].filter(([, entry]) => entry.id === id).map(([key]) => key);
@@ -265,36 +310,65 @@ export async function createAppService(directory: string, notify: (event: {capab
       if (!await access(path.join(packagePath(record), 'source')).then(() => true, () => false)) throw new Error('This legacy installation has no saved source. Import its original project before editing.');
       await copySource(path.join(packagePath(record), 'source'), destination); return publicRecord(record);
     });},
-    preview(bundle: string, baseId?: string, expectedRevision?: string) {return serial(async () => {
+    // `reuse` updates an existing preview installation in place: its identity
+    // stays stable and open views (the hidden renderer) refresh with the new code.
+    // A candidate that fails seeding or startup stays installed so its logs remain
+    // readable; the error carries `previewId`. Only discardPreview removes it.
+    preview(bundle: string, baseId?: string, expectedRevision?: string, reuse?: string) {return serial(async () => {
       let resume: (() => void) | undefined;
       const base = baseId ? records.get(baseId) : undefined;
       if (baseId && (!base || base.revision !== expectedRevision)) throw new Error('App changed since checkout');
-      if (base && base.manifest.id !== JSON.parse(await readFile(path.join(bundle, 'manifest.json'), 'utf8')).id) throw new Error('An update must keep the same app ID');
-      // Reserve a preview identity first, then seed its data while the live host
-      // is closed. Copy DB and assets together under the service request queue.
-      const preview = await handle({type: 'install', directory: bundle, preview: true});
-      const id = (preview as InstalledApp).id;
-      try {
-        await pause(id);
-        if (base) {
-          resume = await pause(base.id);
-          await rm(path.join(directory, 'instances', id), {recursive: true, force: true});
-          const source = path.join(directory, 'instances', base.id);
-          if (await access(source).then(() => true, () => false)) await cp(source, path.join(directory, 'instances', id), {recursive: true});
-          await runtime(records.get(id)!);
+      const appId = JSON.parse(await readFile(path.join(bundle, 'manifest.json'), 'utf8')).id;
+      if (base && base.manifest.id !== appId) throw new Error('An update must keep the same app ID');
+      const previous = reuse ? records.get(reuse) : undefined;
+      const replace = previous?.preview && previous.manifest.id === appId ? previous : undefined;
+      const failed = (error: unknown, id: string | undefined) => {
+        if (id && records.get(id)?.preview) {
+          logs.add(id, 'backend', 'error', `Validation failed: ${error instanceof Error ? error.message : String(error)}`);
+          if (error instanceof Error) Object.assign(error, {previewId: id});
         }
-        return publicRecord(records.get(id)!);
-      } catch (error) {
-        await pause(id); const failed = records.get(id)!; records.delete(id);
-        await rm(packagePath(failed), {recursive: true, force: true});
-        await rm(path.join(registry, id + '.json'), {force: true});
-        await rm(path.join(directory, 'instances', id), {recursive: true, force: true});
-        throw error;
-      } finally {resume?.();}
+        return error;
+      };
+      // Each candidate starts from fresh data (or a fresh live-data copy), as before.
+      let refresh: (() => void) | undefined;
+      try {
+        if (replace) {refresh = await pause(replace.id); await rm(path.join(directory, 'instances', replace.id), {recursive: true, force: true});}
+        // Reserve a preview identity first, then seed its data while the live host
+        // is closed. Copy DB and assets together under the service request queue.
+        let id: string;
+        try {id = ((await handle({type: 'install', directory: bundle, preview: true, ...(replace ? {id: replace.id} : {})})) as InstalledApp).id;}
+        catch (error) {
+          const attempted = (error as {attemptedId?: string}).attemptedId;
+          if (attempted && error instanceof Error) {
+            const output = logs.read(attempted, {target: 'backend', limit: 20}).entries.map(entry => `[${entry.level}] ${entry.message}`);
+            logs.clear(attempted);
+            if (output.length) error.message += `\nStartup output:\n${output.join('\n')}`;
+          }
+          throw failed(error, replace?.id);
+        }
+        // The replaced revision's package is no longer referenced, whatever follows.
+        if (replace && replace.revision !== records.get(id)!.revision) await rm(packagePath(replace), {recursive: true, force: true});
+        if (replace) logs.add(id, 'backend', 'info', 'Preview updated to a new validated candidate; data was reset.');
+        try {
+          await pause(id);
+          if (base) {
+            resume = await pause(base.id);
+            await rm(path.join(directory, 'instances', id), {recursive: true, force: true});
+            const source = path.join(directory, 'instances', base.id);
+            if (await access(source).then(() => true, () => false)) await cp(source, path.join(directory, 'instances', id), {recursive: true});
+            await runtime(records.get(id)!);
+          }
+          return publicRecord(records.get(id)!);
+        } catch (error) {
+          await pause(id); throw failed(error, id);
+        }
+      } finally {resume?.(); refresh?.();}
     });},
     discardPreview(id: string) {return serial(async () => {
       const record = records.get(id); if (!record?.preview) return;
-      await pause(id); records.delete(id);
+      await pause(id); records.delete(id); logs.clear(id);
+      // The hidden renderer unmounts it (this event does not wake the renderer).
+      notify({previewClosed: id});
       await rm(path.join(registry, id + '.json'), {force: true});
       await rm(path.join(directory, 'instances', id), {recursive: true, force: true});
       await rm(packagePath(record), {recursive: true, force: true});
@@ -302,7 +376,34 @@ export async function createAppService(directory: string, notify: (event: {capab
     inspectPreview(id: string) {
       return [...previews.entries()].filter(([capability]) => capabilities.get(capability)?.id === id).map(([, report]) => report).sort((a, b) => b.updatedAt - a.updatedAt)[0];
     },
-    request(input: unknown) {return serial(() => handle(input));},
+    request(input: unknown) {
+      // Renderer pulls are immediate and never wait behind long app installs.
+      const type = (input as {type?: unknown})?.type;
+      if (type === 'previewHost.next' || type === 'previewHost.result') return handle(input);
+      return serial(() => handle(input));
+    },
+    /** Recent console output and errors recorded for an installation (live or preview). */
+    logs(id: string, query?: LogQuery) {
+      if (!records.has(id)) throw new Error('App installation not found');
+      return logs.read(id, query);
+    },
+    /**
+     * Ask the hidden preview renderer in Hydra's browser to show `command.app`
+     * and optionally act on it or capture it. Rejects when no browser picks up
+     * the command (for example in a headless test or an old native build).
+     */
+    renderPreview(command: PreviewHostCommand): Promise<unknown> {
+      const id = randomUUID();
+      return new Promise((resolve, reject) => {
+        let pickup: ReturnType<typeof setTimeout> | undefined;
+        const finish = () => {clearTimeout(pickup); clearTimeout(total); hostWaiting.delete(id); const index = hostQueue.findIndex(entry => entry.id === id); if (index >= 0) hostQueue.splice(index, 1);};
+        const total = setTimeout(() => {finish(); reject(new Error('The hidden preview renderer did not finish in time. Check apps_logs for frontend errors and try again.'));}, hostTimeouts.total);
+        pickup = setTimeout(() => {finish(); reject(new Error('Hydra’s hidden preview renderer is unavailable. It needs a current native Hydra build with the browser running; backend preview operations still work.'));}, hostTimeouts.pickup);
+        hostWaiting.set(id, {resolve: value => {finish(); resolve(value);}, reject: error => {finish(); reject(error);}, picked: () => {clearTimeout(pickup); pickup = undefined;}});
+        hostQueue.push({id, command});
+        try {notify({previewHost: true});} catch (error) {hostWaiting.get(id)?.reject(error as Error);}
+      });
+    },
     async close() {await tail; closed = true; for (const key of capabilities.keys()) revoke(key); await Promise.all([...runtimes.values()].map(value => value.close())); runtimes.clear();},
   };
 }

@@ -69,6 +69,10 @@ async function start() {
     const {startExternalLinkChooser} = await import('./external-link-chooser');
     return startExternalLinkChooser();
   }
+  if (location.pathname === '/app-preview-host') {
+    const {startAppPreviewHost} = await import('./app-preview-host');
+    return startAppPreviewHost();
+  }
   // The shell is a fixed viewport; only its nested lists and embedded pages scroll.
   for (const element of [document.documentElement, document.body]) {
     element.style.overflow = 'clip';

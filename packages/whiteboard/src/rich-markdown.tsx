@@ -5,7 +5,7 @@ import {addTableRow, backspaceTableRow, changeColumn, removeTableRow, tableCell}
 import {tableColumnButtons} from './table-column-buttons';
 import {createEffect, onCleanup, onMount} from 'solid-js';
 import {deleteImageRow, insertImages, insertMarkdown, pasteMarkdown, type MarkdownControls} from './markdown-insert';
-import {dropPosition, imageView} from './markdown-image-view';
+import {dropPosition, imageView, type ImageDrag} from './markdown-image-view';
 import type {ImageResolver} from './markdown-image';
 import {EditorState, NodeSelection, TextSelection} from 'prosemirror-state';
 import {EditorView} from 'prosemirror-view';
@@ -38,11 +38,12 @@ function applyOutsideText(view: EditorView, text: string) {
 }
 const outsideText = 'wb-outside-text';
 
-export function RichMarkdown(props: {text: string; onChange: (text: string) => void; onReady?: (controls: MarkdownControls | undefined) => void; resolveImage: ImageResolver; onImages?: (files: File[]) => void}) {
+export function RichMarkdown(props: {text: string; onChange: (text: string) => void | Promise<void>; onImageDrag?: ImageDrag; onError?: (error: unknown) => void; onReady?: (controls: MarkdownControls | undefined) => void; resolveImage: ImageResolver; onImages?: (files: File[]) => void}) {
   let host!: HTMLDivElement;
   let dropLine!: HTMLDivElement;
   let view: EditorView | undefined;
   let local = props.text;
+  let saved = Promise.resolve();
   // Saved text arrives after the editor may have moved on. Recognize those echoes
   // so they are not mistaken for agent edits and undo newer typing.
   const sent: string[] = [];
@@ -62,11 +63,11 @@ export function RichMarkdown(props: {text: string; onChange: (text: string) => v
           Enter: chainCommands(addTableRow, splitListItem(schema.nodes.list_item)), Tab: sinkListItem(schema.nodes.list_item), 'Shift-Tab': liftListItem(schema.nodes.list_item)}),
         keymap(baseKeymap), history(), tableParagraphs(),
       ]}),
-      nodeViews: {image: imageView(props.resolveImage)},
+      nodeViews: {image: imageView(props.resolveImage, props.onImageDrag)},
       attributes: {class: 'wb-markdown wb-rich-editor', spellcheck: 'true', role: 'textbox', 'aria-label': 'Markdown card', 'aria-multiline': 'true', 'data-placeholder': 'Write a thought…'},
       dispatchTransaction(transaction) {
         view!.updateState(view!.state.apply(transaction));
-        if (transaction.docChanged && !transaction.getMeta(outsideText)) {local = serializer.serialize(view!.state.doc); sent.push(local); props.onChange(local);}
+        if (transaction.docChanged && !transaction.getMeta(outsideText)) {local = serializer.serialize(view!.state.doc); sent.push(local); saved = Promise.resolve(props.onChange(local)); void saved.catch(error => props.onError?.(error));}
       },
       clipboardTextSerializer: slice => serializer.serialize(schema.nodes.doc.create(null, slice.content)),
       // Read plain Markdown from the clipboard without parsing arbitrary HTML in Hydra's privileged shell.
@@ -112,6 +113,7 @@ export function RichMarkdown(props: {text: string; onChange: (text: string) => v
     }, insertImages(images, at) {
       view!.dispatch(insertImages(view!.state, images, at));
       view!.focus();
+      return saved;
     }, previewDrop(point) {
       dropLine.hidden = !point;
       if (!point) return;

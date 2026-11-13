@@ -8,7 +8,7 @@ import {parser, schema} from './markdown-schema';
 
 export type MarkdownElement = 'paragraph' | 'heading' | 'subheading' | 'bullet_list' | 'ordered_list' | 'blockquote' | 'code_block' | 'horizontal_rule' | 'table';
 export type MarkdownInsertion = {element: MarkdownElement; columns?: number; rows?: number};
-export type MarkdownControls = {activate(x: number, y: number): void; spelling(x: number, y: number): SpellingTarget | undefined; correct(target: SpellingTarget, value: string): void; insert(value: MarkdownInsertion): void; insertImages(images: MarkdownImage[], at?: number): void; previewDrop(point?: {x: number; y: number}): number | undefined; column(): TableContext | undefined; changeColumn(action: ColumnAction): void; changeRow(action: RowAction): void};
+export type MarkdownControls = {activate(x: number, y: number): void; spelling(x: number, y: number): SpellingTarget | undefined; correct(target: SpellingTarget, value: string): void; insert(value: MarkdownInsertion): void; insertImages(images: MarkdownImage[], at?: number): Promise<void>; previewDrop(point?: {x: number; y: number}): number | undefined; column(): TableContext | undefined; changeColumn(action: ColumnAction): void; changeRow(action: RowAction): void};
 
 // Place blocks after the selected top-level block, or at a top-level boundary,
 // keeping lists and tables intact. An empty paragraph is a placeholder to replace.

@@ -3,6 +3,7 @@ import type {IntegrationCardRenderer} from '../../integrations/src/ui';
 import type {SpellingCheck, SpellingTarget} from './spelling';
 import {newMindmap} from './mindmap';
 import type {TableContext} from './markdown-table';
+import type {ImageDrag} from './markdown-image-view';
 import type {MarkdownControls} from './markdown-insert';
 import {dropMemberships, groupBounds, intersects, selectionRect, type Rect} from './selection';
 import type {Change} from './schema';
@@ -49,6 +50,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   const [selectedGroup, setSelectedGroup] = createSignal<string>();
   const [marquee, setMarquee] = createSignal<Rect>();
   const [moving, setMoving] = createSignal<{ids: string[]; dx: number; dy: number}>();
+  const [extractedImage, setExtractedImage] = createSignal<Card>();
   const [dropGroups, setDropGroups] = createSignal<string[]>([]);
   const [bounds, setBounds] = createSignal<Record<string, Rect>>({});
   const selectedIds = () => selected().filter(id => props.board.cards.some(card => card.id === id));
@@ -77,12 +79,25 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
     event.preventDefault(); event.stopPropagation(); cancelPan?.();
     setSelected(ids);
     const startCards = props.board.cards.filter(card => ids.includes(card.id)).map(card => ({...card, ...bounds()[card.id]}));
+    const image = !wholeGroup && startCards.length === 1 && startCards[0].kind === 'image' ? startCards[0] : undefined;
+    let imageTarget: MarkdownControls | undefined, imagePosition: number | undefined;
     const targets = (props.board.groups || []).filter(group => !group.cardIds.every(id => ids.includes(id))).map(group => ({id: group.id, ...groupBounds(group.cardIds.flatMap(id => {const card = props.board.cards.find(card => card.id === id); return card ? [bounds()[id] || card] : [];}))}));
     const hoverTimers = new Map<string, ReturnType<typeof setTimeout>>();
     const memberships = (dx: number, dy: number) => wholeGroup ? [] : dropMemberships(startCards.map(card => ({...card, x: card.x + dx, y: card.y + dy})), targets);
     const move = (next: PointerEvent) => {
       const dx = (next.clientX - origin.x) / zoom(), dy = (next.clientY - origin.y) / zoom();
       setMoving({ids, dx, dy});
+      if (image?.assetId) {
+        // Look beneath the pointer shield and dragged card, within the board's shadow root.
+        const root = viewport.getRootNode() as Document | ShadowRoot;
+        const target = root.elementsFromPoint(next.clientX, next.clientY)
+          .map(element => element.closest<HTMLElement>('.wb-card'))
+          .find(card => card && viewport.contains(card) && !ids.includes(card.dataset.cardId!));
+        const editor = target ? markdownEditors.get(target.dataset.cardId!) : undefined;
+        if (imageTarget !== editor) imageTarget?.previewDrop();
+        imageTarget = editor;
+        imagePosition = editor?.previewDrop({x: next.clientX, y: next.clientY});
+      }
       const candidates = new Set(memberships(dx, dy).filter(member => !props.board.groups?.find(group => group.id === member.groupId)?.cardIds.includes(member.cardId)).map(member => member.groupId));
       for (const [id, timer] of hoverTimers) if (!candidates.has(id)) {clearTimeout(timer); hoverTimers.delete(id);}
       setDropGroups(previous => previous.filter(id => candidates.has(id)));
@@ -95,6 +110,15 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       setDropGroups([]);
       // The repository supplies the optimistic preview after dispatch.
       setMoving(undefined);
+      imageTarget?.previewDrop();
+      if (commit && imageTarget && image?.assetId) {
+        try {
+          await imageTarget.insertImages([{assetId: image.assetId, alt: image.content}], imagePosition);
+          if (props.onChange) await change({type: 'removeCard', id: props.board.id, cardId: image.id});
+          else props.onDelete?.(image.id);
+        } catch (error) {props.report?.(error);}
+        return;
+      }
       if (!commit || !delta || (!delta.dx && !delta.dy)) return;
       if (props.onChange) await change({type: 'moveCards', id: props.board.id, cardIds: ids, dx: delta.dx, dy: delta.dy, memberships: wholeGroup ? undefined : memberships(delta.dx, delta.dy)});
       else try {
@@ -102,6 +126,31 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       } catch (error) {props.report?.(error);}
     }});
   }
+  const extractImage: ImageDrag = (event, image, remove) => {
+    if (props.readonly || fullscreen() || !props.onChange) return;
+    event.preventDefault(); event.stopPropagation(); cancelPan?.();
+    const boardId = props.board.id;
+    let destination: Card | undefined;
+    const move = (next: PointerEvent) => {
+      const root = viewport.getRootNode() as Document | ShadowRoot;
+      const elements = root.elementsFromPoint(next.clientX, next.clientY);
+      const inside = elements.includes(viewport);
+      const overCard = elements.some(element => element.closest('.wb-card,.wb-toolbar'));
+      destination = inside && !overCard ? {id: crypto.randomUUID(), kind: 'image', assetId: image.assetId, content: image.alt || '',
+        ...worldPoint(next), width: 340, height: 300} : undefined;
+      setExtractedImage(destination);
+    };
+    move(event);
+    cancelPan = pointerDrag(event, {target: viewport, cursor: 'grabbing', move, finish: async commit => {
+      setExtractedImage(undefined);
+      if (!commit || !destination || props.board.id !== boardId) return;
+      try {
+        // Save the destination before removing the source so a failed write cannot lose the image.
+        await props.onChange!({type: 'putCard', id: boardId, card: destination});
+        remove();
+      } catch (error) {props.report?.(error);}
+    }});
+  };
   function groupDragStart(event: PointerEvent, ids: string[], groupId: string) {
     if (props.readonly || fullscreen() || event.button !== 0 || (event.target as HTMLElement).closest('input,button')) return;
     event.preventDefault(); event.stopPropagation(); cancelPan?.(); viewport.focus({preventScroll: true}); setSelected(ids); setSelectedGroup(groupId);
@@ -251,7 +300,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       try {images.push({assetId: (await props.uploadImage!(file)).id, alt: file.name.replace(/\.[^.]+$/, '')});}
       catch (error) {props.report?.(error);}
     }
-    if (images.length) markdownEditors.get(id)?.insertImages(images, at);
+    if (images.length) await markdownEditors.get(id)?.insertImages(images, at).catch(error => props.report?.(error));
   }
   async function exportBoard() {
     try {
@@ -346,6 +395,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
           </div>;
         }}</For>
         <For each={props.board.cards.map(card => card.id)}>{id => <BoardCard card={displayedCard(props.board.cards.find(card => card.id === id)!)} selected={selectedIds().includes(id) && !selectedGroups().some(group => group.id === selectedGroup() && group.cardIds.includes(id))}
+          onMarkdownImageDrag={props.onChange && !fullscreen() ? extractImage : undefined}
           onMarkdownImages={files => void insertImages(id, files)} onMarkdownReady={controls => {if (controls) markdownEditors.set(id, controls); else markdownEditors.delete(id);}}
           fullscreen={fullscreen() === id} obscured={!!fullscreen() && fullscreen() !== id}
           onFullscreen={() => setFullscreen(id)} onExitFullscreen={() => setFullscreen(undefined)} onCenter={() => centerCard(bounds()[id] || displayedCard(props.board.cards.find(card => card.id === id)!))}
@@ -357,6 +407,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
           onMove={(event, origin) => moveCards(event, selectedIds().includes(id) ? selectedIds() : [id], origin)}
           onBounds={rect => setBounds(previous => {const old = previous[id]; return old && old.x === rect.x && old.y === rect.y && old.width === rect.width && old.height === rect.height ? previous : {...previous, [id]: rect};})} board={props.board} resolveFile={props.resolveFile} zoom={zoom()} readonly={props.readonly} conversation={props.conversation} browser={props.browser} integration={props.integration} app={props.app} appIcon={props.appIcon} manageApp={props.manageApp} previewSource={props.previewSource}
           onExpand={() => {imageTrigger = viewport.querySelector(`[data-card-id="${id}"] [aria-label="Expand image"]`); setExpanded(id);}} onPatch={patch => props.onPatch!(id, patch)} onDelete={() => props.onChange ? removeSelection(id) : props.onDelete?.(id)} report={props.report}/>}</For>
+        <Show when={extractedImage()}>{card => <div class="wb-placement" style={{left: `${card().x}px`, top: `${card().y}px`, width: `${card().width}px`, height: `${card().height}px`}}><FileImage asset={props.board.assets.find(asset => asset.id === card().assetId)} resolveFile={props.resolveFile} alt={card().content}/></div>}</Show>
         <Show when={marquee()}>{rect => <div class="wb-marquee" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
         <Show when={placement()}>{rect => <div class="wb-placement" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
       </div>

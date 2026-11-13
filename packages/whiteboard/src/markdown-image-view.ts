@@ -1,19 +1,28 @@
+import {NodeSelection} from 'prosemirror-state';
+import {closeHistory} from 'prosemirror-history';
+import {deleteImageRow} from './markdown-insert';
+import type {MarkdownImage} from './markdown-image';
 import type {EditorView, NodeViewConstructor} from 'prosemirror-view';
 import {clampImageWidth, imageSource, parseImageSource, type ImageResolver} from './markdown-image';
 import {pointerDrag} from './pointer-drag';
 
 // Choose the boundary between top-level blocks nearest the pointer, so a dropped
 // image always becomes its own row instead of splitting a list or table.
-export function dropPosition(view: EditorView, x: number, y: number) {
-  const {doc} = view.state, found = view.posAtCoords({left: x, top: y});
-  if (!found) return doc.content.size;
-  const $pos = doc.resolve(found.pos);
-  if (!$pos.depth) return $pos.pos;
-  const block = view.nodeDOM($pos.before(1)) as HTMLElement | null, rect = block?.getBoundingClientRect();
-  return rect && y < rect.top + rect.height / 2 ? $pos.before(1) : $pos.after(1);
+export function dropPosition(view: EditorView, _x: number, y: number) {
+  // Geometry also works beneath the card-drag shield, where posAtCoords cannot
+  // hit the editor. Client rectangles already include canvas zoom and scrolling.
+  let position = view.state.doc.content.size;
+  view.state.doc.forEach((_node, offset) => {
+    if (position !== view.state.doc.content.size) return;
+    const block = view.nodeDOM(offset) as HTMLElement | null, rect = block?.getBoundingClientRect();
+    if (rect && y < rect.top + rect.height / 2) position = offset;
+  });
+  return position;
 }
 
-export function imageView(resolve: ImageResolver): NodeViewConstructor {
+export type ImageDrag = (event: PointerEvent, image: MarkdownImage, remove: () => void) => void;
+
+export function imageView(resolve: ImageResolver, onDrag?: ImageDrag): NodeViewConstructor {
   return (initial, view, getPos) => {
     let node = initial, loaded: string | undefined, cancelDrag: (() => void) | undefined;
     const dom = document.createElement('span'), image = document.createElement('img');
@@ -46,6 +55,39 @@ export function imageView(resolve: ImageResolver): NodeViewConstructor {
       const source = parseImageSource(node.attrs.src), pos = getPos();
       if (source && pos !== undefined) view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, {...node.attrs, src: imageSource(source.assetId, width)}));
     }
+    image.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || !onDrag) return;
+      event.preventDefault(); event.stopPropagation();
+      const pos = getPos();
+      if (pos === undefined) return;
+      view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
+      view.focus();
+      const start = {x: event.clientX, y: event.clientY};
+      const clear = () => {
+        image.removeEventListener('pointermove', move);
+        image.removeEventListener('pointerup', clear);
+        image.removeEventListener('pointercancel', clear);
+        if (image.hasPointerCapture(event.pointerId)) image.releasePointerCapture(event.pointerId);
+        cancelDrag = undefined;
+      };
+      const move = (next: PointerEvent) => {
+        if (Math.hypot(next.clientX - start.x, next.clientY - start.y) < 4) return;
+        clear();
+        const source = parseImageSource(node.attrs.src);
+        if (!source) return;
+        onDrag(next, {...source, alt: node.attrs.alt || ''}, () => {
+          const current = getPos();
+          if (current === undefined) return;
+          view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, current)));
+          if (!deleteImageRow(view.state, tr => view.dispatch(closeHistory(tr)))) view.dispatch(closeHistory(view.state.tr).deleteSelection());
+        });
+      };
+      image.setPointerCapture(event.pointerId);
+      image.addEventListener('pointermove', move);
+      image.addEventListener('pointerup', clear);
+      image.addEventListener('pointercancel', clear);
+      cancelDrag = clear;
+    });
     handle.addEventListener('pointerdown', event => {
       if (event.button !== 0) return;
       // Keep the gesture away from card dragging and board panning.
@@ -71,7 +113,7 @@ export function imageView(resolve: ImageResolver): NodeViewConstructor {
     render();
     return {dom,
       update(next) {if (next.type !== node.type) return false; node = next; render(); return true;},
-      stopEvent: event => handle.contains(event.target as Node),
+      stopEvent: event => handle.contains(event.target as Node) || (!!onDrag && event.type.startsWith('pointer') && event.target === image),
       ignoreMutation: () => true,
       destroy() {loaded = undefined; cancelDrag?.();},
     };

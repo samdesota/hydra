@@ -75,6 +75,81 @@ try {
   const widths = await evaluate(`(()=>{const image=${card}.querySelector('.wb-markdown-image').getBoundingClientRect(), row=${card}.querySelector('.wb-rich-editor > p').getBoundingClientRect();return [image.width,row.width]})()`);
   assert.ok(Math.abs(widths[0] - widths[1]) < 1, 'new images fill their row');
 
+  // Existing image cards embed through pointer dragging, without another upload.
+  const sourceId = await evaluate(`(async()=>{
+    const board=hydra.whiteboards.snapshot().find(board=>board.id==='${fixture.boardId}'), id=crypto.randomUUID();
+    await hydra.whiteboards.client.dispatch('change',{type:'putCard',id:board.id,card:{id,kind:'image',assetId:board.assets[0].id,content:'Existing image',x:650,y:80,width:300,height:180}});
+    return id;
+  })()`);
+  const source = `${root}.querySelector('[data-card-id="${sourceId}"]')`;
+  const boardState = () => evaluate(`hydra.whiteboards.snapshot().find(board=>board.id==='${fixture.boardId}')`);
+  await until('source image', () => evaluate(`!!${source}?.querySelector('img')?.naturalWidth`));
+  const beginImageDrag = async point => {
+    const start = await center(`[data-card-id="${sourceId}"] img`);
+    await mouse('mouseMoved', start);
+    await mouse('mousePressed', start, {button:'left',clickCount:1});
+    await mouse('mouseMoved', {x:start.x-10,y:start.y}, {button:'left',buttons:1});
+    await mouse('mouseMoved', point, {button:'left',buttons:1});
+  };
+  await beginImageDrag(dropPoint);
+  assert.equal(await evaluate(`${card}.querySelector('.wb-drop-line').hidden`), false);
+  for (const type of ['keyDown','keyUp']) await cdp.send('Input.dispatchKeyEvent', {type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27}, shell);
+  await mouse('mouseReleased', dropPoint, {button:'left',clickCount:1});
+  assert.equal(await evaluate(`${card}.querySelector('.wb-drop-line').hidden`), true);
+  assert.equal(await images(), 2);
+  assert.equal((await boardState()).cards.find(card=>card.id===sourceId).x, 650);
+
+  // Leaving Markdown clears the preview and commits an ordinary card move.
+  await beginImageDrag(dropPoint);
+  const outside = {x:1100,y:400};
+  await mouse('mouseMoved', outside, {button:'left',buttons:1});
+  assert.equal(await evaluate(`${card}.querySelector('.wb-drop-line').hidden`), true);
+  await mouse('mouseReleased', outside, {button:'left',clickCount:1});
+  await until('ordinary image move', async () => (await boardState()).cards.find(card=>card.id===sourceId).x !== 650);
+  await evaluate(`hydra.whiteboards.client.dispatch('change',{type:'patchCard',id:'${fixture.boardId}',cardId:'${sourceId}',patch:{x:650,y:80}})`);
+  await evaluate(`${root}.querySelector('[aria-label="Zoom out"]').click()`);
+  const zoomDrop = await evaluate(`(()=>{const r=${card}.querySelectorAll('.wb-rich-editor > p')[0].getBoundingClientRect();return {x:r.x+r.width/2,y:r.bottom-2}})()`);
+  const beforeEmbed = await content(), assetsBefore = (await boardState()).assets.length;
+  await beginImageDrag(zoomDrop);
+  assert.equal(await evaluate(`${card}.querySelector('.wb-drop-line').hidden`), false);
+  await shot('01a-card-drop-preview');
+  await mouse('mouseReleased', zoomDrop, {button:'left',clickCount:1});
+  await until('existing image embedded', async () => await images() === 3 && (await content()).includes('Existing image'));
+  const embedded = await content(), boardAfter = await boardState();
+  assert.ok(embedded.indexOf('Roast') < embedded.indexOf('Existing image') && embedded.indexOf('Existing image') < embedded.indexOf('Dropped one'), embedded);
+  assert.equal(boardAfter.assets.length, assetsBefore);
+  await until('source card removed', async () => !(await boardState()).cards.some(card=>card.id===sourceId));
+  assert.equal(await evaluate(`${card}.querySelector('.wb-drop-line').hidden`), true);
+  await shot('01b-card-embedded');
+  // Drag the embedded image back onto empty canvas, first cancelling and then committing.
+  const beginEmbeddedDrag = async point => {
+    const start = await center(`[data-card-id="${fixture.cardId}"] .wb-markdown-image img[alt="Existing image"]`);
+    await mouse('mouseMoved', start);
+    await mouse('mousePressed', start, {button:'left',clickCount:1});
+    await mouse('mouseMoved', {x:start.x+10,y:start.y}, {button:'left',buttons:1});
+    await mouse('mouseMoved', point, {button:'left',buttons:1});
+  };
+  const canvasDrop = {x:1000,y:300};
+  // Also exercise dragging from an inactive Markdown card.
+  for (const type of ['mousePressed','mouseReleased']) await mouse(type, canvasDrop, {button:'left',clickCount:1});
+  await beginEmbeddedDrag(canvasDrop);
+  assert.equal(await evaluate(`${root}.querySelectorAll('.wb-placement').length`), 1);
+  for (const type of ['keyDown','keyUp']) await cdp.send('Input.dispatchKeyEvent', {type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27}, shell);
+  await mouse('mouseReleased', canvasDrop, {button:'left',clickCount:1});
+  assert.equal(await evaluate(`${root}.querySelectorAll('.wb-placement').length`), 0);
+  assert.equal(await images(), 3);
+  assert.equal((await boardState()).cards.length, 1);
+  await beginEmbeddedDrag(canvasDrop);
+  await shot('01c-image-extraction-preview');
+  await mouse('mouseReleased', canvasDrop, {button:'left',clickCount:1});
+  await until('image moved to canvas', async () => (await content()) === beforeEmbed && (await boardState()).cards.length === 2);
+  const extracted = (await boardState()).cards.find(card=>card.kind==='image');
+  assert.equal(extracted.content, 'Existing image');
+  assert.equal(extracted.assetId, boardAfter.assets[0].id);
+  assert.equal((await boardState()).assets.length, assetsBefore);
+  await shot('01d-image-extracted');
+  await evaluate(`${root}.querySelector('[aria-label="Reset view"]').click()`);
+
   // Paste at the end of the card.
   await evaluate(`(async()=>{
     const data=new DataTransfer(); data.items.add(await imageFile('Pasted','#2f8f5b'));

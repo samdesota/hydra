@@ -14,6 +14,7 @@ export function resolutionOptions(kitDirectory) {
   return {logLevel: 'silent', nodePaths: [path.resolve(kitDirectory, '../node_modules'), path.resolve(kitDirectory, '../../node_modules')], alias: {
     '@hydra/app-kit/server': path.join(kitDirectory, 'server/definition.ts'),
     '@hydra/app-kit/solid': path.join(kitDirectory, 'src/solid.ts'),
+    '@hydra/app-kit/router': path.join(kitDirectory, 'src/router.ts'),
     '@hydra/app-kit': path.join(kitDirectory, 'src/client.ts'),
   }};
 }

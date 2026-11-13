@@ -229,7 +229,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
       <Show when={props.card.kind === 'integration'}><div class="wb-integration-content">
         <Show when={props.integration} fallback={<p>Open this board in Hydra to view this integration.</p>}>{untrack(() => props.integration?.({card: () => props.card, readonly: props.readonly, save: content => props.onPatch?.({content}) || Promise.resolve(), Frame: IntegrationFrame}))}</Show>
       </div></Show>
-      <Show when={props.card.kind === 'app'}><Show when={!props.readonly && props.app} fallback={<div class="wb-conversation-placeholder">Open this app card in its Hydra profile.</div>}><div class="wb-app-content">{untrack(() => props.app?.({get url() {return props.card.content;}, onName: setAppName}))}</div></Show></Show>
+      <Show when={props.card.kind === 'app'}><Show when={!props.readonly && props.app} fallback={<div class="wb-conversation-placeholder">Open this app card in its Hydra profile.</div>}><div class="wb-app-content">{untrack(() => props.app?.({get url() {return props.card.content;}, onName: setAppName, onNavigate: content => {if (content !== props.card.content) void props.onPatch?.({content}).catch(props.report);}}))}</div></Show></Show>
       <Show when={props.card.kind === 'browser'}>
         <Show when={!props.readonly && props.browser} fallback={<div class="wb-conversation-placeholder"><strong>Browser</strong><p>{props.card.content}</p><p>Open this board in Hydra to browse.</p></div>}>
           <div class="wb-browser-content">{untrack(() => props.browser?.({card: () => props.card, active: browserActive,

@@ -4,7 +4,7 @@ import {createIntegrationViews} from './integrations';
 import {matchIntegrationTab} from '../../integrations/src/bundled';
 import {passageContent} from '../../epub/src/model';
 import {AppFrame, type AppEvents} from '../../app-kit/src/frame';
-import {appIdFromUrl, appUrl} from '../../app-kit/src/tabs';
+import {appIdFromUrl, appUrl, parseAppUrl} from '../../app-kit/src/tabs';
 import {boardRpc} from '../../whiteboard/src/bridge';
 import type {Installed} from './apps-panel';
 import {AppsPanel} from './apps-panel';
@@ -155,6 +155,14 @@ async function start() {
     const folders = createGatewayQuery(repository.client, foldersQuery);
     const memberships = createGatewayQuery(repository.client, folderTabsQuery);
     const selectedApp = () => appIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
+    // Keyed by tab, not app: two tabs of one app keep separate routes.
+    const selectedAppTab = () => selectedApp() ? selection().selectedId : undefined;
+    const appTab = (tabId: string) => parseAppUrl(tabs.data()?.find(tab => tab.id === tabId)?.url || '');
+    // An app's route lives in its tab URL, so switching away and back restores it.
+    const saveAppRoute = (tabId: string, id: string, route: string) => {
+      const tab = repository.snapshot().tabs.find(row => row.id === tabId);
+      if (tab && appIdFromUrl(tab.url) === id) act(() => controller.replaceInternalUrl(tabId, appUrl(id, route), tab.title));
+    };
     const [appsOpen, setAppsOpen] = createSignal(false);
     const [manageAppId, setManageAppId] = createSignal('');
     const [installedApps, {refetch: refreshApps}] = createResource(() => appRpc<Installed[]>({type: 'list'}));
@@ -202,7 +210,7 @@ async function start() {
         if (!repository.snapshot().tabs.some(tab => tab.url === boardUrl(id))) await controller.createTab(boardUrl(id), whiteboards.title(id) || 'Whiteboard', null, {permanent: !boardId});
       },
       agent: id => <div class="agent-host"><AgentView openLink={url => act(() => controller.createTab(url))} id={id} newSession={() => openNewTab()} open={id => act(() => openAgent(id))} title={title => act(() => {const tab = repository.snapshot().tabs.find(tab => agentIdFromUrl(tab.url) === id); if (tab) return controller.renameTab(tab.id, title);})}/></div>,
-      whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor manageApp={manageApp} appIcon={url => <TabIcon url={url}/>} chooseApp={() => {setManageAppId(''); setAppsOpen(true);}} app={props => <AppFrame onName={props.onName} id={appIdFromUrl(props.url)!} rpc={appRpc} events={appEvents} previewSource={appSource} openLink={url => act(() => controller.createTab(url, 'New tab', groupOrigin()))}/>} checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', groupOrigin()))} id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
+      whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor manageApp={manageApp} appIcon={url => <TabIcon url={url}/>} chooseApp={() => {setManageAppId(''); setAppsOpen(true);}} app={props => <AppFrame onName={props.onName} id={appIdFromUrl(props.url)!} route={parseAppUrl(props.url)?.route} onRoute={route => props.onNavigate(appUrl(appIdFromUrl(props.url)!, route))} rpc={appRpc} events={appEvents} previewSource={appSource} openLink={url => act(() => controller.createTab(url, 'New tab', groupOrigin()))}/>} checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', groupOrigin()))} id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
         ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <AgentView openLink={url => act(() => controller.createTab(url))} id={card.sessionId!} whiteboard={{boardId, cardId: card.id}} beforeSend={() => whiteboards.flush()} open={id => act(() => openAgent(id))} title={title => {if (whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>,
     });
     onMount(() => {
@@ -378,7 +386,7 @@ async function start() {
       </aside>}</Show>
 
       <Show when={selectedInternal()} keyed>{url => <div classList={{"integration-host": !boardIdFromUrl(url) && !agentIdFromUrl(url)}}>{integrationViews.tab(url)}</div>}</Show>
-      <Show when={selectedApp()} keyed>{id => <div class="app-host"><div class="app-toolbar"><TabIcon url={appUrl(id)}/><strong>{installedApp(appUrl(id))?.manifest.name || 'App'}</strong><Button size="sm" variant="ghost" onClick={() => manageApp(appUrl(id))}>Manage app</Button></div><div class="app-view"><AppFrame id={id} rpc={appRpc} events={appEvents} previewSource={appSource} openLink={url => act(() => controller.createTab(url, 'New tab', groupOrigin()))}/></div></div>}</Show>
+      <Show when={selectedAppTab()} keyed>{tabId => <Show when={appTab(tabId)?.id} keyed>{id => <div class="app-host"><div class="app-toolbar"><TabIcon url={appUrl(id)}/><strong>{installedApp(appUrl(id))?.manifest.name || 'App'}</strong><Button size="sm" variant="ghost" onClick={() => manageApp(appUrl(id))}>Manage app</Button></div><div class="app-view"><AppFrame id={id} route={appTab(tabId)?.route} onRoute={route => saveAppRoute(tabId, id, route)} rpc={appRpc} events={appEvents} previewSource={appSource} openLink={url => act(() => controller.createTab(url, 'New tab', groupOrigin()))}/></div></div>}</Show>}</Show>
       <SidebarResizer host={app} initialWidth={repository.snapshot().preferences.find(row => row.id === 'profile')?.sidebarWidth}
         save={width => act(() => repository.client.dispatch('setSidebarWidth', width))}/>
       <Show when={newTabOpen()}><NewTabPopup chooseCurrentParent={() => setNewTabParent(activeParent()?.id ?? null)} parents={visibleTabs().filter(tab => !tab.parentTabId).map(tab => ({id: tab.id, title: boardTitle(tab.url) || tab.title, url: tab.url, faviconUrl: selection().native.find(native => native.id === tab.id)?.faviconUrl}))} parent={newTabParent()} setParent={setNewTabParent} close={() => setNewTabOpen(false)} navigate={(url, title) => controller.createTab(url, title || 'New tab', newTabParent())} whiteboard={() => createWhiteboard(newTabParent())} agent={id => openAgent(id, newTabParent())}

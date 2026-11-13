@@ -1,13 +1,34 @@
 import {stringifyWire} from '@438d/hyapp/wire';
-import {createResource, createSignal, onCleanup, Show} from 'solid-js';
+import {createEffect, createResource, createSignal, on, onCleanup, Show, untrack} from 'solid-js';
 import type {AppAppearance} from './appearance.ts';
 import type {AppManifest} from './protocol.ts';
 import {webLink} from './links.ts';
+import {appRoute} from './tabs.ts';
 export type AppRpc = <T = unknown>(value: unknown) => Promise<T>;
 export type AppEvent = {capability?: string; subscription?: number; error?: string; refresh?: boolean; appId?: string; appearance?: AppAppearance};
 export type AppEvents = (receive: (event: AppEvent) => void) => () => void;
-export function AppFrame(props: {id: string; onName?: (name: string) => void; rpc: AppRpc; events: AppEvents; previewSource: (code: string) => string; openLink?: (url: string) => void}) {
+// `route` is the app's saved in-app route (from its tab or card URL). Route
+// changes reported by the app reach `onRoute` (debounced, flushed on close) so
+// the host can persist them; later `route` changes navigate the running app.
+export function AppFrame(props: {id: string; route?: string; onRoute?: (route: string) => void; onName?: (name: string) => void; rpc: AppRpc; events: AppEvents; previewSource: (code: string) => string; openLink?: (url: string) => void}) {
   let disposed = false, capability: string | undefined, port: MessagePort | undefined;
+  let currentRoute = appRoute(untrack(() => props.route)) || '/', pendingRoute: string | undefined, routeTimer: ReturnType<typeof setTimeout> | undefined;
+  // Routes we reported that the host has not echoed back through `route` yet.
+  const unechoed: string[] = [];
+  const flushRoute = () => {
+    clearTimeout(routeTimer); routeTimer = undefined; const route = pendingRoute; pendingRoute = undefined;
+    if (route && props.onRoute) {unechoed.push(route); if (unechoed.length > 20) unechoed.shift(); props.onRoute(route);}
+  };
+  const reportRoute = (route: string) => {
+    if (route === currentRoute) return;
+    currentRoute = pendingRoute = route; clearTimeout(routeTimer); routeTimer = setTimeout(flushRoute, 250);
+  };
+  createEffect(on(() => appRoute(props.route) || '/', route => {
+    const echoed = unechoed.indexOf(route);
+    if (echoed >= 0) {unechoed.splice(0, echoed + 1); return;}
+    if (route === currentRoute || pendingRoute) return;
+    currentRoute = route; port?.postMessage({type: 'navigate', path: route});
+  }, {defer: true}));
   let initialized = false, loadGeneration = 0;
   const [failure, setFailure] = createSignal('');
   const [name, setName] = createSignal('');
@@ -39,7 +60,7 @@ export function AppFrame(props: {id: string; onName?: (name: string) => void; rp
     if (disposed || generation !== loadGeneration) {void props.rpc({type: 'close', capability: result.capability}); return;}
     capability = result.capability; setName(result.manifest.name); props.onName?.(result.manifest.name); return result;
   });
-  onCleanup(() => {disposed = true; stopEvents(); port?.close(); if (capability) void props.rpc({type: 'close', capability}).catch(() => {});});
+  onCleanup(() => {flushRoute(); disposed = true; stopEvents(); port?.close(); if (capability) void props.rpc({type: 'close', capability}).catch(() => {});});
   return <Show when={!bundle.error && !failure()} fallback={<div role="alert">{failure() || String(bundle.error?.message || bundle.error)}</div>}>
     <Show when={bundle()} keyed fallback={<p>Opening app…</p>}>{value => <iframe title={name()} sandbox="allow-scripts" referrerpolicy="no-referrer"
       style={{width: '100%', height: '100%', border: '0', display: 'block'}}
@@ -50,6 +71,12 @@ export function AppFrame(props: {id: string; onName?: (name: string) => void; rp
         port?.close(); const channel = new MessageChannel(); port = channel.port1;
         const bound = value.capability; let pending = 0;
         channel.port1.onmessage = async ({data}) => {
+          if (data?.type === 'route') {
+            // The app document is untrusted: accept only a bounded relative route.
+            const route = !disposed ? appRoute(data.path) : undefined;
+            if (route) reportRoute(route);
+            return;
+          }
           if (data?.type === 'open-link') {
             // Re-check here: the app document is untrusted.
             const url = !disposed && typeof data.url === 'string' ? webLink(data.url) : undefined;
@@ -65,7 +92,7 @@ export function AppFrame(props: {id: string; onName?: (name: string) => void; rp
           finally {pending--;}
         };
         // The token stays in this privileged closure; the app gets only its port.
-        event.currentTarget.contentWindow?.postMessage({type: 'hydra-app-connect', id: value.id, manifest: value.manifest,
+        event.currentTarget.contentWindow?.postMessage({type: 'hydra-app-connect', id: value.id, manifest: value.manifest, route: currentRoute,
           code: value.code, css: value.css}, '*', [channel.port2]);
       }}/>}</Show>
   </Show>;

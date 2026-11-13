@@ -1,11 +1,18 @@
 import {parseWire, stringifyWire} from '@438d/hyapp/wire';
 import type {AppManifest} from './protocol.ts';
-import type {AppConnection} from './client.ts';
-export function portConnection(port: MessagePort, manifest: AppManifest, installationId: string): AppConnection {
+import type {AppConnection, AppRouteChannel} from './client.ts';
+import {appRoute} from './tabs.ts';
+export function portConnection(port: MessagePort, manifest: AppManifest, installationId: string, initialRoute?: unknown): AppConnection & {navigate(path: unknown): void} {
   let sequence = 0;
+  const routeListeners = new Set<(path: string) => void>();
+  const route: AppRouteChannel = {initial: appRoute(initialRoute) || '/',
+    report(path) {const value = appRoute(path); if (value) port.postMessage({type: 'route', path: value});},
+    follow(listener) {routeListeners.add(listener); return () => {routeListeners.delete(listener);};}};
+  const navigate = (path: unknown) => {const value = appRoute(path); if (value) for (const listener of [...routeListeners]) listener(value);};
   const pending = new Map<number, {resolve: (value: unknown) => void; reject: (reason: Error) => void; timer: ReturnType<typeof setTimeout>}>();
   const subscriptions = new Map<number, {receive: (value: unknown) => void; onError?: (error: unknown) => void}>();
   port.onmessage = event => {
+    if (event.data?.type === 'navigate') {navigate(event.data.path); return;}
     if (event.data?.subscription !== undefined) {
       const listener = subscriptions.get(event.data.subscription); if (!listener) return;
       if (event.data.error) listener.onError?.(new Error(event.data.error));
@@ -18,7 +25,7 @@ export function portConnection(port: MessagePort, manifest: AppManifest, install
       try {entry.resolve(parseWire(event.data.value));} catch (error) {entry.reject(error as Error);}
     }
   };
-  const connection: AppConnection = {manifest, installationId,
+  const connection: AppConnection & {navigate(path: unknown): void} = {manifest, installationId, route, navigate,
     subscribe(name, receive, onError) {
       const subscription = ++sequence;
       subscriptions.set(subscription, {receive, onError});

@@ -1,6 +1,11 @@
+/* Kit styles sit in the `ds` cascade layer, declared before Panda's layers, so
+   css() styles from @hydra/app-kit/css (Panda's `utilities` layer) and plain
+   unlayered app CSS both take precedence over kit defaults. Tokens stay
+   unlayered custom properties shared with Hydra's shell. */
+@layer ds;
 @import './foundation/tokens.css';
-@import './base.css';
-@import './components.css';
-@import './layouts.css';
-@import './table.css';
-@import './paper.css';
+@import './base.css' layer(ds);
+@import './components.css' layer(ds);
+@import './layouts.css' layer(ds);
+@import './table.css' layer(ds);
+@import './paper.css' layer(ds);

@@ -14,6 +14,7 @@ import {browserBinary, displayArgs} from '../../browser/tools/test-browser.mjs';
 const site = path.join(repoRoot, '.local/app-kit-design');
 const shots = [
   ['foundations', 'theme=both&widths=480'],
+  ['composition', 'theme=both&widths=360,640'],
   ['components', 'theme=both&widths=360,480'],
   ['states', 'theme=both&widths=360,640'],
   ['pages', 'theme=both&widths=360,480,640'],
@@ -130,6 +131,26 @@ try {
   await (await import('node:fs/promises')).writeFile(path.join(artifacts, '30-split-search-focus.png'), Buffer.from(searchShot, 'base64'));
   console.log(path.join(artifacts, '30-split-search-focus.png'));
   console.log('Search: no fill at rest or focused; outline while focused.');
+  // Minimal search over a table has no fill; form inputs keep theirs.
+  await cdp.evaluate(page, `location.hash = 'table?theme=light&widths=640'`);
+  await until('table ready', () => cdp.evaluate(page, "!!document.querySelector('.g-frame .ds-actionbar input')"));
+  const tableFill = await cdp.evaluate(page, "getComputedStyle(document.querySelector('.g-frame .ds-actionbar input')).backgroundColor");
+  if (!/rgba\(0, 0, 0, 0\)|transparent/.test(tableFill)) throw new Error('Table search has a fill: ' + tableFill);
+  const selectFill = await cdp.evaluate(page, "getComputedStyle(document.querySelector('.g-frame .ds-actionbar select')).backgroundColor");
+  if (!/rgba\(0, 0, 0, 0\)|transparent/.test(selectFill)) throw new Error('Table filter has a fill: ' + selectFill);
+  await cdp.evaluate(page, `location.hash = 'form?theme=light&widths=640'`);
+  await until('form ready', () => cdp.evaluate(page, "!!document.querySelector('.g-frame .ds-form .ds-input')"));
+  const formFill = await cdp.evaluate(page, "getComputedStyle(document.querySelector('.g-frame .ds-form .ds-input')).backgroundColor");
+  if (/rgba\(0, 0, 0, 0\)|transparent/.test(formFill)) throw new Error('Form input lost its fill');
+  console.log('Inputs: minimal search over the table has no fill; form inputs keep the wash.');
+  // A css() class overrides layout props (props are kit defaults, not inline styles).
+  await cdp.evaluate(page, `location.hash = 'composition?theme=light&widths=640'`);
+  await until('composition ready', () => cdp.evaluate(page, "!!document.querySelector('.g-frame #g-override-box')"));
+  const override = await cdp.evaluate(page, `(() => {const box = getComputedStyle(document.querySelector('.g-frame #g-override-box').parentElement);
+    const stack = getComputedStyle(document.querySelector('.g-frame #g-override-box').closest('.ds-stack').lastElementChild);
+    return {top: box.paddingTop, inline: box.paddingLeft, gap: stack.rowGap};})()`);
+  if (override.top !== '8px' || override.inline !== '24px' || override.gap !== '4px') throw new Error('Class did not override props: ' + JSON.stringify(override));
+  console.log('Overrides: css() classes win over Box padding and Stack space props.');
   // Alignment: shaded shapes share one edge line; text shares one text line.
   for (const width of [360, 640]) {
     await cdp.evaluate(page, `location.hash = 'pages?theme=light&widths=${width}'`);

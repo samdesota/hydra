@@ -1,5 +1,5 @@
 {
   "compilerOptions": {"target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": ["node"], "strict": true, "jsx": "preserve", "jsxImportSource": "solid-js", "noEmit": true, "allowImportingTsExtensions": true, "skipLibCheck": true,
-    "paths": {"@hydra/app-kit": ["./src/client.ts"], "@hydra/app-kit/solid": ["./src/solid.ts"], "@hydra/app-kit/router": ["./src/router.ts"], "@hydra/app-kit/ui": ["./ui/index.ts"], "@hydra/app-kit/server": ["./server/definition.ts"]}},
+    "paths": {"@hydra/app-kit": ["./src/client.ts"], "@hydra/app-kit/solid": ["./src/solid.ts"], "@hydra/app-kit/router": ["./src/router.ts"], "@hydra/app-kit/ui": ["./ui/index.ts"], "@hydra/app-kit/css": ["./ui/css/index.ts"], "@hydra/app-kit/server": ["./server/definition.ts"]}},
   "include": ["src", "server", "starter", "ui", "design"]
 }

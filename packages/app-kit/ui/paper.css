@@ -31,6 +31,8 @@
 .ds-app .ds-toolbar-title h1 { font-size: 21px; }
 .ds-app .ds-content-inner:not(.ds-content-inner--flush) { padding: var(--ds-space-4) var(--ds-edge) var(--ds-space-8); }
 .ds-app .ds-actionbar { min-height: 0; padding: var(--ds-space-3) var(--ds-edge) 0; }
+/* A table's header row sits right under the bar: give the controls room. */
+.ds-app .ds-actionbar:has(+ .ds-table-wrap) { padding-bottom: var(--ds-space-4); }
 
 /* Nav bar: words, with a soft pill for the current page. */
 .ds-app .ds-navbar { padding: var(--ds-space-3) calc(var(--ds-edge) - var(--ds-space-1)) 0 var(--ds-edge); }
@@ -83,7 +85,6 @@
 .ds-app .ds-toast { border: 0; border-radius: 999px; }
 
 /* Tiles: an image on the page with a caption, not a framed card. */
-.ds-app .ds-grid { gap: var(--ds-space-5) var(--ds-space-4); }
 .ds-app .ds-tile { border: 0; box-shadow: none; background: transparent; overflow: visible; }
 .ds-app .ds-tile-media { border: 0; border-radius: 14px; }
 .ds-app .ds-tile-body { padding: var(--ds-space-2) 0 0; }
@@ -125,11 +126,12 @@
 }
 .ds-app .ds-table-wrap .ds-table tbody tr td { border-bottom: 0; }
 
-/* List + detail: a quiet search field (no fill; a subtle outline while focused)
-   and roomier rows. */
-.ds-app .ds-split-list .ds-actionbar .ds-input,
-.ds-app .ds-split-list .ds-actionbar .ds-input:hover { background: transparent; }
-.ds-app .ds-split-list .ds-actionbar .ds-input:focus-visible { background: transparent; outline: 0; box-shadow: inset 0 0 0 1px var(--ds-border-strong); }
+/* Minimal input or select: a quiet search or filter field over a table, list
+   or grid (no fill; a subtle outline while focused). */
+.ds-app .ds-input--minimal,
+.ds-app .ds-input--minimal:hover { background: transparent; }
+.ds-app .ds-input--minimal:focus-visible { background: transparent; outline: 0; box-shadow: inset 0 0 0 1px var(--ds-border-strong); }
+/* List + detail: roomier rows. */
 .ds-app .ds-split-list .ds-list-row { padding-block: 10px; }
 
 /* Tables: banded rows. No lines; every other row carries a faint tint and rows

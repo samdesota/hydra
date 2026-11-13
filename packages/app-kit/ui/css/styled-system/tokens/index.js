@@ -1,0 +1,18 @@
+import { colorMix, toCssVar } from '../helpers';
+
+const tokens = {"colors.accent":"var(--ds-accent)","colors.accent-soft":"var(--ds-accent-soft)","colors.accent-text":"var(--ds-accent-text)","colors.app-bg":"var(--ds-app-bg)","colors.colorPalette":"","colors.current":"currentColor","colors.danger":"var(--ds-danger)","colors.danger-soft":"var(--ds-danger-soft)","colors.on-accent":"var(--ds-on-accent)","colors.success":"var(--ds-success)","colors.success-soft":"var(--ds-success-soft)","colors.text":"var(--ds-text)","colors.text-muted":"var(--ds-text-muted)","colors.text-secondary":"var(--ds-text-secondary)","colors.transparent":"transparent","colors.warning":"var(--ds-warning)","colors.warning-soft":"var(--ds-warning-soft)","colors.wash":"var(--ds-wash)","colors.wash-strong":"var(--ds-wash-strong)","durations.fast":"var(--ds-motion)","fontSizes.2xl":"26px","fontSizes.lg":"var(--ds-text-lg)","fontSizes.md":"var(--ds-text-md)","fontSizes.sm":"var(--ds-text-sm)","fontSizes.xl":"20px","fontSizes.xs":"var(--ds-text-xs)","fontWeights.medium":"500","fontWeights.normal":"400","fontWeights.semibold":"600","fonts.mono":"var(--ds-mono)","fonts.sans":"var(--ds-font)","fonts.serif":"var(--ds-serif)","letterSpacings.normal":"0","letterSpacings.tight":"-.01em","letterSpacings.wide":".04em","lineHeights.normal":"1.5","lineHeights.relaxed":"1.75","lineHeights.tight":"1.25","radii.full":"9999px","radii.lg":"var(--ds-radius-lg)","radii.md":"var(--ds-radius-md)","radii.sm":"var(--ds-radius-sm)","radii.xl":"var(--ds-radius-xl)","sizes.0":"0","sizes.1":"var(--ds-space-1)","sizes.12":"var(--ds-space-12)","sizes.2":"var(--ds-space-2)","sizes.3":"var(--ds-space-3)","sizes.4":"var(--ds-space-4)","sizes.5":"var(--ds-space-5)","sizes.6":"var(--ds-space-6)","sizes.8":"var(--ds-space-8)","sizes.edge":"var(--ds-edge)","sizes.fit":"fit-content","sizes.full":"100%","sizes.inset":"var(--ds-inset)","sizes.max":"max-content","sizes.min":"min-content","sizes.readable":"680px","sizes.sidebar":"320px","spacing.-1":"calc(var(--spacing-1) * -1)","spacing.-12":"calc(var(--spacing-12) * -1)","spacing.-2":"calc(var(--spacing-2) * -1)","spacing.-3":"calc(var(--spacing-3) * -1)","spacing.-4":"calc(var(--spacing-4) * -1)","spacing.-5":"calc(var(--spacing-5) * -1)","spacing.-6":"calc(var(--spacing-6) * -1)","spacing.-8":"calc(var(--spacing-8) * -1)","spacing.-edge":"calc(var(--spacing-edge) * -1)","spacing.-inset":"calc(var(--spacing-inset) * -1)","spacing.0":"0","spacing.1":"var(--ds-space-1)","spacing.12":"var(--ds-space-12)","spacing.2":"var(--ds-space-2)","spacing.3":"var(--ds-space-3)","spacing.4":"var(--ds-space-4)","spacing.5":"var(--ds-space-5)","spacing.6":"var(--ds-space-6)","spacing.8":"var(--ds-space-8)","spacing.edge":"var(--ds-edge)","spacing.inset":"var(--ds-inset)"}
+
+const tokenVars = {"spacing.-1":"var(--spacing-1)","spacing.-12":"var(--spacing-12)","spacing.-2":"var(--spacing-2)","spacing.-3":"var(--spacing-3)","spacing.-4":"var(--spacing-4)","spacing.-5":"var(--spacing-5)","spacing.-6":"var(--spacing-6)","spacing.-8":"var(--spacing-8)","spacing.-edge":"var(--spacing-edge)","spacing.-inset":"var(--spacing-inset)"}
+const resolveVar = (path) => tokenVars[path] || toCssVar(path)
+
+export const token = /* @__PURE__ */ Object.assign(
+  function token(path, fallback) {
+    const value = tokens[path]
+    return value === undefined ? colorMix(tokens, path, resolveVar) || fallback : value || resolveVar(path)
+  },
+  {
+    var: function tokenVar(path, fallback) {
+      return tokens[path] === undefined ? fallback : resolveVar(path)
+    },
+  },
+)

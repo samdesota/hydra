@@ -20,6 +20,8 @@
   },
   "devDependencies": {
     "@babel/core": "7.29.7",
+    "@pandacss/dev": "2.5.0",
+    "@pandacss/preset-base": "2.5.0",
     "babel-preset-solid": "1.9.15",
     "esbuild": "0.28.2",
     "openai": "^6.49.0",

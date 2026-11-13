@@ -2,8 +2,9 @@
 
 ## Framework choices
 
-Build an ordinary SolidJS application in TypeScript/TSX with CSS. Build the UI
-with `@hydra/app-kit/ui` (see "UI kit" below) so apps look like Hydra, follow its
+Build an ordinary SolidJS application in TypeScript/TSX. Build the UI with
+`@hydra/app-kit/ui` and style it with `css()` from `@hydra/app-kit/css` (see
+"UI kit" and "Styling" below) so apps look like Hydra, follow its
 light/dark theme, and fit narrow sidebars and whiteboard cards. Start from the supplied
 working starter rather than replacing its build/runtime setup. Solid components
 run once; signals are accessor functions. Read signals inside JSX or reactive
@@ -11,7 +12,7 @@ computations, use `For`/`Show` for reactive lists/branches, and register cleanup
 with `onCleanup`. Do not apply React hook or render-cycle assumptions to Solid.
 
 The host supplies the compiler and core dependencies: SolidJS, `@solidjs/router`,
-HyDB, HyApp, Zod and AppKit. Always use those host versions. Do not start a dev server, launch
+HyDB, HyApp, Zod, AppKit and Panda CSS. Always use those host versions. Do not start a dev server, launch
 Hydra, or run Hydra repository/browser tests to build an app. Missing imports and
 invalid API usage are reported by `apps_validate`. Apps run in dedicated Hydra
 cards/tabs, without a localhost server. Use AppKit's gateway and asset APIs for
@@ -58,7 +59,8 @@ If `npm` is not on your PATH, use the command returned by `apps_create` or
 `apps_checkout`. Network access may need approval in sandboxed sessions.
 
 - Never install `solid-js`, `@solidjs/router`, `zod`, `@438d/hydb`, `@438d/hyapp` or `@hydra/app-kit`;
-  validation rejects them because a second copy breaks the app.
+  validation rejects them because a second copy breaks the app. Do not install
+  `@pandacss/*`, Tailwind or another CSS framework: `@hydra/app-kit/css` is Panda.
 - On macOS, Hydra marks files its processes create as quarantined, and Gatekeeper
   blocks native addons (such as sharp's `.node` files) that npm installed in the
   working copy. `apps_validate` clears this flag. Before running code that loads
@@ -84,9 +86,9 @@ Read these files before changing the app:
 - `server.ts`: `defineApp`, schema/migrations, command handlers, server
   function handlers, read/write policies and asset authorization. Reuse AppKit's
   exported `appPrincipal`.
-- `main.tsx` and styles: Solid components and presentation. Keep server code out
-  of the browser bundle. Compose `@hydra/app-kit/ui` components and layouts; keep
-  `style.css` for app-specific styling built on the kit's `--ds-*` tokens.
+- `main.tsx` and other components: Solid components and presentation. Keep server
+  code out of the browser bundle. Compose `@hydra/app-kit/ui` components and
+  layouts, and write app-specific styles with `css()` next to the markup.
 
 ## UI kit
 
@@ -139,11 +141,18 @@ navigation or content. Rename the app with `apps_update`, not in the UI.
 
 - One page: `Content` (`width="readable"` for documents and forms), with an
   `ActionBar` on top for search, filters and the primary action.
+- Search and filter fields in an `ActionBar` (above a table, list, grid or
+  list pane) use `<Input variant="minimal">` and `<Select variant="minimal">`:
+  no background, so the bar stays quiet. Keep the default `filled` variant for
+  form fields.
 - Several pages: `NavBar` + `Content`. Give `NavBar` items `href` routes so
   HydraRouter restores the page; put page-independent actions in its `actions`.
 - List and detail: `SplitView` (side by side from 600px, otherwise one pane with
   a back button; drive `showDetail` from the route). Put search and New in an
   `ActionBar` at the top of the list pane.
+- Inside a page: `Stack` for vertical flow, `Row` for a line of controls, `Box`
+  for padding or a washed surface, `CardGrid` for responsive cells (see "Layout
+  components").
 - Records: `Table` (`fill` under an `ActionBar` for a full-height data view).
 - Forms: `FormSheet` with `Field`s, `FieldRow` for side-by-side fields, and the
   actions in `footer` (pinned).
@@ -156,7 +165,7 @@ navigation or content. Rename the app with `apps_update`, not in the UI.
 import {AppShell, NavBar, ActionBar, Spacer, Content, Section, ListGroup, ListRow, Input, Button, Icon} from '@hydra/app-kit/ui';
 <AppShell>
   <NavBar label="Pages" value={page()} items={[{value: 'active', label: 'Active', href: '/'}, {value: 'archive', label: 'Archive', href: '/archive'}]}/>
-  <ActionBar><Input leadingIcon="search" placeholder="Search projects" aria-label="Search projects"/>
+  <ActionBar><Input variant="minimal" leadingIcon="search" placeholder="Search projects" aria-label="Search projects"/>
     <Button variant="primary" size="sm"><Icon name="plus" size={14}/>New</Button></ActionBar>
   <Content><Section title="Active"><ListGroup>
     <For each={projects()}>{project => <ListRow href={`/projects/${project.id}`} title={project.name} subtitle={project.owner} chevron/>}</For>
@@ -169,20 +178,105 @@ import {AppShell, NavBar, ActionBar, Spacer, Content, Section, ListGroup, ListRo
 
 | Export | Use |
 | --- | --- |
-| `AppShell`, `NavBar`, `ActionBar`, `Spacer`, `Content`, `Stack`, `Row`, `Section`, `Toolbar` | Screen frame, page tabs (`actions`), screen controls, scrolling body, spacing; `Toolbar` only for sub-screens (`onBack`, `actions`) |
+| `AppShell`, `NavBar`, `ActionBar`, `Spacer`, `Content`, `Section`, `Toolbar` | Screen frame, page tabs (`actions`), screen controls, scrolling body; `Toolbar` only for sub-screens (`onBack`, `actions`) |
+| `Box`, `Stack`, `Row`, `CardGrid` | Padding and spacing (see "Layout components") |
 | `SplitView`, `CardGrid`, `Tile`, `FormSheet`, `FieldRow` | Responsive layouts |
 | `ListGroup`, `ListRow` | Lists and settings rows (no frame or dividers; rows shade on hover/selection); rows take `href`, `onClick`, `icon`, `leading`, `trailing`, `meta`, `selected`, `chevron` |
 | `Table`, `TableColumn` | Banded rows, sorting, selection, clickable rows, `density`, `fill`, `footer`, `empty`. Columns: `cell`, `sortValue`, `align`, `width`, `truncate`, `hideBelow: 480 \| 720`. Below 480px `narrow="scroll"` (first column pinned) or `"stack"` (rows become cards) |
 | `Button`, `IconButton`, `Badge`, `Avatar`, `Icon` | `variant: primary \| secondary \| ghost \| danger`, `size: sm \| md \| lg`, badge `tone`; `IconName` lists icons |
-| `Field`, `Input`, `Textarea`, `Select`, `Checkbox`, `Switch`, `Segmented` | Forms. `Field` passes `id`/aria props to its child function: `<Field label="Name">{field => <Input {...field}/>}</Field>` |
+| `Field`, `Input`, `Textarea`, `Select`, `Checkbox`, `Switch`, `Segmented` | Forms. `Field` passes `id`/aria props to its child function: `<Field label="Name">{field => <Input {...field}/>}</Field>`. `Input` and `Select` take `variant: filled \| minimal` (`filled`); `minimal` (no background) for search/filter fields in an `ActionBar` |
 | `Banner`, `Toast`, `Dialog`, `EmptyState`, `Card`, `Divider`, `NavItem` | Feedback, overlays, empty/error states, surfaces |
 
 Rules: follow the paper rules above; keep the default spacing (do not tighten
-rows or margins); prefer `ghost` buttons in toolbars and one
+rows or margins); let layout components own spacing; prefer `ghost` buttons in toolbars and one
 `primary` action per view; give icon-only controls a `label`; show loading,
 empty and error states (`EmptyState`, `Banner tone="danger"`); avoid fixed
 widths over 320px and horizontal page scrolling; check compact widths (a
 whiteboard card starts narrow).
+
+### Layout components
+
+Spacing belongs to layout components, never to margins on their children. Pad
+content with `Box`; put space between siblings with `Stack`, `Row` or `CardGrid`.
+Kit components (`Content`, `Section`, `ListGroup`, `FormSheet`…) already carry
+their own padding: do not add more around them. All spacing props take a
+`Space`: a scale step `0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 12` (4px steps: 1 = 4px,
+3 = 12px, 4 = 16px, 6 = 24px), `"edge"` (the paper edge line, 16px, 24px from
+480px wide) or `"inset"` (12px text inset). Every layout takes `class` too.
+
+| Component | Props (default) |
+| --- | --- |
+| `Box` | `padding` (none), `paddingInline` (= `padding`), `paddingBlock` (= `padding`), `surface: "none" \| "wash"` (`"none"`; `wash` adds the wash and a large radius) |
+| `Stack` | `space` (4 = 16px), `align: "stretch" \| "start" \| "center" \| "end"` (`"stretch"`) |
+| `Row` | `space` (2 = 8px), `align: "center" \| "start" \| "end" \| "baseline" \| "stretch"` (`"center"`), `justify: "start" \| "center" \| "between" \| "end"` (`"start"`), `wrap` (true) |
+| `CardGrid` | `min` column width in px (160), `space` (5 between rows, 4 between columns) |
+
+Typical spacing: 1–2 inside a control group, 3 between related items (a label and
+its value, fields in a card), 4–5 between blocks, 6 between page sections.
+
+```tsx
+<Content><Stack space={6}>
+  <Section title="Overview">
+    <CardGrid min={140}><For each={stats()}>{stat =>
+      <Box padding="inset" surface="wash"><Stack space={1}>
+        <span class={styles.value}>{stat.value}</span><span class={styles.label}>{stat.label}</span>
+      </Stack></Box>}</For></CardGrid>
+  </Section>
+  <Row justify="between"><Badge>Draft</Badge><Row space={1}><Button variant="ghost">Cancel</Button><Button variant="primary">Publish</Button></Row></Row>
+</Stack></Content>
+```
+
+### Styling with `css()`
+
+Write the app's own styles with Panda CSS from `@hydra/app-kit/css`, next to the
+component that uses them. `css()` returns a class name; the build extracts the
+CSS. Values are Hydra's tokens (written as strings), so styles follow the theme:
+
+```tsx
+import {css, cx, cva} from '@hydra/app-kit/css';
+const styles = {
+  value: css({fontFamily: 'serif', fontSize: 'xl', lineHeight: 'tight'}),
+  label: css({fontSize: 'sm', color: 'text-muted', _hover: {color: 'text'}}),
+  panel: css({display: 'flex', flexDirection: 'column', gap: '3', _regular: {flexDirection: 'row'}}),
+};
+// Merge styles that set the same property in one css() call; later values win.
+const item = css.raw({paddingInline: 'inset', color: 'text-secondary'});  // a style object, not a class
+<li class={css(item, selected() && {color: 'accent-text'})}>…</li>
+// cx() only joins class names: use it for classes that set different properties.
+<p class={cx(styles.label, styles.panel)}>…</p>
+const tone = cva({base: {borderRadius: 'md', paddingInline: 'inset'}, variants: {tone: {plain: {}, accent: {bg: 'accent-soft', color: 'accent-text'}}}});
+```
+
+| Kind | Tokens |
+| --- | --- |
+| Spacing (padding, margin, gap, inset) | `'0'`–`'12'` (scale steps, as strings), `'edge'`, `'inset'`; margins also `'auto'` |
+| Sizes (width, height, min/max) | spacing steps, `'full'`, `'min'`, `'max'`, `'fit'`, `'readable'` (680px), `'sidebar'` (320px), fractions such as `'1/2'` |
+| Colours | `text`, `text-secondary`, `text-muted`, `accent`, `accent-text`, `accent-soft`, `on-accent`, `success`/`warning`/`danger` and `-soft`, `wash`, `wash-strong`, `app-bg`, `transparent`, `current` |
+| Type | `fontSize`: `xs` 11px, `sm` 12px, `md` 13px, `lg` 15px, `xl` 20px, `2xl` 26px; `fontFamily`: `sans`, `serif`, `mono`; `fontWeight`: `normal`, `medium`, `semibold`; `lineHeight`: `tight`, `normal`, `relaxed`; `letterSpacing`: `tight`, `normal`, `wide` |
+| Radii | `sm`, `md`, `lg`, `xl`, `full` |
+| Conditions | `_hover`, `_focusVisible`, `_disabled`, `_placeholder`…; app width `_regular` (≥ 480px), `_wide` (≥ 720px); theme `_dark`, `_light` |
+
+A value outside the tokens (`padding: '16px'`, `color: 'red'`) is a type error.
+For a genuine one-off, wrap it in brackets: `minHeight: '[40vh]'`. `css()` styles
+win over kit defaults and over layout props, so `<Box padding={4}
+class={css({paddingTop: '6'})}>` gets 24px on top and 16px elsewhere, and a
+`class` on a kit component adjusts its outer element. Use props first; a class
+replaces responsive kit defaults too. To combine styles that set the same
+property, merge them in one call, `css(base, active() && override)` (with
+`css.raw()` for shared objects): `cx()` only joins class names, and when two
+classes set the same property the result does not follow their order. Avoid inline `style` for spacing and colour. A separate
+`.css` file is only for what `css()` cannot express (global or third-party markup).
+
+Do and don't:
+
+```tsx
+// Don't: margins on children, raw values           // Do: the parent owns spacing, tokens only
+<div style={{padding: '16px'}}>                      <Box padding={4}>
+<h3 style={{'margin-bottom': '8px'}}>…</h3><p>…</p>  <Stack space={2}><h3>…</h3><p>…</p></Stack>
+<div class="card" /* .card { padding: 14px } */>     <Box padding="inset" surface="wash">
+<span style={{color: '#888', 'font-size': '12px'}}>  <span class={css({color: 'text-muted', fontSize: 'sm'})}>
+<Content><div style={{padding: '24px'}}>…            <Content>…  {/* Content already pads */}
+```
 
 ## Gateway access in AppKit
 

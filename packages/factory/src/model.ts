@@ -33,7 +33,17 @@ export type Check = {id: string; command: string[]; cwd: string; startedAt: stri
 export type MergeResult = {state: 'pending' | 'pushed'; commit: string; remote: string; sourceCommit?: string; error: string; pushedAt?: string};
 export type ScreenshotRound = {id: string; runId: string; submittedAt: string; sourceTree?: string; screenshots: string[]; reason?: string};
 export type Evidence = {summary?: string; checks?: Check[]; screenshots?: string[]; screenshotRounds?: ScreenshotRound[]; merge?: MergeResult};
-export type Walkthrough = {commitMessage?: string; diagram: string; summary: string; sections: {title: string; body: string; references: {path: string; line: number; endLine?: number | null; side: 'old' | 'new'}[]}[]; verification: string; gaps: string[]; fileOrder: string[]};
+/** Walkthroughs saved before the change overview: diagram plus literate diff sections. */
+export type LegacyWalkthrough = {commitMessage?: string; diagram: string; summary: string; sections: {title: string; body: string; references: {path: string; line: number; endLine?: number | null; side: 'old' | 'new'}[]}[]; verification: string; gaps: string[]; fileOrder: string[]};
+export type FileReference = {path: string; line: number | null};
+export type ChangeOverview = {commitMessage?: string; summary: string;
+  components: {change: 'added' | 'changed' | 'removed'; kind: 'component' | 'thread'; name: string; body: string; files: string[]; diagram: string | null}[];
+  files: {paths: string[]; label: string | null; summary: string}[];
+  platformApis: {name: string; entry: string; kind: 'explicit' | 'implicit'; status: 'new' | 'extended' | 'changed' | 'deprecated' | 'removed'; breaking: boolean; body: string}[];
+  weaknesses: {kind: 'defect' | 'risk'; title: string; body: string; references: FileReference[]}[];
+  verification: string; fileOrder: string[]};
+export type Walkthrough = ChangeOverview | LegacyWalkthrough;
+export const isOverview = (value: Walkthrough): value is ChangeOverview => 'components' in value;
 export const implementationRuns = hydb.table('implementationRuns', {
   id: id().primaryKey(), taskId: text().notNull(), sessionId: text().notNull(), state: text().notNull(),
   baseline: text().notNull(), context: json<{provider?: 'codex' | 'claude'; title: string; description: string; planning: string; worktree: string; threadId: string; requestId: string; rootRunId?: string}>().notNull(),

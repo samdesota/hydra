@@ -35,3 +35,9 @@ export function diffRange(patch: string, side: 'old' | 'new', start: number, end
   }
   return result;
 }
+/** Added and removed line counts for one file's patch (binary patches count as 0/0). */
+export function diffStat(patch: string): {added: number; removed: number} {
+  let added = 0, removed = 0;
+  for (const line of patchLines(patch)) {if (line.kind === 'add') added++; else if (line.kind === 'remove') removed++;}
+  return {added, removed};
+}

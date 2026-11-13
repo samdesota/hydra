@@ -27,7 +27,11 @@ async function repository(directory) {
   await git(repo, ['push', 'origin', 'HEAD:refs/heads/main']);
   return repo;
 }
-function answer(files) {return {commitMessage: 'Add reviewed greeting', diagram: 'flowchart LR\n A[Input] --> B[Greeting]', summary: 'Adds a greeting.', sections: [{title: 'Greeting', body: 'The greeting changes.', references: files.length ? [{path: files[0].path, line: 1, side: files[0].newLines ? 'new' : 'old'}] : []}], verification: 'See recorded checks.', gaps: [], fileOrder: files.map(file => file.path).reverse()};}
+function answer(files) {return {commitMessage: 'Add reviewed greeting', summary: 'Adds a greeting.',
+  components: [{change: 'changed', kind: 'thread', name: 'Greeting', body: 'The greeting changes.', files: files.slice(0, 1).map(file => file.path), diagram: 'flowchart LR\n A[Input] --> B[Greeting]'}],
+  files: files.map(file => ({paths: [file.path], label: null, summary: 'Changed.'})).reverse(), platformApis: [],
+  weaknesses: files.length ? [{kind: 'risk', title: 'Untested greeting', body: 'No test covers it.', references: [{path: files[0].path, line: files[0].newLines ? 1 : null}]}] : [],
+  verification: 'See recorded checks.'};}
 async function fixture(t, generate, provider = 'codex') {
   const directory = await mkdtemp(path.join(tmpdir(), 'factory-review-')), repo = await repository(directory), store = await openStore(path.join(directory, 'db'));
   const calls = [], launches = [], requests = [], runtimes = [];
@@ -140,13 +144,20 @@ test('blocked implementation and invalid completion identity do not trigger revi
   await complete(f, second, {runId: crypto.randomUUID()});
   assert.equal((await f.store.session.fetch(runQuery))[1].state, 'failed'); assert.equal(f.calls.length, 0);
 });
-test('walkthrough ordering and references cannot omit, invent, duplicate, or point outside changed files', () => {
+test('overview file table and references cannot omit, invent, duplicate, or point outside changed files', () => {
   const files = [{path: 'a.ts', oldLines: 2, newLines: 3}, {path: 'package-lock.json', oldLines: 4, newLines: 5}];
   assert.deepEqual(validateWalkthrough(answer(files), files).fileOrder, ['package-lock.json', 'a.ts']);
-  for (const order of [['a.ts'], ['a.ts', 'a.ts'], ['a.ts', 'outside']]) assert.throws(() => validateWalkthrough({...answer(files), fileOrder: order}, files), /every changed file/);
-  const invalid = answer(files); invalid.sections[0].references[0].line = 999;
-  assert.throws(() => validateWalkthrough(invalid, files), /Invalid walkthrough reference/);
-  assert.throws(() => validateWalkthrough({...answer(files), diagram: 'flowchart LR\n click A "https://example.com"'}, files), /plain Mermaid/);
+  const rows = paths => paths.map(path => ({paths: [path], label: null, summary: 'Changed.'}));
+  for (const order of [['a.ts'], ['a.ts', 'a.ts', 'package-lock.json'], ['a.ts', 'package-lock.json', 'outside']]) assert.throws(() => validateWalkthrough({...answer(files), files: rows(order)}, files), /every changed file|outside the diff/);
+  const grouped = {...answer(files), files: [{paths: ['a.ts', 'package-lock.json'], label: 'Everything', summary: 'All of it.'}]};
+  assert.deepEqual(validateWalkthrough(grouped, files).fileOrder, ['a.ts', 'package-lock.json']);
+  assert.throws(() => validateWalkthrough({...grouped, files: [{...grouped.files[0], label: null}]}, files), /needs a label/);
+  const invalid = answer(files); invalid.weaknesses[0].references[0].line = 999;
+  assert.throws(() => validateWalkthrough(invalid, files), /Invalid weakness reference/);
+  const outside = answer(files); outside.components[0].files = ['missing.ts'];
+  assert.throws(() => validateWalkthrough(outside, files), /outside the diff/);
+  const linked = answer(files); linked.components[0].diagram = 'flowchart LR\n click A "https://example.com"';
+  assert.throws(() => validateWalkthrough(linked, files), /plain Mermaid/);
 });
 test('terminal shortcut handles typing, backspace, cancellation, and passes other commands through', () => {
   let sent = '', invoked = 0, preview = '';

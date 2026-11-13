@@ -222,23 +222,36 @@ try {
     await cdp.evaluate(shell, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     assert.deepEqual(await viewportState(), beforeGesture, 'preview pinch cannot change the board');
     assert.equal(await cdp.evaluate(shell, 'visualViewport.scale'), shellScale, 'preview pinch cannot zoom the shell');
-    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Meta',code:'MetaLeft',windowsVirtualKeyCode:91,modifiers:4}, shell);
-    await until('iframe Command shield', () => cdp.evaluate(shell, `!!${element('.wb-command-shield')}`));
-    await cdp.evaluate(shell, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    const nextFrame = () => cdp.evaluate(shell, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     const widgetPoint = {x: offset.x + p.x, y: offset.y + p.y};
+    // Holding Command alone leaves embedded content clickable.
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Meta',code:'MetaLeft',windowsVirtualKeyCode:91,modifiers:4}, shell);
+    await nextFrame();
+    assert.equal(await cdp.evaluate(shell, `!!${element('.wb-command-shield')}`), false, 'Command alone does not shield iframes');
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, modifiers: 4, ...widgetPoint}, shell);
+    await until('Command-click reaches iframe', () => cdp.evaluate(frame, "document.querySelector('#count').textContent === 'Clicked 2 times'"));
+    // A Command trackpad gesture shields the iframe; its raw touches arrive
+    // before AppKit's wheel events, which must not scroll the content.
+    const touch = (touches, anchor = widgetPoint) => cdp.evaluate(shell,
+      `window.dispatchEvent(new CustomEvent('hydra-trackpad', {detail:${JSON.stringify({command:true,cancelled:false,anchor,touches})}})); new Promise(requestAnimationFrame)`);
+    await touch([{id:'a',x:0,y:0},{id:'b',x:100,y:0}]);
+    assert.equal(await cdp.evaluate(shell, `!!${element('.wb-command-shield')}`), true, 'Command gesture shields the iframe');
+    await nextFrame();
     await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',modifiers:4,deltaX:15,deltaY:20,...widgetPoint},shell);
+    await touch([{id:'a',x:5,y:5},{id:'b',x:105,y:5}]);
     await until('Command scroll over iframe pans board', async () => (await viewportState()).transform !== beforeGesture.transform);
-    await cdp.send('Input.dispatchKeyEvent', {type:'keyUp',key:'Meta',code:'MetaLeft',windowsVirtualKeyCode:91,modifiers:0}, shell);
-    await until('iframe Command shield released', () => cdp.evaluate(shell, `!${element('.wb-command-shield')}`));
+    await touch([]);
+    assert.equal(await cdp.evaluate(shell, `!!${element('.wb-command-shield')}`), false, 'lifting fingers releases the shield');
     await click('[aria-label="Reset view"]');
     const zoomPoint = await point(selector + ' iframe');
-    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Meta',code:'MetaLeft',windowsVirtualKeyCode:91,modifiers:4}, shell);
-    await until('Command shield before pinch', () => cdp.evaluate(shell, `!!${element('.wb-command-shield')}`));
-    await cdp.evaluate(shell, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await touch([{id:'a',x:0,y:0},{id:'b',x:100,y:0}], zoomPoint);
+    await nextFrame();
     await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel',modifiers:6,deltaX:0,deltaY:-20,...zoomPoint},shell);
+    await touch([{id:'a',x:-30,y:0},{id:'b',x:130,y:0}], zoomPoint);
     await until('Command pinch over iframe zooms board', async () => (await viewportState()).zoom !== beforeGesture.zoom);
+    await touch([], zoomPoint);
     await cdp.send('Input.dispatchKeyEvent', {type:'keyUp',key:'Meta',code:'MetaLeft',windowsVirtualKeyCode:91,modifiers:0}, shell);
-    await until('Command shield after pinch', () => cdp.evaluate(shell, `!${element('.wb-command-shield')}`));
+    assert.equal(await cdp.evaluate(shell, `!!${element('.wb-command-shield')}`), false);
     await click('[aria-label="Reset view"]');
     await screenshot('all-card-types');
   });

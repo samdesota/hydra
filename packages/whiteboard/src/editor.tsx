@@ -413,7 +413,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
         <Show when={marquee()}>{rect => <div class="wb-marquee" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
         <Show when={placement()}>{rect => <div class="wb-placement" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
       </div>
-      <Show when={commandHeld() || gestureActive()}><div class="wb-command-shield" aria-hidden="true"
+      <Show when={gestureActive()}><div class="wb-command-shield" aria-hidden="true"
         on:pointerdown={event => {event.preventDefault(); event.stopPropagation();}}/></Show>
     </div>
     <Show when={!props.readonly}><div ref={menu} popover="auto" class="wb-context-menu" role="menu" aria-label="Add a card" onKeyDown={event => {

@@ -79,7 +79,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
         const session = (await rows()).find(row => row.id === id);
         if (session && session.completedTurn !== turnId) await patch(id, {completedTurn: turnId});
       }).catch(console.error);
-    }, {provider: entry.snapshot.provider || 'codex', directory: path.join(folder, id + '.claude'), threadId: entry.snapshot.threadId || id});
+    }, {provider: entry.snapshot.provider || 'codex', directory: path.join(folder, id + '.claude'), threadId: entry.snapshot.threadId || id, writableRoots: entry.inbox ? [entry.inbox] : []});
   }
   const service = {
     start(input) {
@@ -155,6 +155,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
       try {
         const previous = entry.pty; entry.pty = undefined; await previous?.kill('SIGTERM');
         await entry.runtime.close();
+        entry.inbox = result.inbox;
         entry.runtime = await runtimeFor(id, entry);
         entry.snapshot.threadId = planning.threadId;
         entry.activity = 'starting';
@@ -182,8 +183,9 @@ export async function createSessionService(store, directory, {launch = spawn, re
       try {
         entry.activity = 'starting';
         await patch(id, {state: 'starting', activity: 'starting', endedAt: '', error: ''});
-        entry.runtime = await runtimeFor(id, entry);
         const context = await reviewService?.revisionContext(id);
+        entry.inbox = context?.inbox;
+        entry.runtime = await runtimeFor(id, entry);
         const args = sessionArgs({provider: entry.snapshot.provider, runtimeArgs: entry.runtime.args, cwd: entry.snapshot.worktree, kind: session.kind, inbox: context?.inbox, threadId: entry.snapshot.threadId, prompt: context?.prompt});
         await launchTerminal(id, entry, args);
         await patch(id, {state: 'running'});

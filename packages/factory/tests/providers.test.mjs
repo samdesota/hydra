@@ -7,7 +7,7 @@ import {spawn} from 'node:child_process';
 import {sessionArgs} from '../server/providers.mjs';
 import {createClaudeRuntime, claudeEvent, claudeConversation} from '../server/claude-runtime.mjs';
 import {createGenerationThread} from '../server/generation-thread.mjs';
-import {trustArgs} from '../server/agent-runtime.mjs';
+import {trustArgs, writableRootArgs} from '../server/agent-runtime.mjs';
 const waitFor = async fn => {for (let i = 0; i < 100; i++) {if (await fn()) return; await new Promise(resolve => setTimeout(resolve, 20));} throw new Error('Event not observed');};
 
 test('provider launch arguments retain Codex and restrict Claude planning until explicit implementation', () => {
@@ -25,6 +25,14 @@ test('provider launch arguments retain Codex and restrict Claude planning until 
   assert.ok(!implementation.includes('--session-id')); assert.ok(!implementation.includes('plan'));
   assert.equal(implementation[implementation.indexOf('--permission-mode') + 1], 'auto');
   assert.ok(!implementation.includes('--dangerously-skip-permissions'));
+  // The Codex TUI connects with --remote, which rejects --add-dir; the app-server grants the inbox.
+  const codex = sessionArgs({...options, runtimeArgs: ['--remote', 'ws://127.0.0.1:1'], kind: 'implement', threadId: 'retained', inbox: '/inbox'});
+  assert.ok(!codex.includes('--add-dir')); assert.ok(codex.includes('workspace-write'));
+});
+
+test('Codex app-server grants extra writable roots through config', () => {
+  assert.deepEqual(writableRootArgs([]), []);
+  assert.deepEqual(writableRootArgs(['/runs/a"b/inbox']), ['-c', 'sandbox_workspace_write.writable_roots=["/runs/a\\"b/inbox"]']);
 });
 
 test('Codex app-server trusts the Factory worktree without dotted-key path parsing', () => {
@@ -87,6 +95,20 @@ test('real hook command records root events, restores planning context, and does
   assert.equal(completions.length, 2);
   assert.equal(requests[0].instructions, 'Just confirm write access. Do not edit.');
   assert.match(requests[0].requestId, /^[0-9a-f-]{36}$/);
+  // Claude expands the plugin skill after other text and as unqualified /implement.
+  const turn = async prompt => {
+    await hook('UserPromptSubmit', {prompt}); await waitFor(() => activity.at(-1)?.[0] === 'working');
+    await hook('Stop', {last_assistant_message: 'Factory: start implementation.'}); await waitFor(() => activity.at(-1)?.[0] === 'idle');
+  };
+  for (const [prompt, instructions] of [['Use solid router. /factory:implement', 'Use solid router.'], ['/implement', ''], ['Add a filter /implement then verify', 'Add a filter then verify']]) {
+    const before = requests.length;
+    await turn(prompt);
+    await waitFor(() => requests.length === before + 1);
+    assert.equal(requests.at(-1).instructions, instructions);
+  }
+  const count = requests.length;
+  for (const prompt of ['/implementation please', 'see packages/factory/implement for details', '$implement']) await turn(prompt);
+  assert.equal(requests.length, count);
 });
 
 test('Claude structured generator uses its own binary and resumes validation retries', async t => {

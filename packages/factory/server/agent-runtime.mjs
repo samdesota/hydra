@@ -20,11 +20,13 @@ export function agentActivity(status) {
 // Trust is decided by the app-server (not the --remote TUI); a whole-table override
 // avoids Codex splitting dotted paths and is never written to ~/.codex/config.toml.
 export const trustArgs = cwd => ['-c', `projects={${JSON.stringify(cwd)}={trust_level="trusted"}}`];
+// The --remote TUI cannot take --add-dir, so extra writable roots (the run inbox) are server config.
+export const writableRootArgs = roots => roots.length ? ['-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`] : [];
 
 // Each terminal and its observer share a private Codex app-server. Reading another
 // app-server's persisted threads cannot tell us whether those agents are working.
-export async function createAgentRuntime(executable, cwd, onActivity, onImplement = () => {}, onCompleted = () => {}) {
-  const child = spawn(executable, ['app-server', ...trustArgs(cwd), '--listen', 'ws://127.0.0.1:0'], {cwd, stdio: ['ignore', 'pipe', 'pipe']});
+export async function createAgentRuntime(executable, cwd, onActivity, onImplement = () => {}, onCompleted = () => {}, {writableRoots = []} = {}) {
+  const child = spawn(executable, ['app-server', ...trustArgs(cwd), ...writableRootArgs(writableRoots), '--listen', 'ws://127.0.0.1:0'], {cwd, stdio: ['ignore', 'pipe', 'pipe']});
   let socket, timer, inspectedIdle, closed = false, sequence = 0, polling = false;
   const pending = new Map();
   function unavailable() {if (!closed) onActivity('unknown');}

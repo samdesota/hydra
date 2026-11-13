@@ -20,6 +20,8 @@
     "@438d/hydb": "0.3.0",
     "@openai/codex-sdk": "^0.160.1",
     "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-serialize": "^0.14.0",
+    "@xterm/headless": "^6.0.0",
     "@xterm/xterm": "^6.0.0",
     "dompurify": "3.4.16",
     "marked": "18.0.9",

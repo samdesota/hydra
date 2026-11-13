@@ -44,7 +44,9 @@ export function attachSessionSockets(server, service, token) {
             detach = source.close;
             if (ws.readyState !== WebSocket.OPEN) {detach(); return;}
             authenticated = true; clearTimeout(timer);
-            stream = streamTerminal(source, send, message.offset); stream.pump(); return;
+            const created = await streamTerminal(source, send, message.offset);
+            if (ws.readyState !== WebSocket.OPEN) return;
+            stream = created; stream.pump(); return;
           }
           if (message.type === 'ack') stream.ack(message.offset);
           else if (message.type === 'input') service.input(match[1], message.data);

@@ -18,6 +18,8 @@ export async function sessionAction(connection: Connection, url: string, body: u
 export function SessionTerminal(props: {connection: Connection; session: Session; run?: ImplementationRun; actions?: JSX.Element; onImplement?: () => Promise<void>}) {
   let host!: HTMLDivElement;
   const [rendered, setRendered] = createSignal(0);
+  // Hide replayed history until it is fully written, so it appears at once.
+  const [loading, setLoading] = createSignal(true);
   const [connectionState, setConnectionState] = createSignal('Connecting…');
   const [error, setError] = createSignal('');
   const [stopping, setStopping] = createSignal(false);
@@ -54,7 +56,9 @@ export function SessionTerminal(props: {connection: Connection; session: Session
         const message = JSON.parse(event.data);
         if (current !== socket || disposed) return;
         if (message.type === 'history') {
-          if (message.offset !== position || position === 0) {terminal.reset(); terminal.resize(message.cols, message.rows);}
+          // A snapshot replaces the terminal with the server's rendered state at `offset`.
+          if (message.snapshot !== undefined || message.offset !== position || position === 0) {terminal.reset(); terminal.resize(message.cols, message.rows); setLoading(true); setConnectionState('Loading…');}
+          if (message.snapshot) terminal.write(message.snapshot);
           position = message.offset;
         } else if (message.type === 'output') {
           terminal.write(message.data, () => {
@@ -62,11 +66,12 @@ export function SessionTerminal(props: {connection: Connection; session: Session
             position = message.next;
             if (current === socket && current.readyState === WebSocket.OPEN) {
               current.send(JSON.stringify({type: 'ack', offset: position}));
-              setRendered(value => value + 1);
+              if (ready) setRendered(value => value + 1);
             }
           });
         } else if (message.type === 'caught-up' || message.type === 'exit') {
           ready = true; setRendered(value => value + 1); resize();
+          if (loading()) terminal.write('', () => requestAnimationFrame(() => {if (!disposed) {terminal.scrollToBottom(); setLoading(false);}}));
           setConnectionState(message.type === 'exit' ? 'Session ended' : 'Connected');
         }
       };
@@ -99,7 +104,7 @@ export function SessionTerminal(props: {connection: Connection; session: Session
     <div class="session-toolbar"><span class={`session-state ${sessionActivity(props.session)}`}>{sessionActivity(props.session)}</span><span class="muted">{connectionState()}</span><Show when={props.session.state !== 'merged'}><Show when={!running() && props.session.snapshot.threadId}><button type="button" class="text-button" disabled={implementing()} onClick={resume}>{implementing() ? 'Resuming…' : 'Resume session'}</button></Show><Show when={props.session.kind !== 'implement'}><button type="button" class="text-button implement-button" disabled={!canImplement()} onClick={() => void implement()}>{implementing() ? 'Starting…' : '/implement'}</button></Show></Show><Show when={running()}><button type="button" class="text-button" disabled={stopping()} onClick={stop}>{stopping() ? 'Stopping…' : 'Stop session'}</button></Show><Show when={props.actions}><div class="session-change-actions">{props.actions}</div></Show></div>
     <Show when={error() || props.session.error}><div role="alert" class="session-error">{error() || props.session.error}</div></Show>
     <Show when={props.session.kind === 'implement' && props.session.state !== 'merged'}><p class="revision-hint">Ask for changes here. The agent explicitly submits each completed revision to refresh the walkthrough. This session stays open until merge.</p></Show>
-    <div class="terminal-host" ref={host}/>
+    <div class="terminal-host" classList={{loading: loading()}} ref={host}/>
     <Show when={command()}><div class="factory-command">{command()} <span class="muted">↵ implement · Esc cancel</span></div></Show>
   </section>;
 }

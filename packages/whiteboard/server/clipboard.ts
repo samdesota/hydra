@@ -1,5 +1,5 @@
 import {cloneCards, pasteSelectionSchema} from '../src/clipboard.ts';
-import {MAX_BOARD_BYTES, type StoredFile} from '../src/files.ts';
+import {formatBytes, MAX_BOARD_BYTES, type StoredFile} from '../src/files.ts';
 import type {Board} from '../src/model.ts';
 import type {Change} from '../src/schema.ts';
 import type {fileStore} from './file-store.ts';
@@ -28,7 +28,7 @@ export async function pasteSelection(input: unknown, context: {
       if (!match) throw new Error('Invalid clipboard file');
       const bytes = Buffer.from(match[2], 'base64');
       total += bytes.length;
-      if (total > MAX_BOARD_BYTES) throw new Error('Whiteboard file quota exceeded (100 MiB)');
+      if (total > MAX_BOARD_BYTES) throw new Error(`Whiteboard file quota exceeded (${formatBytes(MAX_BOARD_BYTES)})`);
       const saved = await context.files.put(boardId, bytes, original.name);
       written.push(saved);
       if (saved.mimeType !== match[1] || 'sha256' in original && (saved.sha256 !== original.sha256 || saved.byteSize !== original.byteSize)) throw new Error('Clipboard file failed integrity check');

@@ -1,4 +1,5 @@
 // Copyright 2026 The Hydra Authors
+#include <algorithm>
 #include "chrome/browser/ui/webui_browser/hydra/workspace_handler.h"
 #include "chrome/browser/ui/webui_browser/hydra/launcher_handler.h"
 #include "chrome/browser/ui/webui_browser/hydra/agent_worker.h"
@@ -10,6 +11,10 @@
 
 #include "base/functional/bind.h"
 #include "base/command_line.h"
+#include "base/files/file_util.h"
+#include "base/strings/string_util.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/task/thread_pool.h"
 #include "chrome/browser/ui/webui_browser/hydra/external_link_chooser.h"
 #include "base/memory/raw_ptr.h"
 #include "base/strings/string_number_conversions.h"
@@ -55,6 +60,26 @@ AgentWorkerOwner::AgentWorkerOwner(Profile* profile) : profile_(profile) {
 }
 AgentWorkerOwner::~AgentWorkerOwner() = default;
 namespace {
+// Uploads are staged for the agent worker, which imports them into the board's
+// file store. Keep in sync with packages/whiteboard/server/store.ts.
+constexpr int64_t kMaxStagedBytes = 512LL * 1024 * 1024;
+constexpr size_t kMaxStagePiece = 8 * 1024 * 1024;
+base::FilePath WhiteboardDirectory(Profile* profile) {
+  return profile->GetPath().AppendASCII("Agents").AppendASCII("whiteboards");
+}
+bool IsSha256(const std::string& value) {
+  return value.size() == 64 && std::all_of(value.begin(), value.end(), [](char c) {
+    return base::IsAsciiDigit(c) || (c >= 'a' && c <= 'f');
+  });
+}
+bool AppendStaged(base::FilePath file, int64_t offset, std::vector<uint8_t> bytes) {
+  if (!base::CreateDirectory(file.DirName())) return false;
+  if (offset == 0) return base::WriteFile(file, bytes);
+  const std::optional<int64_t> size = base::GetFileSize(file);
+  if (!size || *size != offset ||
+      offset + static_cast<int64_t>(bytes.size()) > kMaxStagedBytes) return false;
+  return base::AppendToFile(file, bytes);
+}
 // Match the tab service's JS string representation (handle:type).
 std::string TabId(tabs::TabInterface* tab) {
   return base::NumberToString(tab->GetHandle().raw_value()) + ":" +
@@ -69,6 +94,10 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
         &WorkspaceHandler::SetWhiteboardLinks, base::Unretained(this)));
     web_ui()->RegisterMessageCallback("hydraAgentRequest", base::BindRepeating(
         &WorkspaceHandler::AgentRequest, base::Unretained(this)));
+    web_ui()->RegisterMessageCallback("hydraBoardFileUrl", base::BindRepeating(
+        &WorkspaceHandler::BoardFileUrl, base::Unretained(this)));
+    web_ui()->RegisterMessageCallback("hydraStageFile", base::BindRepeating(
+        &WorkspaceHandler::StageFile, base::Unretained(this)));
 #if !defined(OFFICIAL_BUILD)
     if (base::CommandLine::ForCurrentProcess()->HasSwitch("hydra-ui-dir")) {
       web_ui()->RegisterMessageCallback("hydraTestExternalLink", base::BindRepeating(
@@ -123,6 +152,52 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
         .Then(base::BindOnce(&WorkspaceHandler::AgentResponse,
                             weak_factory_.GetWeakPtr(), args[0].GetString()));
   }
+  // [callback, boardId, sha256, byteSize] -> a capability URL for byte ranges.
+  void BoardFileUrl(const base::ListValue& args) {
+    if (args.size() != 4 || !args[0].is_string()) return;
+    AllowJavascript();
+    if (!args[1].is_string() || !args[2].is_string() || (!args[3].is_double() && !args[3].is_int()) ||
+        !base::Uuid::ParseLowercase(args[1].GetString()).is_valid() ||
+        !IsSha256(args[2].GetString()) || args[3].GetDouble() < 1 ||
+        args[3].GetDouble() > static_cast<double>(kMaxStagedBytes)) {
+      RejectJavascriptCallback(args[0], base::Value("Invalid board file"));
+      return;
+    }
+    const base::FilePath file = WhiteboardDirectory(browser_->GetProfile())
+        .AppendASCII("files").AppendASCII(args[1].GetString())
+        .AppendASCII(args[2].GetString());
+    ResolveJavascriptCallback(args[0], base::Value(IssueBoardFileUrl(
+        file, static_cast<int64_t>(args[3].GetDouble()))));
+  }
+  // [callback, uploadId, offset, ArrayBuffer]: pieces arrive in order and are
+  // appended to `<whiteboards>/staging/<uploadId>` as raw bytes.
+  void StageFile(const base::ListValue& args) {
+    if (args.size() != 4 || !args[0].is_string()) return;
+    AllowJavascript();
+    if (!args[1].is_string() || !base::Uuid::ParseLowercase(args[1].GetString()).is_valid() ||
+        (!args[2].is_double() && !args[2].is_int()) || args[2].GetDouble() < 0 ||
+        !args[3].is_blob() || args[3].GetBlob().empty() ||
+        args[3].GetBlob().size() > kMaxStagePiece) {
+      RejectJavascriptCallback(args[0], base::Value("Invalid upload piece"));
+      return;
+    }
+    const base::FilePath file = WhiteboardDirectory(browser_->GetProfile())
+        .AppendASCII("staging").AppendASCII(args[1].GetString());
+    staging_->PostTaskAndReplyWithResult(FROM_HERE,
+        base::BindOnce(&AppendStaged, file, static_cast<int64_t>(args[2].GetDouble()),
+                       args[3].GetBlob()),
+        base::BindOnce(&WorkspaceHandler::Staged, weak_factory_.GetWeakPtr(),
+                       args[0].GetString()));
+  }
+  void Staged(std::string callback, bool ok) {
+    if (!IsJavascriptAllowed()) return;
+    if (ok) ResolveJavascriptCallback(base::Value(callback), base::Value(true));
+    else RejectJavascriptCallback(base::Value(callback), base::Value("Could not stage the upload"));
+  }
+  scoped_refptr<base::SequencedTaskRunner> staging_ =
+      base::ThreadPool::CreateSequencedTaskRunner(
+          {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+           base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN});
   void AppEvent(const std::string& event) {
     if (IsJavascriptAllowed()) FireWebUIListener("hydra-app-event", event);
   }

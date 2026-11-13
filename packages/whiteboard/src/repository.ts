@@ -4,6 +4,7 @@ import {hyapp, type GatewayClientTransport, type GatewayCommandRequest} from '@4
 import {applyChange, contentTables, schema, principal, writePolicies, clientCommands, snapshotSchema, type Change, type Snapshot} from './schema';
 import {type Asset, type Board} from './model';
 import {boardRpc, type BoardTransport} from './bridge';
+import {STAGE_PIECE_BYTES, type NativeFiles} from './files';
 import {assembleBoard, boardRecords, recordKey, saveBoard, type ContentRecord, type RecordSync, type SyncCursor} from './records';
 export {snapshotSchema, type Snapshot, type Change} from './schema';
 export interface LegacyPersistence {
@@ -15,7 +16,8 @@ const emptySnapshot = (): Snapshot => ({version: 1, revision: 0, boards: []});
 
 // One long-lived frontend HyDB replica. Confirmed rows are overlaid with pending
 // commands, then reconciled after acknowledgement or rolled back on failure.
-export async function openRepository(transport: BoardTransport, legacy: LegacyPersistence, pollMs = 500) {
+export async function openRepository(transport: BoardTransport, legacy: LegacyPersistence, pollMs = 500, native?: NativeFiles) {
+  const fileUrls = new Map<string, Promise<string>>();
   const rpc = boardRpc(transport);
   const database = await hydb.database({schema, storage: await memoryStorage({schema})});
   const confirmed = new Map<string, ContentRecord>(), confirmedBoards = new Map<string, Board>(), pending = new Map<string, Change>();
@@ -149,6 +151,27 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
   return {
     client,
     readFile: (boardId: string, assetId: string) => rpc<string>({type: 'file', input: {boardId, assetId}}),
+    async readFileRange(boardId: string, assetId: string, offset: number, length: number) {
+      return decodeBase64(await rpc<string>({type: 'fileRange', input: {boardId, assetId, offset, length}}));
+    },
+    native: !!native,
+    // Stored files only: the browser reads them from disk by content address.
+    async fileUrl(boardId: string, assetId: string) {
+      const asset = current.get(boardId)?.assets.find(value => value.id === assetId);
+      if (!native || !asset || !('sha256' in asset)) return undefined;
+      const key = `${boardId}/${asset.sha256}`;
+      if (!fileUrls.has(key)) fileUrls.set(key, native.url(boardId, asset.sha256, asset.byteSize).catch(error => {fileUrls.delete(key); throw error;}));
+      return fileUrls.get(key);
+    },
+    // Streams raw bytes to the browser's staging area, then imports the staged file.
+    async uploadBlob(boardId: string, name: string, file: Blob) {
+      if (!native) throw new Error('Native file uploads are unavailable');
+      const uploadId = crypto.randomUUID();
+      for (let offset = 0; offset < file.size; offset += STAGE_PIECE_BYTES)
+        await native.stage(uploadId, offset, await file.slice(offset, offset + STAGE_PIECE_BYTES).arrayBuffer());
+      const asset = await rpc<Asset>({type: 'uploadStaged', input: {boardId, name, uploadId, byteSize: file.size}});
+      await refresh(); return asset;
+    },
     async uploadFile(boardId: string, name: string, data: string) {
       const asset = await rpc<Asset>({type: 'uploadFile', input: {boardId, name, data}});
       await refresh(); return asset;
@@ -177,3 +200,10 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
   };
 }
 export type Repository = Awaited<ReturnType<typeof openRepository>>;
+function decodeBase64(value: string) {
+  const fromBase64 = (Uint8Array as unknown as {fromBase64?: (value: string) => Uint8Array}).fromBase64;
+  if (fromBase64) return fromBase64(value);
+  const binary = atob(value), bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}

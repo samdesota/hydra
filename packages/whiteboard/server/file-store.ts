@@ -1,10 +1,10 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {mkdir, open, readFile, readdir, rename, rm} from 'node:fs/promises';
 import path from 'node:path';
-import {MAX_FILE_BYTES, storedFileSchema, type StoredFile} from '../src/files.ts';
+import {formatBytes, maxBytes, MAX_PDF_BYTES, storedFileSchema, type StoredFile} from '../src/files.ts';
 
 export function describeFile(bytes: Buffer, name: string) {
-  if (!bytes.length || bytes.length > MAX_FILE_BYTES) throw new Error(`Files must contain 1–${MAX_FILE_BYTES} bytes`);
+  if (!bytes.length || bytes.length > MAX_PDF_BYTES) throw new Error(`Files must contain 1 byte to ${formatBytes(MAX_PDF_BYTES)}`);
   let mimeType: StoredFile['mimeType'], width: number | undefined, height: number | undefined;
   if (bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) && bytes.toString('ascii', 12, 16) === 'IHDR') {
     mimeType = 'image/png'; width = bytes.readUInt32BE(16); height = bytes.readUInt32BE(20);
@@ -30,14 +30,18 @@ export function describeFile(bytes: Buffer, name: string) {
       }
       offset += length;
     }
+  } else if (/%PDF-\d\.\d/.test(bytes.toString('latin1', 0, 1024))) {
+    // PDF readers accept a header anywhere in the first 1 KiB.
+    mimeType = 'application/pdf';
   } else {
     const types: Record<string, StoredFile['mimeType']> = {'.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json'};
     mimeType = types[path.extname(name).toLowerCase()];
-    if (!mimeType) throw new Error('Supported files: PNG, JPEG, GIF, WebP, CSS, JS and JSON');
+    if (!mimeType) throw new Error('Supported files: PNG, JPEG, GIF, WebP, PDF, CSS, JS and JSON');
     const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
     if (text.includes('\0')) throw new Error('Text files must be UTF-8 without NUL bytes');
     if (mimeType === 'application/json') JSON.parse(text);
   }
+  if (bytes.length > maxBytes(mimeType)) throw new Error(`${mimeType === 'application/pdf' ? 'PDFs' : 'Images and text files'} must be at most ${formatBytes(maxBytes(mimeType))}`);
   if (mimeType.startsWith('image/') && (!width || !height || width * height > 40_000_000)) throw new Error('Invalid image dimensions or image exceeds 40 megapixels');
   return storedFileSchema.parse({id: randomUUID(), name: name.slice(0, 300), mimeType, width, height,
     byteSize: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex')});
@@ -74,10 +78,34 @@ export function fileStore(directory: string) {
       finally {await rm(temporary, {force: true});}
       return asset;
     },
+    // Takes ownership of a staged upload: verifies it, then moves it into place.
+    async adopt(boardId: string, staged: string, name: string) {
+      const asset = describeFile(await readFile(staged), name), target = filename(boardId, asset.sha256);
+      await mkdir(path.dirname(target), {recursive: true});
+      await rename(staged, target);
+      return asset;
+    },
+    path: (boardId: string, asset: StoredFile) => filename(boardId, asset.sha256),
     async read(boardId: string, asset: StoredFile) {
       const bytes = await readFile(filename(boardId, asset.sha256));
       if (bytes.length !== asset.byteSize || createHash('sha256').update(bytes).digest('hex') !== asset.sha256) throw new Error('Stored file failed integrity check');
       return `data:${asset.mimeType};base64,${bytes.toString('base64')}`;
+    },
+    // Partial reads cannot verify the whole-file hash; the size check still
+    // rejects truncated or replaced files. Full reads remain hash-checked.
+    async readRange(boardId: string, asset: StoredFile, offset: number, length: number) {
+      const handle = await open(filename(boardId, asset.sha256), 'r');
+      try {
+        if ((await handle.stat()).size !== asset.byteSize) throw new Error('Stored file failed integrity check');
+        const size = Math.max(0, Math.min(length, asset.byteSize - offset)), bytes = Buffer.alloc(size);
+        let read = 0;
+        while (read < size) {
+          const {bytesRead} = await handle.read(bytes, read, size - read, offset + read);
+          if (!bytesRead) throw new Error('Stored file failed integrity check');
+          read += bytesRead;
+        }
+        return bytes;
+      } finally {await handle.close();}
     },
     async remove(boardId: string, hash: string) {await rm(filename(boardId, hash), {force: true});},
   };

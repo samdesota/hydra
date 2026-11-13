@@ -108,7 +108,12 @@ async function start() {
   const appSource = (code: string) => 'chrome-untrusted://hydra-app/?' + encodeURIComponent(code);
   const channel = new BroadcastChannel('hydra-workspaces');
   const repository = await openRepository(await openBrowserPersistence(), () => channel.postMessage('changed'));
-  const whiteboards = await openWhiteboards(agentTransport, await openWhiteboardPersistence());
+  // Raw-byte channel for board files: range reads by capability URL and staged uploads.
+  const boardFiles = loadTimeData.valueExists('hydraBoardFiles') && loadTimeData.getBoolean('hydraBoardFiles') ? {
+    url: (boardId: string, sha256: string, byteSize: number) => sendWithPromise('hydraBoardFileUrl', boardId, sha256, byteSize) as Promise<string>,
+    stage: async (uploadId: string, offset: number, data: ArrayBuffer) => {await sendWithPromise('hydraStageFile', uploadId, offset, data);},
+  } : undefined;
+  const whiteboards = await openWhiteboards(agentTransport, await openWhiteboardPersistence(), undefined, boardFiles);
   const [boardRevision, setBoardRevision] = createSignal(0);
   whiteboards.subscribe(() => setBoardRevision(value => value + 1));
   const [error, setError] = createSignal('');
@@ -130,7 +135,7 @@ async function start() {
   });
   channel.onmessage = () => { void controller.reconcile().catch(report); };
   Object.defineProperty(window, 'hydra', {value: Object.freeze({...api, layout,
-    apps: {request: appRpc}, workspaces: controller, whiteboards: {snapshot: whiteboards.snapshot, client: whiteboards.client, refresh: whiteboards.refresh, uploadFile: whiteboards.uploadFile, readFile: whiteboards.readFile, importBoard: whiteboards.importBoard}, database: {snapshot: repository.snapshot, client: repository.client},
+    apps: {request: appRpc}, workspaces: controller, whiteboards: {snapshot: whiteboards.snapshot, client: whiteboards.client, refresh: whiteboards.refresh, uploadFile: whiteboards.uploadFile, uploadBlob: whiteboards.uploadBlob, fileUrl: whiteboards.fileUrl, native: whiteboards.native, readFile: whiteboards.readFile, importBoard: whiteboards.importBoard}, database: {snapshot: repository.snapshot, client: repository.client},
   })});
   const style = document.createElement('link');
   style.rel = 'stylesheet'; style.href = 'hydra/shell.css';

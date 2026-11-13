@@ -45,6 +45,7 @@
     "test:whiteboard-selection": "node tools/whiteboard-selection-smoke.mjs",
     "test:whiteboard": "node tools/whiteboard-smoke.mjs",
     "test:whiteboard-markdown-images": "node tools/whiteboard-markdown-images-smoke.mjs",
+    "test:whiteboard-pdf": "node tools/whiteboard-pdf-smoke.mjs",
     "test:whiteboard-conversations": "node tools/whiteboard-conversations.mjs",
     "test:whiteboard-migration": "node tools/whiteboard-migration.mjs",
     "test:new-tab": "node tools/new-tab-smoke.mjs",

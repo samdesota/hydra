@@ -6,7 +6,7 @@ import {isIP} from 'node:net';
 import {open, realpath} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import path from 'node:path';
-import {MAX_FILE_BYTES, fileImportSchema} from '../src/files.ts';
+import {MAX_FILE_BYTES, MAX_PDF_BYTES, fileImportSchema} from '../src/files.ts';
 
 // Reject non-public destinations, including IPv4-mapped IPv6. DNS is pinned on
 // the actual connection and revalidated on every redirect.
@@ -21,12 +21,17 @@ export function publicAddress(address: string): boolean {
   const parts = address.split(':');
   return parts[0] !== '2001' || (parseInt(parts[1] || '0', 16) > 0x1ff && parseInt(parts[1], 16) !== 0xdb8);
 }
+// Only PDFs may exceed the image limit; anything else stops at MAX_FILE_BYTES.
 async function bounded(stream: AsyncIterable<Uint8Array>) {
-  const chunks: Buffer[] = []; let size = 0;
+  const chunks: Buffer[] = []; let size = 0, limit = MAX_PDF_BYTES, sniffed = false;
   for await (const chunk of stream) {
     size += chunk.length;
-    if (size > MAX_FILE_BYTES) throw new Error(`File exceeds ${MAX_FILE_BYTES} bytes; original quality was not changed`);
     chunks.push(Buffer.from(chunk));
+    if (!sniffed && (size >= 1024 || size > MAX_FILE_BYTES)) {
+      sniffed = true;
+      if (!/%PDF-\d\.\d/.test(Buffer.concat(chunks).toString('latin1', 0, 1024))) limit = MAX_FILE_BYTES;
+    }
+    if (size > limit) throw new Error(`File exceeds ${limit} bytes; original quality was not changed`);
   }
   return Buffer.concat(chunks);
 }
@@ -57,7 +62,7 @@ export async function download(url: URL, signal: AbortSignal, redirects = 0): Pr
           return download(new URL(response.headers.location, url), signal, redirects + 1);
         }
         if (response.statusCode !== 200) {response.destroy(); throw new Error(`Download failed: HTTP ${response.statusCode}`);}
-        if (Number(response.headers['content-length']) > MAX_FILE_BYTES) {response.destroy(); throw new Error(`File exceeds ${MAX_FILE_BYTES} bytes`);}
+        if (Number(response.headers['content-length']) > MAX_PDF_BYTES) {response.destroy(); throw new Error(`File exceeds ${MAX_PDF_BYTES} bytes`);}
         if (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity') {response.destroy(); throw new Error('Compressed HTTP responses are not supported');}
         return bounded(response);
       })().then(resolve, reject);
@@ -82,7 +87,7 @@ export async function importSource(value: unknown, folders: string[], signal?: A
   try {
     const stat = await file.stat();
     if (!stat.isFile()) throw new Error('Choose a regular file');
-    if (stat.size > MAX_FILE_BYTES) throw new Error(`File exceeds ${MAX_FILE_BYTES} bytes`);
+    if (stat.size > MAX_PDF_BYTES) throw new Error(`File exceeds ${MAX_PDF_BYTES} bytes`);
     return {name: input.name || path.basename(filename), bytes: await bounded(file.createReadStream({autoClose: false, signal}))};
   } finally {await file.close();}
 }

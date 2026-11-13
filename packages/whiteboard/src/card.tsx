@@ -5,7 +5,8 @@ import {layoutMindmap, parseMindmap} from './mindmap';
 import {WhiteboardLinkContext} from './link-menu';
 import {Widget} from './widget';
 import {FileImage} from './file-image';
-import type {FileResolver} from './files';
+import {PdfView} from './pdf-view';
+import type {FileRangeReader, FileResolver, FileUrlResolver} from './files';
 import type {AppRenderer, BrowserRenderer, ConversationRenderer} from './editor';
 import type {Rect} from './selection';
 import {pointerDrag} from './pointer-drag';
@@ -18,7 +19,7 @@ import {Markdown} from './markdown';
 import {resizeCard, type Board, type Card} from './model';
 
 export type CardPatch = Partial<Pick<Card, 'x' | 'y' | 'width' | 'height' | 'content'>>;
-export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileResolver; onMarkdownImages?: (files: File[]) => void; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; previewSource?: (code: string) => string;
+export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileResolver; readFileRange?: FileRangeReader; fileUrl?: FileUrlResolver; onMarkdownImages?: (files: File[]) => void; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; previewSource?: (code: string) => string;
   fullscreen?: boolean; obscured?: boolean; onFullscreen?: () => void; onExitFullscreen?: () => void; onCenter?: () => void;
   onMarkdownImageDrag?: ImageDrag;
   onMarkdownReady?: (controls: MarkdownControls | undefined) => void;
@@ -189,7 +190,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
     catch (error) { props.report?.(error); }
     finally { setSaving(false); }
   }
-  return <article ref={article} popover={props.fullscreen ? "manual" : undefined} inert={props.obscured} class="wb-card" classList={{'wb-fullscreen': !!props.fullscreen, 'wb-app-card': props.card.kind === 'app', 'wb-integration-card': props.card.kind === 'integration', 'wb-mindmap-card': props.card.kind === 'mindmap', 'wb-selected': !!props.selected, 'wb-browser-card': props.card.kind === 'browser', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
+  return <article ref={article} popover={props.fullscreen ? "manual" : undefined} inert={props.obscured} class="wb-card" classList={{'wb-fullscreen': !!props.fullscreen, 'wb-app-card': props.card.kind === 'app', 'wb-integration-card': props.card.kind === 'integration', 'wb-pdf-card': props.card.kind === 'pdf', 'wb-mindmap-card': props.card.kind === 'mindmap', 'wb-selected': !!props.selected, 'wb-browser-card': props.card.kind === 'browser', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
     data-active={conversationActive() || browserActive()} on:pointerdown={startDrag}
     onDblClick={event => {
       const target = (article.getRootNode() as Document | ShadowRoot).elementFromPoint(event.clientX, event.clientY);
@@ -219,7 +220,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
       <div class="wb-card-controls" role="group" aria-label="Card controls">
         <Show when={props.card.kind === 'app' && !props.readonly && props.manageApp}><button aria-label="Manage app" title="Manage app" onClick={() => props.manageApp?.(props.card.content)}>Manage</button></Show>
         <Show when={props.fullscreen}><button aria-label="Close fullscreen" onClick={props.onExitFullscreen}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg><span>Close</span></button></Show>
-        <Show when={!props.fullscreen && !props.readonly && (props.card.kind === 'conversation' || props.card.kind === 'browser' || props.card.kind === 'integration' || props.card.kind === 'app')}><button aria-label="Fullscreen pane" title="Fullscreen pane" onClick={props.onFullscreen}>⛶</button></Show>
+        <Show when={!props.fullscreen && !props.readonly && (props.card.kind === 'conversation' || props.card.kind === 'browser' || props.card.kind === 'integration' || props.card.kind === 'app' || props.card.kind === 'pdf')}><button aria-label="Fullscreen pane" title="Fullscreen pane" onClick={props.onFullscreen}>⛶</button></Show>
         <Show when={props.card.kind === 'image'}><button aria-label="Expand image" onClick={props.onExpand}>⛶</button></Show>
         <Show when={!props.readonly && !props.fullscreen}><Show when={props.card.kind === 'code'}><button aria-label={`Edit ${props.card.kind} card`} onClick={() => {setDraft(props.card.content); setEditing(true);}}>Edit</button></Show>
         <button aria-label="Delete card" onClick={props.onDelete}>×</button></Show>
@@ -251,6 +252,10 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
         }}/></Show>
         <Show when={props.card.kind === 'markdown'}><Show when={!props.readonly} fallback={<Markdown text={props.card.content} resolveImage={resolveMarkdownImage}/>}><RichMarkdown onImageDrag={props.onMarkdownImageDrag} onError={props.report} resolveImage={resolveMarkdownImage} onImages={props.onMarkdownImages} onReady={controls => {activateMarkdown = controls?.activate; props.onMarkdownReady?.(controls);}} text={props.card.content} onChange={content => props.onPatch?.({content})}/></Show></Show>
         <Show when={props.card.kind === 'image'}><FileImage asset={props.board.assets.find(asset => asset.id === props.card.assetId)} resolveFile={props.resolveFile} alt={props.card.content} onRatio={setImageRatio}/></Show>
+        {/* Keyed on the asset: replacing the file remounts the reader, and a stale reader never saves into the new document. */}
+        <Show when={props.card.kind === 'pdf' && props.card.assetId} keyed>{assetId => <PdfView asset={props.board.assets.find(asset => asset.id === assetId)} readRange={props.readFileRange} fileUrl={props.fileUrl}
+          initial={props.card.content} zoom={props.fullscreen ? 1 : props.zoom} readonly={props.readonly} report={props.report}
+          onPosition={content => assetId === props.card?.assetId ? props.onPatch?.({content}) : undefined}/>}</Show>
         <Show when={props.card.kind === 'code'}><Widget card={props.card} board={props.board} resolveFile={props.resolveFile} previewSource={props.previewSource}/></Show>
       </>}>
         <form class="wb-card-editor" onSubmit={event => {event.preventDefault(); void save();}}>

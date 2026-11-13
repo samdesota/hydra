@@ -45,7 +45,7 @@ Image cards show only the image, with hover controls and an expand button. The e
 viewer fills the board: drag or scroll to pan, pinch or use +/− to zoom, Fit to reset,
 and Escape or × to close. This view does not change the saved card.
 Uploaded PNG/JPEG/GIF/WebP files retain their original bytes, up to 20 MiB/file,
-40 megapixels/image and 100 MiB/board. Code previews run on Save; attached CSS,
+40 megapixels/image and 1 GiB/board. Code previews run on Save; attached CSS,
 classic JavaScript and JSON files are supported. External network requests,
 frames, forms and popups remain blocked.
 
@@ -100,6 +100,10 @@ aspect ratio within those bounds. `update_whiteboard_card` can replace `assetId`
 without changing the caption or position. Legacy inline assets remain supported.
 `list_whiteboard_files` returns paginated metadata and referencing card IDs;
 `view_whiteboard_file` inspects an imported image before placement.
+`open_whiteboard_file` copies any board file (original bytes, original name)
+into the agent's session workspace and returns its path, so agents read PDFs and
+other files with their own tools and skills. Editing that copy does not change
+the board; import an edited file instead.
 
 For widgets, create a code card with a manifest such as:
 
@@ -135,6 +139,70 @@ repository's `importBoard` restores portable JSON into a new board, verifies
 hashes and types, and never overwrites an existing board. Standalone readers can
 render exported files directly or provide `resolveFile(assetId)` when using a
 metadata-only document. Legacy JSON and migration receipts remain unchanged.
+
+## PDFs
+
+PDFs are board files like images: drop one on the canvas, choose **Image or PDF
+card** from the board menu, or have an agent call `import_whiteboard_file`. The
+host recognizes PDFs by their `%PDF-` header. PDFs may be up to 512 MiB (other
+files stay at 20 MiB) within the 1 GiB/board limit; without Hydra's native file
+channel (below), dropped PDFs keep the 20 MiB limit. Imported PDFs stay attached to the board (listed by
+`list_whiteboard_files` and included in exports) whether or not a card shows them.
+
+A `pdf` card references the file with `assetId` and stores its reading position
+as card content: `{"page": 12, "offset": 0.4, "zoom": 1.5}`, the topmost visible
+page, the fraction of that page scrolled past the card's top edge, and the
+reader's zoom relative to fitting the page width (25–500%; omitted at 100%).
+Empty content opens at page 1.
+
+The card's toolbar has a page field (type a number and press Enter), zoom out,
+the zoom level (click to fit the width) and zoom in, and Find. Pinch on a
+trackpad (ctrl+wheel) zooms around the pointer; ⌘+, ⌘− and ⌘0 also work while
+the reader has focus. Pages stretch while zooming and re-render sharply once it
+settles. ⌘F opens Find; results start from the current page, highlight on the
+page, and Enter/⇧Enter or ⌘G/⇧⌘G step through them. Matching ignores case and
+treats any whitespace (including line breaks) as a space. Escape closes Find.
+Keys pressed inside the reader frame are forwarded to the toolbar, which lives
+in the shell. The position is saved shortly after scrolling stops, restored once when
+the card mounts, and re-anchored when the card is resized or made fullscreen.
+Agents create one with `create_whiteboard_card` and `kind: "pdf"`, and read a
+PDF's contents by opening it with `open_whiteboard_file`.
+
+The reader runs in an isolated, opaque-origin frame (its own renderer process).
+pdf.js parses in a worker inside that frame, and pages render on demand near the
+visible area with a selectable text layer, so large or complex PDFs never block
+the shell. The frame loads only the byte ranges pdf.js asks for. How much a
+document needs to open depends on its structure: files with a balanced page tree
+or linearization load a small fraction; a flat page tree with page objects
+spread through the file makes pdf.js read most of it.
+
+**Native file channel.** Hydra's browser process moves file bytes without base64,
+JSON or the agent worker (`overlay/.../hydra/dev_resources.cc` and
+`workspace_handler.cc`):
+
+- *Reads.* The shell asks for a capability URL for one stored file
+  (`hydraBoardFileUrl`). `chrome-untrusted://hydra-files/<token>?offset=&length=`
+  reads that slice (at most 4 MiB) straight from the content-addressed store;
+  WebUI data sources see only the URL, so ranges travel in the query. The reader
+  frame uses the dedicated `chrome-untrusted://hydra-pdf` host, whose only
+  allowed connection is `hydra-files`, and fetches 1 MiB pieces itself.
+- *Uploads.* Dropped and chosen files are sent as 4 MiB `ArrayBuffer` pieces
+  (`hydraStageFile`) and appended to `<profile>/Agents/whiteboards/staging/<id>`.
+  The `uploadStaged` board request then verifies the size and type and moves the
+  file into the store. Abandoned staged files are removed after a day.
+- *Agents.* `open_whiteboard_file` copies stored files on disk.
+
+Older native builds lack the channel (`hydraBoardFiles` load-time flag); the
+reader then uses the `hydra-app` host and asks the card for ranges (`fileRange`
+board requests, base64, 1 MiB each, four at a time across cards), and uploads
+stay base64. The headless smoke test covers both paths: on a native build it
+uploads a 32 MiB PDF and reads a 16 MiB flat-tree PDF with shell frame gaps
+under 250 ms.
+Replacing a PDF card's `assetId` remounts the reader and resets the position to
+page 1 unless the change supplies one. The shell build (`packages/browser/tools/ui.mjs`) bundles
+`src/pdf-frame.ts` with pdf.js and a classic-script pdf.js worker as the
+`hydra:pdf-runtime` text module. Password-protected PDFs, annotations and forms
+are not supported.
 
 ## Browsers
 

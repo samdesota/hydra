@@ -22,6 +22,21 @@ npm test
 
 Requires Node 24.11+. `FACTORY_PORT` overrides port 4310. `FACTORY_DATA_DIR` selects a different database directory, useful for an isolated test workspace. The server binds to `127.0.0.1` only.
 
+### macOS background service
+
+Use launchd for the shared Factory instance so closing Hydra does not stop it:
+
+```sh
+npm run factory:service -- start
+npm run factory:service -- restart
+npm run factory:service -- status
+npm run factory:service -- stop
+```
+
+The tracked `tools/service.py` generates `.local/factory/launchd/dev.hydra.factory.plist` with this checkout's paths and the Node executable on PATH. It loads the `dev.hydra.factory` service in your GUI login session, rebuilds/watches the frontend, and checks HTTP readiness. Logs go to `.logs/factory-launchd.log`. The generated plist and logs stay Git-ignored. No files are installed into `~/Library/LaunchAgents`; run `start` again after logging in. Launchd restarts the service if it exits until you use `stop`.
+
+After updating the checkout and installing any changed dependencies, use `restart`. It unloads the existing service, waits for shutdown, regenerates its configuration, and starts it again. It captures PATH and the documented `FACTORY_*` overrides from the invoking shell, so supply any custom overrides again when restarting. Detached agent sessions survive service restarts. Stop any foreground Factory process before using `start`; the service does not take over arbitrary processes on its port.
+
 ## Board
 
 - Board and list views, with search and a status filter.

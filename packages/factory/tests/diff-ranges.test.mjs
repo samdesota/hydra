@@ -1,7 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {diffRange, patchLines} from '../src/diff-ranges.ts';
-import {validateWalkthrough, walkthroughSchema, generateValidatedWalkthrough} from '../server/walkthrough.mjs';
+import {generateValidatedWalkthrough, walkthroughSchema} from '../server/walkthrough.mjs';
+import {diffStat} from '../src/diff-ranges.ts';
+import {shortDirectory, weaknessPrompt} from '../src/change-overview-text.ts';
 import {z} from 'zod';
 const patch = `diff --git a/code.ts b/code.ts
 --- a/code.ts
@@ -20,8 +22,9 @@ const patch = `diff --git a/code.ts b/code.ts
 +new end
 \\ No newline at end of file
 `;
-const files = [{path: 'code.ts', patch, oldLines: 21, newLines: 22}];
-const result = reference => ({commitMessage: 'Update code', diagram: 'flowchart TB\n A --> B', summary: 'Change', sections: [{title: 'Change', body: 'Explanation', references: [reference]}], verification: 'Not run.', gaps: [], fileOrder: ['code.ts']});
+const files = [{path: 'code.ts', status: 'M', patch, oldLines: 21, newLines: 22}];
+const result = reference => ({commitMessage: 'Update code', summary: 'Change', components: [{change: 'changed', kind: 'component', name: 'Code', body: 'Explanation', files: ['code.ts'], diagram: null}],
+  files: [{paths: ['code.ts'], label: null, summary: 'Changed.'}], platformApis: [], weaknesses: [{kind: 'defect', title: 'Off by one', body: 'Fails at the end.', references: [reference]}], verification: 'Not run.'});
 test('inline ranges retain both sides of replacements and the original line numbers', () => {
   const excerpt = diffRange(patch, 'new', 3, 4);
   assert.deepEqual(excerpt.map(line => line.text), ['@@ -2,4 +2,5 @@', '-old one', '-old two', '+new one', '+new two', '+new three']);
@@ -38,21 +41,23 @@ test('separate hunks, context, no-newline markers and binary patches are handled
   assert.deepEqual(diffRange(patch, 'new', 10), []);
   assert.equal(patchLines(patch).find(line => line.text === ' tail').new, '6');
 });
-test('new ranges must be present in the patch; legacy single-line references remain readable', () => {
-  const reference = {path: 'code.ts', line: 3, endLine: 5, side: 'new'};
-  assert.equal(validateWalkthrough(result(reference), files).sections[0].references[0].endLine, 5);
-  for (const change of [{endLine: 2}, {endLine: 10}, {line: 10, endLine: 12}, {endLine: 100}, {path: 'missing.ts'}]) {
-    assert.throws(() => validateWalkthrough(result({...reference, ...change}), files), /Invalid walkthrough diff range/);
-  }
-  const legacy = {path: 'code.ts', line: 10, side: 'new'};
-  assert.equal(validateWalkthrough(result(legacy), files).sections[0].references[0].endLine, null);
+test('diff stats count added and removed lines; paths shorten to their outer directories', () => {
+  assert.deepEqual(diffStat(patch), {added: 4, removed: 3});
+  assert.deepEqual(diffStat('GIT binary patch\nabc'), {added: 0, removed: 0});
+  assert.equal(shortDirectory('packages/app-kit/ui/css/styled-system/x.ts'), 'packages/…/css/styled-system/');
+  assert.equal(shortDirectory('src/a.ts'), 'src/');
+  assert.equal(shortDirectory('a.ts'), '');
   const schema = z.toJSONSchema(walkthroughSchema);
-  assert.ok(schema.properties.sections.items.properties.references.items.required.includes('endLine'));
+  assert.ok(schema.properties.weaknesses.items.properties.references.items.required.includes('line'));
+});
+test('selected weaknesses copy as numbered instructions with their files', () => {
+  const text = weaknessPrompt([{kind: 'defect', title: 'Gap ignored', body: 'Inline style wins.\nUse a class.', references: [{path: 'ui/layouts.tsx', line: 117}, {path: 'guide.md', line: null}]}, {kind: 'risk', title: 'Slow build', body: 'Parses every file.', references: []}]);
+  assert.equal(text, 'Please address these issues from the change overview:\n\n1. [Defect] Gap ignored\n   Inline style wins.\n   Use a class.\n   Files: ui/layouts.tsx:117, guide.md\n\n2. [Risk] Slow build\n   Parses every file.\n');
 });
 
-test('walkthrough corrects an out-of-diff reference before returning the complete result', async () => {
-  const prompts = [], invalid = result({path: 'code.ts', line: 21, endLine: 23, side: 'new'});
-  const corrected = result({path: 'code.ts', line: 21, endLine: 22, side: 'new'});
+test('overview corrects an invalid file reference before returning the complete result', async () => {
+  const prompts = [], invalid = result({path: 'code.ts', line: 23});
+  const corrected = {...result({path: 'code.ts', line: 22}), fileOrder: ['code.ts']};
   const thread = {async runStreamed(prompt) {
     prompts.push(prompt);
     return {events: (async function* () {
@@ -62,13 +67,13 @@ test('walkthrough corrects an out-of-diff reference before returning the complet
   }};
   assert.deepEqual(await generateValidatedWalkthrough(thread, 'Explain', files, {}), corrected);
   assert.equal(prompts.length, 2);
-  assert.match(prompts[1], /Invalid walkthrough diff range: code.ts:21-23/);
-  assert.match(prompts[1], /\[21,22\]/);
+  assert.match(prompts[1], /Invalid weakness reference: code.ts:23/);
+  assert.match(prompts[1], /"path":"code.ts","status":"M","added":4,"removed":3/);
   let attempts = 0;
   thread.runStreamed = async () => {attempts++; return {events: (async function* () {
     yield {type: 'item.completed', item: {type: 'agent_message', text: JSON.stringify(invalid)}};
     yield {type: 'turn.completed'};
   })()};};
-  await assert.rejects(generateValidatedWalkthrough(thread, 'Explain', files, {}), /Invalid walkthrough diff range/);
+  await assert.rejects(generateValidatedWalkthrough(thread, 'Explain', files, {}), /Invalid weakness reference/);
   assert.equal(attempts, 3);
 });

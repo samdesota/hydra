@@ -5,28 +5,12 @@ import {patchLines, diffRange} from './diff-ranges';
 import {highlightPatch} from './diff-highlight';
 import {DiffRow} from './diff-row';
 import {createMemo, createResource, createSignal, createEffect, onCleanup, Show, For} from 'solid-js';
-import {marked} from 'marked';
-import DOMPurify from 'dompurify';
-import mermaid from 'mermaid';
 import type {Connection} from './client';
-import type {Review, ImplementationRun} from './model';
+import {isOverview, type Review, type ImplementationRun} from './model';
+import {Diagram, Overview, OverviewSection, markdown, type DiffFile} from './change-overview';
 import {sessionAction} from './terminal';
 import './change-summary.css';
-type DiffFile = {path: string; oldPath: string; status: string; patch: string};
 type Diff = {stale?: boolean; comparison?: string; files: DiffFile[]; raw: string};
-const markdown = (text: string) => DOMPurify.sanitize(marked.parse(text, {async: false}), {USE_PROFILES: {html: true}});
-mermaid.initialize({startOnLoad: false, securityLevel: 'strict', theme: 'dark', themeVariables: {fontSize: '12px', fontFamily: 'Inter, sans-serif'}, htmlLabels: false, flowchart: {htmlLabels: false}, suppressErrorRendering: true});
-function Diagram(props: {code: string}) {
-  const [svg, setSvg] = createSignal(''), [error, setError] = createSignal(false);
-  createEffect(() => {
-    const code = props.code.replace(/^(\s*(?:flowchart|graph))\s+(LR|RL)\b/, '$1 TB'); let current = true; setSvg(''); setError(false);
-    void mermaid.render('change-' + crypto.randomUUID(), code).then(result => {
-      if (current) setSvg(DOMPurify.sanitize(result.svg, {USE_PROFILES: {svg: true, svgFilters: true}}));
-    }).catch(() => {if (current) setError(true);});
-    onCleanup(() => {current = false;});
-  });
-  return <div class="change-diagram" aria-label="Overall change diagram"><Show when={!error()} fallback={<><p>Diagram could not be rendered.</p><pre>{props.code}</pre></>}><Show when={svg()} fallback={<p class="muted">Rendering diagram…</p>}><div innerHTML={svg()}/></Show></Show></div>;
-}
 export function ChangeSummary(props: {connection: Connection; runs: ImplementationRun[]; reviews: Review[]}) {
   const [selected, setSelected] = createSignal(''), [view, setView] = createSignal('walkthrough'), [error, setError] = createSignal(''), [busy, setBusy] = createSignal(false);
   const run = () => props.runs.find(row => row.id === selected()) || props.runs.at(-1);
@@ -89,8 +73,8 @@ export function ChangeSummary(props: {connection: Connection; runs: Implementati
         <Show when={error()}><p role="alert">{error()}</p></Show>
         <Show when={view() === 'walkthrough'}>
           <ScreenshotRounds runs={props.runs}/>
-          <Show when={content()}>{value => <>
-            <Diagram code={value().diagram}/><div class="review-prose" innerHTML={markdown(value().summary)}/>
+          <Show when={content()} keyed>{overview => <Show when={isOverview(overview) && overview} fallback={<Show when={!isOverview(overview) && overview}>{value => <>
+            <Diagram code={value().diagram} label="Overall change diagram"/><div class="review-prose" innerHTML={markdown(value().summary)}/>
             <For each={value().sections}>{section => <section class="walkthrough-section"><h3>{section.title}</h3><div class="review-prose" innerHTML={markdown(section.body)}/><div class="inline-diff-ranges"><For each={section.references}>{ref => {
               const patch = () => savedDiff()?.files.find(file => file.path === ref.path)?.patch || '';
               const excerpt = () => diffRange(patch(), ref.side, ref.line, ref.endLine ?? ref.line);
@@ -99,8 +83,8 @@ export function ChangeSummary(props: {connection: Connection; runs: Implementati
             }}</For></div></section>}</For>
             <h3>Verification</h3><div class="review-prose" innerHTML={markdown(value().verification)}/>
             <Show when={value().gaps.length}><h3>Remaining gaps</h3><ul><For each={value().gaps}>{gap => <li>{gap}</li>}</For></ul></Show>
-          </>}</Show>
-          <Show when={run()?.evidence.checks}><h3>Recorded checks</h3><Show when={run()?.evidence.checks?.length} fallback={<p class="muted">No checks were recorded.</p>}><For each={run()?.evidence.checks}>{check => <details class="recorded-check"><summary><span classList={{passed: check.exitCode === 0, failed: check.exitCode !== 0}}>{check.exitCode === 0 ? 'Passed' : `Failed (${check.exitCode})`}</span><code>{check.command.join(' ')}</code></summary><pre>{check.output || '(No output)'}{check.truncated ? '\n[Output truncated]' : ''}</pre></details>}</For></Show></Show>
+          </>}</Show>}>{value => <Overview value={value()} files={savedDiff()?.files || []} jump={jump}/>}</Show>}</Show>
+          <Show when={run()?.evidence.checks}><OverviewSection title="Recorded checks" count={run()?.evidence.checks?.length}><Show when={run()?.evidence.checks?.length} fallback={<p class="muted">No checks were recorded.</p>}><For each={run()?.evidence.checks}>{check => <details class="recorded-check"><summary><span classList={{passed: check.exitCode === 0, failed: check.exitCode !== 0}}>{check.exitCode === 0 ? 'Passed' : `Failed (${check.exitCode})`}</span><code>{check.command.join(' ')}</code></summary><pre>{check.output || '(No output)'}{check.truncated ? '\n[Output truncated]' : ''}</pre></details>}</For></Show></OverviewSection></Show>
         </Show>
         <Show when={view() === 'diff'}>
           <Show when={!diffError()} fallback={<p role="alert">Could not load diff. Reopen this tab to retry.</p>}><Show when={diff()} fallback={<p class="muted">Loading diff…</p>}>

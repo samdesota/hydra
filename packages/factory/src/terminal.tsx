@@ -15,7 +15,7 @@ export async function sessionAction(connection: Connection, url: string, body: u
   if (!response.ok) throw Object.assign(new Error(result.error || 'Session request failed.'), {status: response.status});
   return result;
 }
-export function SessionTerminal(props: {connection: Connection; session: Session; run?: ImplementationRun; actions?: JSX.Element; onImplement?: () => Promise<void>}) {
+export function SessionTerminal(props: {connection: Connection; session: Session; active: boolean; run?: ImplementationRun; actions?: JSX.Element; onImplement?: () => Promise<void>}) {
   let host!: HTMLDivElement;
   const [rendered, setRendered] = createSignal(0);
   // Hide replayed history until it is fully written, so it appears at once.
@@ -39,13 +39,13 @@ export function SessionTerminal(props: {connection: Connection; session: Session
   onMount(() => {
     // Use xterm’s maximum buffer size; Factory does not impose a scrollback cap.
     const terminal = new Terminal({cursorBlink: true, fontSize: 12, fontFamily: 'Menlo, monospace', scrollback: 0xFFFFFFFF, theme: {background: '#18191c', foreground: '#dddde5'}});
-    trackSessionRead(props.connection, () => props.session, terminal, rendered);
+    trackSessionRead(props.connection, () => props.session, terminal, rendered, () => props.active);
     const fit = new FitAddon(); terminal.loadAddon(fit); terminal.open(host);
     let socket: WebSocket, disposed = false, ready = false, reconnect: ReturnType<typeof setTimeout>, frame = 0;
     function send(message: unknown) {if (ready && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));}
     function resize() {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {if (host.clientWidth && host.clientHeight) {fit.fit(); send({type: 'resize', cols: terminal.cols, rows: terminal.rows});}});
+      frame = requestAnimationFrame(() => {if (props.active && host.clientWidth && host.clientHeight) {fit.fit(); send({type: 'resize', cols: terminal.cols, rows: terminal.rows});}});
     }
     let position = 0;
     function connect() {
@@ -86,7 +86,11 @@ export function SessionTerminal(props: {connection: Connection; session: Session
     }
     const shortcut = implementShortcut(data => send({type: 'input', data}), instructions => void implement(instructions), setCommand);
     createEffect(() => shortcut.enable(canImplement() && sessionActivity(props.session) === 'idle'));
-    const input = terminal.onData(data => shortcut.input(data));
+    const input = terminal.onData(data => {if (props.active) shortcut.input(data);});
+    createEffect(() => {
+      if (props.active) resize();
+      else terminal.blur();
+    });
     const observer = new ResizeObserver(resize); observer.observe(host); connect();
     onCleanup(() => {disposed = true; clearTimeout(reconnect); cancelAnimationFrame(frame); observer.disconnect(); input.dispose(); socket?.close(); terminal.dispose();});
   });

@@ -4,6 +4,7 @@ import type {Connection} from './client';
 import {taskQuery, sessionQuery, runQuery, reviewQuery, statuses, statusNames, type Task, type Status} from './model';
 import {Board, TaskList} from './board';
 import {TaskEditor} from './editor';
+import {TerminalPool, type TerminalTarget} from './terminal-pool';
 import {CaptureWidget} from '../widget/capture-widget';
 import {Icon} from './icons';
 
@@ -16,6 +17,7 @@ export function App(props: {connection: Connection}) {
   const [archived, setArchived] = createSignal(false), [search, setSearch] = createSignal('');
   const [statusFilter, setStatusFilter] = createSignal('all');
   const [selectedTaskId, setSelectedTaskId] = createSignal<string>();
+  const [terminalTarget, setTerminalTarget] = createSignal<TerminalTarget>();
   const [editor, setEditor] = createSignal<{task?: Task; status?: Status}>();
   const [notice, setNotice] = createSignal(''), [error, setError] = createSignal(''), [busy, setBusy] = createSignal(false);
   const storedWidth = Number(localStorage.getItem('factory.panelWidth'));
@@ -70,6 +72,7 @@ export function App(props: {connection: Connection}) {
     document.addEventListener('keydown', key); onCleanup(() => {document.removeEventListener('keydown', key); clearTimeout(noticeTimer);});
   });
   return <div ref={shell} class="app-shell" classList={{'has-task-panel': !!editor(), resizing: resizing()}} style={{'--panel-width': `${panelWidth()}%`}}>
+    <TerminalPool connection={props.connection} sessions={sessionRows.data()} runs={runRows.data() || []} reviews={reviewRows.data() || []} target={terminalTarget()}/>
     <CaptureWidget endpoint={location.origin} context={() => 'Factory task board'}/>
     <main><header class="topbar"><h1>{archived() ? 'Archive' : 'All tasks'}<span>{tasks().filter(t => t.archived === archived()).length}</span></h1><div class="topbar-actions"><button class="text-button archive-navigation" onClick={() => navigate(!archived())}><Icon name={archived() ? 'board' : 'archive'}/>{archived() ? 'All tasks' : 'Archive'}</button><button class="button primary new-task" onClick={() => open({})}><Icon name="plus"/>New task</button></div></header>
       <div class="toolbar"><div class="view-switch" role="group" aria-label="Task view"><button aria-pressed={view() === 'board'} onClick={() => chooseView('board')}><Icon name="board"/>Board</button><button aria-pressed={view() === 'list'} onClick={() => chooseView('list')}><Icon name="list"/>List</button></div><span class="toolbar-divider"/><label class="search"><Icon name="search"/><input ref={searchInput} aria-label="Search tasks" placeholder="Search tasks…" value={search()} onInput={e => setSearch(e.currentTarget.value)}/><kbd>/</kbd></label><div class="filters"><Icon name="filter"/><select aria-label="Filter status" value={statusFilter()} onChange={e => setStatusFilter(e.currentTarget.value)}><option value="all">Status</option><For each={statuses}>{s => <option value={s}>{statusNames[s]}</option>}</For></select><Show when={filtered()}><button class="text-button" onClick={() => {setSearch(''); setStatusFilter('all');}}>Clear</button></Show></div></div>
@@ -88,6 +91,6 @@ export function App(props: {connection: Connection}) {
         resizePanel(event.key === 'Home' ? 30 : event.key === 'End' ? 65 : panelWidth() + (event.key === 'ArrowLeft' ? 1 : -1) * (event.shiftKey ? 5 : 1));
         localStorage.setItem('factory.panelWidth', String(panelWidth()));
       }}/></Show>
-    <Show when={editor()} keyed>{value => <TaskEditor runs={runRows.data() || []} reviews={reviewRows.data() || []} sessions={sessionRows.data() || []} connection={props.connection} task={value.task} status={value.status} close={close} saved={notify} persisted={id => {setSelectedTaskId(id); localStorage.setItem('factory.selectedTask', id);}} registerLeave={guard => {requestLeave = guard;}}/>}</Show><Show when={notice()}><div class="toast" role="status"><span>✓</span>{notice()}</div></Show>
+    <Show when={editor()} keyed>{value => <TaskEditor terminalTarget={setTerminalTarget} runs={runRows.data() || []} reviews={reviewRows.data() || []} sessions={sessionRows.data() || []} connection={props.connection} task={value.task} status={value.status} close={close} saved={notify} persisted={id => {setSelectedTaskId(id); localStorage.setItem('factory.selectedTask', id);}} registerLeave={guard => {requestLeave = guard;}}/>}</Show><Show when={notice()}><div class="toast" role="status"><span>✓</span>{notice()}</div></Show>
   </div>;
 }

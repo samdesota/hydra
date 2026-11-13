@@ -275,6 +275,12 @@ try {
   await until('only the card frame', async () => (await cdp.send('Target.getTargets')).targetInfos.filter(t => t.type === 'iframe' && t.url.startsWith('chrome-untrusted://hydra-app/')).length === 1);
   frame = await appFrame("/Edited directly/.test(document.querySelector('textarea')?.value || '')");
   await shot('11-app-card-route-restored');
+  await stop(); await start();
+  await cdp.evaluate(shell, `hydra.workspaces.selectTab(${JSON.stringify(boardTab)})`);
+  await until('saved whiteboard app restored after restart', () => cdp.evaluate(shell, `!!${element('.wb-app-card iframe')}`));
+  frame = await appFrame("/Edited directly/.test(document.querySelector('textarea')?.value || '')");
+  assert.equal(await cdp.evaluate(shell, `${element('.wb-app-card')}.textContent.includes("reading 'tables'")`), false);
+  await shot('12-app-card-after-restart');
   // Changing the card URL (as an agent would) navigates the running app in place.
   await cdp.evaluate(frame, 'window.sameDocument = true');
   await cdp.evaluate(shell, `hydra.whiteboards.client.dispatch('change', {type:'patchCard', id:${JSON.stringify(boardId)}, cardId:${JSON.stringify(board.cards[0].id)}, patch:{content:${JSON.stringify(saved.url + '/files')}}})`);
@@ -290,7 +296,7 @@ try {
   await until('updated app keeps its route', () => cdp.evaluate(frame, "!!document.querySelector('nav a.active')"));
   assert.equal(await cdp.evaluate(frame, "document.querySelector('textarea').value"), 'Edited directly in a dedicated app card.');
   assert.equal(await cdp.evaluate(frame, "!!document.querySelector('[role=alert]')"), false);
-  await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots, checks: ['install UI', 'dedicated internal app tab', 'no localhost page', 'parent isolation', 'web network policy with CORS', 'whiteboard code stays offline', 'links open browser tabs', 'server function',  'capability scope', 'gateway save', 'asset upload', 'browser restart persistence', 'dedicated app card', 'fullscreen edit', 'tab route restored after leaving and restart', 'card route restored after leaving the board', 'host navigation without reload', 'route kept across app update']}, null, 2));
+  await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots, checks: ['install UI', 'dedicated internal app tab', 'no localhost page', 'parent isolation', 'web network policy with CORS', 'whiteboard code stays offline', 'links open browser tabs', 'server function',  'capability scope', 'gateway save', 'asset upload', 'browser restart persistence', 'embedded app data and route survive browser restart', 'dedicated app card', 'fullscreen edit', 'tab route restored after leaving and restart', 'card route restored after leaving the board', 'host navigation without reload', 'route kept across app update']}, null, 2));
   console.log('PASS: dedicated apps without localhost', artifacts, screenshots);
 } catch (error) {await shot('failure').catch(() => {}); throw error;}
 finally {await stop(); web.close(); log.end(); events.end();}

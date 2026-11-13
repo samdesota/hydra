@@ -20,7 +20,10 @@ const definitions = [
   ['checkout', 'Check out an installed app’s versioned source into an isolated working copy for native edits. Resume an existing workspace by workspaceId instead. Never edits the installed app.', z.object({installationId: z.string().min(1).optional(), workspaceId: z.uuid().optional()}).strict().refine(value => Boolean(value.installationId) !== Boolean(value.workspaceId), 'Provide exactly one of installationId or workspaceId')],
   ['status', 'Show changed/added/deleted files, base revision, validation freshness and preview for a working copy.', workspace],
   ['validate', 'Freeze the working copy, install its locked npm packages (npm ci), typecheck, compile, run *.test.ts/js/mjs tests, and check fresh and upgrade startup on disposable data. Returns an exact-candidate validation ID. No live data changes.', workspace],
-  ['preview', 'Open or inspect a validated candidate in a dedicated disposable app card. Optional gateway, server-function (call: {name, input}; stream: {name, input} for streaming functions, returns all chunks and the result, up to 2 minutes) and asset operations exercise only preview data. Does not publish. UI feedback requires the preview to be visible.', workspace.extend({validationId: z.uuid(), operation: z.enum(['inspect', 'fetch', 'dispatch', 'call', 'stream', 'assets.list', 'assets.upload', 'assets.read', 'assets.remove']).default('inspect'), input: z.unknown().optional()})],
+  ['preview', 'Render, drive and inspect a validated candidate in Hydra’s hidden preview renderer (never shown to the user; it keeps one stable preview per working copy, updated in place by each validation, with its route, size, theme and UI state kept between calls even while other previews run; a failed validation keeps it for apps_logs). inspect returns visible text, controls and errors; screenshot returns a PNG image of the app at width × height (starts at 900 × 760; omitted sizes keep the last one) and optional route/theme; click (target), type (target, text, submit?) and press (key, target?) interact with the running preview by CSS selector or visible text/label, and screenshot: true also captures the result. reset: true reopens it fresh. Gateway, server-function (call: {name, input}; stream: {name, input} for streaming functions, returns all chunks and the result, up to 2 minutes) and asset operations exercise only preview data. Does not publish. Read console output and errors with apps_logs.', workspace.extend({validationId: z.uuid(), operation: z.enum(['inspect', 'screenshot', 'click', 'type', 'press', 'fetch', 'dispatch', 'call', 'stream', 'assets.list', 'assets.upload', 'assets.read', 'assets.remove']).default('inspect'), input: z.unknown().optional(),
+    route: z.string().max(2048).optional(), width: z.number().int().min(240).max(1600).optional(), height: z.number().int().min(200).max(1600).optional(), theme: z.enum(['light', 'dark']).optional(), reset: z.boolean().optional(),
+    target: z.string().min(1).max(500).optional(), text: z.string().max(10000).optional(), key: z.string().min(1).max(40).optional(), submit: z.boolean().optional(), screenshot: z.boolean().optional()})],
+  ['logs', 'Read recent console output and errors of an app: the live installation (installationId) or this working copy’s hidden preview (workspaceId). target filters backend (server.ts: console, failed commands/functions, startup and migration errors), frontend (the app document: console and uncaught errors; live apps report only while a card or tab is open) or all. Pass the returned next as since to read only newer entries.', z.object({installationId: z.string().min(1).optional(), workspaceId: z.uuid().optional(), target: z.enum(['frontend', 'backend', 'all']).default('all'), level: z.enum(['debug', 'info', 'warn', 'error']).optional(), since: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(1000).default(200)}).strict().refine(value => Boolean(value.installationId) !== Boolean(value.workspaceId), 'Provide exactly one of installationId or workspaceId')],
   ['apply', 'Publish an unchanged validated working copy only if its installed base revision still matches. Preserve installation/card identity and current data. Failed migration restores data and code.', workspace.extend({validationId: z.uuid()})],
   ['discard', 'Delete this working copy and its disposable previews. Never deletes the installed app. End this provider turn if restartRequired; access is revoked on automatic resume.', workspace],
 ];
@@ -40,7 +43,8 @@ async function collectStream(call, input, signal, timeout = 120_000) {
 }
 const reply = value => ({content: [{type: 'text', text: JSON.stringify(value)}]});
 const handoff = 'End this provider turn now. Hydra will resume this conversation with native editing access updated. Continue automatically; do not ask the user.';
-export function createAppTools({directory, kitDirectory, apps, readBoard, mutateCard, workspaceDirectory}) {
+// `viewImage` turns a PNG data URL into a bounded MCP image ({image, description}).
+export function createAppTools({directory, kitDirectory, apps, readBoard, mutateCard, workspaceDirectory, viewImage}) {
   const profile = createHash('sha256').update(path.resolve(directory)).digest('hex').slice(0, 20);
   const workingRoot = workspaceDirectory || path.join(homedir(), '.hydra', 'app-workspaces', profile);
   const locks = new Map();
@@ -90,8 +94,13 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
         const result = await mutateCard(runtime.binding, sessionId, {type: 'create', input: {kind: 'app', content: `hydra-app://${id}`, x: (self?.x || 0) + (self?.width || 500) + 40, y: self?.y || 40, width: 900, height: 760}});
         return result.card?.id || result.id;
       }
+      // The working copy owns one preview for its lifetime; a validation only
+      // records that an exact candidate passed. Older records kept the id on validation.
+      const previewOf = record => record.previewId ?? record.validation?.previewId;
       async function removePreview(record) {
-        if (record.validation?.previewId) await apps.discardPreview(record.validation.previewId);
+        if (previewOf(record)) await apps.discardPreview(previewOf(record));
+        delete record.previewId;
+        // Older versions placed previews on the whiteboard; remove those cards.
         if (record.previewCardId && runtime.binding && mutateCard) {
           const board = await readBoard(runtime.binding.boardId);
           if (board?.cards.some(card => card.id === record.previewCardId)) await mutateCard(runtime.binding, sessionId, {type: 'delete', input: {id: record.previewCardId}});
@@ -124,6 +133,10 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
           return apps.request({type: 'update', id: args.installationId, ...(args.name !== undefined ? {name: args.name} : {}), ...(icon !== undefined ? {icon} : {})});
         }
         if (tool === 'list') return {installed: await apps.request({type: 'list'}), workspaces: await Promise.all((await all()).map(describe))};
+        if (tool === 'logs' && args.installationId) {
+          if (!(await apps.request({type: 'list'})).some(app => app.id === args.installationId)) throw new Error('App installation not found');
+          return {installationId: args.installationId, ...apps.logs(args.installationId, args)};
+        }
         if (tool === 'create' || (tool === 'checkout' && args.installationId)) {
           const workspaceId = randomUUID(), folder = location(workspaceId);
           await mkdir(folder, {recursive: true, mode: 0o700});
@@ -142,6 +155,11 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
         const record = await load(args.workspaceId), folder = await editable(record);
         if (tool === 'checkout') return grant(record);
         if (tool === 'status') return describe(record);
+        if (tool === 'logs') {
+          const id = previewOf(record);
+          if (!id) throw new Error('This working copy has no preview yet. Validate it first.');
+          return {previewId: id, ...apps.logs(id, args)};
+        }
         if (tool === 'discard') {
           await removePreview(record); await rm(folder, {recursive: true, force: true}); await rm(path.dirname(metadata(record.workspaceId)), {recursive: true, force: true});
           pending = true; return {discarded: true, restartRequired: true, instructions: handoff};
@@ -159,20 +177,34 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
             if ((await readSource(path.join(built.output, 'source'))).hash !== source.hash) throw new Error('App tests modified the frozen source. Tests must leave source unchanged.');
             // The bundle carries any native packages it needs; drop the installed tree.
             await rm(path.join(frozen, 'node_modules'), {recursive: true, force: true});
-            // preview() checks fresh startup, then migrates a consistent live-data copy.
-            preview = await apps.preview(built.output, record.installationId, record.baseRevision);
+            // preview() checks fresh startup, then migrates a consistent live-data
+            // copy. The working copy keeps one preview identity, updated in place.
+            const previous = previewOf(record);
+            preview = await apps.preview(built.output, record.installationId, record.baseRevision, previous);
+            record.previewId = preview.id; await save(record);
+            if (previous && previous !== preview.id) await apps.discardPreview(previous);
             signal.throwIfAborted();
-            await removePreview(record);
             const {native, installed: nativeFiles, devOnly} = built.dependencies;
             checks.dependencies = {...checks.dependencies, native, nativeFiles: nativeFiles.length, warnings: devOnly.map(name => `${name} is a devDependency but server code imports it at runtime; move it to dependencies (npm install ${name} --save-prod).`)};
             record.validation = {id, hash: source.hash, previewId: preview.id, checks, freshStartup: 'passed', upgradeStartup: record.installationId ? 'passed' : 'not applicable', at: Date.now()};
             await save(record); return {validationId: id, ...await describe(record)};
-          } catch (error) {if (preview) await apps.discardPreview(preview.id); await rm(frozen, {recursive: true, force: true}); throw error;}
+          } catch (error) {
+            // Keep the preview (and its logs) so the agent can diagnose the failure.
+            // Its candidate no longer matches the last validation, so drop that.
+            const kept = preview?.id ?? error?.previewId;
+            if (kept) {
+              const previous = previewOf(record);
+              if (previous && previous !== kept) await apps.discardPreview(previous).catch(() => {});
+              record.previewId = kept; delete record.validation; await save(record);
+              if (error instanceof Error && !preview) error.message += ' Read apps_logs for this working copy for the startup output.';
+            }
+            await rm(frozen, {recursive: true, force: true}); throw error;
+          }
         }
         const frozen = await candidate(record, args.validationId);
         if (tool === 'preview') {
-          const id = record.validation.previewId;
-          if (args.operation !== 'inspect') {
+          const id = previewOf(record);
+          if (!['inspect', 'screenshot', 'click', 'type', 'press'].includes(args.operation)) {
             const view = await apps.request({type: 'open', id});
             const call = (operation, input) => apps.request({type: 'call', capability: view.capability, operation, input: stringifyWire(input ?? null)}).then(parseWire);
             try {
@@ -180,8 +212,23 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
               return {previewId: id, result: await call(args.operation, args.input)};
             } finally {await apps.request({type: 'close', capability: view.capability});}
           }
-          record.previewCardId = await place(id, record.previewCardId); await save(record);
-          return {url: `hydra-app://${id}`, cardId: record.previewCardId, disposable: true, report: apps.inspectPreview?.(id) || {status: 'Open the preview card or tab for UI text, controls and errors. Backend startup passed; visual behavior has not been verified.'}};
+          // Rendered only in Hydra's hidden preview renderer; never placed on a board.
+          const view = {app: id, ...(args.route ? {route: args.route} : {}), ...(args.width ? {width: args.width} : {}), ...(args.height ? {height: args.height} : {}), ...(args.theme ? {theme: args.theme} : {}), ...(args.reset ? {reset: true} : {})};
+          const action = ['click', 'type', 'press'].includes(args.operation) ? Object.fromEntries(Object.entries({type: args.operation, target: args.target, text: args.text, key: args.key, submit: args.submit}).filter(([, value]) => value !== undefined)) : undefined;
+          if (action?.type !== 'press' && action && !args.target) throw new Error(`${args.operation} needs a target: a CSS selector or the control’s visible text or label`);
+          const capture = args.operation === 'screenshot' || (action && args.screenshot === true);
+          let rendered;
+          try {rendered = await apps.renderPreview({...view, ...(action ? {act: action} : {}), ...(capture ? {capture: true} : {})});}
+          catch (error) {
+            if (args.operation !== 'inspect') throw error;
+            return {previewId: id, disposable: true, rendered: false, status: `${error.message} Visual behavior has not been verified.`};
+          }
+          const {png, ...state} = rendered || {};
+          const errors = apps.logs(id, {level: 'error', limit: 5}).entries.map(entry => `${entry.target}: ${entry.message.slice(0, 500)}`);
+          const result = {previewId: id, disposable: true, rendered: true, ...state, report: apps.inspectPreview?.(id) || null, ...(errors.length ? {recentErrors: errors, note: 'See apps_logs for full output.'} : {})};
+          if (!png) return result;
+          const image = viewImage ? await viewImage(`data:image/png;base64,${png}`) : {image: {type: 'image', mimeType: 'image/png', data: png}, description: `${state.width} × ${state.height} preview capture.`};
+          return {content: [{type: 'text', text: JSON.stringify({...result, image: image.description})}, image.image]};
         }
         signal.throwIfAborted();
         const installed = await apps.request({type: 'install', directory: path.join(frozen, '.hydra'), ...(record.installationId ? {id: record.installationId, expectedRevision: record.baseRevision} : {})});
@@ -194,14 +241,14 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
         return {applied: true, ...installed, cardId: record.cardId, workspaceId: record.workspaceId, url: `hydra-app://${installed.id}`};
       }
       return {
-        toolset: {name: 'apps', guides: () => readAppGuides(kitDirectory), description: 'Create, check out, validate, preview and publish SolidJS apps with HyDB and assets.', instructions: 'Use apps_update to rename an installed app or set an emoji/image icon without changing app code or data. Use apps_list, then apps_create or apps_checkout. When restartRequired is returned, end this provider turn; Hydra resumes automatically with native editing access. Read and edit only the returned directory using your normal Read/Edit/Write or apply_patch tools. Read app.json, model.ts, server.ts and main.tsx first. Give every distinct screen a route with HydraRouter from @hydra/app-kit/router so Hydra restores it. Build the UI from @hydra/app-kit/ui components and layouts (see the UI kit guide section); they follow Hydra’s light/dark theme and fit narrow cards. Use <Input variant="minimal"> and <Select variant="minimal"> for search and filter fields in an ActionBar above tables and lists. Let Box, Stack, Row and CardGrid own padding and spacing, and style the app’s own elements with css() from @hydra/app-kit/css using Hydra’s tokens. Add npm packages with npm install <package> in the working copy and keep package.json and package-lock.json; Hydra already provides solid-js, @solidjs/router, zod, @438d/hydb, @438d/hyapp and @hydra/app-kit (including @hydra/app-kit/ui and the Panda CSS behind @hydra/app-kit/css), so never install those or another CSS framework. To use AI, call the user’s connected models from server functions with ai.fetch and the openai package (model "default"), streaming output through a streaming function; see the AI models guide section. Do not launch Hydra, run repository browser tests, or edit installed packages/data. Use apps_status to review your diff; apps_validate to typecheck/build/test frozen source and exercise fresh/upgrade startup on disposable data; apps_preview to inspect/exercise it; apps_apply with that validationId to publish. Any edit requires revalidation. Preserve app identity, gateway contracts and existing migrations; append migrations for stored data changes. Preview/test data is never published. apps_discard removes a working copy, not the installed app.'},
+        toolset: {name: 'apps', guides: () => readAppGuides(kitDirectory), description: 'Create, check out, validate, preview and publish SolidJS apps with HyDB and assets.', instructions: 'Use apps_update to rename an installed app or set an emoji/image icon without changing app code or data. Use apps_list, then apps_create or apps_checkout. When restartRequired is returned, end this provider turn; Hydra resumes automatically with native editing access. Read and edit only the returned directory using your normal Read/Edit/Write or apply_patch tools. Read app.json, model.ts, server.ts and main.tsx first. Give every distinct screen a route with HydraRouter from @hydra/app-kit/router so Hydra restores it. Build the UI from @hydra/app-kit/ui components and layouts (see the UI kit guide section); they follow Hydra’s light/dark theme and fit narrow cards. Use <Input variant="minimal"> and <Select variant="minimal"> for search and filter fields in an ActionBar above tables and lists. Let Box, Stack, Row and CardGrid own padding and spacing, and style the app’s own elements with css() from @hydra/app-kit/css using Hydra’s tokens. Add npm packages with npm install <package> in the working copy and keep package.json and package-lock.json; Hydra already provides solid-js, @solidjs/router, zod, @438d/hydb, @438d/hyapp and @hydra/app-kit (including @hydra/app-kit/ui and the Panda CSS behind @hydra/app-kit/css), so never install those or another CSS framework. To use AI, call the user’s connected models from server functions with ai.fetch and the openai package (model "default"), streaming output through a streaming function; see the AI models guide section. Do not launch Hydra, run repository browser tests, or edit installed packages/data. Use apps_status to review your diff; apps_validate to typecheck/build/test frozen source and exercise fresh/upgrade startup on disposable data; apps_preview to render it in Hydra’s hidden preview renderer (inspect, screenshot, click/type/press) and exercise its backend — look at screenshots to check layout and spacing before publishing; apps_logs ({workspaceId} for the preview, {installationId} for a live app; target frontend|backend|all) for console output and errors; apps_apply with that validationId to publish. The preview is never shown to the user and is not placed on the whiteboard; apps_apply places the published app. Any edit requires revalidation. Preserve app identity, gateway contracts and existing migrations; append migrations for stored data changes. Preview/test data is never published. apps_discard removes a working copy, not the installed app.'},
         get restartRequested() {return pending;}, acknowledgeWorkspace() {pending = false;},
         async workspaceFolders() {return Promise.all((await all()).map(editable));},
         tools: definitions.map(([name, description, schema]) => ({name: 'apps_' + name, description, inputSchema: z.toJSONSchema(schema)})),
         async call(name, input) {
           signal.throwIfAborted(); const definition = definitions.find(([tool]) => name === 'apps_' + tool);
-          if (!definition) throw new Error('Unknown app tool'); const args = definition[2].parse(input);
-          try {return reply(await serial(sessionId, () => execute(definition[0], args)));}
+          if (!definition) throw new Error('Unknown app tool');
+          try {const args = definition[2].parse(input); const value = await serial(sessionId, () => execute(definition[0], args)); return Array.isArray(value?.content) ? value : reply(value);}
           catch (error) {return {...reply({error: error.message, diagnostics: error.errors?.map(item => ({text: item.text, location: item.location}))}), isError: true};}
         },
       };

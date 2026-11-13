@@ -11,7 +11,10 @@ export type AppEvents = (receive: (event: AppEvent) => void) => () => void;
 // `route` is the app's saved in-app route (from its tab or card URL). Route
 // changes reported by the app reach `onRoute` (debounced, flushed on close) so
 // the host can persist them; later `route` changes navigate the running app.
-export function AppFrame(props: {id: string; route?: string; onRoute?: (route: string) => void; onName?: (name: string) => void; rpc: AppRpc; events: AppEvents; previewSource: (code: string) => string; openLink?: (url: string) => void}) {
+/** Host-side control of a running app view, used by Hydra's hidden preview renderer. */
+export type AppFrameControl = {act(action: unknown): Promise<unknown>; frame(): HTMLIFrameElement | undefined};
+export function AppFrame(props: {id: string; route?: string; onRoute?: (route: string) => void; onName?: (name: string) => void; rpc: AppRpc; events: AppEvents; previewSource: (code: string) => string; openLink?: (url: string) => void;
+  onSettled?: () => void; control?: (control: AppFrameControl) => void}) {
   let disposed = false, capability: string | undefined, port: MessagePort | undefined, frame: HTMLIFrameElement | undefined, sentTheme = '';
   // Apps follow Hydra's light/dark theme and workspace hue, live.
   const sendTheme = () => {
@@ -23,7 +26,9 @@ export function AppFrame(props: {id: string; route?: string; onRoute?: (route: s
   const observeTheme = (element: HTMLIFrameElement) => {
     frame = element; themeObserver.disconnect();
     const root = element.getRootNode(), host = root instanceof ShadowRoot ? root.host : undefined;
-    for (const target of [document.documentElement, host]) if (target) themeObserver.observe(target, {attributes: true, attributeFilter: ['data-theme', 'style']});
+    // A scoped [data-theme] ancestor (e.g. one preview among several) overrides the document.
+    const scoped = element.parentElement?.closest('[data-theme]');
+    for (const target of [document.documentElement, host, scoped]) if (target) themeObserver.observe(target, {attributes: true, attributeFilter: ['data-theme', 'style']});
   };
   let currentRoute = appRoute(untrack(() => props.route)) || '/', pendingRoute: string | undefined, routeTimer: ReturnType<typeof setTimeout> | undefined;
   // Routes we reported that the host has not echoed back through `route` yet.
@@ -44,6 +49,17 @@ export function AppFrame(props: {id: string; route?: string; onRoute?: (route: s
   }, {defer: true}));
   let initialized = false, loadGeneration = 0;
   const [failure, setFailure] = createSignal('');
+  let actionSequence = 0;
+  const actions = new Map<number, {resolve: (value: unknown) => void; reject: (error: Error) => void}>();
+  props.control?.({frame: () => frame, act(action) {
+    if (!port) return Promise.reject(new Error('The app is not running yet'));
+    const id = ++actionSequence, target = port;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {actions.delete(id); reject(new Error('The app did not respond to the action'));}, 10000);
+      actions.set(id, {resolve: value => {clearTimeout(timer); resolve(value);}, reject: error => {clearTimeout(timer); reject(error);}});
+      target.postMessage({type: 'preview-action', id, action});
+    });
+  }});
   const [name, setName] = createSignal('');
   const deliveries = new Map<number, Promise<void>>();
   const stopEvents = props.events(event => {
@@ -89,6 +105,12 @@ export function AppFrame(props: {id: string; route?: string; onRoute?: (route: s
             // The app document is untrusted: accept only a bounded relative route.
             const route = !disposed ? appRoute(data.path) : undefined;
             if (route) reportRoute(route);
+            return;
+          }
+          if (data?.type === 'settled') {if (!disposed) props.onSettled?.(); return;}
+          if (data?.type === 'preview-action-result') {
+            const entry = actions.get(data.id); actions.delete(data.id);
+            if (entry) typeof data.error === 'string' ? entry.reject(new Error(data.error)) : entry.resolve(data.result);
             return;
           }
           if (data?.type === 'open-link') {

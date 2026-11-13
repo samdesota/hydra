@@ -12,7 +12,7 @@ import {parseWire, stringifyWire} from '@438d/hyapp/wire';
 const kitDirectory = fileURLToPath(new URL('..', import.meta.url));
 async function fixture(t, packaged = false, options = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), 'app-workspaces-'));
-  const apps = await createAppService(path.join(directory, 'profile'), undefined, options);
+  const apps = await createAppService(path.join(directory, 'profile'), options.notify, {previewHostTimeouts: {pickup: 100, total: 5000}, ...options});
   t.after(async () => {await apps.close(); await rm(directory, {recursive: true, force: true});});
   if (packaged) await prepareWorker(path.join(directory, 'runtime'));
   const cards = [{id: randomUUID(), x: 0, y: 0, width: 500}];
@@ -28,7 +28,7 @@ async function fixture(t, packaged = false, options = {}) {
 }
 test('native edits remain private, validation is exact, previews are disposable, apply preserves data and card identity', async t => {
   const {call, context, apps, gateway, cards, builder, sessionId} = await fixture(t);
-  assert.equal(context.tools.length, 9); assert.ok(context.tools.every(tool => tool.inputSchema.type === 'object'), 'MCP requires object-root tool schemas'); assert.ok(!context.tools.some(t => /apps_(read|write|install)/.test(t.name)));
+  assert.equal(context.tools.length, 10); assert.ok(context.tools.every(tool => tool.inputSchema.type === 'object'), 'MCP requires object-root tool schemas'); assert.ok(!context.tools.some(t => /apps_(read|write|install)/.test(t.name)));
   const created = await call('create', {app: 'todos', name: 'Tasks'}), args = {workspaceId: created.workspaceId};
   assert.ok(created.restartRequired); assert.deepEqual(await context.workspaceFolders(), [created.directory]);
   assert.equal(context.restartRequested, true); context.acknowledgeWorkspace(); assert.equal(context.restartRequested, false);
@@ -40,7 +40,10 @@ test('native edits remain private, validation is exact, previews are disposable,
   const valid = await call('validate', args); assert.ok(valid.validationId, JSON.stringify(valid)); assert.equal(valid.validation.checks.tests.status, 'passed');
   assert.deepEqual(await apps.request({type: 'list'}), [], 'validation does not install a live app');
   const candidate = {...args, validationId: valid.validationId};
-  assert.equal((await call('preview', candidate)).disposable, true);
+  const inspected = await call('preview', candidate);
+  assert.equal(inspected.disposable, true); assert.equal(inspected.rendered, false, 'no hidden renderer in this test');
+  assert.match(inspected.status, /renderer is unavailable/);
+  assert.equal(cards.length, 1, 'previews are never placed on the whiteboard');
   const row = {id: randomUUID(), title: 'Preview only', body: ''};
   assert.ok(!(await call('preview', {...candidate, operation: 'dispatch', input: {command: 'saveNote', input: row}})).error);
   await writeFile(main, original + '\n// later edit');
@@ -140,4 +143,120 @@ test('an app streams Hydra AI output from a server function, typechecked and pre
   assert.deepEqual(streamed.result, {parts: 2});
   assert.equal(requests[0].body.model, 'default');
   assert.equal(requests[0].body.messages[0].content, 'Greet me');
+});
+
+// Stands in for Hydra's hidden preview renderer: pulls queued commands and answers them.
+function fakeRenderer(t, apps, answer) {
+  let running = true; const seen = [];
+  t.after(() => {running = false;});
+  void (async () => {
+    while (running) {
+      const commands = await apps.request({type: 'previewHost.next'}).catch(() => {running = false; return [];});
+      for (const {id, command} of commands) {
+        seen.push(command);
+        try {await apps.request({type: 'previewHost.result', id, result: await answer(command)});}
+        catch (error) {await apps.request({type: 'previewHost.result', id, error: error.message});}
+      }
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  })();
+  return seen;
+}
+
+test('a working copy keeps one hidden preview that validation updates in place; screenshots and actions go to the renderer', async t => {
+  const events = [];
+  const {call, context, apps, cards, sessionId} = await fixture(t, false, {notify: event => events.push(event)});
+  const sharp = (await import('sharp')).default;
+  const png = (await sharp({create: {width: 4, height: 3, channels: 4, background: '#ffffff'}}).png().toBuffer()).toString('base64');
+  const seen = fakeRenderer(t, apps, command => ({width: command.width ?? 900, height: command.height ?? 760, route: command.route ?? '/', settled: true,
+    ...(command.act ? {action: {clicked: command.act.target}} : {}), ...(command.capture ? {png} : {})}));
+  const created = await call('create', {app: 'stable', name: 'Stable'}), args = {workspaceId: created.workspaceId};
+  const first = await call('validate', args), second = await call('validate', args);
+  assert.ok(first.validationId && second.validationId);
+  assert.equal(second.validation.previewId, first.validation.previewId, 'validation updates the same preview installation');
+  assert.ok(events.some(event => event.refresh === undefined && event.appId === first.validation.previewId));
+  const candidate = {...args, validationId: second.validationId};
+  const shot = await context.call('apps_preview', {...candidate, operation: 'screenshot', width: 360, route: '/notes'});
+  assert.ok(!shot.isError, shot.content[0].text);
+  assert.equal(shot.content[1].type, 'image'); assert.equal(shot.content[1].mimeType, 'image/png'); assert.equal(shot.content[1].data, png);
+  const described = JSON.parse(shot.content[0].text);
+  assert.equal(described.width, 360); assert.equal(described.route, '/notes'); assert.equal(described.rendered, true);
+  assert.deepEqual(seen.at(-1), {app: first.validation.previewId, route: '/notes', width: 360, capture: true});
+  assert.ok(events.some(event => event.previewHost), 'the browser is woken to render');
+  const clicked = await call('preview', {...candidate, operation: 'click', target: 'New note'});
+  assert.deepEqual(clicked.action, {clicked: 'New note'}); assert.deepEqual(seen.at(-1).act, {type: 'click', target: 'New note'});
+  assert.match((await call('preview', {...candidate, operation: 'type', text: 'x'})).error, /needs a target/);
+  assert.equal(cards.length, 1, 'no preview card');
+  // A stale validation's preview id is replaced only through validation.
+  const status = await call('status', args); assert.equal(status.validation.previewId, first.validation.previewId);
+  const applied = await call('apply', candidate); assert.equal(applied.applied, true, JSON.stringify(applied));
+  assert.equal(cards.length, 2, 'apply places only the published app');
+  assert.ok(events.some(event => event.previewClosed === first.validation.previewId), 'the renderer unmounts the removed preview');
+  assert.deepEqual((await apps.request({type: 'list'})).map(app => app.id), [applied.id]);
+  void sessionId;
+});
+
+test('apps_logs separates frontend and backend output for previews and live apps', async t => {
+  const {call, apps, gateway} = await fixture(t);
+  const created = await call('create', {app: 'logger', name: 'Logger'}), args = {workspaceId: created.workspaceId};
+  const server = path.join(created.directory, 'server.ts');
+  await writeFile(server, "console.log('server module loaded');\n" + await readFile(server, 'utf8'));
+  assert.match((await call('logs', args)).error, /Validate it first/);
+  const valid = await call('validate', args), previewId = valid.validation.previewId;
+  const view = await apps.request({type: 'open', id: previewId});
+  await apps.request({type: 'call', capability: view.capability, operation: 'logs.report', input: stringifyWire({entries: [{level: 'error', message: 'Uncaught TypeError: boom'}]})});
+  await assert.rejects(apps.request({type: 'call', capability: view.capability, operation: 'dispatch', input: stringifyWire({command: 'missingCommand', input: {}})}));
+  await apps.request({type: 'close', capability: view.capability});
+  const all = await call('logs', args);
+  assert.equal(all.previewId, previewId);
+  const backend = await call('logs', {...args, target: 'backend'}), frontend = await call('logs', {...args, target: 'frontend'});
+  assert.ok(backend.entries.some(entry => entry.message === 'server module loaded' && entry.level === 'info'), JSON.stringify(backend));
+  assert.ok(backend.entries.some(entry => /dispatch missingCommand failed/.test(entry.message) && entry.level === 'error'));
+  assert.deepEqual(frontend.entries.map(entry => [entry.level, entry.message]), [['error', 'Uncaught TypeError: boom']]);
+  assert.ok(all.entries.length >= backend.entries.length + frontend.entries.length);
+  assert.deepEqual((await call('logs', {...args, since: all.next})).entries, [], 'since returns only newer entries');
+  assert.equal((await call('logs', {...args, target: 'backend', level: 'error'})).entries.every(entry => entry.level === 'error'), true);
+  const installed = await call('apply', {...args, validationId: valid.validationId});
+  await gateway(installed.id, 'fetch', {name: 'notes'});
+  const live = await call('logs', {installationId: installed.id, target: 'backend'});
+  assert.ok(live.entries.some(entry => entry.message === 'server module loaded'), 'live installation has its own log');
+  assert.match((await call('logs', {installationId: 'app-missing'})).error, /not found/);
+  assert.match((await call('logs', {})).error, /exactly one/);
+});
+
+test('a failed validation keeps the working copy preview and its logs, and drops the stale validation', async t => {
+  const {call, gateway} = await fixture(t);
+  const created = await call('create', {app: 'upgrades', name: 'Upgrades'}), args = {workspaceId: created.workspaceId};
+  const first = await call('validate', args);
+  const installed = await call('apply', {...args, validationId: first.validationId}); assert.equal(installed.applied, true, JSON.stringify(installed));
+  await gateway(installed.id, 'dispatch', {command: 'saveNote', input: {id: randomUUID(), title: 'Live', body: ''}});
+  const checkout = await call('checkout', {installationId: installed.id}), update = {workspaceId: checkout.workspaceId};
+  const server = path.join(checkout.directory, 'server.ts'), original = await readFile(server, 'utf8');
+  const good = await call('validate', update), previewId = good.validation.previewId;
+  // A schema change whose migration fails only on the live-data copy (new installations skip it).
+  const model = path.join(checkout.directory, 'model.ts'), originalModel = await readFile(model, 'utf8');
+  const failing = original.replace("]})],\n", "]}), defineMigration({id: '0002-boom', steps: [ddl.addColumn('notes', 'tag', text()), data(async () => {throw new Error('migration boom');})]})],\n");
+  const changedModel = originalModel.replace('body: text().notNull()});', 'body: text().notNull(), tag: text()});');
+  assert.notEqual(failing, original); assert.notEqual(changedModel, originalModel);
+  await writeFile(server, failing); await writeFile(model, changedModel);
+  const failed = await call('validate', update);
+  assert.match(failed.error, /migration boom/, JSON.stringify(failed).slice(0, 600)); assert.match(failed.error, /apps_logs/);
+  const status = await call('status', update);
+  assert.equal(status.validation, null, 'the stale validation is dropped');
+  assert.equal(status.previewId, previewId, 'the preview identity survives');
+  assert.match((await call('preview', {...update, validationId: good.validationId})).error, /Validate this working copy first/);
+  const logs = await call('logs', {...update, target: 'backend', level: 'error'});
+  assert.equal(logs.previewId, previewId);
+  assert.ok(logs.entries.some(entry => /Validation failed: .*migration boom/.test(entry.message)), JSON.stringify(logs));
+  await writeFile(server, original); await writeFile(model, originalModel);
+  const fixed = await call('validate', update);
+  assert.ok(fixed.validationId, JSON.stringify(fixed)); assert.equal(fixed.validation.previewId, previewId, 'the next validation reuses it');
+  // A first validation that never starts reports its startup output directly.
+  const broken = await call('create', {app: 'broken', name: 'Broken'}), brokenArgs = {workspaceId: broken.workspaceId};
+  const brokenServer = path.join(broken.directory, 'server.ts');
+  await writeFile(brokenServer, "console.error('about to crash');\n" + (await readFile(brokenServer, 'utf8')).replace('export default defineApp({', "throw new Error('startup crash');\nexport default defineApp({"));
+  const crashed = await call('validate', brokenArgs);
+  assert.match(crashed.error, /startup crash/);
+  assert.match(crashed.error, /about to crash/, crashed.error);
+  assert.equal((await call('status', brokenArgs)).previewId, undefined);
 });

@@ -7,6 +7,7 @@ import {openBoardStore} from '../../whiteboard/server/store.ts';
 import {createBoardBridge} from '../../whiteboard/server/bridge.ts';
 import readline from 'node:readline';
 import {openStore} from './store.mjs';
+import {imagePreview} from './image-preview.mjs';
 import {createService} from './service.mjs';
 import {createRequests} from './requests.mjs';
 import {createModelSettings} from './model-settings.mjs';
@@ -37,7 +38,7 @@ const apps = await createAppService(path.join(directory, 'apps'), event => {
 const appRequest = createBoardBridge(value => apps.request(value), '/apps');
 const connectors = await createConnectors(store);
 const epubLibrary = await openAgentEpubLibrary(path.join(directory, 'epubs'));
-const appTools = createAppTools({directory: path.join(directory, 'apps'), kitDirectory: fileURLToPath(new URL('./app-kit', import.meta.url)), apps, readBoard: boardStore.readBoard, mutateCard: boardStore.mutateCard});
+const appTools = createAppTools({directory: path.join(directory, 'apps'), kitDirectory: fileURLToPath(new URL('./app-kit', import.meta.url)), apps, readBoard: boardStore.readBoard, mutateCard: boardStore.mutateCard, viewImage: imagePreview});
 service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard, boardStore, connectors, [epubLibrary, appTools]);
 const request = createRequests(store, service, epubLibrary, modelSettings);
 let closing = false;

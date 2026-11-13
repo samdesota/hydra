@@ -1,0 +1,40 @@
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -70,6 +70,8 @@
+     "hydra/shell_recovery.h",
+     "bookmark_bar_page_handler.cc",
+     "bookmark_bar_page_handler.h",
++    "hydra/app_preview_host.cc",
++    "hydra/app_preview_host.h",
+     "hydra/workspace_handler.cc",
+     "hydra/workspace_handler.h",
+     "browser_elements_webui_browser.cc",
+@@ -175,6 +177,8 @@
+     "//services/network/public/mojom",
+     "//ui/base",
+     "//ui/gfx",
++    "//ui/gfx/codec",
++    "//components/viz/common",
+     "//ui/content_accelerators",
+     "//ui/views",
+     "//ui/views/controls/webview",
+--- a/chrome/browser/ui/webui_browser/webui_browser_ui.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_ui.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
+ #include "chrome/browser/ui/webui_browser/hydra/workspace_handler.h"
++#include "chrome/browser/ui/webui_browser/hydra/app_preview_host.h"
+ 
+ #include "chrome/browser/ui/webui_browser/hydra/dev_resources.h"
+ #include "chrome/browser/ui/webui_browser/hydra/external_link_chooser.h"
+@@ -114,6 +115,9 @@
+   browser_ = webui_browser_window ? webui_browser_window->browser() : nullptr;
+   hydra::InstallExternalLinkHandler(web_ui);
+   if (browser_) hydra::InstallWorkspaceHandler(web_ui, browser_);
++  // Windowless shells (such as the hidden app preview renderer) get the
++  // preview bridge; it answers only the preview host's own contents.
++  if (!browser_) hydra::InstallAppPreviewHandler(web_ui);
+ 
+   webui::SetBrowserWindowInterface(web_ui->GetWebContents(), browser_);
+ 

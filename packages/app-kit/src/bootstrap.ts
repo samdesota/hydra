@@ -1,5 +1,5 @@
 import {portConnection} from './port.ts';
-import {reportPreview} from './preview.ts';
+import {captureConsole, reportPreview, runPreviewAction} from './preview.ts';
 import {enableAppForms} from './forms.ts';
 import {enableAppLinks} from './links.ts';
 import {applyHostTheme} from './host-theme.ts';
@@ -14,7 +14,17 @@ addEventListener('message', function receive(event: MessageEvent) {
   // In-app links become route changes for HydraRouter; web links open tabs.
   enableAppLinks(url => port.postMessage({type: 'open-link', url}), path => connection.navigate(path));
   Object.defineProperty(window, 'hydraAppConnection', {value: connection});
-  reportPreview(window.hydraAppConnection!);
+  captureConsole(connection);
+  // Host-only channel (the port is never exposed to app code): the hidden
+  // preview renderer drives interactions and waits for the UI to settle.
+  const forward = port.onmessage!;
+  port.onmessage = event => {
+    if (event.data?.type !== 'preview-action') return forward.call(port, event);
+    const {id, action} = event.data;
+    void Promise.resolve().then(() => runPreviewAction(action)).then(result => port.postMessage({type: 'preview-action-result', id, result}),
+      (error: unknown) => port.postMessage({type: 'preview-action-result', id, error: error instanceof Error ? error.message : String(error)}));
+  };
+  reportPreview(window.hydraAppConnection!, () => port.postMessage({type: 'settled'}));
   const style = document.createElement('style'); style.textContent = event.data.css; document.head.append(style);
   const script = document.createElement('script'); script.type = 'module'; script.textContent = event.data.code; document.body.append(script);
 });

@@ -41,13 +41,55 @@ automatic restart/resume mechanism. Editing and testing do not publish changes.
 | `apps_checkout` | `{installationId}` or `{workspaceId}` | Check out versioned source or resume a working copy. |
 | `apps_status` | `{workspaceId}` | Report changed files, base revision, and validation freshness. |
 | `apps_validate` | `{workspaceId}` | Freeze, typecheck, build, run app tests, and check fresh/upgrade startup. |
-| `apps_preview` | `{workspaceId, validationId, operation?, input?}` | Open/inspect a disposable preview or exercise its gateway, functions and streams. |
+| `apps_preview` | `{workspaceId, validationId, operation?, input?, route?, width?, height?, theme?, target?, text?, key?}` | Render the candidate in Hydra’s hidden preview renderer (never shown; one stable preview per working copy): inspect, screenshot, click/type/press, or exercise its gateway, functions and streams. |
+| `apps_logs` | `{installationId \| workspaceId, target?, level?, since?, limit?}` | Recent console output and errors of a live app or a working copy’s preview; `target` is `frontend`, `backend` or `all`. |
 | `apps_apply` | `{workspaceId, validationId}` | Publish the unchanged validated candidate against its expected base. |
 | `apps_discard` | `{workspaceId}` | Remove the copy/preview and revoke access; keep the installation. |
 
-Preview operations: `inspect` (default), `fetch`, `dispatch`, `call`, `stream`, `assets.list`,
-`assets.upload`, `assets.read`, `assets.remove`. UI reports require an open view;
-they are not screenshots or a full visual test. App tests are `*.test.ts/js/mjs`
+Preview operations: `inspect` (default), `screenshot`, `click`, `type`, `press`, `fetch`,
+`dispatch`, `call`, `stream`, `assets.list`, `assets.upload`, `assets.read`, `assets.remove`.
+
+### Hidden preview renderer
+
+Previews are never shown to the user or placed on a whiteboard. Each working copy
+keeps one preview installation; `apps_validate` updates it in place (fresh
+disposable data, or a fresh copy of live data for an upgrade), so open preview
+views reload rather than being removed and re-added. The preview belongs to the
+working copy (`previewId` on its record), not to a validation: a failed validation
+keeps it and its logs for `apps_logs` and only drops the stale validation; a
+first validation that never starts reports its startup output in the error.
+`apps_discard` and `apps_apply` remove it. The browser renders
+previews in a per-profile, windowless WebContents
+(`chrome://webui-browser/app-preview-host`, native code in
+`browser/overlay/.../hydra/app_preview_host.cc`, patch 0033). No separate Chrome
+process is launched.
+
+1. `apps_preview` calls `renderPreview(command)` on the app service, which queues
+   the command and emits a `{previewHost: true}` app event.
+2. The browser's agent-worker bridge creates the hidden renderer on that event;
+   the page (`browser/ui/app-preview-host.tsx`) pulls commands with
+   `previewHost.next`, renders the app with `AppFrame` at the requested size
+   (one mounted view per preview, each with its own route, size, theme and UI
+   state; inactive views are parked outside the capture area, up to four),
+   waits for the app document to report a quiet DOM (`settled`), performs
+   `click`/`type`/`press` over the private host port, and captures the surface
+   natively (`hydraPreviewCapture`).
+3. It posts `previewHost.result`; screenshots return to the agent as an image.
+
+The renderer is released after 10 idle minutes. Without a current native build,
+UI operations report that the renderer is unavailable while backend operations
+still work.
+
+### Logs
+
+`apps_logs` reads per-installation ring buffers (1000 entries) in the app service.
+Backend entries come from the app's server code: console output (attributed by
+async context to the app request that produced it), failed reads, commands and
+functions, and startup or migration errors. Frontend entries come from the app
+document's console and uncaught errors, batched over the app port
+(`logs.report`); a live app reports only while a card or tab shows it.
+
+App tests are `*.test.ts/js/mjs`
 files run with a host-owned toolchain; arbitrary package scripts are not invoked.
 
 Working copies default to `~/.hydra/app-workspaces/<profile>/<session>/<workspace>`,

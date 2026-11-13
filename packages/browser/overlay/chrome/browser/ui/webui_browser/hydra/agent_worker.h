@@ -6,6 +6,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/callback_list.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/threading/thread.h"
 #include "base/task/bind_post_task.h"
@@ -154,6 +155,7 @@ class AgentWorkerOwner : public base::SupportsUserData::Data {
   base::RepeatingCallbackList<void(const std::string&)> events;
   base::SequenceBound<AgentWorker> worker;
  private:
+  raw_ptr<Profile> profile_;
   base::WeakPtrFactory<AgentWorkerOwner> weak_factory_{this};
 };
 inline AgentWorkerOwner* GetAgentWorker(Profile* profile) {

@@ -30,14 +30,14 @@ async function repository(directory) {
 function answer(files) {return {commitMessage: 'Add reviewed greeting', diagram: 'flowchart LR\n A[Input] --> B[Greeting]', summary: 'Adds a greeting.', sections: [{title: 'Greeting', body: 'The greeting changes.', references: files.length ? [{path: files[0].path, line: 1, side: files[0].newLines ? 'new' : 'old'}] : []}], verification: 'See recorded checks.', gaps: [], fileOrder: files.map(file => file.path).reverse()};}
 async function fixture(t, generate, provider = 'codex') {
   const directory = await mkdtemp(path.join(tmpdir(), 'factory-review-')), repo = await repository(directory), store = await openStore(path.join(directory, 'db'));
-  const calls = [], launches = [], requests = [];
+  const calls = [], launches = [], requests = [], runtimes = [];
   const reviewService = await createReviewService(store, directory, {interval: 100000, onMerged: taskId => sessionService.merged(taskId), generateMessage: async () => 'Add greeting', generate: generate || (async input => {
     calls.push(input); await input.onThread('independent-thread'); return answer(JSON.parse(await readFile(path.join(input.directory, 'diff.json'), 'utf8')).files);
   })});
   const threadId = crypto.randomUUID();
   const sessionService = await createSessionService(store, directory, {repository: repo, reviewService,
-    startRuntime: async (bin, cwd, activity, request) => {
-      requests.push(request);
+    startRuntime: async (bin, cwd, activity, request, completed, options) => {
+      requests.push(request); runtimes.push(options);
       setTimeout(() => activity('idle', threadId), 0);
       return {args: ['--remote', 'ws://localhost:1234'], close: async () => {}, planningContext: async () => ({threadId, text: 'Agreed plan: add greeting.'})};
     },
@@ -51,7 +51,7 @@ async function fixture(t, generate, provider = 'codex') {
   const taskId = crypto.randomUUID(); await store.session.dispatch('createTask', {...fields, id: taskId});
   const session = await sessionService.start({id: crypto.randomUUID(), taskId, revision: 1, provider});
   await eventually(async () => (await store.session.fetch(sessionQuery))[0].activity === 'idle');
-  return {directory, repo, store, reviewService, sessionService, session, taskId, calls, launches, requests};
+  return {directory, repo, store, reviewService, sessionService, session, taskId, calls, launches, requests, runtimes};
 }
 async function complete(f, run, report = {}) {
   const inbox = path.join(f.directory, 'implementations', run.id, 'inbox');
@@ -81,7 +81,10 @@ test('/implement resumes the same thread with write access, updates task status,
   const run = await f.sessionService.implement(f.session.id, request);
   assert.equal((await f.store.session.fetch(taskQuery))[0].status, 'ready_to_build');
   const resumed = f.launches.at(-1);
-  assert.equal(resumed.args[0], 'resume'); assert.ok(resumed.args.includes('workspace-write')); assert.ok(resumed.args.includes(run.context.threadId));
+  assert.equal(resumed.args[0], 'resume'); assert.ok(resumed.args.includes(run.context.threadId));
+  // `codex resume --remote` rejects permission flags; the runtime grants write access to the loaded thread.
+  assert.ok(!resumed.args.includes('--sandbox')); assert.ok(!resumed.args.includes('--ask-for-approval'));
+  assert.deepEqual(f.runtimes.at(-1).resume, {threadId: run.context.threadId, kind: 'implement'});
   assert.equal(resumed.options.cwd, f.session.snapshot.worktree);
   assert.match(resumed.args.at(-1), /Implement the task as planned/);
   assert.ok(resumed.args.at(-1).length < 1000);
@@ -94,7 +97,7 @@ test('native skill handoff uses the same implementation transition and deduplica
   f.requests[0]({requestId: turnId, instructions: 'Just confirm write access. Do not edit.'});
   await eventually(async () => f.launches.length === 2);
   assert.equal((await f.store.session.fetch(taskQuery))[0].status, 'ready_to_build');
-  assert.ok(f.launches[1].args.includes('workspace-write'));
+  assert.equal(f.runtimes.at(-1).resume.kind, 'implement'); assert.ok(!f.launches[1].args.includes('--sandbox'));
   assert.match(f.launches[1].args.at(-1), /User request: Just confirm write access. Do not edit./);
   assert.doesNotMatch(f.launches[1].args.at(-1), /Implement the task as planned|Task:|Completion helper:/);
   f.requests[0]({requestId: turnId, instructions: 'Just confirm write access. Do not edit.'});
@@ -309,6 +312,7 @@ test('stopped implementation resumes the same conversation without starting a ne
   await f.sessionService.resume(f.session.id);
   assert.equal((await f.store.session.fetch(runQuery)).length, 1);
   assert.equal(f.launches.length, 3); assert.ok(f.launches.at(-1).args.includes(run.context.threadId));
+  assert.deepEqual(f.runtimes.at(-1).resume, {threadId: run.context.threadId, kind: 'implement'});
   assert.match(f.launches.at(-1).args.at(-1), /--revision/);
   assert.equal(f.launches.at(-1).options.cwd, f.session.snapshot.worktree);
 });

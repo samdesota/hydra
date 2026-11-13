@@ -3,6 +3,7 @@ import {WebSocket} from 'ws';
 import path from 'node:path';
 import {packageRoot} from './paths.mjs';
 import {implementationRequest} from './implementation-request.mjs';
+import {codexPermissions} from './providers.mjs';
 
 export function completedTurn(thread) {
   const turn = thread.turns?.at(-1);
@@ -25,7 +26,7 @@ export const writableRootArgs = roots => roots.length ? ['-c', `sandbox_workspac
 
 // Each terminal and its observer share a private Codex app-server. Reading another
 // app-server's persisted threads cannot tell us whether those agents are working.
-export async function createAgentRuntime(executable, cwd, onActivity, onImplement = () => {}, onCompleted = () => {}, {writableRoots = []} = {}) {
+export async function createAgentRuntime(executable, cwd, onActivity, onImplement = () => {}, onCompleted = () => {}, {writableRoots = [], resume} = {}) {
   const child = spawn(executable, ['app-server', ...trustArgs(cwd), ...writableRootArgs(writableRoots), '--listen', 'ws://127.0.0.1:0'], {cwd, stdio: ['ignore', 'pipe', 'pipe']});
   let socket, timer, inspectedIdle, closed = false, sequence = 0, polling = false;
   const pending = new Map();
@@ -78,11 +79,11 @@ export async function createAgentRuntime(executable, cwd, onActivity, onImplemen
       message.error ? request.reject(new Error(message.error.message)) : request.resolve(message.result);
     });
     await new Promise((resolve, reject) => {socket.once('open', resolve); socket.once('error', reject);});
-    function call(method, params) {
+    function call(method, params, timeout = 3000) {
       return new Promise((resolve, reject) => {
         if (socket.readyState !== WebSocket.OPEN) return reject(new Error('Codex activity connection unavailable.'));
         const id = ++sequence;
-        const timer = setTimeout(() => {pending.delete(id); reject(new Error('Codex activity request timed out.'));}, 3000);
+        const timer = setTimeout(() => {pending.delete(id); reject(new Error('Codex activity request timed out.'));}, timeout);
         pending.set(id, {resolve, reject, timer});
         socket.send(JSON.stringify({id, method, params}));
       });
@@ -94,6 +95,10 @@ export async function createAgentRuntime(executable, cwd, onActivity, onImplemen
     if (!skills.data.some(entry => entry.skills.some(skill => skill.name === 'implement' && skill.enabled))) {
       throw new Error('Codex could not load the Factory implement skill.');
     }
+    // Load the retained thread with this session kind's permissions. The resuming
+    // TUI attaches to the loaded thread and inherits them, since `--remote` resumes
+    // reject permission flags and the thread otherwise keeps its earlier approval policy.
+    if (resume?.threadId) await call('thread/resume', {threadId: resume.threadId, excludeTurns: true, ...codexPermissions(resume.kind)}, 30000);
     async function poll() {
       if (closed || polling) return;
       polling = true;

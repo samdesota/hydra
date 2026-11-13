@@ -56,7 +56,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
     });
     pty.onExit(({exitCode}) => {if (entry.pty !== pty) return; void serial(() => finish(id, entry, exitCode, entry.logError || '')).catch(console.error);});
   }
-  async function runtimeFor(id, entry) {
+  async function runtimeFor(id, entry, resume) {
     if (persistent && !entry.host) entry.host = await connectHost(path.join(folder, id));
     const runtime = entry.host ? entry.host.runtime : startRuntime;
     return runtime(await providerExecutable(entry.snapshot.provider), entry.snapshot.worktree, (activity, threadId) => {
@@ -80,7 +80,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
         const session = (await rows()).find(row => row.id === id);
         if (session && session.completedTurn !== turnId) await patch(id, {completedTurn: turnId});
       }).catch(console.error);
-    }, {provider: entry.snapshot.provider || 'codex', directory: path.join(folder, id + '.claude'), threadId: entry.snapshot.threadId || id, writableRoots: entry.inbox ? [entry.inbox] : []});
+    }, {provider: entry.snapshot.provider || 'codex', directory: path.join(folder, id + '.claude'), threadId: entry.snapshot.threadId || id, writableRoots: entry.inbox ? [entry.inbox] : [], ...(resume ? {resume} : {})});
   }
   const service = {
     start(input) {
@@ -157,7 +157,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
         const previous = entry.pty; entry.pty = undefined; await previous?.kill('SIGTERM');
         await entry.runtime.close();
         entry.inbox = result.inbox;
-        entry.runtime = await runtimeFor(id, entry);
+        entry.runtime = await runtimeFor(id, entry, {threadId: planning.threadId, kind: 'implement'});
         entry.snapshot.threadId = planning.threadId;
         entry.activity = 'starting';
         await patch(id, {kind: 'implement', state: 'starting', activity: 'starting', endedAt: '', error: '', snapshot: entry.snapshot});
@@ -186,7 +186,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
         await patch(id, {state: 'starting', activity: 'starting', endedAt: '', error: ''});
         const context = await reviewService?.revisionContext(id);
         entry.inbox = context?.inbox;
-        entry.runtime = await runtimeFor(id, entry);
+        entry.runtime = await runtimeFor(id, entry, {threadId: entry.snapshot.threadId, kind: session.kind});
         const args = sessionArgs({provider: entry.snapshot.provider, runtimeArgs: entry.runtime.args, cwd: entry.snapshot.worktree, kind: session.kind, inbox: context?.inbox, threadId: entry.snapshot.threadId, prompt: context?.prompt});
         await launchTerminal(id, entry, args);
         await patch(id, {state: 'running'});

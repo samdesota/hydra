@@ -1,5 +1,6 @@
 import {codexExecutable} from './codex-executable.mjs';
 
+export const codexPermissions = (kind = 'plan') => kind === 'plan' ? {sandbox: 'read-only', approvalPolicy: 'never'} : {sandbox: 'workspace-write', approvalPolicy: 'on-request'};
 export const providerName = provider => provider === 'claude' ? 'Claude' : 'Codex';
 export const providerExecutable = provider => provider === 'claude' ? Promise.resolve(process.env.FACTORY_CLAUDE_BIN || 'claude') : codexExecutable();
 // Planning exposes only read tools. In particular, plan mode alone is not a
@@ -15,7 +16,10 @@ export function sessionArgs({provider = 'codex', runtimeArgs = [], cwd, kind = '
     if (prompt) args.push('--', prompt);
     return args;
   }
-  const args = [...(threadId ? ['resume'] : []), ...runtimeArgs, '--cd', cwd, '--sandbox', kind === 'plan' ? 'read-only' : 'workspace-write', '--ask-for-approval', kind === 'plan' ? 'never' : 'on-request'];
+  // `codex resume --remote` rejects permission flags; the runtime applies them to the
+  // thread through its app-server before the TUI attaches (see `resume` runtime option).
+  const {sandbox, approvalPolicy} = codexPermissions(kind);
+  const args = threadId ? ['resume', ...runtimeArgs, '--cd', cwd] : [...runtimeArgs, '--cd', cwd, '--sandbox', sandbox, '--ask-for-approval', approvalPolicy];
   // `--add-dir` is rejected with `--remote`; the app-server grants the run inbox instead.
   args.push('--no-alt-screen');
   for (const file of images) args.push('--image', file);

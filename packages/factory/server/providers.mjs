@@ -16,7 +16,7 @@ export function sessionArgs({provider = 'codex', runtimeArgs = [], cwd, kind = '
     return args;
   }
   const args = [...(threadId ? ['resume'] : []), ...runtimeArgs, '--cd', cwd, '--sandbox', kind === 'plan' ? 'read-only' : 'workspace-write', '--ask-for-approval', kind === 'plan' ? 'never' : 'on-request'];
-  if (inbox) args.push('--add-dir', inbox);
+  // `--add-dir` is rejected with `--remote`; the app-server grants the run inbox instead.
   args.push('--no-alt-screen');
   for (const file of images) args.push('--image', file);
   if (threadId) args.push(threadId); else args.push('--');

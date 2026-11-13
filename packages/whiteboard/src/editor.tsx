@@ -352,12 +352,8 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       on:wheel={event => {
         if (fullscreen()) return;
         if (ownsTrackpad(event)) {event.preventDefault(); return;}
-        if (!event.metaKey && !commandHeld()) {
-          // Native browser panes own their pinch. In this document, prevent
-          // Chromium from zooming the entire shell on an unclaimed pinch.
-          if (event.ctrlKey) event.preventDefault();
-          return;
-        }
+        // Native browser panes own their pinch; the shell blocks page zoom globally.
+        if (!event.metaKey && !commandHeld()) return;
         event.preventDefault(); const rect = viewport.getBoundingClientRect();
         if (event.ctrlKey) zoomTo(zoom() * Math.exp(-event.deltaY * .01), event.clientX - rect.left, event.clientY - rect.top);
         else setPan({x: pan().x - event.deltaX, y: pan().y - event.deltaY});

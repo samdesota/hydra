@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {copySource} from '../server/source.mjs';
 import {manifestSchema} from '../src/protocol.ts';
 import {createNativeAnalysis, copyNative, devOnlyImports, writeNativeRecord} from './dependencies.mjs';
+import {generateAppCss} from './css.mjs';
 
 // Hydra's own runtime packages stay external and resolve to the host copy.
 export const hostExternals = ['@438d/hydb', '@438d/hydb/*', '@438d/hyapp', '@438d/hyapp/*', 'zod'];
@@ -16,6 +17,7 @@ export function resolutionOptions(kitDirectory) {
     '@hydra/app-kit/solid': path.join(kitDirectory, 'src/solid.ts'),
     '@hydra/app-kit/router': path.join(kitDirectory, 'src/router.ts'),
     '@hydra/app-kit/ui': path.join(kitDirectory, 'ui/index.ts'),
+    '@hydra/app-kit/css': path.join(kitDirectory, 'ui/css/index.ts'),
     '@hydra/app-kit': path.join(kitDirectory, 'src/client.ts'),
   }};
 }
@@ -49,6 +51,15 @@ export async function buildApp(directory, options = {}) {
       });
     }}],
   }).catch(failure);
+  // Styles written with css() from @hydra/app-kit/css: Panda extracts them from
+  // the source and they join the bundle's stylesheet (in cascade layers, so
+  // kit components keep their own styling).
+  const appCss = await generateAppCss(directory, {kitDirectory}).catch(failure);
+  if (appCss.includes('@layer utilities')) {
+    const stylesheet = path.join(output, 'public/main.css');
+    const bundled = await readFile(stylesheet, 'utf8').catch(() => '');
+    await writeFile(stylesheet, bundled + (bundled ? '\n' : '') + appCss);
+  }
   // Keep server handlers out of the browser bundle.
   await build({...resolution, entryPoints: [entry(manifest.server)], outfile: path.join(output, 'server.mjs'),
     bundle: true, platform: 'node', format: 'esm', external: hostExternals, target: 'node24',

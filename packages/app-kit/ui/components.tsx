@@ -35,20 +35,31 @@ export function Field(props: {label: string; hint?: string; error?: string; chil
     <Show when={props.error || props.hint}><p id={`${id}-help`} class={props.error ? 'ds-field-error' : 'ds-field-hint'}>{props.error || props.hint}</p></Show>
   </div>;
 }
-export function Input(props: JSX.InputHTMLAttributes<HTMLInputElement> & {leadingIcon?: IconName}) {
-  const [local, rest] = splitProps(props, ['leadingIcon', 'class']);
+export function Input(props: JSX.InputHTMLAttributes<HTMLInputElement> & {
+  leadingIcon?: IconName;
+  /**
+   * `filled` (default) sits on a wash, for form fields. `minimal` has no
+   * background (a subtle outline while focused), for search and filter fields
+   * in an ActionBar above a table, list or grid.
+   */
+  variant?: 'filled' | 'minimal';
+}) {
+  const [local, rest] = splitProps(props, ['leadingIcon', 'class', 'variant']);
   return <span class={`ds-input-wrap ${local.leadingIcon ? 'ds-input-wrap--icon' : ''}`}>
     <Show when={local.leadingIcon}><Icon name={local.leadingIcon!}/></Show>
-    <input {...rest} class={`ds-input ${local.class || ''}`}/>
+    <input {...rest} class={`ds-input ${local.variant === 'minimal' ? 'ds-input--minimal' : ''} ${local.class || ''}`}/>
   </span>;
 }
 export function Textarea(props: JSX.TextareaHTMLAttributes<HTMLTextAreaElement>) {
   const [local, rest] = splitProps(props, ['class']);
   return <textarea {...rest} class={`ds-input ds-textarea ${local.class || ''}`}/>;
 }
-export function Select(props: JSX.SelectHTMLAttributes<HTMLSelectElement>) {
-  const [local, rest] = splitProps(props, ['class', 'children']);
-  return <span class="ds-select-wrap"><select {...rest} class={`ds-input ds-select ${local.class || ''}`}>{local.children}</select><Icon name="chevron" size={14}/></span>;
+export function Select(props: JSX.SelectHTMLAttributes<HTMLSelectElement> & {
+  /** `filled` (default) for form fields; `minimal` (no background) for filters in an ActionBar, like Input. */
+  variant?: 'filled' | 'minimal';
+}) {
+  const [local, rest] = splitProps(props, ['class', 'children', 'variant']);
+  return <span class="ds-select-wrap"><select {...rest} class={`ds-input ds-select ${local.variant === 'minimal' ? 'ds-input--minimal' : ''} ${local.class || ''}`}>{local.children}</select><Icon name="chevron" size={14}/></span>;
 }
 export function Checkbox(props: {checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean; children: JSX.Element}) {
   return <label class="ds-check-label"><input class="ds-checkbox" type="checkbox" checked={props.checked} disabled={props.disabled} onChange={event => props.onChange(event.currentTarget.checked)}/><span>{props.children}</span></label>;

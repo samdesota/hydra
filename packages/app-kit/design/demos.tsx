@@ -1,9 +1,10 @@
 import {createSignal, For, Show, type JSX} from 'solid-js';
 import {
-  ActionBar, AppShell, Spacer, Avatar, Badge, Banner, Button, Card, CardGrid, Checkbox, Content, Dialog, Divider, EmptyState, Field, FieldRow, FormSheet, Icon,
+  ActionBar, AppShell, Spacer, Avatar, Badge, Banner, Box, Button, Card, CardGrid, Checkbox, Content, Dialog, Divider, EmptyState, Field, FieldRow, FormSheet, Icon,
   IconButton, Input, ListGroup, ListRow, NavBar, NavItem, Row, Section, Segmented, Select, SplitView, Stack, Switch, Table, Textarea, Tile, Toast, Toolbar,
   type TableColumn,
 } from '../ui/index.ts';
+import {css} from '@hydra/app-kit/css';
 
 // Each demo is a self-contained app screen. The gallery renders one instance
 // per frame, so every frame keeps its own state.
@@ -58,6 +59,8 @@ export function Components() {
         <Field label="Name" hint="Shown on shared cards">{field => <Input {...field} value={name()} onInput={event => setName(event.currentTarget.value)} placeholder="Untitled"/>}</Field>
         <Field label="Email" error="Enter a valid email address">{field => <Input {...field} value="ada@" type="email"/>}</Field>
         <Input leadingIcon="search" placeholder="Search notes" aria-label="Search notes"/>
+        <Input variant="minimal" leadingIcon="search" placeholder="Minimal: search above a table" aria-label="Minimal search"/>
+        <Select variant="minimal" aria-label="Minimal filter"><option>Minimal: filter above a table</option><option>Open</option></Select>
         <Field label="Priority">{field => <Select {...field}><option>Normal</option><option>High</option><option>Low</option></Select>}</Field>
         <Field label="Notes">{field => <Textarea {...field} placeholder="Anything else?"/>}</Field>
       </Section>
@@ -107,7 +110,7 @@ export function NotesSplit() {
   return <AppShell>
     <SplitView showDetail={detail()} onBack={() => setDetail(false)} backLabel="Notes"
       list={<>
-        <ActionBar><Input leadingIcon="search" placeholder="Search notes" aria-label="Search notes"/><IconButton variant="ghost" icon="plus" label="New note"/></ActionBar>
+        <ActionBar><Input variant="minimal" leadingIcon="search" placeholder="Search notes" aria-label="Search notes"/><IconButton variant="ghost" icon="plus" label="New note"/></ActionBar>
         <Content><ListGroup label="Notes"><For each={notes}>{item =>
           <ListRow title={item.title} subtitle={item.excerpt} meta={item.date} selected={selected() === item.id} onClick={() => {setSelected(item.id); setDetail(true);}}/>}</For></ListGroup></Content>
       </>}
@@ -289,8 +292,8 @@ export function DataTable() {
   return <AppShell>
     <ActionBar>
       <Show when={selection().size} fallback={<>
-        <Input leadingIcon="search" placeholder="Search items" aria-label="Search items" value={query()} onInput={event => setQuery(event.currentTarget.value)}/>
-        <Select aria-label="Status" value={status()} onChange={event => setStatus(event.currentTarget.value)}><option value="all">All</option><option>In stock</option><option>Low</option><option>Out</option></Select>
+        <Input variant="minimal" leadingIcon="search" placeholder="Search items" aria-label="Search items" value={query()} onInput={event => setQuery(event.currentTarget.value)}/>
+        <Select variant="minimal" aria-label="Status" value={status()} onChange={event => setStatus(event.currentTarget.value)}><option value="all">All</option><option>In stock</option><option>Low</option><option>Out</option></Select>
         <Button variant="primary" size="sm"><Icon name="plus" size={14}/>Add</Button>
       </>}>
         <span class="g-selection-count">{selection().size} selected</span>
@@ -351,8 +354,45 @@ export function TableOptions() {
 }
 
 export type Demo = {id: string; group: string; title: string; note: string; render: () => JSX.Element; height?: number; app: string; icon: string};
+// Layout components own spacing (Box padding, Stack/Row/CardGrid space); css()
+// from @hydra/app-kit/css styles the app's own elements with the same tokens.
+const stat = {value: css({fontFamily: 'serif', fontSize: 'xl', lineHeight: 'tight'}), label: css({fontSize: 'sm', color: 'text-muted'})};
+export function Composition() {
+  const label = css({fontSize: 'xs', color: 'text-muted', fontFamily: 'mono'});
+  const outline = css({outline: '[1px dashed var(--ds-accent)]', outlineOffset: '[-1px]', borderRadius: 'md'});
+  return <AppShell>
+    <ActionBar><Input variant="minimal" leadingIcon="search" placeholder="Search projects" aria-label="Search projects"/><Button variant="primary" size="sm"><Icon name="plus" size={14}/>New</Button></ActionBar>
+    <Content><Stack space={6}>
+      <Section title="Overview">
+        <CardGrid min={120} space={3}><For each={[['12', 'Open'], ['4', 'Due this week'], ['38', 'Done']]}>{([value, name]) =>
+          <Box padding="inset" surface="wash"><Stack space={1}><span class={stat.value}>{value}</span><span class={stat.label}>{name}</span></Stack></Box>}</For></CardGrid>
+      </Section>
+      <Section title="Box padding">
+        <Stack space={2}>
+          <Box padding="inset" surface="wash"><div class={outline}><code class={label}>padding="inset"</code></div></Box>
+          <Box paddingInline="edge" paddingBlock={3} surface="wash"><div class={outline}><code class={label}>paddingInline="edge" paddingBlock={'{3}'}</code></div></Box>
+          <Box padding={6} surface="wash"><div class={outline}><code class={label}>padding={'{6}'}</code></div></Box>
+        </Stack>
+      </Section>
+      <Section title="Stack and Row space">
+        <Row space={6} align="start">
+          <For each={[1, 3, 5] as const}>{step => <Stack space={step}><code class={label}>{`space={${step}}`}</code><For each={[1, 2, 3]}>{() => <div class={css({height: '6', width: '12', bg: 'wash-strong', borderRadius: 'sm'})}/>}</For></Stack>}</For>
+        </Row>
+        <Row justify="between"><Row space={1}><Badge>Draft</Badge><Badge tone="accent">Design</Badge></Row><Row space={2}><Button size="sm" variant="ghost">Cancel</Button><Button size="sm" variant="primary">Publish</Button></Row></Row>
+      </Section>
+      <Section title="Class overrides props">
+        <Stack space={2}>
+          <Box padding={6} surface="wash" class={css({paddingBlock: '2'})}><div class={outline} id="g-override-box"><code class={label}>{'padding={6} + css({paddingBlock: "2"})'}</code></div></Box>
+          <Stack space={6} class={css({gap: '1'})}><For each={[1, 2]}>{() => <div class={css({height: '3', bg: 'wash-strong', borderRadius: 'sm'})}/>}</For></Stack>
+        </Stack>
+      </Section>
+    </Stack></Content>
+  </AppShell>;
+}
+
 export const demos: Demo[] = [
   {id: 'foundations', app: 'Design system', icon: '🎨', group: 'Basics', title: 'Foundations', note: 'Colour tokens, type scale, radius and spacing. Every colour is derived from the hue, in both themes.', render: Foundations},
+  {id: 'composition', app: 'Projects', icon: '📐', group: 'Basics', title: 'Spacing and composition', note: 'Box pads content (wash surface optional); Stack, Row and CardGrid own the space between children. css() from @hydra/app-kit/css styles the app’s own elements with the same tokens, and a class always overrides a spacing prop.', render: Composition, height: 900},
   {id: 'components', app: 'Design system', icon: '🎨', group: 'Basics', title: 'Components', note: 'Buttons, inputs, choices, navigation and feedback, adapted from Hydra’s shell design system.', render: Components},
   {id: 'states', app: 'Inbox', icon: '📥', group: 'Basics', title: 'States', note: 'Loading, empty and error patterns.', render: States, height: 560},
   {id: 'pages', app: 'Garden redesign', icon: '🌱', group: 'Layouts', title: 'Pages + nav bar', note: 'NavBar for apps with several pages, directly under Hydra’s title bar, with pinned actions on the right. Icons drop below 480px; the bar scrolls sideways when items don’t fit. With HydraRouter, give items an href.', render: MultiPage, height: 560},

@@ -53,10 +53,20 @@
 .ds-content-inner--flush { padding: 0; }
 @container ds-app (width >= 480px) { .ds-content-inner:not(.ds-content-inner--flush) { padding: var(--ds-space-6); } }
 
-.ds-stack { display: flex; flex-direction: column; min-width: 0; }
-.ds-row { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; }
+/* Spacing comes from custom properties the components always set (see layouts.tsx). */
+.ds-box { min-width: 0; padding-inline: var(--ds-box-inline); padding-block: var(--ds-box-block); }
+.ds-box--wash { background: var(--ds-wash); border-radius: var(--ds-radius-lg); }
+.ds-stack { display: flex; flex-direction: column; min-width: 0; gap: var(--ds-stack-space); }
+.ds-row { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: var(--ds-row-space); }
+.ds-row--nowrap { flex-wrap: nowrap; }
+.ds-row--center { justify-content: center; }
 .ds-row--between { justify-content: space-between; }
 .ds-row--end { justify-content: flex-end; }
+.ds-align--start { align-items: flex-start; }
+.ds-align--center { align-items: center; }
+.ds-align--end { align-items: flex-end; }
+.ds-align--baseline { align-items: baseline; }
+.ds-align--stretch { align-items: stretch; }
 
 /* Section */
 .ds-section { display: grid; gap: var(--ds-space-3); }
@@ -97,7 +107,7 @@
 @container ds-split (width >= 900px) { .ds-split-inner { grid-template-columns: 300px 1fr; } }
 
 /* Card grid */
-.ds-grid { display: grid; gap: var(--ds-space-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--ds-grid-min, 160px)), 1fr)); }
+.ds-grid { display: grid; gap: var(--ds-grid-space); grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--ds-grid-min, 160px)), 1fr)); }
 .ds-tile { display: flex; flex-direction: column; min-width: 0; padding: 0; overflow: hidden; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-lg); box-shadow: var(--ds-shadow-sm); color: inherit; font: inherit; text-align: left; }
 .ds-tile--action { cursor: pointer; transition: border-color var(--ds-motion), transform var(--ds-motion); }
 .ds-tile--action:hover { border-color: var(--ds-border-strong); }

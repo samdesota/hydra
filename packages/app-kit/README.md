@@ -123,6 +123,19 @@ dividers, whitespace and soft washes for structure, a two-line alignment
 system), sized for sidebar panes and whiteboard cards. Layouts use container
 queries on the app's width.
 
+Layout components own spacing: `Box` (padding, optional wash surface),
+`Stack`, `Row` and `CardGrid` (`space` between children). Every prop documents
+its default in JSDoc and in the guide.
+
+`@hydra/app-kit/css` is [Panda CSS](https://panda-css.com) configured with
+Hydra's tokens (`ui/css/panda.config.mjs`, `strictTokens` on). Apps call
+`css()` next to their markup; `buildApp` extracts the used styles from the
+app's source (`tools/css.mjs`) and appends them to `main.css`. Kit styles sit in
+the `ds` cascade layer, below Panda's layers, so app styles override kit
+defaults. The typed helpers in `ui/css/styled-system` are generated and
+committed: after editing the config run `npm run css:codegen
+--workspace=@hydra/app-kit` (a test fails when they are stale).
+
 Tokens and icons are shared with the browser shell: `ui/foundation/tokens.css`
 and `ui/foundation/icons.tsx` are the single source, and
 `packages/browser/ui/design-system` imports them. Components stay separate:

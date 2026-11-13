@@ -186,10 +186,10 @@ try {
   await click(frame, "document.querySelector('button[type=submit]')");
   await until('saved note', () => cdp.evaluate(frame, "document.querySelector('[role=status]')?.textContent === 'Saved' && document.querySelector('nav[aria-label=Notes]')?.textContent.includes('dedicated')"));
   // The starter's server function recounts after the live query changes.
-  await until('server function stats', () => cdp.evaluate(frame, "document.querySelector('.stats')?.textContent === '18 words across 1 note'"));
+  await until('server function stats', () => cdp.evaluate(frame, "document.querySelector('#note-stats')?.textContent === '18 words across 1 note'"));
   // Paper alignment in the starter: nav pill, note stats and note rows share the edge line.
   const edges = await cdp.evaluate(frame, `(() => {const left = selector => Math.round(document.querySelector(selector).getBoundingClientRect().left);
-    return {pill: left('.ds-navbar-item'), stats: left('.stats'), row: left('nav[aria-label=Notes] .ds-list-row')};})()`);
+    return {pill: left('.ds-navbar-item'), stats: left('#note-stats'), row: left('nav[aria-label=Notes] .ds-list-row')};})()`);
   assert.ok(edges.pill === edges.stats && edges.stats === edges.row, 'starter edges align: ' + JSON.stringify(edges));
   // The app tab's bar shares the app's edge line: its icon starts where the first nav pill does.
   const barEdge = await cdp.evaluate(shell, `(() => {const view = ${element('.app-view')}.getBoundingClientRect().left;

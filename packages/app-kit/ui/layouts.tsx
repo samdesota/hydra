@@ -69,14 +69,75 @@ export function Content(props: {children: JSX.Element; width?: 'readable' | 'ful
   </div>;
 }
 
-/** Vertical rhythm. */
-export function Stack(props: {children: JSX.Element; gap?: 1 | 2 | 3 | 4 | 5 | 6 | 8; class?: string}) {
-  return <div class={`ds-stack ${props.class || ''}`} style={{gap: `var(--ds-space-${props.gap ?? 4})`}}>{props.children}</div>;
+/**
+ * A step of the spacing scale: a number is `--ds-space-N` (4px steps: 1 = 4px,
+ * 2 = 8px, 3 = 12px, 4 = 16px, 5 = 20px, 6 = 24px, 8 = 32px, 12 = 48px);
+ * `edge` is the paper edge line (16px, 24px from 480px wide) and `inset` the
+ * 12px text inset. The same values work in `css()` from `@hydra/app-kit/css`.
+ */
+export type Space = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 12 | 'edge' | 'inset';
+const space = (value: Space) => value === 0 ? '0' : typeof value === 'number' ? `var(--ds-space-${value})` : `var(--ds-${value})`;
+// Spacing props set custom properties, never the CSS property itself: the kit's
+// CSS (in the low `ds` layer) reads them, so a `class` from css() still wins
+// over a prop. Every variable is set on every instance, so nested layouts
+// never inherit a parent's value.
+const classes = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
+
+/**
+ * Padding around content, and optionally a surface. Use it instead of writing
+ * padding in CSS. Spacing between siblings belongs to the parent (Stack, Row,
+ * CardGrid), never to margins on the children.
+ */
+export function Box(props: {
+  children?: JSX.Element;
+  /** Padding on all sides. Default: none. */
+  padding?: Space;
+  /** Left and right padding; overrides `padding`. Default: `padding`. */
+  paddingInline?: Space;
+  /** Top and bottom padding; overrides `padding`. Default: `padding`. */
+  paddingBlock?: Space;
+  /** `wash` shades the box (rounded, `--ds-wash`) for a card, tile or callout. Default: `none`. */
+  surface?: 'none' | 'wash';
+  class?: string;
+}) {
+  return <div class={classes('ds-box', props.surface === 'wash' && 'ds-box--wash', props.class)} style={{
+    '--ds-box-inline': space(props.paddingInline ?? props.padding ?? 0),
+    '--ds-box-block': space(props.paddingBlock ?? props.padding ?? 0),
+  }}>{props.children}</div>;
 }
 
-/** Horizontal group that wraps when space runs out. */
-export function Row(props: {children: JSX.Element; gap?: 1 | 2 | 3 | 4; justify?: 'start' | 'between' | 'end'; class?: string}) {
-  return <div class={`ds-row ds-row--${props.justify || 'start'} ${props.class || ''}`} style={{gap: `var(--ds-space-${props.gap ?? 2})`}}>{props.children}</div>;
+/** Vertical layout: children in a column with `space` between them. */
+export function Stack(props: {
+  children: JSX.Element;
+  /** Space between children. Default: 4 (16px). */
+  space?: Space;
+  /** @deprecated Use `space`. */
+  gap?: Space;
+  /** Cross-axis alignment of children. Default: `stretch` (full width). */
+  align?: 'stretch' | 'start' | 'center' | 'end';
+  class?: string;
+}) {
+  return <div class={classes('ds-stack', props.align && props.align !== 'stretch' && `ds-align--${props.align}`, props.class)}
+    style={{'--ds-stack-space': space(props.space ?? props.gap ?? 4)}}>{props.children}</div>;
+}
+
+/** Horizontal layout: children in a line with `space` between them. */
+export function Row(props: {
+  children: JSX.Element;
+  /** Space between children. Default: 2 (8px). */
+  space?: Space;
+  /** @deprecated Use `space`. */
+  gap?: Space;
+  /** Vertical alignment of children. Default: `center`. */
+  align?: 'start' | 'center' | 'end' | 'baseline' | 'stretch';
+  /** Horizontal distribution. Default: `start`. `between` pushes the first and last children apart. */
+  justify?: 'start' | 'center' | 'between' | 'end';
+  /** Wrap onto the next line when children don't fit. Default: true. */
+  wrap?: boolean;
+  class?: string;
+}) {
+  return <div class={classes('ds-row', `ds-row--${props.justify || 'start'}`, props.align && props.align !== 'center' && `ds-align--${props.align}`, props.wrap === false && 'ds-row--nowrap', props.class)}
+    style={{'--ds-row-space': space(props.space ?? props.gap ?? 2)}}>{props.children}</div>;
 }
 
 /** A titled block of content, with optional actions on the heading line. */
@@ -127,9 +188,17 @@ export function SplitView(props: {list: JSX.Element; detail: JSX.Element; showDe
   </div></div>;
 }
 
-/** Responsive tiles; columns fit the available width. */
-export function CardGrid(props: {children: JSX.Element; min?: number}) {
-  return <div class="ds-grid" style={{'--ds-grid-min': `${props.min ?? 160}px`}}>{props.children}</div>;
+/** Responsive grid of tiles or cards; as many columns as fit the available width. */
+export function CardGrid(props: {
+  children: JSX.Element;
+  /** Minimum column width in px. Default: 160. */
+  min?: number;
+  /** Space between cells. Default: 5 (20px) between rows, 4 (16px) between columns. */
+  space?: Space;
+  class?: string;
+}) {
+  return <div class={classes('ds-grid', props.class)} style={{'--ds-grid-min': `${props.min ?? 160}px`,
+    '--ds-grid-space': props.space === undefined ? 'var(--ds-space-5) var(--ds-space-4)' : space(props.space)}}>{props.children}</div>;
 }
 
 /** Tile for CardGrid: optional media area, title, description and footer. */

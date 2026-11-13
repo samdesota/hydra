@@ -168,20 +168,26 @@ try {
   });
   // A native keycode makes CDP exercise the browser keyboard handler; without
   // it Chromium deliberately bypasses native shortcuts and notifications.
+  const frames = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  // Holding Command alone leaves pages interactive (Command-click must reach
+  // links); only a Command trackpad gesture raises the shield.
   async function command(held) {
     await cdp.send('Input.dispatchKeyEvent', {type:held?'rawKeyDown':'keyUp',key:'Meta',code:'MetaLeft',windowsVirtualKeyCode:91,nativeVirtualKeyCode:55,modifiers:held?4:0}, shell);
-    await until(held?'Command shield shown':'Command shield removed', () => evaluate(`!!${element('.wb-command-shield')} === ${held}`));
-    // Native hit testing follows the compositor frame, not just the DOM update.
-    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await frames();
+    assert.equal(await evaluate(`!!${element('.wb-command-shield')}`), false, 'Command alone never shields pages');
   }
+  // Patch 0024 delivers raw touches before AppKit's matching wheel/magnify events.
+  const trackpad = async (touches, command = true) => {
+    const anchor = await point('.wb-browser-surface');
+    await evaluate(`window.dispatchEvent(new CustomEvent('hydra-trackpad', {detail:${JSON.stringify({command,cancelled:false,anchor,touches})}}))`);
+    await frames();
+  };
   const wheel = async (modifiers = 0) => {
-    if (modifiers & 4) await command(true);
-    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await frames();
     const p = await point('.wb-browser-surface');
     await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', modifiers, ...p}, shell);
-    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await frames();
     await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel', modifiers, ...p, deltaX:0, deltaY:80}, shell);
-    if (modifiers & 4) await command(false);
   };
   await check('hover scrolls page; Command scroll pans only the board', async () => {
     const before = await viewportState();
@@ -189,9 +195,15 @@ try {
     await until('page scroll without activation', () => cdp.evaluate(page, 'scrollY > 0'));
     assert.deepEqual(await viewportState(), before);
     const scroll = await cdp.evaluate(page, 'scrollY');
+    await command(true);
+    await trackpad([{id:'a',x:0,y:0},{id:'b',x:100,y:0}]);
+    assert.equal(await evaluate(`!!${element('.wb-command-shield')}`), true, 'Command gesture shields the page');
     await wheel(4);
+    await trackpad([{id:'a',x:0,y:20},{id:'b',x:100,y:20}]);
     await until('Command board pan', async () => (await viewportState()).transform !== before.transform);
-    assert.equal(await cdp.evaluate(page, 'scrollY'), scroll);
+    await trackpad([]);
+    await command(false);
+    assert.equal(await cdp.evaluate(page, 'scrollY'), scroll, 'Command scroll never reaches the page');
     await click('[aria-label="Reset view"]');
     await cdp.evaluate(page, 'scrollTo(0, 0)');
     await screenshot('browser-hover-scroll');
@@ -253,9 +265,12 @@ try {
     const scroll = await cdp.evaluate(page, 'scrollY');
     const p = await point('.wb-browser-surface');
     await command(true);
+    await trackpad([{id:'a',x:0,y:0},{id:'b',x:100,y:0}]);
     assert.equal(await cdp.evaluate(page, "document.activeElement === document.querySelector('input')"), true, 'shield preserves page keyboard focus');
     await cdp.send('Input.synthesizePinchGesture', {...p, scaleFactor:1.3, relativeSpeed:400, gestureSourceType:'mouse'}, shell);
+    await trackpad([{id:'a',x:-20,y:0},{id:'b',x:120,y:0}]);
     await until('Command pinch zoom', async () => (await viewportState()).zoom !== before.zoom);
+    await trackpad([]);
     await screenshot('browser-command-zoom');
     const rawAnchor = await point('.wb-browser-surface');
     const rawFrame = touches => evaluate(`window.dispatchEvent(new CustomEvent('hydra-trackpad', {
@@ -306,6 +321,8 @@ try {
     await pageClick('input');
     await cdp.evaluate(page, "document.querySelector('input').value = 'Command still edits the page'");
     await command(true);
+    await trackpad([{id:'a',x:0,y:0},{id:'b',x:100,y:0}]);
+    assert.equal(await evaluate(`!!${element('.wb-command-shield')}`), true);
     await cdp.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:4,commands:['selectAll']}, shell);
     await cdp.send('Input.dispatchKeyEvent', {type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:4}, shell);
     assert.equal(await cdp.evaluate(page, "document.activeElement === document.querySelector('input')"), true);
@@ -386,8 +403,11 @@ try {
     await click('.wb-browser-navigation [aria-label="Back"]');
     await until('back to link page', async () => (await board()).cards[0].content === origin + '/first');
     for (const options of [{modifiers:4}, {button:'middle'}]) {
+      // Hold Command natively, as a user does, so the shell sees Command state.
+      if (options.modifiers) await command(true);
       await pageClick('a', options);
       await until('new-tab gesture link menu', () => evaluate(`${element('.wb-link-menu')}.matches(':popover-open')`));
+      if (options.modifiers) {await screenshot('command-click-link-menu'); await command(false);}
       assert.equal((await board()).cards[0].content, origin + '/first', 'New-tab gestures do not navigate the pane');
       await evaluate(`${element('.wb-link-menu')}.hidePopover()`);
     }

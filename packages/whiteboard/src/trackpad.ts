@@ -55,7 +55,11 @@ export function nativeTrackpad(viewport: () => HTMLElement, enabled: () => boole
       }
       if (!gesture.tracking && (frame.anchor.x < rect.left || frame.anchor.x > rect.right || frame.anchor.y < rect.top || frame.anchor.y > rect.bottom)) {reset(); return;}
       const active = owner.update(frame.touches.length, frame.cancelled, () => background(frame.anchor));
-      activate(active);
+      // Shield only during an actual Command gesture, so Command-clicks still
+      // reach embedded pages. Touch frames precede AppKit's wheel/magnify events.
+      // Releasing Command still ends a Command gesture; only background gestures persist.
+      activated = active;
+      setActive(active || (frame.command && !frame.cancelled && frame.touches.length === 2));
       if ((!frame.command && !active) || frame.cancelled || frame.touches.length !== 2) {
         if (gesture.tracking) suppressUntil = performance.now() + 200;
         // Preserve the final movement on a normal lift; interruptions discard it.

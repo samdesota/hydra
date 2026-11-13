@@ -1,49 +1,8 @@
-:root {font-family: Inter, ui-sans-serif, system-ui, sans-serif; color: #283a36; background: #f5f5ef; font-synthesis: none;}
-* {box-sizing: border-box;}
-body {margin: 0;}
-main {max-width: 1040px; margin: auto; padding: 48px 36px;}
-header, .section-heading, .actions, li {display: flex; align-items: center; justify-content: space-between; gap: 16px;}
-header {margin-bottom: 36px;}
-h1 {font-size: 38px; letter-spacing: -1.6px; margin: 6px 0 8px; font-weight: 600;}
-h2 {font-size: 16px; margin: 0; font-weight: 600;}
-p {line-height: 1.6;}
-.eyebrow {font-size: 10px; letter-spacing: 2px; color: #638175; margin: 0; font-weight: 700;}
-.subtitle {font-size: 13px; color: #75827a; margin: 4px 0 0;}
-.badge {border: 1px solid #d7e1d4; border-radius: 20px; color: #4c735d; padding: 8px 12px; font-size: 11px; white-space: nowrap;}
-.layout {display: grid; grid-template-columns: 240px 1fr; background: #fffefa; border: 1px solid #e0e3d9; border-radius: 16px; overflow: hidden;}
-aside {padding: 22px 18px; background: #eeF1e8; border-right: 1px solid #e0e3d9;}
-.editor {padding: 24px;}
-.section-heading {margin-bottom: 20px;}
-button, input, textarea {font: inherit;}
-button, .upload {cursor: pointer; font-size: 12px; border: 0; border-radius: 7px; padding: 9px 12px;}
-button:disabled {opacity: .5; cursor: default;}
-.quiet {background: transparent; color: #62786a;}
-.quiet:hover {background: #e8eee3;}
-nav {display: grid; gap: 6px;}
-a {color: #46664d;}
-.quiet, nav a, .sections a {text-decoration: none; border-radius: 7px; font-size: 12px;}
-a.quiet {padding: 9px 12px;}
-nav a {padding: 9px 12px; color: #445c4c; overflow-wrap: anywhere;}
-nav a:hover {background: #e8eee3;}
-nav a.active {background: #dce6d3; font-weight: 600;}
-.sections {display: flex; gap: 6px; margin: -16px 0 20px;}
-.sections a {padding: 8px 14px; color: #62786a; border: 1px solid transparent;}
-.sections a.active {background: #fffefa; border-color: #e0e3d9; color: #283a36; font-weight: 600;}
-.empty {font-size: 12px; color: #7d887d; line-height: 1.8; margin: 16px 0;}
-label {display: grid; gap: 8px; font-size: 11px; color: #6a796e; margin-bottom: 20px;}
-input, textarea {width: 100%; border: 1px solid #e1e5dc; border-radius: 8px; padding: 12px; color: #283a36; background: #fff; font-size: 14px;}
-textarea {min-height: 160px; resize: vertical; line-height: 1.7;}
-:focus-visible {outline: 2px solid #71916c; outline-offset: 3px;}
-input::placeholder, textarea::placeholder {color: #a1a99d;}
-.actions {justify-content: flex-start;}
-.primary, .upload {background: #46664d; color: white;}
-.status {font-size: 11px; color: #81907e;}
-.attachments {background: #fffefa; border: 1px solid #e0e3d9; border-radius: 16px; padding: 24px; margin-top: 20px;}
-.upload {position: relative; margin: 0; overflow: hidden;}
-.upload input {position: absolute; inset: 0; opacity: 0; cursor: pointer;}
-ul {list-style: none; padding: 0; margin: 0;}
-li {border-top: 1px solid #edf0e7; padding: 12px 0; font-size: 12px;}
-li strong {font-weight: 500; overflow-wrap: anywhere;}
-small {display: block; color: #89937f; margin-top: 4px;}
-[role=alert] {background: #faeae1; color: #873b28; padding: 14px; border-radius: 8px;}
-@media (max-width: 640px) {main {padding: 24px 16px;} header {align-items: flex-start;} .badge {display: none;} .layout {grid-template-columns: 1fr;} aside {border-right: 0; border-bottom: 1px solid #e0e3d9;} nav {grid-template-columns: repeat(auto-fit,minmax(120px,1fr));} .editor, .attachments {padding: 20px;} h1 {font-size: 30px;}}
+/* App-specific styles. Shared components, layouts and theme tokens come from
+   @hydra/app-kit/ui; use its --ds-* variables so both themes work. */
+.stats { padding-left: var(--ds-space-1); }
+.status { margin-left: var(--ds-space-2); font-size: var(--ds-text-sm); font-weight: 400; letter-spacing: 0; }
+.banner { padding: var(--ds-space-3) var(--ds-space-4) 0; }
+.upload { position: relative; overflow: hidden; }
+.upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.preview { margin: 0; padding: var(--ds-space-4); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--ds-mono); }

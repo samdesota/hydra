@@ -1,0 +1,4 @@
+/* Page base for app documents: the app fills its tab or card and uses kit typography. */
+html, body { height: 100%; margin: 0; }
+body { background: var(--ds-pane); color: var(--ds-text); font: var(--ds-text-md)/1.5 var(--ds-font); -webkit-font-smoothing: antialiased; }
+#root { height: 100%; }

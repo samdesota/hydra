@@ -4,6 +4,7 @@ import type {AppAppearance} from './appearance.ts';
 import type {AppManifest} from './protocol.ts';
 import {webLink} from './links.ts';
 import {appRoute} from './tabs.ts';
+import {readHostTheme} from './host-theme.ts';
 export type AppRpc = <T = unknown>(value: unknown) => Promise<T>;
 export type AppEvent = {capability?: string; subscription?: number; error?: string; refresh?: boolean; appId?: string; appearance?: AppAppearance};
 export type AppEvents = (receive: (event: AppEvent) => void) => () => void;
@@ -11,7 +12,19 @@ export type AppEvents = (receive: (event: AppEvent) => void) => () => void;
 // changes reported by the app reach `onRoute` (debounced, flushed on close) so
 // the host can persist them; later `route` changes navigate the running app.
 export function AppFrame(props: {id: string; route?: string; onRoute?: (route: string) => void; onName?: (name: string) => void; rpc: AppRpc; events: AppEvents; previewSource: (code: string) => string; openLink?: (url: string) => void}) {
-  let disposed = false, capability: string | undefined, port: MessagePort | undefined;
+  let disposed = false, capability: string | undefined, port: MessagePort | undefined, frame: HTMLIFrameElement | undefined, sentTheme = '';
+  // Apps follow Hydra's light/dark theme and workspace hue, live.
+  const sendTheme = () => {
+    if (!frame || !port) return;
+    const theme = readHostTheme(frame), key = `${theme.mode}:${theme.hue}`;
+    if (key !== sentTheme) {sentTheme = key; port.postMessage({type: 'theme', theme});}
+  };
+  const themeObserver = new MutationObserver(sendTheme);
+  const observeTheme = (element: HTMLIFrameElement) => {
+    frame = element; themeObserver.disconnect();
+    const root = element.getRootNode(), host = root instanceof ShadowRoot ? root.host : undefined;
+    for (const target of [document.documentElement, host]) if (target) themeObserver.observe(target, {attributes: true, attributeFilter: ['data-theme', 'style']});
+  };
   let currentRoute = appRoute(untrack(() => props.route)) || '/', pendingRoute: string | undefined, routeTimer: ReturnType<typeof setTimeout> | undefined;
   // Routes we reported that the host has not echoed back through `route` yet.
   const unechoed: string[] = [];
@@ -60,7 +73,7 @@ export function AppFrame(props: {id: string; route?: string; onRoute?: (route: s
     if (disposed || generation !== loadGeneration) {void props.rpc({type: 'close', capability: result.capability}); return;}
     capability = result.capability; setName(result.manifest.name); props.onName?.(result.manifest.name); return result;
   });
-  onCleanup(() => {flushRoute(); disposed = true; stopEvents(); port?.close(); if (capability) void props.rpc({type: 'close', capability}).catch(() => {});});
+  onCleanup(() => {themeObserver.disconnect(); flushRoute(); disposed = true; stopEvents(); port?.close(); if (capability) void props.rpc({type: 'close', capability}).catch(() => {});});
   return <Show when={!bundle.error && !failure()} fallback={<div role="alert">{failure() || String(bundle.error?.message || bundle.error)}</div>}>
     <Show when={bundle()} keyed fallback={<p>Opening app…</p>}>{value => <iframe title={name()} sandbox="allow-scripts" referrerpolicy="no-referrer"
       style={{width: '100%', height: '100%', border: '0', display: 'block'}}
@@ -68,6 +81,7 @@ export function AppFrame(props: {id: string; route?: string; onRoute?: (route: s
       onLoad={event => {
         if (initialized) {port?.close(); void props.rpc({type: 'close', capability: value.capability}); setFailure('The app navigated away. Reopen it to reconnect.'); return;}
         initialized = true;
+        observeTheme(event.currentTarget);
         port?.close(); const channel = new MessageChannel(); port = channel.port1;
         const bound = value.capability; let pending = 0;
         channel.port1.onmessage = async ({data}) => {
@@ -92,8 +106,9 @@ export function AppFrame(props: {id: string; route?: string; onRoute?: (route: s
           finally {pending--;}
         };
         // The token stays in this privileged closure; the app gets only its port.
+        const theme = readHostTheme(event.currentTarget); sentTheme = `${theme.mode}:${theme.hue}`;
         event.currentTarget.contentWindow?.postMessage({type: 'hydra-app-connect', id: value.id, manifest: value.manifest, route: currentRoute,
-          code: value.code, css: value.css}, '*', [channel.port2]);
+          code: value.code, css: value.css, theme}, '*', [channel.port2]);
       }}/>}</Show>
   </Show>;
 }

@@ -36,7 +36,7 @@ export async function checkApp(directory, {kitDirectory, signal}) {
     rebuilt = await rebuildNative(directory, analysis, native, {signal});
   }
   const config = {compilerOptions: {target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', lib: ['ES2022', 'DOM', 'DOM.Iterable'], types: ['node'], strict: true, jsx: 'preserve', jsxImportSource: 'solid-js', noEmit: true, allowImportingTsExtensions: true, skipLibCheck: true,
-    paths: {'@hydra/app-kit': [path.join(kitDirectory, 'src/client.ts')], '@hydra/app-kit/solid': [path.join(kitDirectory, 'src/solid.ts')], '@hydra/app-kit/router': [path.join(kitDirectory, 'src/router.ts')], '@hydra/app-kit/server': [path.join(kitDirectory, 'server/definition.ts')]}}, include: ['**/*.ts', '**/*.tsx'], exclude: ['node_modules', '.hydra']};
+    paths: {'@hydra/app-kit': [path.join(kitDirectory, 'src/client.ts')], '@hydra/app-kit/solid': [path.join(kitDirectory, 'src/solid.ts')], '@hydra/app-kit/router': [path.join(kitDirectory, 'src/router.ts')], '@hydra/app-kit/ui': [path.join(kitDirectory, 'ui/index.ts')], '@hydra/app-kit/server': [path.join(kitDirectory, 'server/definition.ts')]}}, include: ['**/*.ts', '**/*.tsx'], exclude: ['node_modules', '.hydra']};
   const configPath = path.join(directory, '.hydra-typecheck.json'); await writeFile(configPath, JSON.stringify(config));
   try {await exec(process.execPath, [path.join(modules, 'typescript/bin/tsc'), '--project', configPath, '--pretty', 'false'], {cwd: directory, signal, timeout: 60000, maxBuffer: 2 * 1024 * 1024});}
   catch (error) {throw new Error('Typecheck failed:\n' + (error.stdout || error.message));}
@@ -44,7 +44,7 @@ export async function checkApp(directory, {kitDirectory, signal}) {
   const outputs = [];
   for (const [index, entry] of tests.entries()) {
     const outfile = path.join(directory, '.hydra/tests', index + '.mjs');
-    await build({entryPoints: [entry], outfile, bundle: true, platform: 'node', format: 'esm', packages: 'external', alias: {'@hydra/app-kit/server': path.join(kitDirectory, 'server/definition.ts'), '@hydra/app-kit/router': path.join(kitDirectory, 'src/router.ts'), '@hydra/app-kit': path.join(kitDirectory, 'src/client.ts')}, logLevel: 'silent'});
+    await build({entryPoints: [entry], outfile, bundle: true, platform: 'node', format: 'esm', packages: 'external', alias: {'@hydra/app-kit/server': path.join(kitDirectory, 'server/definition.ts'), '@hydra/app-kit/router': path.join(kitDirectory, 'src/router.ts'), '@hydra/app-kit/ui': path.join(kitDirectory, 'ui/index.ts'), '@hydra/app-kit': path.join(kitDirectory, 'src/client.ts')}, logLevel: 'silent'});
     outputs.push(outfile);
   }
   let testOutput = '';

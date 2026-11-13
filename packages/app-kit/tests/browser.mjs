@@ -78,7 +78,7 @@ async function appFrame(ready = "!!document.querySelector('input[name=title]')")
   return session;
 }
 const appTabUrl = id => cdp.evaluate(shell, `hydra.database.snapshot().tabs.find(tab => tab.id === ${JSON.stringify(id)})?.url`);
-const section = name => `[...document.querySelectorAll('.sections a')].find(link => link.textContent === ${JSON.stringify(name)})`;
+const section = name => `[...document.querySelectorAll('.ds-navbar a')].find(link => link.textContent === ${JSON.stringify(name)})`;
 try {
   await start();
   assert.equal(await cdp.evaluate(shell, `!!${element('.apps-trigger')}`), false);
@@ -133,13 +133,13 @@ try {
     await hydra.apps.request({type:'call', capability:view.capability, operation:'dispatch', input:JSON.stringify({command:'saveNote',input:{id,title:'Pushed from another view',body:''}})});
     await hydra.apps.request({type:'close', capability:view.capability}); return id;
   })()`);
-  await until('cross-view push', () => cdp.evaluate(frame, "document.querySelector('nav')?.textContent.includes('Pushed from another view')"));
+  await until('cross-view push', () => cdp.evaluate(frame, "document.querySelector('nav[aria-label=Notes]')?.textContent.includes('Pushed from another view')"));
   await cdp.evaluate(shell, `(async () => {
     const view = await hydra.apps.request({type:'open', id:${JSON.stringify(saved.url.slice('hydra-app://'.length))}});
     await hydra.apps.request({type:'call', capability:view.capability, operation:'dispatch', input:JSON.stringify({command:'deleteNote',input:{id:${JSON.stringify(pushedId)}}})});
     await hydra.apps.request({type:'close', capability:view.capability});
   })()`);
-  await until('cross-view delete', () => cdp.evaluate(frame, "!document.querySelector('nav')?.textContent.includes('Pushed from another view')"));
+  await until('cross-view delete', () => cdp.evaluate(frame, "!document.querySelector('nav[aria-label=Notes]')?.textContent.includes('Pushed from another view')"));
 
   assert.equal((await cdp.send('Target.getTargets')).targetInfos.some(t => /^http:\/\/127\.0\.0\.1/.test(t.url)), false);
   assert.equal(await cdp.evaluate(frame, "(()=>{try{return !!parent.document.body}catch{return false}})()"), false);
@@ -162,7 +162,7 @@ try {
   const tabUrls = () => cdp.evaluate(shell, 'hydra.database.snapshot().tabs.map(tab => tab.url)');
   const linkTabs = async url => (await tabUrls()).filter(value => value === url).length;
   for (const [index, markup] of [`<a href="${origin}/plain">Plain link</a>`, `<a href="${origin}/blank" target="_blank" rel="noopener">New window link</a>`].entries()) {
-    await cdp.evaluate(frame, `(() => {const box=document.createElement('div'); box.id='link-${index}'; box.innerHTML=${JSON.stringify(markup)}; document.querySelector('main').prepend(box);})()`);
+    await cdp.evaluate(frame, `(() => {const box=document.createElement('div'); box.id='link-${index}'; box.innerHTML=${JSON.stringify(markup)}; document.getElementById('root').prepend(box);})()`);
     const url = `${origin}/${index ? 'blank' : 'plain'}`;
     await click(frame, `document.querySelector('#link-${index} a')`);
     await until('link opened as a tab', async () => await linkTabs(url) === 1);
@@ -171,7 +171,7 @@ try {
   await cdp.evaluate(frame, `window.open(${JSON.stringify(origin + '/scripted')})`);
   await until('window.open opened a tab', async () => await linkTabs(origin + '/scripted') === 1);
   frame = await reopenApp();
-  await cdp.evaluate(frame, `(() => {const box=document.createElement('div'); box.id='link-unsafe'; box.innerHTML='<a href="javascript:parent.postMessage(1)">Script link</a><a href="#notes">Fragment</a>'; document.querySelector('main').prepend(box);})()`);
+  await cdp.evaluate(frame, `(() => {const box=document.createElement('div'); box.id='link-unsafe'; box.innerHTML='<a href="javascript:parent.postMessage(1)">Script link</a><a href="#notes">Fragment</a>'; document.getElementById('root').prepend(box);})()`);
   const before = (await tabUrls()).length;
   await click(frame, "document.querySelector('#link-unsafe a')");
   await click(frame, "document.querySelector('#link-unsafe a[href^=\"#\"]')");
@@ -185,7 +185,7 @@ try {
   await fill(frame, "document.querySelector('[name=title]')", 'A dedicated place for ideas');
   await fill(frame, "document.querySelector('[name=body]')", 'An app tab with its own data. No web server or localhost address.');
   await click(frame, "document.querySelector('button[type=submit]')");
-  await until('saved note', () => cdp.evaluate(frame, "document.querySelector('[role=status]')?.textContent === 'Saved' && document.querySelector('nav')?.textContent.includes('dedicated')"));
+  await until('saved note', () => cdp.evaluate(frame, "document.querySelector('[role=status]')?.textContent === 'Saved' && document.querySelector('nav[aria-label=Notes]')?.textContent.includes('dedicated')"));
   // The starter's server function recounts after the live query changes.
   await until('server function stats', () => cdp.evaluate(frame, "document.querySelector('.stats')?.textContent === '18 words across 1 note'"));
   // Saving a new note moves to its route, and the tab URL records it.
@@ -195,29 +195,29 @@ try {
   const upload = path.join(artifacts, 'project-notes.txt'); await writeFile(upload, 'Reference notes stored through the private app channel.');
   const {result} = await cdp.send('Runtime.evaluate', {expression: "document.querySelector('input[type=file]')"}, frame);
   await cdp.send('DOM.setFileInputFiles', {objectId: result.objectId, files: [upload]}, frame);
-  await until('uploaded file', () => cdp.evaluate(frame, "document.querySelector('ul')?.textContent.includes('project-notes.txt')"));
+  await until('uploaded file', () => cdp.evaluate(frame, "document.querySelector('[role=list][aria-label=Files]')?.textContent.includes('project-notes.txt')"));
   await until('files route saved in tab URL', async () => await appTabUrl(saved.id) === saved.url + '/files');
   await shot('03-persistent-app');
   // Leaving the tab and coming back reopens the same route.
   const otherTab = await cdp.evaluate(shell, 'hydra.database.snapshot().tabs.find(tab => tab.url.startsWith("hydra-whiteboard://")).id');
   await click(frame, section('Notes'));
-  await click(frame, "document.querySelector('nav a')");
+  await click(frame, "document.querySelector('nav[aria-label=Notes] a')");
   await until('note route in tab', async () => await appTabUrl(saved.id) === saved.url + noteRoute);
   await cdp.evaluate(shell, `hydra.workspaces.selectTab(${JSON.stringify(otherTab)})`);
   await until('app tab closed', async () => !(await cdp.send('Target.getTargets')).targetInfos.some(t => t.type === 'iframe' && t.url.startsWith('chrome-untrusted://hydra-app/')));
   await cdp.evaluate(shell, `hydra.workspaces.selectTab(${JSON.stringify(saved.id)})`);
   frame = await appFrame("/No web server/.test(document.querySelector('textarea')?.value || '')");
-  assert.equal(await cdp.evaluate(frame, "document.querySelector('nav a.active')?.textContent"), 'A dedicated place for ideas');
+  assert.equal(await cdp.evaluate(frame, "document.querySelector('nav[aria-label=Notes] a[aria-current]')?.textContent"), 'A dedicated place for ideas');
   await shot('10-app-tab-route-restored');
   await click(frame, section('Files'));
   await until('files route saved before restart', async () => await appTabUrl(saved.id) === saved.url + '/files');
   await stop(); await start();
   await cdp.evaluate(shell, `hydra.workspaces.selectTab(${JSON.stringify(saved.id)})`);
   // The route also survives a browser restart.
-  frame = await appFrame("document.querySelector('ul')?.textContent.includes('project-notes.txt')");
+  frame = await appFrame("document.querySelector('[role=list][aria-label=Files]')?.textContent.includes('project-notes.txt')");
   await click(frame, section('Notes'));
-  await until('persisted notes', () => cdp.evaluate(frame, "document.querySelector('nav')?.textContent.includes('dedicated')"));
-  await click(frame, "document.querySelector('nav a')");
+  await until('persisted notes', () => cdp.evaluate(frame, "document.querySelector('nav[aria-label=Notes]')?.textContent.includes('dedicated')"));
+  await click(frame, "document.querySelector('nav[aria-label=Notes] a')");
   await until('note opened', () => cdp.evaluate(frame, "/No web server/.test(document.querySelector('textarea').value)"));
   const boardId = await cdp.evaluate(shell, `(async () => {
     const id=crypto.randomUUID(); await hydra.whiteboards.client.dispatch('change',{type:'create',id});
@@ -235,6 +235,9 @@ try {
   assert.equal(board.cards[0].kind, 'app'); assert.equal(board.cards[0].content, saved.url, 'new cards open at the app root');
   const cardContent = () => cdp.evaluate(shell, `hydra.whiteboards.snapshot().find(board=>board.id===${JSON.stringify(boardId)}).cards[0].content`);
   assert.equal(await cdp.evaluate(shell, `!!${element('.wb-browser-surface')}`), false);
+  // A narrow card shows the note list first; New opens the editor.
+  await click(frame, "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'New')");
+  await until('card editor', () => cdp.evaluate(frame, "document.querySelector('[name=title]')?.getBoundingClientRect().width > 0"));
   await fill(frame, "document.querySelector('[name=title]')", 'Unsaved card draft');
   await cdp.evaluate(shell, `hydra.whiteboards.client.dispatch('change', {type:'patchCard', id:${JSON.stringify(boardId)}, cardId:${JSON.stringify(board.cards[0].id)}, patch:{width:920}})`);
   assert.equal(await cdp.evaluate(frame, "document.querySelector('[name=title]').value"), 'Unsaved card draft');
@@ -259,7 +262,7 @@ try {
   await shot('04-dedicated-app-card');
   await click(shell, element('[aria-label="Fullscreen pane"]'));
   await until('fullscreen', () => cdp.evaluate(shell, `!!${element('.wb-app-card.wb-fullscreen')}`));
-  await click(frame, "document.querySelector('nav a')");
+  await click(frame, "document.querySelector('nav[aria-label=Notes] a')");
   await until('note route saved in card', async () => await cardContent() === saved.url + noteRoute);
   await fill(frame, "document.querySelector('[name=body]')", 'Edited directly in a dedicated app card.');
   await cdp.evaluate(frame, "document.querySelector('form').requestSubmit()");
@@ -287,13 +290,13 @@ try {
   await until('host navigation', () => cdp.evaluate(frame, "!!document.querySelector('input[type=file]')"));
   assert.equal(await cdp.evaluate(frame, 'window.sameDocument'), true, 'route changes do not reload the app');
   await click(frame, section('Notes'));
-  await click(frame, "document.querySelector('nav a')");
+  await click(frame, "document.querySelector('nav[aria-label=Notes] a')");
   await until('card route after host navigation', async () => await cardContent() === saved.url + noteRoute);
   await cdp.evaluate(shell, `hydra.apps.request({type:'install', id:${JSON.stringify(saved.url.slice('hydra-app://'.length))}, directory:${JSON.stringify(output)}})`);
   frame = await appFrame();
-  await until('updated app reconnects', () => cdp.evaluate(frame, "document.querySelector('nav')?.textContent.includes('dedicated')"));
+  await until('updated app reconnects', () => cdp.evaluate(frame, "document.querySelector('nav[aria-label=Notes]')?.textContent.includes('dedicated')"));
   // Updating the app keeps the card's route.
-  await until('updated app keeps its route', () => cdp.evaluate(frame, "!!document.querySelector('nav a.active')"));
+  await until('updated app keeps its route', () => cdp.evaluate(frame, "!!document.querySelector('nav[aria-label=Notes] a[aria-current]')"));
   assert.equal(await cdp.evaluate(frame, "document.querySelector('textarea').value"), 'Edited directly in a dedicated app card.');
   assert.equal(await cdp.evaluate(frame, "!!document.querySelector('[role=alert]')"), false);
   await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed: true, screenshots, checks: ['install UI', 'dedicated internal app tab', 'no localhost page', 'parent isolation', 'web network policy with CORS', 'whiteboard code stays offline', 'links open browser tabs', 'server function',  'capability scope', 'gateway save', 'asset upload', 'browser restart persistence', 'embedded app data and route survive browser restart', 'dedicated app card', 'fullscreen edit', 'tab route restored after leaving and restart', 'card route restored after leaving the board', 'host navigation without reload', 'route kept across app update']}, null, 2));

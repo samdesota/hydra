@@ -4,10 +4,15 @@ import {A, Route, useLocation, useNavigate, useParams} from '@solidjs/router';
 import {connectApp, type AppAsset} from '@hydra/app-kit';
 import {HydraRouter} from '@hydra/app-kit/router';
 import {createGatewayQuery} from '@hydra/app-kit/solid';
+// Hydra's app UI kit: components, layouts and light/dark tokens that follow
+// Hydra's theme. Layouts adapt to the app's width (sidebar, card or tab).
+// Hydra shows the app's name and icon in a title bar above the app, so the app
+// starts with its own navigation instead of repeating the name.
+import {ActionBar, AppShell, Banner, Button, Card, Content, EmptyState, Field, FormSheet, Icon, IconButton, Input, ListGroup, ListRow, NavBar, Row, Section, SplitView, Spacer, Stack, Textarea} from '@hydra/app-kit/ui';
 import {commands, reads, noteQuery, functions} from './model.ts';
 import './style.css';
 
-// Routes: `/` new note, `/notes/:id` edit a note, `/files` workspace files.
+// Routes: `/` notes, `/new` new note, `/notes/:id` edit a note, `/files` workspace files.
 // HydraRouter keeps the current route in the tab or card URL, so reopening the
 // app returns to the same screen. Every distinct screen should have a route.
 async function start() {
@@ -31,18 +36,20 @@ async function start() {
 
     function Shell(props: ParentProps) {
       const location = useLocation();
-      const onFiles = () => location.pathname.startsWith('/files');
-      return <main>
-        <header><div><p class="eyebrow">YOUR LOCAL WORKSPACE</p><h1>{app.manifest.name}</h1><p class="subtitle">A little space for your next big idea.</p></div><span class="badge">Saved on this device</span></header>
-        <div class="sections" role="navigation" aria-label="Sections"><A href="/" classList={{active: !onFiles()}}>Notes</A><A href="/files" classList={{active: onFiles()}}>Files</A></div>
+      const page = () => location.pathname.startsWith('/files') ? 'files' : 'notes';
+      return <AppShell>
+        <NavBar label="Sections" value={page()} items={[{value: 'notes', label: 'Notes', icon: 'note', href: '/'}, {value: 'files', label: 'Files', icon: 'folder', href: '/files'}]}/>
+        <Show when={error() || notes.error()}><div class="banner"><Banner tone="danger" title="Something went wrong">{error() || String(notes.error())}</Banner></div></Show>
         {props.children}
-        <Show when={error() || notes.error()}><p role="alert">{error() || String(notes.error())}</p></Show>
-      </main>;
+      </AppShell>;
     }
 
-    // One route for both paths, so the editor stays mounted while the id changes.
+    // One route for every notes path, so the editor stays mounted while the id
+    // changes. `/` lists notes (and shows a new-note editor when there is room);
+    // `/new` and `/notes/:id` open the editor.
     function Notes() {
       const params = useParams<{id?: string}>();
+      const location = useLocation();
       const navigate = useNavigate();
       const [title, setTitle] = createSignal('');
       const [body, setBody] = createSignal('');
@@ -57,55 +64,66 @@ async function start() {
         setTitle(saved?.title ?? ''); setBody(saved?.body ?? ''); setStatus('Ready');
       }));
       const missing = () => !!params.id && !notes.loading() && !note();
-      return <div class="layout">
-        <aside><div class="section-heading"><h2>Notes</h2><A class="quiet" href="/" end>+ New</A></div>
-          <Show when={stats()}>{value => <p class="subtitle stats">{value().words} {value().words === 1 ? 'word' : 'words'} across {value().notes} {value().notes === 1 ? 'note' : 'notes'}</p>}</Show>
-          <Show when={!notes.loading()} fallback={<p>Loading notes…</p>}>
-            <Show when={notes.data()?.length} fallback={<p class="empty">Your first idea starts here.<br/>Write a note to get going.</p>}>
-              <nav aria-label="Notes"><For each={notes.data()}>{item => <A href={`/notes/${item.id}`}>{item.title}</A>}</For></nav>
+      const list = <>
+        <ActionBar>
+          <Show when={stats()}>{value => <span class="ds-muted stats">{value().words} {value().words === 1 ? 'word' : 'words'} across {value().notes} {value().notes === 1 ? 'note' : 'notes'}</span>}</Show>
+          <Spacer/><Button size="sm" variant="ghost" onClick={() => navigate('/new')}><Icon name="plus" size={14}/>New</Button>
+        </ActionBar>
+        <Content>
+          <Show when={!notes.loading()} fallback={<p class="ds-muted">Loading notes…</p>}>
+            <Show when={notes.data()?.length} fallback={<EmptyState icon="note" title="No notes yet" description="Your first idea starts here."/>}>
+              <nav aria-label="Notes"><ListGroup><For each={notes.data()}>{item => <ListRow href={`/notes/${item.id}`} title={item.title} selected={item.id === params.id}/>}</For></ListGroup></nav>
             </Show>
           </Show>
-        </aside>
-        <Show when={!missing()} fallback={<section class="editor"><h2>Note not found</h2><p class="empty">It may have been deleted. <A href="/">Write a new note</A>.</p></section>}>
-          <section class="editor"><div class="section-heading"><h2>{params.id ? 'Edit note' : 'New note'}</h2><span class="status" role="status">{status()}</span></div>
-            <form onSubmit={event => {event.preventDefault(); void run(async () => {
-              const id = params.id || crypto.randomUUID();
-              await app.client.dispatch('saveNote', {id, title: title(), body: body()});
-              if (!params.id) {adopted = id; navigate(`/notes/${id}`, {replace: true});}
-            }, 'Saved');}}>
-              <label>Title<input name="title" placeholder="What’s on your mind?" required maxLength={120} value={title()} onInput={event => setTitle(event.currentTarget.value)}/></label>
-              <label>Note<textarea name="body" placeholder="Make room for an idea…" maxLength={20000} value={body()} onInput={event => setBody(event.currentTarget.value)}/></label>
-              <div class="actions"><button class="primary" disabled={busy() || !title().trim()} type="submit">Save note</button><Show when={params.id}>{id => <button type="button" class="quiet" disabled={busy()} onClick={() => void run(async () => {await app.client.dispatch('deleteNote', {id: id()}); navigate('/');}, 'Deleted')}>Delete note</button>}</Show></div>
-            </form>
-          </section>
-        </Show>
-      </div>;
+        </Content>
+      </>;
+      const editor = <Show when={!missing()} fallback={<EmptyState icon="note" title="Note not found" description="It may have been deleted."><Button size="sm" onClick={() => navigate('/new')}>Write a new note</Button></EmptyState>}>
+        <FormSheet heading={<>{params.id ? 'Edit note' : 'New note'} <span class="status ds-muted" role="status">{status()}</span></>}
+          onSubmit={event => {event.preventDefault(); void run(async () => {
+            const id = params.id || crypto.randomUUID();
+            await app.client.dispatch('saveNote', {id, title: title(), body: body()});
+            if (!params.id) {adopted = id; navigate(`/notes/${id}`, {replace: true});}
+          }, 'Saved');}}
+          footer={<>
+            <Show when={params.id}>{id => <Button variant="ghost" disabled={busy()} onClick={() => void run(async () => {await app.client.dispatch('deleteNote', {id: id()}); navigate('/');}, 'Deleted')}>Delete note</Button>}</Show>
+            <Button variant="primary" type="submit" disabled={busy() || !title().trim()}>Save note</Button>
+          </>}>
+          <Field label="Title">{field => <Input {...field} name="title" placeholder="What’s on your mind?" required maxLength={120} value={title()} onInput={event => setTitle(event.currentTarget.value)}/>}</Field>
+          <Field label="Note">{field => <Textarea {...field} name="body" rows={10} placeholder="Make room for an idea…" maxLength={20000} value={body()} onInput={event => setBody(event.currentTarget.value)}/>}</Field>
+        </FormSheet>
+      </Show>;
+      return <SplitView list={list} detail={editor} showDetail={location.pathname !== '/'} onBack={() => navigate('/')} backLabel="Notes"/>;
     }
 
     function Files() {
       const [assets, setAssets] = createSignal<AppAsset[]>([]);
       const [preview, setPreview] = createSignal('');
       void app.assets.list().then(value => {if (!disposed) setAssets(value);}).catch(cause => setError(String(cause)));
-      return <>
-        <section class="attachments"><div class="section-heading"><div><h2>Workspace files</h2><p class="subtitle">Keep references and inspiration close.</p></div><label class="upload">Add a file<input type="file" aria-label="Add a file" disabled={busy()} onChange={event => {
+      return <Content width="readable"><Stack gap={5}>
+        <Section title="Workspace files" description="Keep references and inspiration close." actions={<label class="ds-button ds-button--primary ds-button--sm upload"><Icon name="plus" size={14}/>Add a file<input type="file" aria-label="Add a file" disabled={busy()} onChange={event => {
           const file = event.currentTarget.files?.[0]; event.currentTarget.value = '';
           if (file) void run(async () => {await app.assets.upload(file, file.name); setAssets(await app.assets.list());}, 'File uploaded');
-        }}/></label></div>
-          <Show when={assets().length} fallback={<p class="empty">No files yet. Add an image, document, or anything you want to keep.</p>}>
-            <ul><For each={assets()}>{asset => <li><span><strong>{asset.name}</strong><small>{Math.max(1, Math.ceil(asset.byteSize / 1024))} KB</small></span><div><button class="quiet" disabled={busy()} onClick={() => void run(async () => {
-              const blob = await app.assets.read(asset.id);
-              setPreview(blob.type.startsWith('text/') || blob.type === 'application/json' ? (await blob.text()).slice(0, 20000) : `${asset.name}: ${blob.size} bytes · ${blob.type}`);
-            }, 'File opened')}>Inspect</button><button class="quiet" disabled={busy()} onClick={() => void run(async () => {await app.assets.remove(asset.id); setAssets(await app.assets.list());}, 'File removed')}>Remove</button></div></li>}</For></ul>
+        }}/></label>}>
+          <Show when={assets().length} fallback={<Card><EmptyState icon="folder" title="No files yet" description="Add an image, document, or anything you want to keep."/></Card>}>
+            <ListGroup label="Files"><For each={assets()}>{asset => <ListRow icon="note" title={asset.name} subtitle={`${Math.max(1, Math.ceil(asset.byteSize / 1024))} KB`} trailing={<Row gap={1}>
+              <Button size="sm" variant="ghost" disabled={busy()} onClick={() => void run(async () => {
+                const blob = await app.assets.read(asset.id);
+                setPreview(blob.type.startsWith('text/') || blob.type === 'application/json' ? (await blob.text()).slice(0, 20000) : `${asset.name}: ${blob.size} bytes · ${blob.type}`);
+              }, 'File opened')}>Inspect</Button>
+              <IconButton size="sm" variant="ghost" icon="trash" label={`Remove ${asset.name}`} disabled={busy()} onClick={() => void run(async () => {await app.assets.remove(asset.id); setAssets(await app.assets.list());}, 'File removed')}/>
+            </Row>}/>}</For></ListGroup>
           </Show>
-        </section>
-        <Show when={preview()}><section class="attachments"><div class="section-heading"><h2>File contents</h2><button class="quiet" onClick={() => setPreview('')}>Close</button></div><pre style={{"white-space": "pre-wrap", "overflow-wrap": "anywhere"}}>{preview()}</pre></section></Show>
-      </>;
+        </Section>
+        <Show when={preview()}><Section title="File contents" actions={<Button size="sm" variant="ghost" onClick={() => setPreview('')}>Close</Button>}>
+          <Card><pre class="preview">{preview()}</pre></Card>
+        </Section></Show>
+      </Stack></Content>;
     }
 
     return <HydraRouter root={Shell}>
-      <Route path={['/', '/notes/:id']} component={Notes}/>
+      <Route path={['/', '/new', '/notes/:id']} component={Notes}/>
       <Route path="/files" component={Files}/>
-      <Route path="*" component={() => <section class="attachments"><h2>Page not found</h2><p class="empty"><A href="/">Back to notes</A></p></section>}/>
+      <Route path="*" component={() => <Content><EmptyState icon="warning" title="Page not found" description="This screen doesn’t exist."><A class="ds-button ds-button--secondary ds-button--sm" href="/">Back to notes</A></EmptyState></Content>}/>
     </HydraRouter>;
   }
   render(() => <Notebook/>, document.getElementById('root')!);

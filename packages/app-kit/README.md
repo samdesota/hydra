@@ -93,7 +93,7 @@ Installing the same bundle again creates an independent installation.
 ## App authoring
 
 The starter includes editable Solid components, styles, notes and workspace
-files. Apps supply their own widgets; no component library is imposed.
+files, built with the app UI kit.
 
 * `app.json`: stable package identity, version, frontend and server entries.
 * `model.ts`: tables, named read registry and client command contracts.
@@ -111,8 +111,25 @@ files. Apps supply their own widgets; no component library is imposed.
   user's connected models (see below).
 * `@hydra/app-kit/solid`: `createGatewayQuery`, `createCommandDispatcher` and
   `createFunctionStream`.
+* `@hydra/app-kit/ui`: Hydra's app design system (see below).
 * `@hydra/app-kit/router`: `HydraRouter`, a `@solidjs/router` `MemoryRouter` whose
   route is saved in the tab or card URL (`hydra-app://<installation-id>/<route>`).
+
+### UI kit
+
+`@hydra/app-kit/ui` (sources in `ui/`) provides tokens, components and layouts
+derived from the shell design system, sized for sidebar panes and whiteboard
+cards. Layouts use container queries on the app's width. `AppFrame` sends the
+shell's resolved theme and workspace hue with the connect message and again
+when they change; the bootstrap sets `data-theme` and `--ds-hue` on the app
+document, so kit components (and app CSS using `--ds-*` tokens) follow Hydra
+live. Outside Hydra the tokens fall back to `prefers-color-scheme`.
+
+Review it in the sandbox: `npm run design --workspace=@hydra/app-kit`
+(http://127.0.0.1:4317/) renders every component and layout at 360–800px in
+both themes. `node packages/app-kit/tools/design-screenshots.mjs` (after
+`npm run design:build`) captures it in headless Hydra and checks split view,
+nav bar and table behaviour.
 
 ### Routing
 

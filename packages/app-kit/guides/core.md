@@ -2,8 +2,9 @@
 
 ## Framework choices
 
-Build an ordinary SolidJS application in TypeScript/TSX with CSS. Each app owns
-its widgets and design; AppKit is not a component library. Start from the supplied
+Build an ordinary SolidJS application in TypeScript/TSX with CSS. Build the UI
+with `@hydra/app-kit/ui` (see "UI kit" below) so apps look like Hydra, follow its
+light/dark theme, and fit narrow sidebars and whiteboard cards. Start from the supplied
 working starter rather than replacing its build/runtime setup. Solid components
 run once; signals are accessor functions. Read signals inside JSX or reactive
 computations, use `For`/`Show` for reactive lists/branches, and register cleanup
@@ -84,7 +85,85 @@ Read these files before changing the app:
   function handlers, read/write policies and asset authorization. Reuse AppKit's
   exported `appPrincipal`.
 - `main.tsx` and styles: Solid components and presentation. Keep server code out
-  of the browser bundle. Use ordinary app-owned components and styles.
+  of the browser bundle. Compose `@hydra/app-kit/ui` components and layouts; keep
+  `style.css` for app-specific styling built on the kit's `--ds-*` tokens.
+
+## UI kit
+
+Import components and layouts from `@hydra/app-kit/ui` (host-supplied, like
+`solid-js`; importing it also loads its CSS). Apps usually run in a sidebar pane
+or a whiteboard card, 320–800px wide, and only sometimes full screen. Design for
+that: kit layouts respond to the app's own width with container queries
+(compact < 480px, regular 480–719px, wide ≥ 720px), not the window width.
+
+**Theme.** Hydra sets `data-theme="light|dark"` and the workspace hue
+(`--ds-hue`) on the app's `<html>`, and updates them live. Kit components follow
+automatically. In app CSS, use tokens, never fixed colours: surfaces
+`--ds-app-bg` (the app background), `--ds-pane`, `--ds-canvas`, `--ds-surface`, `--ds-surface-muted`,
+`--ds-surface-hover`; text `--ds-text`, `--ds-text-secondary`, `--ds-text-muted`;
+`--ds-border`, `--ds-border-strong`; `--ds-accent`, `--ds-accent-soft`,
+`--ds-accent-text`, `--ds-on-accent`; status `--ds-success|warning|danger`
+with `-soft` backgrounds; spacing `--ds-space-1…12` (4px steps); radii
+`--ds-radius-sm|md|lg|xl`; `--ds-font`, `--ds-mono`, `--ds-text-xs|sm|md|lg`.
+For canvas or chart code, read `document.documentElement.dataset.theme`.
+
+**Hydra's title bar.** Hydra always shows the app's name and icon in a title bar
+directly above the app (the tab toolbar or the whiteboard card header). Do not
+repeat the app name or add an app-level header: start with the app's own
+navigation or content. Rename the app with `apps_update`, not in the UI.
+
+**Screen layouts.** Root every screen in `AppShell`, then:
+
+- One page: `Content` (`width="readable"` for documents and forms), with an
+  `ActionBar` on top for search, filters and the primary action.
+- Several pages: `NavBar` + `Content`. Give `NavBar` items `href` routes so
+  HydraRouter restores the page; put page-independent actions in its `actions`.
+- List and detail: `SplitView` (side by side from 600px, otherwise one pane with
+  a back button; drive `showDetail` from the route). Put search and New in an
+  `ActionBar` at the top of the list pane.
+- Records: `Table` (`fill` under an `ActionBar` for a full-height data view).
+- Forms: `FormSheet` with `Field`s, `FieldRow` for side-by-side fields, and the
+  actions in `footer` (pinned).
+- Settings or grouped content: `Section` + `ListGroup` of `ListRow`s.
+- Galleries: `CardGrid` of `Tile`s.
+- Sub-screens (an opened record, an editor, a wizard step): `Toolbar` with
+  `onBack` and that screen's own title, never the app name.
+
+```tsx
+import {AppShell, NavBar, ActionBar, Spacer, Content, Section, ListGroup, ListRow, Input, Button, Icon} from '@hydra/app-kit/ui';
+<AppShell>
+  <NavBar label="Pages" value={page()} items={[{value: 'active', label: 'Active', href: '/'}, {value: 'archive', label: 'Archive', href: '/archive'}]}/>
+  <ActionBar><Input leadingIcon="search" placeholder="Search projects" aria-label="Search projects"/>
+    <Button variant="primary" size="sm"><Icon name="plus" size={14}/>New</Button></ActionBar>
+  <Content><Section title="Active"><ListGroup>
+    <For each={projects()}>{project => <ListRow href={`/projects/${project.id}`} title={project.name} subtitle={project.owner} chevron/>}</For>
+  </ListGroup></Section></Content>
+</AppShell>
+```
+
+**Catalog.** Props are typed; read the types in your editor or let
+`apps_validate` report misuse.
+
+| Export | Use |
+| --- | --- |
+| `AppShell`, `NavBar`, `ActionBar`, `Spacer`, `Content`, `Stack`, `Row`, `Section`, `Toolbar` | Screen frame, page tabs (`actions`), screen controls, scrolling body, spacing; `Toolbar` only for sub-screens (`onBack`, `actions`) |
+| `SplitView`, `CardGrid`, `Tile`, `FormSheet`, `FieldRow` | Responsive layouts |
+| `ListGroup`, `ListRow` | Inset lists and settings rows; rows take `href`, `onClick`, `icon`, `leading`, `trailing`, `meta`, `selected`, `chevron` |
+| `Table`, `TableColumn` | Sorting, selection, clickable rows, `density`, `variant`, `fill`, `footer`, `empty`. Columns: `cell`, `sortValue`, `align`, `width`, `truncate`, `hideBelow: 480 \| 720`. Below 480px `narrow="scroll"` (first column pinned) or `"stack"` (rows become cards) |
+| `Button`, `IconButton`, `Badge`, `Avatar`, `Icon` | `variant: primary \| secondary \| ghost \| danger`, `size: sm \| md \| lg`, badge `tone`; `IconName` lists icons |
+| `Field`, `Input`, `Textarea`, `Select`, `Checkbox`, `Switch`, `Segmented` | Forms. `Field` passes `id`/aria props to its child function: `<Field label="Name">{field => <Input {...field}/>}</Field>` |
+| `Banner`, `Toast`, `Dialog`, `EmptyState`, `Card`, `Divider`, `NavItem` | Feedback, overlays, empty/error states, surfaces |
+
+Rules: keep one background colour for the whole app (`--ds-app-bg`, set by
+`AppShell`). Hydra already frames the app with its own panes, so never paint
+sidebars, headers, toolbars or footers a different colour; separate regions
+with `--ds-border` lines and spacing instead. Raised surfaces (`Card`,
+`ListGroup`, inputs, tables in `card` variant) are for content, not layout
+regions. Keep the default UI density; prefer `ghost` buttons in toolbars and one
+`primary` action per view; give icon-only controls a `label`; show loading,
+empty and error states (`EmptyState`, `Banner tone="danger"`); avoid fixed
+widths over 320px and horizontal page scrolling; check compact widths (a
+whiteboard card starts narrow).
 
 ## Gateway access in AppKit
 

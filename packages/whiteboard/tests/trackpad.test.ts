@@ -14,13 +14,13 @@ test('equal finger movement pans immediately without zoom at a constant gain', (
   assert.deepEqual(gesture.update(frame(20, -10, 100), view), {zoom: 1, pan: {x: 130, y: -65}});
 });
 
-test('30% zoom dead zone preserves pan and crosses both boundaries continuously', () => {
+test('15% zoom dead zone preserves pan and crosses both boundaries continuously', () => {
   const gesture = trackpadGesture(), view = defaultViewport();
   gesture.update(frame(0, 0, 100), view);
-  for (const span of [70, 80, 90, 100, 110, 120, 130]) {
+  for (const span of [85, 90, 100, 110, 115]) {
     assert.deepEqual(gesture.update(frame(20, -10, span), view), {zoom: 1, pan: {x: 130, y: -65}});
   }
-  for (const [span, expected] of [[130.001, 130.001 / 130], [69.999, 69.999 / 70], [150, 150 / 130], [50, 50 / 70]]) {
+  for (const [span, expected] of [[115.001, 115.001 / 115], [84.999, 84.999 / 85], [150, 150 / 115], [50, 50 / 85]]) {
     const next = gesture.update(frame(0, 0, span), view)!;
     assert.ok(Math.abs(next.zoom - expected) < 1e-10);
     assert.ok(Math.abs((200 - next.pan.x) / next.zoom - 200) < 1e-10);
@@ -33,7 +33,7 @@ test('combined transform preserves the world point under the translated anchor',
   const gesture = trackpadGesture(), view = {zoom: .8, pan: {x: 40, y: -20}};
   gesture.update(frame(50, 50, 100), view);
   const next = gesture.update(frame(80, 70, 150), view)!;
-  assert.ok(Math.abs(next.zoom - .8 * 1.5 / 1.3) < 1e-10);
+  assert.ok(Math.abs(next.zoom - .8 * 1.5 / 1.15) < 1e-10);
   assert.ok(Math.abs((395 - next.pan.x) / next.zoom - (200 - view.pan.x) / view.zoom) < 1e-10);
   assert.ok(Math.abs((280 - next.pan.y) / next.zoom - (150 - view.pan.y) / view.zoom) < 1e-10);
   assert.deepEqual(gesture.update(frame(50, 50, 100), next), view);

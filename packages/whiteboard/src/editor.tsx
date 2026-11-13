@@ -239,7 +239,12 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   const worldPoint = (event: MouseEvent) => {const r = viewport.getBoundingClientRect(); return {x: (event.clientX - r.left - pan().x) / zoom(), y: (event.clientY - r.top - pan().y) / zoom()};};
   const center = () => ({x: (viewport.clientWidth / 2 - pan().x) / zoom() - 170, y: (viewport.clientHeight / 2 - pan().y) / zoom() - 140});
   const applyViewport = (view: Viewport) => batch(() => {setPan(view.pan); setZoom(view.zoom);});
-  const ownsTrackpad = nativeTrackpad(() => viewport, () => !expandedAsset() && !fullscreen(), () => ({pan: pan(), zoom: zoom()}), applyViewport, setGestureActive);
+  const backgroundGesture = (point: {x: number; y: number}) => {
+    const root = viewport.getRootNode() as Document | ShadowRoot;
+    const target = root.elementsFromPoint(point.x, point.y).find(element => !element.closest('.wb-command-shield'));
+    return !!target && viewport.contains(target) && !target.closest('.wb-card,.wb-toolbar,button,input,textarea,select,[contenteditable],[role="menu"]');
+  };
+  const ownsTrackpad = nativeTrackpad(() => viewport, () => !expandedAsset() && !fullscreen(), () => ({pan: pan(), zoom: zoom()}), applyViewport, setGestureActive, backgroundGesture);
   function zoomTo(next: number, x = viewport.clientWidth / 2, y = viewport.clientHeight / 2) {
     applyViewport(transformViewport({pan: pan(), zoom: zoom()}, next / zoom(), {x, y}));
   }
@@ -354,7 +359,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
         if (fullscreen()) return;
         if (ownsTrackpad(event)) {event.preventDefault(); return;}
         // Native browser panes own their pinch; the shell blocks page zoom globally.
-        if (!event.metaKey && !commandHeld()) return;
+        if (!event.metaKey && !commandHeld() && !gestureActive()) return;
         event.preventDefault(); const rect = viewport.getBoundingClientRect();
         if (event.ctrlKey) zoomTo(zoom() * Math.exp(-event.deltaY * .01), event.clientX - rect.left, event.clientY - rect.top);
         else setPan({x: pan().x - event.deltaX, y: pan().y - event.deltaY});

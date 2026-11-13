@@ -279,23 +279,23 @@ try {
     await screenshot('browser-command-gestures');
     await cdp.evaluate(page, 'scrollTo(0, 0)');
   });
-  await check('double-tap shield routes wheel away from a focused embedded page', async () => {
+  await check('background gesture shields a focused embedded page until release', async () => {
     await pageClick('input');
-    const anchor = await point('.wb-browser-surface');
+    const anchor = await evaluate(`(() => {const r = ${element('.wb-viewport')}.getBoundingClientRect(); return {x:r.right-30,y:r.bottom-30};})()`);
     const pair = [{id:'a',x:0,y:0},{id:'b',x:100,y:0}];
-    const emit = (timestamp, touches) => evaluate(`window.dispatchEvent(new CustomEvent('hydra-trackpad', {
-      detail:${JSON.stringify({anchor,touches,timestamp,command:false,cancelled:false})}})); new Promise(requestAnimationFrame)`);
+    const emit = (timestamp, touches, position = anchor) => evaluate(`window.dispatchEvent(new CustomEvent('hydra-trackpad', {
+      detail:${JSON.stringify({anchor:position,touches,timestamp,command:false,cancelled:false})}})); new Promise(requestAnimationFrame)`);
     const before = await viewportState();
     const scroll = await cdp.evaluate(page, 'scrollY');
-    await emit(0, pair); await emit(70, []); await emit(160, pair);
+    await emit(160, pair);
     assert.equal(await evaluate(`!!${element('.wb-command-shield')}`), true);
-    await emit(180, pair.map(t => ({...t,y:20})));
+    await emit(180, pair.map(t => ({...t,y:20})), await point('.wb-browser-surface'));
     assert.notEqual((await viewportState()).transform, before.transform);
     await wheel();
     assert.equal(await cdp.evaluate(page, 'scrollY'), scroll, 'active gesture shields page scrolling');
     assert.equal(await cdp.evaluate(page, "document.activeElement === document.querySelector('input')"), true);
-    await screenshot('browser-double-tap-pan');
-    await emit(220, []);
+    await screenshot('browser-background-pan');
+    await emit(320, []);
     assert.equal(await evaluate(`!!${element('.wb-command-shield')}`), false);
     await click('[aria-label="Reset view"]');
     await wheel();

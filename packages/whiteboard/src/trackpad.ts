@@ -1,5 +1,5 @@
 import {createEffect, onCleanup, onMount} from 'solid-js';
-import {doubleTapGesture} from './double-tap';
+import {gestureOwner} from './gesture-owner';
 import type {Viewport} from './viewport';
 import {coastStep, trackpadGesture, type TrackpadFrame} from './trackpad-gesture';
 
@@ -7,9 +7,13 @@ import {coastStep, trackpadGesture, type TrackpadFrame} from './trackpad-gesture
 const minCoastSpeed = .05;
 
 export function nativeTrackpad(viewport: () => HTMLElement, enabled: () => boolean,
-  read: () => Viewport, write: (view: Viewport) => void, setActive: (active: boolean) => void) {
+  read: () => Viewport, write: (view: Viewport) => void, setActive: (active: boolean) => void, background: (point: {x: number; y: number}) => boolean) {
   const gesture = trackpadGesture();
-  const doubleTap = doubleTapGesture();
+  const owner = gestureOwner();
+  let wheelOwner: boolean | undefined;
+  let wheelIdle: ReturnType<typeof setTimeout> | undefined;
+  const resetWheel = () => {clearTimeout(wheelIdle); wheelOwner = undefined;};
+  let rawContacts = false;
   let suppressUntil = 0;
   let activated = false;
   let renderFrame = 0;
@@ -35,11 +39,13 @@ export function nativeTrackpad(viewport: () => HTMLElement, enabled: () => boole
     coastFrame = requestAnimationFrame(step);
   };
   const activate = (value: boolean) => {activated = value; setActive(value);};
-  const reset = () => {cancel(); stopCoast(); gesture.reset(); doubleTap.reset(); activate(false);};
+  const reset = () => {cancel(); stopCoast(); gesture.reset(); (rawContacts ? owner.cancel() : owner.reset()); resetWheel(); activate(false);};
   createEffect(() => {if (!enabled()) reset();});
   onMount(() => {
     const listener = (event: Event) => {
       const frame = (event as CustomEvent<TrackpadFrame>).detail;
+      resetWheel();
+      rawContacts = frame.touches.length > 0 && !frame.cancelled;
       const rect = viewport().getBoundingClientRect();
       // Fingers back on the trackpad catch a coast, like native scrolling.
       if (frame.touches.length >= 2) stopCoast();
@@ -48,7 +54,7 @@ export function nativeTrackpad(viewport: () => HTMLElement, enabled: () => boole
         reset(); return;
       }
       if (!gesture.tracking && (frame.anchor.x < rect.left || frame.anchor.x > rect.right || frame.anchor.y < rect.top || frame.anchor.y > rect.bottom)) {reset(); return;}
-      const active = doubleTap.update(frame);
+      const active = owner.update(frame.touches.length, frame.cancelled, () => background(frame.anchor));
       activate(active);
       if ((!frame.command && !active) || frame.cancelled || frame.touches.length !== 2) {
         if (gesture.tracking) suppressUntil = performance.now() + 200;
@@ -89,10 +95,17 @@ export function nativeTrackpad(viewport: () => HTMLElement, enabled: () => boole
   });
   // AppKit also emits wheel/pinch events for these touches. Do not apply them
   // twice, including momentum and the final pinch event after fingers lift.
-  return (_event: WheelEvent) => {
+  return (event: WheelEvent) => {
     if (!enabled()) {reset(); suppressUntil = 0; return false;}
     if (gesture.tracking) return gesture.wheel();
     if (performance.now() < suppressUntil) {suppressUntil = performance.now() + 200; return true;}
+    if (rawContacts) return false;
+    // Wheel-only devices have no contact lifecycle. Keep ownership until the
+    // stream (including momentum) has been idle for 200ms.
+    wheelOwner ??= background({x: event.clientX, y: event.clientY});
+    clearTimeout(wheelIdle);
+    wheelIdle = setTimeout(() => {resetWheel(); activate(false);}, 200);
+    activate(wheelOwner);
     return false;
   };
 }

@@ -33,8 +33,11 @@ test('history and bookmark rows use the profile favicon store, never a remote fa
 });
 
 test('unloaded saved tabs fall back to the stored favicon after a restart', () => {
-  assert.equal(tabFaviconUrl('https://example.com/', 'data:live'), 'data:live');
+  assert.equal(tabFaviconUrl('https://example.com/', {faviconUrl: 'data:live'}), 'data:live');
   assert.equal(tabFaviconUrl('https://example.com/'), storedFaviconUrl('https://example.com/'));
+  // A live page without an icon must not borrow another site's stored icon
+  // for the same address; it shows the globe until its own icon arrives.
+  assert.equal(tabFaviconUrl('http://127.0.0.1:4310/', {faviconUrl: ''}), undefined);
   assert.equal(tabFaviconUrl('chrome://newtab/'), undefined);
   assert.equal(tabFaviconUrl('hydra-books://library'), undefined);
 });

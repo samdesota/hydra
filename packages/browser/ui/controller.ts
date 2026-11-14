@@ -40,6 +40,9 @@ export async function createController(
     bridge: NativeBridge, report: (error: unknown) => void, isEmbedded: (id: string) => boolean = () => false) {
   let native: NativeTab[] = [];
   const faviconCache = createTabFaviconCache();
+  // Tabs created here whose native tab has not appeared yet. They are live
+  // pages, not unloaded ones, so the shell must not show stored icons for them.
+  const opening = new Set<string>();
   let previous = new Set<string>();
   let lastActive = '';
   let workspaceId = sessionStorage.getItem('hydra.workspace') || '';
@@ -89,6 +92,7 @@ export async function createController(
     // outside the persisted workspace records, and match by native identity.
     native = faviconCache.update(native, api.tabs.list());
     let state = repository.snapshot();
+    for (const id of opening) if (native.some(tab => tab.id === id) || !state.tabs.some(tab => tab.id === id)) opening.delete(id);
     if (!state.workspaces.length) {
       await repository.client.dispatch('ensureWorkspace', {id: crypto.randomUUID(), name: 'Personal', position: nextPosition([])});
       state = repository.snapshot();
@@ -228,7 +232,7 @@ export async function createController(
   return {
     changes,
     // `switching`: a workspace switch was announced before its native tab finished activating.
-    state: () => ({workspaceId, selectedId: selections[workspaceId] || '', native: [...native], switching, recentIds: [...(history[workspaceId] || [])]}),
+    state: () => ({workspaceId, selectedId: selections[workspaceId] || '', native: [...native], opening: [...opening], switching, recentIds: [...(history[workspaceId] || [])]}),
     /** The tab each workspace last had selected (for previews of other workspaces). */
     selectionFor: (id: string) => selections[id] || '',
     idle: () => tail,
@@ -321,8 +325,11 @@ export async function createController(
       parentTabId = parent?.id || null;
       const temporary = parent ? isTemporary(parent) : !permanent;
       const row: SavedTab = {id: crypto.randomUUID(), workspaceId: parent?.workspaceId || workspaceId, url, title, parentTabId, ...(source ? {pane: inSourcePane ? paneId(source) : destinationPane(state.tabs, source.id)} : {}), temporary: temporary ? 1 : 0, position: nextPosition([...state.tabs, ...state.folders])};
-      await repository.client.dispatch('putTabs', [row]);
-      await select(row.id);
+      opening.add(row.id); emit();
+      try {
+        await repository.client.dispatch('putTabs', [row]);
+        await select(row.id);
+      } catch (error) { opening.delete(row.id); throw error; }
       return row;
     }),
     // Internal pages (no native tab) may change their own route in place, e.g.

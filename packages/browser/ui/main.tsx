@@ -207,7 +207,9 @@ async function start() {
     const creationInSourcePane = () => newTabInSourcePane() && creationSource() === newTabSource();
     const boardTitle = (url: string) => { if (appIdFromUrl(url)) return installedApp(url)?.manifest.name; boardRevision(); const id = boardIdFromUrl(url); return id ? whiteboards.title(id) : undefined; };
     const iconContext = {appIcon: (id: string) => installedApps()?.find(app => app.id === id)?.icon, boardEmoji: (id: string) => {boardRevision(); return whiteboards.summary(id)?.emoji;}};
-    const renderTabIcon = (tab: SavedTab) => <TabIcon url={tab.url} favicon={tabFaviconUrl(tab.url, selection().native.find(native => native.id === tab.id)?.faviconUrl)}/>;
+    // A tab being opened counts as live, so it never shows a stored icon.
+    const liveTab = (id: string) => selection().native.find(native => native.id === id) || (selection().opening.includes(id) ? {} : undefined);
+    const renderTabIcon = (tab: SavedTab) => <TabIcon url={tab.url} favicon={tabFaviconUrl(tab.url, liveTab(tab.id))}/>;
     const selectedBoard = () => boardIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
     async function createWhiteboard(parentTabId: string | null = null, inSourcePane = false) {
       const id = crypto.randomUUID();
@@ -447,7 +449,7 @@ async function start() {
       }}</For>
       <SidebarResizer host={app} initialWidth={repository.snapshot().preferences.find(row => row.id === 'profile')?.sidebarWidth}
         save={width => act(() => repository.client.dispatch('setSidebarWidth', width))}/>
-      <Show when={newTabOpen()}><NewTabPopup chooseCurrentParent={() => {setNewTabInSourcePane(false); setNewTabParent(activeParent()?.id ?? null); setNewTabSource(selection().selectedId);}} parents={visibleTabs().filter(tab => !tab.parentTabId).map(tab => ({id: tab.id, title: boardTitle(tab.url) || tab.title, url: tab.url, faviconUrl: tabFaviconUrl(tab.url, selection().native.find(native => native.id === tab.id)?.faviconUrl)}))} parent={newTabParent()} setParent={id => {setNewTabInSourcePane(false); setNewTabParent(id);}} close={() => setNewTabOpen(false)} navigate={(url, title) => controller.createTab(url, title || 'New tab', creationSource(), {inSourcePane: creationInSourcePane()})} whiteboard={() => createWhiteboard(creationSource(), creationInSourcePane())} agent={id => openAgent(id, creationSource(), creationInSourcePane())}
+      <Show when={newTabOpen()}><NewTabPopup chooseCurrentParent={() => {setNewTabInSourcePane(false); setNewTabParent(activeParent()?.id ?? null); setNewTabSource(selection().selectedId);}} parents={visibleTabs().filter(tab => !tab.parentTabId).map(tab => ({id: tab.id, title: boardTitle(tab.url) || tab.title, url: tab.url, faviconUrl: tabFaviconUrl(tab.url, liveTab(tab.id))}))} parent={newTabParent()} setParent={id => {setNewTabInSourcePane(false); setNewTabParent(id);}} close={() => setNewTabOpen(false)} navigate={(url, title) => controller.createTab(url, title || 'New tab', creationSource(), {inSourcePane: creationInSourcePane()})} whiteboard={() => createWhiteboard(creationSource(), creationInSourcePane())} agent={id => openAgent(id, creationSource(), creationInSourcePane())}
         search={searchAddresses}/></Show>
       <div class="empty-state" classList={{"has-whiteboard": !!selectedBoard(), "has-agent": !!selectedAgent(), "has-integration": !!selectedInternal(), "has-app": !!selectedApp()}}><div class="ds-empty"><h3>Nothing here yet</h3></div></div>
       <Show when={!editing() && !removing() && (error() || workspaces.error() || tabs.error())}><div class="error" role="alert">{error() || String(workspaces.error() || tabs.error())}</div></Show>

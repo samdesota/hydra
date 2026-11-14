@@ -189,6 +189,7 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
       const board = current.get(id);
       return board && {id, title: board.title, emoji: board.emoji};
     },
+    appCards: () => [...current.values()].flatMap(board => board.cards.filter(card => card.kind === 'app').map(card => ({id: card.id, url: card.content}))),
     browserCardIds: () => [...current.values()].flatMap(board => board.cards.filter(card => card.kind === 'browser').map(card => card.id)),
     get: (id: string): Board | undefined => structuredClone(current.get(id)),
     snapshot: () => structuredClone([...current.values()]),

@@ -150,7 +150,8 @@ files, built with the app UI kit.
   handler. `app.stream(name, input)` returns an async iterable with `result`
   and `cancel()`. Handlers receive an abort `signal`.
 * `ai.fetch` in function handlers: an OpenAI Chat Completions endpoint over the
-  user's connected models (see below).
+  user's connected models, plus a keyless pass-through to OpenRouter's API for
+  `@openrouter/sdk` (see below).
 * `@hydra/app-kit/solid`: `createGatewayQuery`, `createCommandDispatcher` and
   `createFunctionStream`.
 * `@hydra/app-kit/ui`: Hydra's app design system (see below).
@@ -243,6 +244,17 @@ OpenRouter requests pass through with the stored API key; Claude requests use
 the existing sign-in through the Agent SDK and are translated to the same
 response format. Unsupported request fields fail with 400. Hosts without a
 model client answer 503. The guide shows agents how to use the `openai` package.
+
+`ai.fetch` also forwards requests for `https://openrouter.ai/api/v1/…` and
+`/api/alpha/…` (Decisions, extractions) to OpenRouter unchanged, streaming
+included, so apps can use `@openrouter/sdk` with
+`httpClient: new HTTPClient({fetcher: ai.fetch})`. The worker drops the app's
+`Authorization`, cookie and similar headers and adds the stored key. Account
+endpoints that could create, reveal or manage keys, billing or the organization
+(`keys`, `key`, `auth`, `oauth`, `credits`, `activity`, `analytics`,
+`organization`, `workspaces`, `guardrails`, `byok`, `vault` and similar) answer
+403, presets are read-only, and encoded separators in paths answer 400. Without an
+OpenRouter key the answer is 401 (not 5xx, which the SDK would retry).
 
 ## Isolation and storage
 

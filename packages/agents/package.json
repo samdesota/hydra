@@ -20,6 +20,7 @@
   },
   "devDependencies": {
     "@babel/core": "7.29.7",
+    "@openrouter/sdk": "^1.5.103",
     "@pandacss/dev": "2.5.0",
     "@pandacss/preset-base": "2.5.0",
     "babel-preset-solid": "1.9.15",

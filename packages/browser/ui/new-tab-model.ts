@@ -21,7 +21,7 @@ export function latestFolders(sessions: Session[]) {
   // The sessions endpoint orders by creation time, newest first.
   return [...(sessions[0]?.folders || [])];
 }
-export function launcherResults(input: string, suggestions: Suggestion[], integrations: IntegrationLauncherResult[] = []): LauncherResult[] {
+export function launcherResults(input: string, suggestions: Suggestion[], integrations: IntegrationLauncherResult[] = [], searchLabel = 'Search the web'): LauncherResult[] {
   const query = input.trim(), url = address(query);
   const result: LauncherResult[] = [];
   if (url) result.push({id: 'url', kind: 'url', title: query, detail: 'Open website', url});
@@ -31,10 +31,13 @@ export function launcherResults(input: string, suggestions: Suggestion[], integr
   result.push(...integrations.map(item => ({...item, kind: 'integration' as const})));
   const seen = new Set(url ? [url] : []);
   for (const row of suggestions) {
-    if (seen.has(row.url)) continue;
+    if (row.kind === 'search' || seen.has(row.url)) continue;
     seen.add(row.url);
-    result.push({id: `${row.kind}:${row.url}`, ...row, detail: row.kind === 'search' ? 'Search the web' : `${row.kind === 'bookmark' ? 'Bookmark' : 'Recent history'} · ${row.url}`});
+    result.push({id: `${row.kind}:${row.url}`, ...row, detail: `${row.kind === 'bookmark' ? 'Bookmark' : 'Recent history'} · ${row.url}`});
   }
+  // The action belongs to the current input, not to a debounced suggestion response.
+  // Resolve its provider URL on activation so a pending edit never opens an old query.
+  if (query) result.push({id: 'search', kind: 'search', title: `${searchLabel}: ${query}`, detail: 'Search the web'});
   if (!agentIntent(query)) result.push(agent);
   return result;
 }

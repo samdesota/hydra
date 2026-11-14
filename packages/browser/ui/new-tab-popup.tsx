@@ -10,7 +10,7 @@ import {TabIcon} from './tab-icon';
 import {actionIcons, storedFaviconUrl} from './tab-icon-spec';
 import {bundledIntegrations} from '../../integrations/src/bundled';
 import type {IntegrationLauncherResult} from '../../integrations/src/registry';
-import {address, agentIntent, folderMention, latestFolders, launcherResults, type LauncherResult, type Suggestion} from './new-tab-model';
+import {folderMention, latestFolders, launcherResults, type LauncherResult, type Suggestion} from './new-tab-model';
 
 type Provider = {id: string; name: string; models: {id: string; name: string; default?: boolean}[]};
 const basename = (path: string) => path.split('/').filter(Boolean).at(-1) || path;
@@ -24,23 +24,23 @@ export function NewTabPopup(props: {
   close: () => void;
 }) {
   const [query, setQuery] = createSignal(''), [caret, setCaret] = createSignal(0);
+  const [searchLabel, setSearchLabel] = createSignal('Search the web');
   const [suggestions, setSuggestions] = createSignal<Suggestion[]>([]), [integrationResults, setIntegrationResults] = createSignal<IntegrationLauncherResult[]>([]), [active, setActive] = createSignal('');
   const [providers, setProviders] = createSignal<Provider[]>([]), [model, setModel] = createSignal('');
   const [folders, setFolders] = createSignal<string[]>([]), [recent, setRecent] = createSignal<Session[]>([]);
   const [browse, setBrowse] = createSignal(false), [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal(''), [searchError, setSearchError] = createSignal('');
   const [loading, setLoading] = createSignal(true), [searching, setSearching] = createSignal(false);
-  const [dismissedMention, setDismissedMention] = createSignal<string>();
   let dialog!: HTMLDialogElement, input!: HTMLTextAreaElement;
   let generation = 0, disposed = false, foldersTouched = false;
   let requestId = crypto.randomUUID(), previousAttempt = '', createdSession: Session | undefined;
   const sessionId = crypto.randomUUID();
   const choices = () => providers().flatMap(p => p.models.map(m => ({...m, provider: p.id, key: JSON.stringify([p.id, m.id])})));
   const selectedModel = () => choices().find(m => m.key === model());
-  const mention = () => dismissedMention() === `${query()}:${caret()}` ? undefined : folderMention(query(), caret());
+  const mention = () => folderMention(query(), caret());
   const recentFolders = () => [...new Set(recent().flatMap(s => s.folders))].filter(f => !folders().includes(f));
   const matchingFolders = () => recentFolders().filter(f => f.toLowerCase().includes(mention()?.query.toLowerCase() || ''));
-  const rows = createMemo(() => launcherResults(query(), suggestions(), integrationResults()));
+  const rows = createMemo(() => launcherResults(query(), suggestions(), integrationResults(), searchLabel()));
   const ids = () => mention() ? [...matchingFolders().map(f => `folder:${f}`), 'browse'] : rows().map(r => r.id);
   const selected = () => ids().includes(active()) ? active() : ids()[0];
   createEffect(() => {
@@ -49,7 +49,11 @@ export function NewTabPopup(props: {
     const timer = setTimeout(() => {
       void Promise.allSettled([props.search(text), bundledIntegrations.searchLauncher(text)]).then(([native, integrations]) => {
         if (disposed || request !== generation) return;
-        if (native.status === 'fulfilled') setSuggestions(native.value); else setSearchError(String(native.reason));
+        if (native.status === 'fulfilled') {
+          setSuggestions(native.value);
+          const search = native.value.find(row => row.kind === 'search');
+          if (text && search?.title.endsWith(`: ${text}`)) setSearchLabel(search.title.slice(0, -text.length - 2));
+        } else setSearchError(String(native.reason));
         if (integrations.status === 'fulfilled') setIntegrationResults(integrations.value);
         setSearching(false);
       });
@@ -75,6 +79,12 @@ export function NewTabPopup(props: {
     // never changes the parent. Releasing the opening shortcut is ignored.
     let optionAlone = false;
     const down = (event: KeyboardEvent) => {
+      // Close the launcher in one press, including from folder suggestions and controls.
+      if (event.key === 'Escape' && !event.isComposing) {
+        event.preventDefault(); event.stopPropagation();
+        if (!busy()) props.close();
+        return;
+      }
       if (event.key === 'Alt' && !event.repeat) optionAlone = !event.metaKey && !event.ctrlKey && !event.shiftKey;
       else if (event.key !== 'Alt') optionAlone = false;
     };
@@ -116,6 +126,11 @@ export function NewTabPopup(props: {
         previousAttempt = signature;
         createdSession ||= await api<Session>('/sessions', {id: requestId, sessionId, ...values});
         await props.agent(createdSession.id);
+      } else if (row.kind === 'search') {
+        const search = (await props.search(query().trim())).find(item => item.kind === 'search');
+        if (disposed) return;
+        if (!search) throw new Error('No search provider is available.');
+        await props.navigate(search.url);
       } else if (row.url) await props.navigate(row.url, row.kind === 'integration' ? row.title : undefined);
       props.close();
     } catch (cause) {setError(String(cause));} finally {setBusy(false);}
@@ -126,15 +141,11 @@ export function NewTabPopup(props: {
       if (selected() === 'browse') setBrowse(true);
       else if (selected()?.startsWith('folder:')) addFolder(selected()!.slice(7));
     } else {
-      // A pending search must not turn a quick one-word Enter into an agent run.
-      if (searching() && !active() && !address(query()) && !agentIntent(query()) && selected() === 'agent') return;
       void launch(rows().find(row => row.id === selected()));
     }
   }
   function key(event: KeyboardEvent) {
     if (event.isComposing) return;
-    if (event.key === 'Escape' && mention()) {event.preventDefault(); event.stopPropagation(); setDismissedMention(`${query()}:${caret()}`); return;}
-    if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); if (!busy()) props.close(); return;}
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault(); const list = ids(), index = list.indexOf(selected()!);
       setActive(list[(index + (event.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length] || '');
@@ -147,7 +158,7 @@ export function NewTabPopup(props: {
     <div class="launcher-composer">
       <textarea ref={input} role="combobox" aria-label="Search or ask an agent" aria-autocomplete="list" aria-expanded="true" aria-controls="launcher-results" aria-activedescendant={selected() ? `launcher-option-${ids().indexOf(selected()!)}` : undefined}
         placeholder="Search, enter a URL, or ask an agent…" rows={2} value={query()} disabled={busy()} spellcheck={false}
-        onInput={event => {setQuery(event.currentTarget.value); setCaret(event.currentTarget.selectionStart); setDismissedMention(undefined);}}
+        onInput={event => {setQuery(event.currentTarget.value); setCaret(event.currentTarget.selectionStart);}}
         onClick={() => setCaret(input.selectionStart)} onKeyUp={() => setCaret(input.selectionStart)} onKeyDown={key}/>
       <div class="launcher-options">
         <FolderControls folders={folders()} recent={recent().flatMap(session => session.folders)} disabled={busy()} onChange={value => {foldersTouched = true; setFolders(value);}}/>

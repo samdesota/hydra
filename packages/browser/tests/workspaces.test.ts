@@ -519,6 +519,22 @@ test('launcher deduplicates history and bookmarks and ignores email addresses as
   assert.deepEqual(latestFolders([]), []);
 });
 
+test('launcher search stays available with the current query while suggestions refresh', async () => {
+  const {launcherResults} = await import('../ui/new-tab-model');
+  const stale = [{kind: 'search' as const, title: 'Search Google: old', url: 'https://www.google.com/search?q=old'}];
+  for (const query of ['w', 'why', 'why doe', 'why do', '  café & tea  ']) {
+    for (const suggestions of [[], stale]) {
+      const searches = launcherResults(query, suggestions, [], 'Search Google').filter(row => row.kind === 'search');
+      assert.deepEqual(searches, [{id: 'search', kind: 'search', title: `Search Google: ${query.trim()}`, detail: 'Search the web'}]);
+    }
+  }
+  assert.equal(launcherResults(' ', stale).some(row => row.kind === 'search'), false);
+  assert.equal(launcherResults('hello', [])[0]?.kind, 'search');
+  assert.equal(launcherResults('please help me', [])[0]?.kind, 'agent');
+  assert.equal(launcherResults('example.com', [])[0]?.kind, 'url');
+  assert.equal(launcherResults('hello', [], [], 'Search DuckDuckGo')[0]?.title, 'Search DuckDuckGo: hello');
+});
+
 test('last tab closes without replacement, stays empty on reload, and can reopen', async () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
   const values = new Map<string, string>();

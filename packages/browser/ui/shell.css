@@ -446,6 +446,9 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .pane-internal { position: absolute; top: 0; bottom: 0; overflow: hidden; pointer-events: auto; background: var(--ds-pane); }
 :host([hydra-subtabs]) .pane-internal { top: 36px; }
 #hydra-shell .pane-internal .whiteboard-host, #hydra-shell .pane-internal .agent-host, #hydra-shell .pane-internal .app-host, #hydra-shell .pane-internal .integration-host { inset: 0; }
+.kept-view-slot, .kept-view { width: 100%; height: 100%; }
+.kept-view { -webkit-app-region: no-drag; }
+.kept-views-parking { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: hidden; pointer-events: none; }
 .pane-internal + .pane-internal { border-left: 1px solid var(--ds-border-strong); }
 .pane-resizer {
   position: absolute; top: 0; bottom: 0; width: 8px; margin-left: -4px; z-index: 7;

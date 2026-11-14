@@ -57,6 +57,7 @@ import {SidebarResizer} from './sidebar-resizer';
 import {PaneResizer} from './pane-resizer';
 import {paneFractions, paneOffsets} from './pane-sizes';
 import {SubtabBar} from './subtab-bar';
+import {createKeptViews} from './kept-views';
 import {SidebarTabs} from './sidebar-tabs';
 import {TabIcon, TabIconContext} from './tab-icon';
 import {NewTabPopup} from './new-tab-popup';
@@ -152,6 +153,10 @@ async function start() {
   });
   const mount = document.createElement('div');
   mount.id = 'hydra-shell'; app.shadowRoot.append(mount);
+  // App views live here while their card or tab is not shown (ui/kept-views.tsx).
+  // It sits inside #hydra-shell so parked views inherit the same styles.
+  const parkedViews = document.createElement('div');
+  parkedViews.className = 'kept-views-parking'; parkedViews.setAttribute('aria-hidden', 'true');
   const searchAddresses = (query: string) => {
     if (!loadTimeData.valueExists('hydraLauncherSearch') || !loadTimeData.getBoolean('hydraLauncherSearch'))
       return Promise.reject(new Error('Rebuild Hydra to enable bookmark, history, and web search.'));
@@ -190,6 +195,28 @@ async function start() {
     const stopAppUpdates = appEvents(event => {if (event.appId) void refreshApps();});
     onCleanup(stopAppUpdates);
     const manageApp = (url: string) => {setManageAppId(appIdFromUrl(url) || ''); setAppsOpen(true);};
+    // App cards and app tabs keep one running AppFrame each, so switching tabs or
+    // boards does not reload them. Keys include the app id so a changed app restarts.
+    type KeptApp = {id: string; route?: string; onRoute: (route: string) => void; onName?: (name: string) => void; openLink: (url: string) => void};
+    const appNames = new Map<string, string>();
+    const keptApps = createKeptViews<KeptApp>(parkedViews, (key, props) => <AppFrame id={props().id} route={props().route}
+      onRoute={route => props().onRoute(route)} onName={name => {appNames.set(key, name); props().onName?.(name);}}
+      rpc={appRpc} events={appEvents} previewSource={appSource} openLink={url => props().openLink(url)}/>);
+    const keptApp = (key: string, props: KeptApp) => {
+      // The app reports its name once on open; replay it to a remounted card.
+      const name = appNames.get(key); if (name) props.onName?.(name);
+      return keptApps.view(key, props);
+    };
+    const appCardKey = (cardId: string, url: string) => `card:${cardId}:${appIdFromUrl(url)}`;
+    const appTabKey = (tabId: string, id: string) => `tab:${tabId}:${id}`;
+    createEffect(() => {
+      const rows = tabs.data(); boardRevision();
+      if (!rows) return;
+      const keys = new Set([...rows.flatMap(tab => {const id = appIdFromUrl(tab.url); return id ? [appTabKey(tab.id, id)] : [];}),
+        ...whiteboards.appCards().map(card => appCardKey(card.id, card.url))]);
+      keptApps.retain(keys);
+      for (const key of appNames.keys()) if (!keys.has(key)) appNames.delete(key);
+    });
     const selectedAgent = () => agentIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
     async function openAgent(id: string, parentTabId: string | null = null, inSourcePane = false) {
       const existing = repository.snapshot().tabs.find(tab => agentIdFromUrl(tab.url) === id);
@@ -243,7 +270,8 @@ async function start() {
         if (!repository.snapshot().tabs.some(tab => tab.url === boardUrl(id))) await controller.createTab(boardUrl(id), whiteboards.title(id) || 'Whiteboard', null, {permanent: !boardId});
       },
       agent: id => <div class="agent-host"><AgentView openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={id} open={id => act(() => openAgent(id))} title={title => act(() => {const tab = repository.snapshot().tabs.find(tab => agentIdFromUrl(tab.url) === id); if (tab) return controller.renameTab(tab.id, title);})}/></div>,
-      whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor manageApp={manageApp} appIcon={url => <TabIcon url={url}/>} chooseApp={() => {setManageAppId(''); setAppsOpen(true);}} app={props => <AppFrame onName={props.onName} id={appIdFromUrl(props.url)!} route={parseAppUrl(props.url)?.route} onRoute={route => props.onNavigate(appUrl(appIdFromUrl(props.url)!, route))} rpc={appRpc} events={appEvents} previewSource={appSource} openLink={url => act(() => controller.createTab(url, 'New tab', source()))}/>} checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
+      whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor manageApp={manageApp} appIcon={url => <TabIcon url={url}/>} chooseApp={() => {setManageAppId(''); setAppsOpen(true);}} app={props => keptApp(appCardKey(props.cardId, props.url), {id: appIdFromUrl(props.url)!, get route() {return parseAppUrl(props.url)?.route;}, onName: props.onName,
+        onRoute: route => props.onNavigate(appUrl(appIdFromUrl(props.url)!, route)), openLink: url => act(() => controller.createTab(url, 'New tab', source()))})} checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
         ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <AgentView openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={card.sessionId!} whiteboard={{boardId, cardId: card.id}} beforeSend={() => whiteboards.flush()} open={id => act(() => openAgent(id))} title={title => {if (whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>,
     });
     const integrationViews = makeIntegrationViews(() => selection().selectedId);
@@ -456,7 +484,7 @@ async function start() {
         return <Show when={internal()}><div class="pane-internal" style={{left: `calc(var(--hydra-sidebar) + (100% - var(--hydra-sidebar)) * ${paneOffsets(contentFractions())[index()] ?? 0})`, width: `calc((100% - var(--hydra-sidebar)) * ${contentFractions()[index()] ?? 0})`}}
           ref={element => element.addEventListener('pointerdown', () => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}, true)} onFocusIn={() => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}}>
           <Show when={row() && matchIntegrationTab(row()!.url) && row()!.url} keyed>{url => <div classList={{"integration-host": !boardIdFromUrl(url) && !agentIdFromUrl(url)}}>{views.tab(url)}</div>}</Show>
-          <Show when={appTab(tabId)?.id} keyed>{id => <div class="app-host"><div class="app-toolbar"><TabIcon url={appUrl(id)}/><strong>{installedApp(appUrl(id))?.manifest.name || 'App'}</strong><Button size="sm" variant="ghost" onClick={() => manageApp(appUrl(id))}>Manage app</Button></div><div class="app-view"><AppFrame id={id} route={appTab(tabId)?.route} onRoute={route => saveAppRoute(tabId, id, route)} rpc={appRpc} events={appEvents} previewSource={appSource} openLink={url => act(() => controller.createTab(url, 'New tab', tabId))}/></div></div>}</Show>
+          <Show when={appTab(tabId)?.id} keyed>{id => <div class="app-host"><div class="app-toolbar"><TabIcon url={appUrl(id)}/><strong>{installedApp(appUrl(id))?.manifest.name || 'App'}</strong><Button size="sm" variant="ghost" onClick={() => manageApp(appUrl(id))}>Manage app</Button></div><div class="app-view">{keptApp(appTabKey(tabId, id), {id, get route() {return appTab(tabId)?.route;}, onRoute: route => saveAppRoute(tabId, id, route), openLink: url => act(() => controller.createTab(url, 'New tab', tabId))})}</div></div>}</Show>
         </div></Show>;
       }}</For>
       <Show when={contentPanes().length > 1 && !drag.active()}><PaneResizer host={app} fractions={contentFractions()} resize={resizePanes}/></Show>
@@ -540,6 +568,7 @@ async function start() {
     </TabIconContext.Provider>;
   }
   render(Shell, mount);
+  mount.append(parkedViews);
   await Promise.race([sidebarLoaded, new Promise(resolve => setTimeout(resolve, 3000))]);
   // Let Solid's mount effects and the queued surface layout finish before reveal.
   await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));

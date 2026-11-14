@@ -24,7 +24,7 @@ import {defaultViewport, fitViewport, transformViewport, viewportStore, type Vie
 export type IconRenderer = (props: {value: Accessor<string>; onChange: (emoji: string) => void}) => JSX.Element;
 export type ConversationRenderer = (card: Card, boardId: string) => JSX.Element;
 // `onNavigate` saves the app's full URL, including its in-app route, as the card content.
-export type AppRenderer = (props: {url: string; onName: (name: string) => void; onNavigate: (url: string) => void}) => JSX.Element;
+export type AppRenderer = (props: {cardId: string; url: string; onName: (name: string) => void; onNavigate: (url: string) => void}) => JSX.Element;
 export type BrowserRenderer = (props: {card: Accessor<Card>; active: Accessor<boolean>; onNavigate: (url: string) => void}) => JSX.Element;
 type Placement = {x: number; y: number; width?: number; height?: number};
 export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; resolveFile?: FileResolver; readFileRange?: FileRangeReader; fileUrl?: FileUrlResolver; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; chooseApp?: () => void; previewSource?: (code: string) => string;

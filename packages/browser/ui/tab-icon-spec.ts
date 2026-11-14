@@ -53,10 +53,12 @@ export function tabIconSpec(url: string, context: {boardEmoji?: (id: string) => 
 }
 
 /**
- * The icon for a saved tab: its live native icon when loaded, otherwise the
- * profile's stored icon, so restored tabs keep their icons after a restart
- * without loading their pages.
+ * The icon for a saved tab. A tab without a native tab uses the profile's
+ * stored icon, so restored tabs keep their icons after a restart without
+ * loading their pages. A live tab trusts only its native icon: the stored
+ * icon is keyed by URL and may belong to an unrelated site that once used the
+ * same address, so it would flash in whenever the page has no icon.
  */
-export function tabFaviconUrl(url: string, live?: string) {
-  return live || storedFaviconUrl(url);
+export function tabFaviconUrl(url: string, native?: {faviconUrl?: string}) {
+  return native ? native.faviconUrl || undefined : storedFaviconUrl(url);
 }

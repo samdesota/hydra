@@ -18,7 +18,7 @@ await mkdir(profile, {recursive: true});
 console.log('Artifacts:', logs);
 const output = createWriteStream(path.join(logs, 'browser.log'));
 const events = createWriteStream(path.join(logs, 'cdp.jsonl'));
-let releaseFavicon;
+let releaseFavicon, reusedHasIcon = true;
 const server = http.createServer((req, res) => {
   if (req.url === '/delayed.svg') {
     releaseFavicon = () => { if (res.writableEnded) return; res.setHeader('Content-Type', 'image/svg+xml'); res.end('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#dd3828"/></svg>'); };
@@ -26,7 +26,11 @@ const server = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'image/svg+xml');
     res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" rx="6" fill="${req.url === '/blue.svg' ? '#176bdd' : '#dd3828'}"/><path d="M8 8h5v6h6V8h5v16h-5v-6h-6v6H8z" fill="white"/></svg>`);
   } else if (req.url === '/favicon.ico') { res.writeHead(404); res.end(); }
-  else {
+  else if (req.url === '/reused') {
+    // An address whose earlier occupant had an icon, now serving a page without one.
+    res.setHeader('Content-Type', 'text/html');
+    res.end(`<!doctype html><title>Reused address</title>${reusedHasIcon ? '<link rel="icon" href="/blue.svg">' : ''}<body>Reused address</body>`);
+  } else {
     res.setHeader('Content-Type', 'text/html');
     res.end(`<!doctype html><title>${req.url === '/none' ? 'No page favicon' : 'Favicon test'}</title>
       ${req.url === '/none' ? '' : `<link rel="icon" href="${req.url === '/delayed' ? '/delayed.svg' : '/blue.svg'}">`}
@@ -122,6 +126,22 @@ try {
     const unloaded = await evaluate(`(async () => {const id = crypto.randomUUID(); await hydra.database.client.dispatch('putTabs', [{id, workspaceId: hydra.workspaces.state().workspaceId, url: 'about:blank', title: 'Unloaded tab', position: '999999'}]); return id;})()`);
     await until('unloaded fallback', () => evaluate(`!!${row(unloaded)}?.querySelector('svg.tab-mark')`));
   });
+  await check('the shell never shows a stored icon for a live page', async () => {
+    const first = (await evaluate(`hydra.workspaces.createTab(${JSON.stringify(origin + '/reused')})`)).id;
+    await until('icon stored for the address', async () => (await imageSource(first)) === blue);
+    await evaluate(`hydra.workspaces.closeTab('${first}')`);
+    reusedHasIcon = false;
+    await evaluate(`(() => {window.reusedIcons = []; const list = document.querySelector('webui-browser-app').shadowRoot.querySelector('.tab-list'); const capture = () => { for (const img of list.querySelectorAll('img.tab-favicon')) if (img.src.startsWith('chrome://favicon2')) window.reusedIcons.push(img.src); }; window.reusedObserver = new MutationObserver(capture); window.reusedObserver.observe(list, {subtree: true, childList: true, attributes: true, attributeFilter: ['src']});})()`);
+    const second = (await evaluate(`hydra.workspaces.createTab(${JSON.stringify(origin + '/reused')})`)).id;
+    await until('reused page commits without an icon', () => evaluate(`hydra.workspaces.state().native.some(t => t.id === '${second}' && t.faviconValid === false)`));
+    // Chromium may still map the address to its history icon natively; the
+    // shell itself must never substitute the profile's stored icon.
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    assert.deepEqual(await evaluate('window.reusedIcons'), [], 'no stored favicon while the page is open or opening');
+    await evaluate('window.reusedObserver.disconnect()');
+    await evaluate(`hydra.workspaces.selectTab('${second}')`);
+    await screenshot('reused-address-live');
+  });
   await check('extension manifest favicon renders in tab list', async () => {
     const manifest = JSON.parse(await readFile(path.join(extension, 'manifest.json'), 'utf8'));
     const worker = await until('extension worker', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'service_worker' && t.url.startsWith('chrome-extension://') && t.url.endsWith('/' + manifest.background.service_worker)));
@@ -146,7 +166,10 @@ try {
   });
   await check('light and dark sidebar screenshots', async () => {
     for (const theme of ['light', 'dark']) {
-      await evaluate(`document.querySelector('webui-browser-app').shadowRoot.querySelector('button[aria-label="${theme === 'light' ? 'Light' : 'Dark'} theme"]').click()`);
+      // Theme controls live in the Settings dialog; close it before capturing.
+      await evaluate(`(() => {const root = document.querySelector('webui-browser-app').shadowRoot; root.querySelector('.settings-trigger').click();})()`);
+      await until('settings dialog', () => evaluate(`!!document.querySelector('webui-browser-app').shadowRoot.querySelector('#hydra-settings [aria-label="${theme === 'light' ? 'Light' : 'Dark'} theme"]')`));
+      await evaluate(`(() => {const root = document.querySelector('webui-browser-app').shadowRoot; root.querySelector('#hydra-settings [aria-label="${theme === 'light' ? 'Light' : 'Dark'} theme"]').click(); root.querySelector('#hydra-settings [aria-label="Close dialog"]').click();})()`);
       await new Promise(resolve => setTimeout(resolve, 300));
       await screenshot('favicons-' + theme);
     }

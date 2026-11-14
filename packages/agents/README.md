@@ -228,3 +228,20 @@ Choice-based questions without explicit approval metadata retain their individua
 answer controls and are never inferred to mean consent by their option labels.
 If the runtime emits requests sequentially, only already-pending requests can be
 listed or approved; Approve all does not authorize future requests.
+
+## Tab conversations and split panes
+
+Conversations open in a tab (not on a whiteboard) get `read_tab_layout`,
+`open_in_pane`, `navigate_pane_tab` and `close_pane_tab` (`server/tab-layout.mjs`)
+for the panes of their own tab stack. Layout lives in the browser shell, so the
+worker queues commands and emits `{layoutHost: true}` on the app event pipe; the
+shell pulls them from `/layout-host/next`, runs them against its workspace
+controller (`browser/ui/agent-layout.ts`) and posts `/layout-host/result`.
+
+Each turn's prompt ends with the current layout, which counts as a read. Opening
+and closing tabs must name the structural fingerprint (stack members, pane columns
+and order, not URLs, titles or selection) the agent last saw, from a read or its
+own change; otherwise they are rejected until it calls `read_tab_layout`.
+Navigating a tab is exempt. `open_in_pane` defaults to the pane right of the
+conversation, creating one if needed, and keeps the user's focus unless asked.
+`npm run test:agent-panes --workspace=@hydra/browser` exercises the round trip.

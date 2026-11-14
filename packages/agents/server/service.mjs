@@ -102,6 +102,9 @@ export async function createService(store, adapters, readBoard = async () => und
           + (whiteboard ? '' : appBuildingGuidance + '\n')
           + (instructions ? `Workspace AGENTS.md instructions:\n${instructions.slice(0, 32000)}\n\n` : '') + turn.prompt;
       }
+      // Integrations may describe live state the agent should start from, e.g. its tab layout.
+      const briefings = (await Promise.all(contexts.map(context => context.briefing?.()))).filter(Boolean);
+      if (briefings.length) prompt += '\n\n' + briefings.join('\n\n');
       const adapter = adapters[session.provider];
       for (let round = 0; round <= toolsets.maxHandoffs; round++) {
         abort.signal.throwIfAborted();

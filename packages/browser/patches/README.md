@@ -30,6 +30,7 @@ Keep each patch limited to one purpose. Implement Hydra behavior in `overlay/` w
 | 0026 | Expose existing spelling markers for DOM ranges and textarea points only to the trusted Hydra shell, enabling reusable spelling menus without checking correct words. |
 | 0031 | Brand the app as Hydra: bundle `Hydra.app`, executable, bundle ID `dev.hydra.Hydra`, macOS app menu (About/Hide/Quit), and helper names. The Keychain "Chromium Safe Storage" item name is unaffected, so existing profiles keep their cookies. |
 | 0033 | Build Hydra’s hidden app preview renderer and give windowless shell pages its bridge (agent worker requests and surface capture limited to the preview host’s own WebContents). |
+| 0034 | Tell the WebUI extensions bar when the full action list has arrived (`ActionsInitialized`, reflected as the bar's `initialized` attribute), and resend the list once a tab becomes active if startup skipped it, so the shell can tell loading from no extensions. |
 
 Patch 0003 addresses a specific upstream gap: built-in panels wrap a named WebView, whereas extension panels are WebViews themselves. Patch 0005 preserves upstream's explicit visibility handling for tabs that have not attached a surface yet.
 

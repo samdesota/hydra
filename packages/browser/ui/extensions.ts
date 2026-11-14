@@ -13,14 +13,19 @@ type RawMenuItem = {commandId: number; type: number; label: string; enabled: boo
 type BarHandler = {getContextMenu?: (id: string) => Promise<{items: RawMenuItem[]}>; executeContextMenuCommand?: (id: string, command: number) => void};
 const MENU_TYPES = ['command', 'check', 'radio', 'separator', 'submenu', 'title'] as const;
 const toItem = (raw: RawMenuItem): NativeMenuItem => ({...raw, type: MENU_TYPES[raw.type] || 'command', children: (raw.children || []).map(toItem)});
-const TAG = 'webui-browser-extension';
+const TAG = 'webui-browser-extension', BAR = 'webui-browser-extensions-bar';
 
 export function createExtensionHost(app: HTMLElement & {shadowRoot: ShadowRoot}) {
   const [actions, setActions] = createSignal<ExtensionAction[]>([]);
+  // Until the browser has sent the full list (patch 0034), an empty or partial
+  // list means "still loading", not "not installed".
+  const [ready, setReady] = createSignal(false);
   const known = new Map<string, HTMLElement>();
   const bar = () => app.shadowRoot.querySelector<HTMLElement>('#extensionsBar');
   const idOf = (element: HTMLElement) => String((element as unknown as {extensionId?: string}).extensionId || '');
   function refresh() {
+    const host = bar();
+    if (host && (host.hasAttribute('initialized') || !('initialized' in host))) setReady(true);
     for (const element of bar()?.shadowRoot?.querySelectorAll<HTMLElement>(TAG) || []) {
       const id = idOf(element); if (id) known.set(id, element);
     }
@@ -39,23 +44,25 @@ export function createExtensionHost(app: HTMLElement & {shadowRoot: ShadowRoot})
   }
   onMount(() => {
     const observer = new MutationObserver(records => {
-      if (records.some(record => (record.type === 'attributes' && (record.target as Element).localName === TAG) || [...record.addedNodes, ...record.removedNodes].some(node => node instanceof Element && node.localName === TAG))) refresh();
+      if (records.some(record => (record.type === 'attributes' && [TAG, BAR].includes((record.target as Element).localName)) || [...record.addedNodes, ...record.removedNodes].some(node => node instanceof Element && node.localName === TAG))) refresh();
     });
     const watch = () => {
       const root = bar()?.shadowRoot;
       if (root) observer.observe(root, {childList: true, attributes: true, subtree: true, attributeFilter: ['aria-label', 'visible']});
       // Hosted buttons live in the shell's tree; watch them for name and icon changes too.
-      observer.observe(app.shadowRoot, {childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'visible']});
+      observer.observe(app.shadowRoot, {childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'visible', 'initialized']});
       refresh();
     };
     // The bar creates its shadow root on upgrade; wait for it once.
-    if (bar()?.shadowRoot) watch(); else customElements.whenDefined('webui-browser-extensions-bar').then(() => requestAnimationFrame(watch));
+    if (bar()?.shadowRoot) watch(); else customElements.whenDefined(BAR).then(() => requestAnimationFrame(watch));
     onCleanup(() => observer.disconnect());
   });
   // The bar's Mojo handler; patch 0030 adds menu-as-data calls to it.
   const handler = () => (bar() as unknown as {handler?: BarHandler} | null)?.handler;
   return {
     actions,
+    /** Whether `actions` is complete; before that, missing extensions may still be loading. */
+    ready,
     element: (id: string) => known.get(id),
     /** Forward surrounding tile clicks through Chromium's existing action button. */
     click(id: string, event: MouseEvent) {

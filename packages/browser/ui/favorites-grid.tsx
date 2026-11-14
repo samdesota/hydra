@@ -23,6 +23,8 @@ export function ExtensionSlot(props: {host: ExtensionHost; id: string; class?: s
   return <span class={`extension-slot ${props.class || ''}`}>
     <span ref={slot} class="extension-slot-host"/>
     <Show when={action() && !action()!.hasIcon}><span class="extension-fallback" aria-hidden="true">{action()!.name.slice(0, 1).toUpperCase()}</span></Show>
+    {/* Holds a favorite's place while the browser is still loading extensions. */}
+    <Show when={!action() && !props.host.ready()}><span class="extension-loading" aria-hidden="true"/></Show>
   </span>;
 }
 
@@ -55,8 +57,9 @@ export function FavoritesGrid(props: {
   createEffect(on(() => props.drag.active(), active => setFrozen(active && grid?.isConnected ? grid.getBoundingClientRect().height : 0), {defer: true}));
   const tabs = createMemo(() => new Map(props.tabs.map(tab => [tab.id, tab])));
   const extensionName = (id: string) => props.extensions.actions().find(row => row.id === id)?.name;
-  // Hide tab favorites whose tab is gone and extensions that are not installed.
-  const shown = () => props.favorites.filter(row => row.kind === 'tab' ? tabs().has(row.id) : !!extensionName(favoriteExtensionId(row)));
+  // Hide tab favorites whose tab is gone and extensions that are not installed
+  // (known only once the browser has sent every extension).
+  const shown = () => props.favorites.filter(row => row.kind === 'tab' ? tabs().has(row.id) : !props.extensions.ready() || !!extensionName(favoriteExtensionId(row)));
   function context(event: MouseEvent, id: string) {
     event.stopPropagation();
     if (!tabs().has(id)) return; // extension buttons show Chromium's own menu

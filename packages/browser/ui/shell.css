@@ -286,6 +286,8 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .sidebar-menu-extension:hover .sidebar-menu-pin, .sidebar-menu-pin:focus-visible { opacity: 1; }
 .extension-slot { position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 32px; height: 32px; }
 .extension-slot-host { display: contents; }
+.extension-loading { position: absolute; inset: 6px; border-radius: 5px; background: var(--ds-surface-hover); pointer-events: none; animation: extension-loading 1.2s ease-in-out infinite alternate; }
+@keyframes extension-loading { from { opacity: .45; } to { opacity: 1; } }
 .extension-fallback { position: absolute; inset: 6px; display: grid; place-items: center; border-radius: 5px; background: var(--ds-accent-soft); color: var(--ds-accent-text); font-size: 11px; font-weight: 650; pointer-events: none; }
 /* Outer styles win over the element's :host rule, so hidden (unpinned) actions still show here. */
 .extension-slot-host > webui-browser-extension { display: flex !important; }
@@ -335,7 +337,7 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .hydra-tooltip { position: fixed; inset: auto; margin: 0; display: none; align-items: center; gap: 8px; max-width: 320px; padding: 4px 8px; border: 1px solid var(--ds-border-strong); border-radius: 6px; background: var(--ds-surface-raised); color: var(--ds-text); box-shadow: 0 6px 20px oklch(.2 .02 var(--ds-hue) / .25); font: 12px/1.4 var(--ds-font); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hydra-tooltip:popover-open { display: flex; }
 .hydra-tooltip kbd { font: 10.5px ui-monospace, monospace; color: var(--ds-text-muted); border: 1px solid var(--ds-border); border-radius: 4px; padding: 0 4px; }
-@media (prefers-reduced-motion: reduce) { .workspace-pill, .workspace-pill-name, .favorite-tile { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .workspace-pill, .workspace-pill-name, .favorite-tile { transition: none; } .extension-loading { animation: none; } }
 
 /* Extension context menus drawn by the shell (patch 0030); submenus open as flyouts. */
 .extension-menu, .extension-menu-panel { width: 248px; padding: 5px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-lg); background: var(--ds-surface-raised); color: var(--ds-text); box-shadow: var(--ds-shadow-lg); font: 12px/1.4 var(--ds-font); }

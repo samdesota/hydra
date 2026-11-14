@@ -102,3 +102,60 @@ test('Claude adapter streams text deltas from partial messages and maps sign-in 
   const failing = () => Object.assign((async function* () {yield {type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['401 not logged in']};})(), {close() {}});
   await assert.rejects(async () => {for await (const _ of claudeText({model: 'haiku', prompt: 'P'}, failing));}, error => error.status === 401);
 });
+
+test('the OpenRouter SDK reaches Decisions and chat with the stored key, never the app’s', async () => {
+  const {OpenRouter, HTTPClient} = await import('@openrouter/sdk');
+  const requests = [];
+  const client = createModelClient(settings(), {fetcher: async (url, options) => {
+    const body = options.body && JSON.parse(new TextDecoder().decode(options.body));
+    requests.push({url: String(url), method: options.method, headers: options.headers, body});
+    if (String(url).endsWith('/decisions')) return Response.json({model: body.model, answers: {is_bug: {type: 'noul', noul: 0.92, confidence: 0.8}}, usage: {input_tokens: 10, output_tokens: 1}}, {headers: {'set-cookie': 'session=1'}});
+    return sse([{id: 'x', object: 'chat.completion.chunk', created: 1, model: 'vendor/fast', choices: [{index: 0, delta: {content: 'Hi'}, finish_reason: null}]}, '[DONE]']);
+  }});
+  const router = new OpenRouter({apiKey: 'app-supplied', httpClient: new HTTPClient({fetcher: client.fetch})});
+
+  const decision = await router.alpha.decisions.create({decisionsRequest: {model: 'typesafe/jev-1.13', state: {ticket: 'Checkout is blank.'},
+    questions: {is_bug: {type: 'noul', instructions: 'Is this a defect?', criteria: {true: 'A defect', false: 'Not a defect'}}}}});
+  assert.equal(decision.answers.is_bug.noul, 0.92);
+  assert.equal(decision.usage.inputTokens, 10);
+  assert.equal(requests[0].url, 'https://openrouter.ai/api/alpha/decisions');
+  assert.equal(requests[0].method, 'POST');
+  assert.equal(requests[0].headers.get('authorization'), 'Bearer router-key');
+  assert.equal(requests[0].body.model, 'typesafe/jev-1.13');
+
+  let text = '';
+  for await (const chunk of await router.chat.send({chatRequest: {model: 'vendor/fast', stream: true, messages: [{role: 'user', content: 'Hello'}]}})) text += chunk.choices[0]?.delta?.content || '';
+  assert.equal(text, 'Hi');
+  assert.equal(requests[1].url, 'https://openrouter.ai/api/v1/chat/completions');
+  assert.equal(requests[1].headers.get('authorization'), 'Bearer router-key');
+  assert.equal(requests.some(request => JSON.stringify([...request.headers]).includes('app-supplied')), false);
+});
+
+test('OpenRouter pass-through forwards paths and queries but refuses account endpoints', async () => {
+  const requests = [];
+  const client = createModelClient(settings(), {fetcher: async (url, options) => {requests.push({url: String(url), options}); return Response.json({data: []});}});
+  const call = (path, init) => client.fetch(`https://openrouter.ai${path}`, init);
+  assert.equal((await call('/api/v1/models?output_modalities=decisions', {headers: {cookie: 'a=b', authorization: 'Bearer stolen'}})).status, 200);
+  assert.equal(requests[0].url, 'https://openrouter.ai/api/v1/models?output_modalities=decisions');
+  assert.equal(requests[0].options.headers.get('cookie'), null);
+  assert.equal(requests[0].options.headers.get('authorization'), 'Bearer router-key');
+  assert.equal((await call('/api/v1/embeddings', {method: 'POST', body: '{"model":"m","input":"x"}'})).status, 200);
+  assert.equal((await call('/api/v1/presets/mine/chat/completions', {method: 'POST', body: '{}'})).status, 200);
+  assert.equal(requests.length, 3);
+
+  for (const [path, method, status] of [
+    ['/api/v1/keys', 'POST', 403], ['/api/v1/key', 'GET', 403], ['/api/v1/auth/keys', 'POST', 403], ['/api/v1/Credits', 'GET', 403],
+    ['/api/v1/organization/members', 'GET', 403], ['/api/v1/presets/mine', 'DELETE', 403],
+    ['/api/v1/models/../keys', 'GET', 403], ['/api/v1/x/%2e%2e/keys', 'GET', 403], ['/api/v1/x%2F..%2Fkeys', 'GET', 400], ['/api/v1//keys', 'GET', 400],
+    ['/api/v2/models', 'GET', 404], ['/settings', 'GET', 404],
+  ]) {
+    const response = await call(path, {method});
+    assert.equal(response.status, status, `${method} ${path}`);
+  }
+  assert.equal(requests.length, 3);
+
+  const disconnected = createModelClient(settings({keys: {}}), {fetcher: async () => assert.fail('no key, no request')});
+  const response = await disconnected.fetch('https://openrouter.ai/api/alpha/decisions', {method: 'POST', body: '{}'});
+  assert.equal(response.status, 401);
+  assert.match((await response.json()).error.message, /Connect it in Settings/);
+});

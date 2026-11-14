@@ -391,6 +391,34 @@ accounts and may be billed: call models only for actions the user starts, never
 in loops or on every render. Other OpenAI-compatible clients (for example the AI
 SDK's `@ai-sdk/openai-compatible`) also work with `fetch: ai.fetch`.
 
+When the user has connected OpenRouter, `ai.fetch` also passes requests for
+OpenRouter's own API (`https://openrouter.ai/api/...`) through with their key, so
+the official `@openrouter/sdk` works for everything OpenRouter offers apps:
+chat, responses, embeddings, images and the Decisions API. Install it with
+`npm install @openrouter/sdk` and give it `ai.fetch` as its fetcher; never ask
+for or store an API key:
+
+```ts
+import {OpenRouter, HTTPClient} from '@openrouter/sdk';
+async triage({ai, signal}, {ticket}) {
+  const openRouter = new OpenRouter({apiKey: 'unused', httpClient: new HTTPClient({fetcher: ai.fetch})});
+  const result = await openRouter.alpha.decisions.create({decisionsRequest: {
+    model: 'typesafe/jev-1.13', state: {ticket},
+    questions: {is_bug: {type: 'noul', instructions: 'Is the customer reporting a software defect?',
+      criteria: {true: 'A defect in the product', false: 'A question or request'}}},
+  }}, {signal});
+  return result.answers.is_bug;
+},
+```
+
+Model ids here are OpenRouter's own (`vendor/model`, without the `openrouter/`
+prefix). List Decisions models with
+`openRouter.models.list({outputModalities: 'decisions'})` rather than hard-coding
+them. Account endpoints (API keys, credits, activity, organization, workspaces,
+guardrails) answer 403 and presets are read-only. If OpenRouter is not
+connected, requests fail with 401: tell the user to connect it in Settings ›
+Models. The same billing rule applies: call models only for actions the user starts.
+
 Links work normally: clicking an `http(s)` link or calling `window.open(url)`
 opens it in a new Hydra browser tab. The app itself never navigates away.
 

@@ -11,7 +11,9 @@ export {defineFunctions} from '../src/functions.ts';
 // Hydra's AI models, exposed as an OpenAI Chat Completions endpoint. Pass
 // `fetch` to the `openai` package (or any OpenAI-compatible client) with any
 // base URL ending in /v1. Credentials stay in Hydra; `model: "default"` is the
-// user's chosen Apps model.
+// user's chosen Apps model. Requests to https://openrouter.ai/api/… also go
+// through it with the user's OpenRouter key, so `@openrouter/sdk` works with
+// `httpClient: new HTTPClient({fetcher: ai.fetch})`; account endpoints are refused.
 export interface AppAI {fetch: typeof fetch}
 // Server functions run outside any database transaction. Use `gateway` for
 // policy-checked reads and commands, and `assets` for this installation's files.

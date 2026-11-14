@@ -11,6 +11,13 @@ import {defaultAppsModel, endpoints, publicSettings} from './model-settings.mjs'
 // connected model. Gemini and OpenRouter requests pass through with the stored
 // key. Claude uses the existing sign-in through the Agent SDK, translated to
 // the same response format; it ignores sampling and stop fields.
+//
+// Requests to OpenRouter's own API (https://openrouter.ai/api/…) are passed
+// through with the stored key, so apps can use the official `@openrouter/sdk`
+// (chat, responses, embeddings, the alpha Decisions API…) with
+// `httpClient: new HTTPClient({fetcher: ai.fetch})`. The app's own credentials
+// are dropped, and account endpoints that could mint, reveal or manage keys,
+// billing or the organization are refused.
 
 // Shared by spelling and apps: one OpenAI-compatible request to a keyed provider.
 export function requestProvider({provider, apiKey, body, signal}, fetcher = fetch) {
@@ -99,6 +106,31 @@ function claudePrompt(request) {
   return {system: instructions.join('\n\n'), prompt};
 }
 
+const openRouterOrigin = new URL(endpoints.openrouter).origin;
+// First path segment under /api/v1 that apps may not reach: key and OAuth
+// management can return API keys; the rest is account, billing and admin.
+const openRouterAccount = new Set(['keys', 'key', 'auth', 'oauth', 'credits', 'activity', 'analytics', 'organization', 'workspaces', 'guardrails', 'byok', 'scim', 'vault', 'private-endpoints', 'private-providers', 'observability', 'external-users']);
+const presetInference = /^presets\/[^/]+\/(chat\/completions|messages|responses)$/;
+const openRouterBodyLimit = 64 * 1024 * 1024;
+const credentialHeaders = ['authorization', 'proxy-authorization', 'cookie', 'x-api-key', 'host', 'content-length'];
+const responseHeadersDropped = ['set-cookie', 'content-encoding', 'content-length', 'transfer-encoding'];
+
+// Null when apps may call this OpenRouter API path, else the HTTP refusal.
+export function openRouterAccess(method, pathname) {
+  // URL parsing already resolved dot segments; refuse encoded separators, dots
+  // and empty segments so the upstream router cannot see a different path.
+  const path = pathname.toLowerCase();
+  if (/%2f|%5c|%2e|\\|\/\//.test(path)) return {status: 400, message: 'Invalid OpenRouter API path.'};
+  const match = /^\/api\/(v1|alpha)\/(.+?)\/?$/.exec(path);
+  if (!match) return {status: 404, message: 'Hydra passes through OpenRouter API paths under /api/v1/ and /api/alpha/ only.'};
+  if (match[1] === 'alpha') return null;
+  const rest = match[2];
+  if (openRouterAccount.has(rest.split('/')[0])) return {status: 403, message: `OpenRouter account endpoint /api/v1/${rest} is not available to apps.`};
+  // Presets can be used, not edited.
+  if (rest.startsWith('presets') && method !== 'GET' && !(method === 'POST' && presetInference.test(rest))) return {status: 403, message: 'OpenRouter presets are read-only for apps.'};
+  return null;
+}
+
 export function createModelClient(settings, {fetcher = fetch, claude = claudeText} = {}) {
   async function catalog() {
     const value = await settings.read(), view = publicSettings(value);
@@ -161,13 +193,33 @@ export function createModelClient(settings, {fetcher = fetch, claude = claudeTex
       cancel() {void iterator.return?.();},
     }), {status: 200, headers: {'content-type': 'text/event-stream'}});
   }
+  async function openRouter(request, url) {
+    const refused = openRouterAccess(request.method, url.pathname);
+    if (refused) return failure(refused.status, refused.message, refused.status === 403 ? 'permission_error' : 'invalid_request_error');
+    // 401, not 5xx: generated SDKs retry 5xx for up to an hour.
+    const apiKey = (await settings.read()).keys.openrouter;
+    if (!apiKey) return failure(401, 'OpenRouter is not connected. Connect it in Settings › Models.', 'authentication_error');
+    const headers = new Headers(request.headers);
+    for (const name of credentialHeaders) headers.delete(name);
+    headers.set('Authorization', `Bearer ${apiKey}`);
+    let body;
+    if (request.method !== 'GET' && request.method !== 'HEAD' && request.body) {
+      body = await request.arrayBuffer();
+      if (body.byteLength > openRouterBodyLimit) return failure(413, 'OpenRouter request body is larger than 64 MiB.');
+    }
+    const upstream = await fetcher(new URL(url.pathname + url.search, openRouterOrigin), {method: request.method, headers, body, signal: request.signal, redirect: 'manual'});
+    const responseHeaders = new Headers(upstream.headers);
+    for (const name of responseHeadersDropped) responseHeaders.delete(name);
+    return new Response(upstream.body, {status: upstream.status, statusText: upstream.statusText, headers: responseHeaders});
+  }
   async function handle(input, init) {
     const request = new Request(input, init), url = new URL(request.url);
     try {
+      if (url.origin === openRouterOrigin) return await openRouter(request, url);
       if (request.method === 'GET' && /\/models\/?$/.test(url.pathname)) {
         return json(200, {object: 'list', data: (await models()).map(m => ({id: m.id, object: 'model', created: 0, owned_by: 'hydra', name: m.name}))});
       }
-      if (request.method !== 'POST' || !/\/chat\/completions\/?$/.test(url.pathname)) return failure(404, `Hydra AI supports POST /v1/chat/completions and GET /v1/models, not ${request.method} ${url.pathname}.`);
+      if (request.method !== 'POST' || !/\/chat\/completions\/?$/.test(url.pathname)) return failure(404, `Hydra AI supports POST /v1/chat/completions and GET /v1/models, not ${request.method} ${url.pathname}. For other OpenRouter APIs (Decisions, embeddings, responses…), send requests to https://openrouter.ai/api/… through ai.fetch, for example with @openrouter/sdk.`);
       let body;
       try {body = JSON.parse(await request.text());} catch {return failure(400, 'Request body must be JSON.');}
       const parsed = completionRequest.safeParse(body);

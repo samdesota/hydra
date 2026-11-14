@@ -279,6 +279,15 @@ try {
     await cdp.send('Input.insertText', {text: 'Research'}, shell); await key('Enter', 'Enter');
     await screenshot('nested-grouping');
   });
+  await check('navigation expands every collapsed ancestor and reveals the selected tab', async () => {
+    for (const id of [inner, outer]) await cdp.evaluate(shell, `hydra.workspaces.updateFolder(${JSON.stringify(id)}, {collapsed:1})`);
+    await until('nested tab hidden', () => cdp.evaluate(shell, `!${element(row(nestedTabs[0]))}`));
+    await screenshot('navigation-folders-collapsed');
+    await cdp.evaluate(shell, `hydra.workspaces.selectTab(${JSON.stringify(nestedTabs[0])})`);
+    await until('selected nested tab visible', () => cdp.evaluate(shell, `!!${element(row(nestedTabs[0]) + '.selected')}`));
+    for (const id of [outer, inner]) assert.equal((await snapshot()).folders.find(folder => folder.id === id).collapsed, 0);
+    await screenshot('navigation-folders-expanded');
+  });
   await check('folders drag into other folders, reject cycles, and move back to root', async () => {
     deep = await cdp.evaluate(shell, 'hydra.workspaces.createFolder([])');
     await cdp.evaluate(shell, `hydra.workspaces.updateFolder(${JSON.stringify(deep)}, {name:'Sources'})`);
@@ -392,7 +401,7 @@ try {
     await screenshot('move-folder-submenu');
     await click(`[data-move-workspace-id="${destination.id}"]`);
     await until('moved folder destination', () => cdp.evaluate(shell, `hydra.workspaces.state().workspaceId === ${JSON.stringify(destination.id)} && hydra.workspaces.state().selectedId === ${JSON.stringify(child.id)}`));
-    assert.equal((await snapshot()).folders.find(row => row.id === nested).collapsed, 1);
+    assert.equal((await snapshot()).folders.find(row => row.id === nested).collapsed, 0);
     assert.equal((await snapshot()).folderTabs.find(row => row.id === nested).folderId, folder);
     assert.equal((await snapshot()).tabs.find(row => row.id === child.id).workspaceId, destination.id);
     await screenshot('moved-folder-destination');

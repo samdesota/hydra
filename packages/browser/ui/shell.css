@@ -439,6 +439,18 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 :host([hydra-subtabs]) .pane-internal { top: 36px; }
 #hydra-shell .pane-internal .whiteboard-host, #hydra-shell .pane-internal .agent-host, #hydra-shell .pane-internal .app-host, #hydra-shell .pane-internal .integration-host { inset: 0; }
 .pane-internal + .pane-internal { border-left: 1px solid var(--ds-border-strong); }
+.pane-resizer {
+  position: absolute; top: 0; bottom: 0; width: 8px; margin-left: -4px; z-index: 7;
+  pointer-events: auto; cursor: col-resize; touch-action: none; user-select: none; -webkit-app-region: no-drag; outline: none;
+}
+.pane-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; pointer-events: none; transition: background-color .12s; }
+.pane-resizer:hover::after, .pane-resizer.dragging::after { background: var(--ds-accent); }
+.pane-resizer:focus-visible::after { background: var(--ds-accent); }
+.pane-resize-shield {
+  position: fixed; inset: 0; margin: 0; padding: 0; border: 0; width: auto; height: auto;
+  background: transparent; outline: none; pointer-events: auto; cursor: col-resize;
+  user-select: none; touch-action: none; -webkit-app-region: no-drag;
+}
 .item-drag-hint.pane-drop-line { width: 3px; padding: 0; border: 0; border-radius: 2px; background: var(--ds-accent); }
 .subtab-bar[data-pane-id] .subtab-home { position: relative; }
 .subtab-split-caret { flex-basis: 12px; width: 12px; }

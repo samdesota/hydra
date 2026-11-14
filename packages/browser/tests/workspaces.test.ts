@@ -1622,6 +1622,20 @@ test('favorites: one list per workspace, planned like moves, and cleaned up on c
   }
 });
 
+test('dragging a pane divider resizes only its neighbours within minimum widths', async () => {
+  const {paneFractions, paneOffsets, resizePanes} = await import('../ui/pane-sizes');
+  const close = (actual: number[], expected: number[]) => actual.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 1e-9, `${actual} ≈ ${expected}`));
+  assert.deepEqual(paneFractions(undefined, 2), [0.5, 0.5]);
+  assert.deepEqual(paneFractions([0.3, 0.7], 3), [1 / 3, 1 / 3, 1 / 3], 'a changed pane count resets to equal widths');
+  close(resizePanes([0.5, 0.5], 0, 200, 1000), [0.7, 0.3]);
+  close(resizePanes([0.5, 0.5], 0, 900, 1000), [0.76, 0.24]);
+  close(resizePanes([0.5, 0.5], 0, -900, 1000), [0.24, 0.76]);
+  close(resizePanes([0.25, 0.5, 0.25], 1, -100, 1000), [0.25, 0.4, 0.35]);
+  close(resizePanes([0.5, 0.5], 0, 100, 400), [0.5, 0.5]);
+  assert.deepEqual(resizePanes([0.5, 0.5], 1, 100, 1000), [0.5, 0.5], 'there is no divider after the last pane');
+  close(paneOffsets([0.25, 0.4, 0.35]), [0, 0.25, 0.65]);
+});
+
 test('stack splits persist, route one pane right, and collapse empty panes after moves and closes', async () => {
   const {stackPanes, destinationPane} = await import('../ui/panes');
   await withCloseFixture(async f => {

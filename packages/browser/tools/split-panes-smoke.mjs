@@ -152,6 +152,54 @@ try {
   await pageClick(parent.id,'input','Left pane');
   await pageClick(details.id,'input','Right pane');
   await screenshot('two-web-panes');
+  // Drag the divider over the live web surfaces; pages and their bars move together and stay adjacent.
+  const geometry = () => evaluate(`(() => {
+    const surface = id => hydra.tabs.surface(hydra.workspaces.state().native.find(t=>t.id===id).nativeId).getBoundingClientRect();
+    const columns = Array.from(${root}.querySelectorAll('.pane-bar-column'), c => c.getBoundingClientRect());
+    const left = surface(${JSON.stringify(parent.id)}), right = surface(${JSON.stringify(details.id)});
+    const divider = ${root}.querySelector('.pane-resizer').getBoundingClientRect();
+    return {leftWidth:left.width, rightWidth:right.width, gap:right.left-left.right, rightLeft:right.left,
+      barSplit:columns[1].left, divider:divider.left+divider.width/2, cursor:getComputedStyle(${root}.querySelector('.pane-resizer')).cursor};
+  })()`);
+  const initial = await geometry();
+  assert.equal(initial.cursor, 'col-resize');
+  assert.ok(Math.abs(initial.divider - initial.rightLeft) <= 1, 'divider sits on the pane boundary');
+  assert.ok(Math.abs(initial.leftWidth - initial.rightWidth) <= 1, 'panes start with equal widths');
+  async function dragDivider(dx, escape=false) {
+    const start = await evaluate(`(() => {const r=${root}.querySelector('.pane-resizer').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height*0.6};})()`);
+    assert.equal(await evaluate(`${root}.elementFromPoint(${start.x},${start.y})?.classList.contains('pane-resizer')`), true, 'divider receives pointer input over web pages');
+    await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',...start},shell);
+    await cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,...start},shell);
+    for (let i=1;i<=5;i++) await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:start.x+dx*i/5,y:start.y},shell);
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    const during = await geometry();
+    if (escape) await key('Escape');
+    await cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,x:start.x+dx,y:start.y},shell);
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    return during;
+  }
+  const during = await dragDivider(-180);
+  assert.ok(Math.abs(during.leftWidth - (initial.leftWidth - 180)) <= 2, `left pane follows pointer (${during.leftWidth})`);
+  assert.ok(Math.abs(during.rightWidth - (initial.rightWidth + 180)) <= 2, `right pane grows (${during.rightWidth})`);
+  const resized = await geometry();
+  assert.deepEqual(resized, during, 'release keeps the new widths');
+  assert.ok(Math.abs(resized.gap) <= 1, 'panes stay side by side');
+  assert.ok(Math.abs(resized.barSplit - resized.rightLeft) <= 1, 'pane bars follow the divider');
+  assert.ok(Math.abs(resized.divider - resized.rightLeft) <= 1, 'divider follows the boundary');
+  assert.equal(await evaluate(`!!${root}.querySelector('.pane-resize-shield:popover-open')`), false);
+  await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:100,y:400},shell);
+  assert.equal(await evaluate(`${root}.querySelector('.pane-resizer').matches(':focus')`), false, 'a mouse drag leaves the divider unfocused');
+  await until('divider highlight clears after release', async () => await evaluate(`getComputedStyle(${root}.querySelector('.pane-resizer'),'::after').backgroundColor`) === 'rgba(0, 0, 0, 0)' || undefined, 3000);
+  await screenshot('resized-panes');
+  const limited = await dragDivider(-2000);
+  assert.ok(limited.leftWidth >= 239, `left pane keeps a minimum width (${limited.leftWidth})`);
+  await dragDivider(400, true);
+  assert.deepEqual(await geometry(), limited, 'Escape restores the widths from before the drag');
+  await evaluate(`${root}.querySelector('.pane-resizer').focus()`);
+  await key('ArrowRight');
+  await until('keyboard resize', async () => (await geometry()).leftWidth > limited.leftWidth + 15);
+  await dragDivider(resized.divider - (await geometry()).divider);
+  await screenshot('resized-panes-restored');
   for (const pane of [0, 1]) {
     await click(`${root}.querySelector('.subtab-bar[data-pane-id="${pane}"] [aria-label="New subtab"]')`);
     await until('plus launcher focused',()=>evaluate(`${popup}?.open && ${root}.activeElement === ${input}`));
@@ -221,7 +269,7 @@ try {
   await until('restored split',()=>evaluate(`document.documentElement.dataset.hydraReady==='true' && ${bars}.length===2 && !!${root}.querySelector('.whiteboard-host')`));
   assert.equal(await evaluate('hydra.workspaces.state().selectedId'),board.id);
   await screenshot('restored-split');
-  await writeFile(path.join(artifacts,'results.json'),JSON.stringify({status:'passed',checks:['hover intent delay and cancellation','mouse selection blurs and keyboard selection retains focus','empty tab area focus','split hover overlay without reserved width','split direction menu and keyboard choice','split right','plus creates in its own pane','split','native input in both panes','target blank routing','Command+Option+T','rightmost fallback','drag cancellation','cross-pane insertion','repeated split','empty pane collapse','mixed whiteboard/web','reload']},null,2));
+  await writeFile(path.join(artifacts,'results.json'),JSON.stringify({status:'passed',checks:['divider drag resizes panes, bars and keeps them adjacent','divider minimum width, Escape and keyboard','hover intent delay and cancellation','mouse selection blurs and keyboard selection retains focus','empty tab area focus','split hover overlay without reserved width','split direction menu and keyboard choice','split right','plus creates in its own pane','split','native input in both panes','target blank routing','Command+Option+T','rightmost fallback','drag cancellation','cross-pane insertion','repeated split','empty pane collapse','mixed whiteboard/web','reload']},null,2));
   console.log('PASS split panes and routing'); console.log('Artifacts:',artifacts);
 } catch (error) {
   console.error(error);

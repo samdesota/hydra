@@ -73,6 +73,15 @@ export async function createController(
     sessionStorage.setItem('hydra.selections', JSON.stringify(selections));
     emit();
   };
+  async function revealFolders(id: string) {
+    const state = repository.snapshot();
+    const ancestors = new Set(folderTree(state).ancestors(id));
+    for (const folder of state.folders) {
+      if (folder.collapsed && ancestors.has(folder.id)) {
+        await repository.client.dispatch('updateFolder', {id: folder.id, collapsed: 0});
+      }
+    }
+  }
   async function reconcile(closed: string[] = []) {
     await repository.refresh();
     native = (await bridge.snapshot()).filter(tab => !isEmbedded(tab.id));
@@ -157,6 +166,7 @@ export async function createController(
       const selected = state.tabs.find(row => row.id === selections[workspaceId]);
       const restoringInternal = !lastActive && selected && isInternalTab(selected.url);
       if (saved && !restoringInternal) {
+        if (workspaceId !== saved.workspaceId || selections[workspaceId] !== active.id) await revealFolders(active.id);
         workspaceId = saved.workspaceId;
         selections[workspaceId] = active.id;
       }
@@ -167,6 +177,7 @@ export async function createController(
   async function select(id: string, restoreMissing = true) {
     const saved = repository.snapshot().tabs.find(row => row.id === id);
     if (!saved) throw new Error('Tab no longer exists');
+    await revealFolders(id);
     if (isInternalTab(saved.url)) {
       workspaceId = saved.workspaceId;
       selections[workspaceId] = id;
@@ -229,6 +240,7 @@ export async function createController(
       const tab = instance && repository.snapshot().tabs.find(tab => tab.id === instance.id);
       if (!tab || selections[workspaceId] === tab.id) return;
       workspaceId = tab.workspaceId; selections[workspaceId] = tab.id; remember();
+      void queued(async () => {await revealFolders(tab.id); emit();}).catch(report);
     },
     splitTab: (id: string, direction: 'left' | 'right' = 'left') => queued(async () => {
       await repository.client.dispatch('moveItems', {kind: 'split', id, direction});

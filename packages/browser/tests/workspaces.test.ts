@@ -611,6 +611,7 @@ async function withCloseFixture(run: (fixture: {
   repository: Awaited<ReturnType<typeof openRepository>>;
   home: string; other: string; ids: string[]; foreign: string;
   closeNative: (id: string) => void;
+  activateNative: (id: string) => void;
   allowClose: (allow: boolean) => void;
   restart: () => Promise<void>;
   observed: string[];
@@ -669,6 +670,7 @@ async function withCloseFixture(run: (fixture: {
   const observe = () => observed.push(controller.state().workspaceId);
   controller.changes.addEventListener('change', observe);
   const fixture = {controller, repository, home: home.id, other: other.id, ids, foreign, closeNative,
+    activateNative: activate,
     allowClose: (allow: boolean) => {allowed = allow;}, observed, closeRequests,
     finishCloses: (keep?: string) => {for (const id of closeRequests) if (id !== keep) closeNative(id);},
     restart: async () => {
@@ -1157,7 +1159,7 @@ test('context moves transfer all selected tabs in order and retain the context t
   });
 });
 
-test('context folder moves retain descendants, collapse state and selection, and append at root', async () => {
+test('context folder moves retain descendants and selection, reveal the selected tab, and append at root', async () => {
   await withCloseFixture(async f => {
     const outer = await f.controller.createFolder([f.ids[0], f.ids[1]]);
     const inner = await f.controller.createFolder([f.ids[0]], outer);
@@ -1169,7 +1171,7 @@ test('context folder moves retain descendants, collapse state and selection, and
     assert.equal(f.controller.state().workspaceId, f.other);
     assert.equal(f.controller.state().selectedId, f.ids[0]);
     assert.deepEqual(state.folderTabs, before.folderTabs);
-    assert.equal(state.folders.find(row => row.id === inner)?.collapsed, 1);
+    assert.equal(state.folders.find(row => row.id === inner)?.collapsed, 0);
     assert.equal(state.folders.find(row => row.id === inner)?.name, 'Nested');
     assert.ok(state.folders.every(row => row.workspaceId === f.other));
     assert.ok(state.tabs.filter(row => [f.ids[0], f.ids[1]].includes(row.id)).every(row => row.workspaceId === f.other));
@@ -1684,5 +1686,53 @@ test('split right isolates the chosen tab after its siblings and preserves neigh
     assert.deepEqual(panes(), [[first.id],[parent],[last.id]]);
     await f.restart();
     assert.deepEqual(panes(), [[first.id],[parent],[last.id]]);
+  });
+});
+
+
+test('tab navigation reveals collapsed folder ancestors without reopening them on polling', async () => {
+  await withCloseFixture(async f => {
+    const [outside, target] = f.ids;
+    const outer = await f.controller.createFolder([target]);
+    const middle = await f.controller.createFolder([target], outer);
+    const inner = await f.controller.createFolder([target], middle);
+    const unrelated = await f.controller.createFolder([]);
+    const collapsed = (id: string) => f.repository.snapshot().folders.find(folder => folder.id === id)!.collapsed;
+    const collapse = async () => {
+      for (const id of [outer, inner, unrelated]) await f.controller.updateFolder(id, {collapsed: 1});
+    };
+    const revealed = () => {
+      for (const id of [outer, middle, inner]) assert.equal(collapsed(id), 0);
+      assert.equal(collapsed(unrelated), 1);
+    };
+    await collapse();
+    await f.controller.selectTab(target);
+    revealed();
+    await collapse();
+    await f.controller.reconcile();
+    assert.equal(collapsed(outer), 1, 'polling preserves manual collapse');
+    await f.controller.selectTab(target);
+    revealed();
+    await f.controller.selectTab(outside);
+    await collapse();
+    f.activateNative(target);
+    await f.controller.reconcile();
+    revealed();
+    await f.controller.selectTab(outside);
+    await collapse();
+    f.activateNative(target);
+    f.controller.focusNativeTab('1:1');
+    await f.controller.idle();
+    revealed();
+    const internal = await f.controller.createTab('hydra-agent://' + crypto.randomUUID(), 'Internal');
+    await f.controller.moveSidebarItems({ids: [internal.id], workspaceId: f.home, folderId: inner, beforeId: null});
+    await f.controller.selectTab(outside);
+    await collapse();
+    await f.controller.selectTab(internal.id);
+    revealed();
+    await f.controller.updateFolder(inner, {collapsed: 1});
+    await f.controller.selectWorkspace(f.other);
+    await f.controller.selectWorkspace(f.home);
+    revealed();
   });
 });

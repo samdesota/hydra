@@ -54,6 +54,8 @@ import {createExtensionMenu} from './extension-menu';
 import {installTooltips} from './tooltip';
 import {favoriteExtensionId, favoritesQuery} from './favorite-model';
 import {SidebarResizer} from './sidebar-resizer';
+import {PaneResizer} from './pane-resizer';
+import {paneFractions, paneOffsets} from './pane-sizes';
 import {SubtabBar} from './subtab-bar';
 import {SidebarTabs} from './sidebar-tabs';
 import {TabIcon, TabIconContext} from './tab-icon';
@@ -331,6 +333,12 @@ async function start() {
     // Drag previews reorder the strips; live pages keep their identity and focus until commit.
     const contentPanes = () => stackPanes(moveState().tabs, groupOrigin() || '');
     const visibleIds = () => contentPanes().map(pane => selectedInPane(pane.tabs));
+    // Divider positions per stack for this session; a changed pane count falls back to equal widths.
+    const [paneSizes, setPaneSizes] = createSignal<Record<string, number[]>>({});
+    const stackKey = () => activeParent()?.id || groupOrigin() || '';
+    const sizesFor = (count: number) => paneFractions(paneSizes()[stackKey()], count);
+    const contentFractions = () => sizesFor(contentPanes().length);
+    const resizePanes = (fractions: number[]) => {const key = stackKey(); setPaneSizes(sizes => ({...sizes, [key]: fractions}));};
     createEffect(() => {
       const ids = visibleIds(), current = selection();
       layout.showPanes(ids.map(id => current.native.find(tab => tab.local && tab.id === id)?.nativeId || null), (nativeId: string) => {
@@ -338,7 +346,7 @@ async function start() {
         // An internal pane can have focus while Chromium still considers this web tab active.
         controller.focusNativeTab(nativeId);
         return true;
-      });
+      }, contentFractions());
       if (!current.switching) app.toggleAttribute('hydra-empty', !ids.some(id => current.native.some(tab => tab.local && tab.id === id)));
       app.toggleAttribute('hydra-split', panes().length > 1);
       if (ids.some(id => {const tab = displayedState().tabs.find(tab => tab.id === id); return tab && !matchIntegrationTab(tab.url) && !appIdFromUrl(tab.url) && !current.native.some(row => row.id === id);})) {
@@ -377,7 +385,7 @@ async function start() {
       {extensionMenu.element}
       <span class="tab-reorder-announcement" role="status" aria-live="polite">{drag.announcement()}</span>
       <div class="shell-titlebar" aria-hidden="true"/>
-      <div class="pane-bars" style={{'grid-template-columns': `repeat(${Math.max(1, panes().length)}, minmax(0, 1fr))`}}>
+      <div class="pane-bars" style={{'grid-template-columns': sizesFor(Math.max(1, panes().length)).map(fraction => `minmax(0, ${fraction}fr)`).join(' ')}}>
         <For each={panes().map(pane => pane.id)}>{id => <div class="pane-bar-column">
           <Show when={showSubtabs() && activeParent()}><SubtabBar drag={drag} renderIcon={renderTabIcon}
             pane={id} parentId={activeParent()!.id} focused={panes().find(pane => pane.id === id)?.tabs.some(tab => tab.id === selection().selectedId)}
@@ -444,12 +452,13 @@ async function start() {
         const views = makeIntegrationViews(() => tabId);
         const internal = () => row() && (matchIntegrationTab(row()!.url) || appIdFromUrl(row()!.url));
         const index = () => visibleIds().indexOf(tabId);
-        return <Show when={internal()}><div class="pane-internal" style={{left: `calc(var(--hydra-sidebar) + (100% - var(--hydra-sidebar)) * ${index() / contentPanes().length})`, width: `calc((100% - var(--hydra-sidebar)) / ${contentPanes().length})`}}
+        return <Show when={internal()}><div class="pane-internal" style={{left: `calc(var(--hydra-sidebar) + (100% - var(--hydra-sidebar)) * ${paneOffsets(contentFractions())[index()] ?? 0})`, width: `calc((100% - var(--hydra-sidebar)) * ${contentFractions()[index()] ?? 0})`}}
           ref={element => element.addEventListener('pointerdown', () => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}, true)} onFocusIn={() => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}}>
           <Show when={row() && matchIntegrationTab(row()!.url) && row()!.url} keyed>{url => <div classList={{"integration-host": !boardIdFromUrl(url) && !agentIdFromUrl(url)}}>{views.tab(url)}</div>}</Show>
           <Show when={appTab(tabId)?.id} keyed>{id => <div class="app-host"><div class="app-toolbar"><TabIcon url={appUrl(id)}/><strong>{installedApp(appUrl(id))?.manifest.name || 'App'}</strong><Button size="sm" variant="ghost" onClick={() => manageApp(appUrl(id))}>Manage app</Button></div><div class="app-view"><AppFrame id={id} route={appTab(tabId)?.route} onRoute={route => saveAppRoute(tabId, id, route)} rpc={appRpc} events={appEvents} previewSource={appSource} openLink={url => act(() => controller.createTab(url, 'New tab', tabId))}/></div></div>}</Show>
         </div></Show>;
       }}</For>
+      <Show when={contentPanes().length > 1 && !drag.active()}><PaneResizer host={app} fractions={contentFractions()} resize={resizePanes}/></Show>
       <SidebarResizer host={app} initialWidth={repository.snapshot().preferences.find(row => row.id === 'profile')?.sidebarWidth}
         save={width => act(() => repository.client.dispatch('setSidebarWidth', width))}/>
       <Show when={newTabOpen()}><NewTabPopup chooseCurrentParent={() => {setNewTabInSourcePane(false); setNewTabParent(activeParent()?.id ?? null); setNewTabSource(selection().selectedId);}} parents={visibleTabs().filter(tab => !tab.parentTabId).map(tab => ({id: tab.id, title: boardTitle(tab.url) || tab.title, url: tab.url, faviconUrl: tabFaviconUrl(tab.url, liveTab(tab.id))}))} parent={newTabParent()} setParent={id => {setNewTabInSourcePane(false); setNewTabParent(id);}} close={() => setNewTabOpen(false)} navigate={(url, title) => controller.createTab(url, title || 'New tab', creationSource(), {inSourcePane: creationInSourcePane()})} whiteboard={() => createWhiteboard(creationSource(), creationInSourcePane())} agent={id => openAgent(id, creationSource(), creationInSourcePane())}

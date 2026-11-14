@@ -8,6 +8,8 @@ export function createLayout(api: HydraApi, region: ContentRegionElement) {
   let panes: string[] = [];
   let managed: (string | null)[] | null = null;
   let onPaneFocus: ((id: string) => boolean) | undefined;
+  // Widths of managed panes as fractions of the region; equal shares when absent.
+  let fractions: number[] | null = null;
   let ratio = 0.5;
   let selectedPane = 0;
   let frame = 0;
@@ -29,12 +31,14 @@ export function createLayout(api: HydraApi, region: ContentRegionElement) {
       if (view.dataset['hydraEmbedded']) continue;
       const index = visiblePanes.indexOf(view.tabId);
       if (index !== -1) {
+        const widths = managed ? (fractions?.length === managed.length ? fractions : managed.map(() => 1 / managed!.length))
+          : [ratio, 1 - ratio];
+        const left = widths.slice(0, index).reduce((sum, width) => sum + width, 0);
         Object.assign(view.style, {
           visibility: 'visible', position: 'absolute', top: '0', bottom: '0',
-          left: managed ? `${index * 100 / managed.length}%` : index === 0 ? '0' : `${ratio * 100}%`,
-          width: managed ? `${100 / managed.length}%` : `${(index === 0 ? ratio : 1 - ratio) * 100}%`,
+          left: `${left * 100}%`, width: `${widths[index] * 100}%`,
           height: '100%', boxSizing: 'border-box',
-          borderLeft: index > 0 ? '1px solid #9aadb9' : 'none',
+          borderLeft: index > 0 ? '1px solid var(--ds-border-strong)' : 'none',
         });
       } else {
         view.removeAttribute('style');
@@ -63,12 +67,13 @@ export function createLayout(api: HydraApi, region: ContentRegionElement) {
   schedule();
 
   return Object.freeze({
-    showPanes(ids: (string | null)[], focus?: (id: string) => boolean) {
+    showPanes(ids: (string | null)[], focus?: (id: string) => boolean, widths?: number[]) {
       // Keep an explicit diagnostic split until single(), closure, or a stack split.
       if (managed === null && panes.length > 1 && ids.length < 2) return;
       panes = [];
       managed = [...ids];
       onPaneFocus = focus;
+      fractions = widths ? [...widths] : null;
       render();
     },
     split(leftId: string, rightId: string, fraction = 0.5) {
@@ -90,6 +95,6 @@ export function createLayout(api: HydraApi, region: ContentRegionElement) {
       render();
       diagnostic('layout-single');
     },
-    state: () => ({panes: [...(managed ?? panes)], ratio}),
+    state: () => ({panes: [...(managed ?? panes)], ratio, fractions: fractions ? [...fractions] : null}),
   });
 }

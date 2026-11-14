@@ -78,6 +78,30 @@ async function clickShell(selector, button = 'left') {
   })()`));
   for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button, clickCount:1, ...point}, shell);
 }
+const pillOrder = () => cdp.evaluate(shell, "[...document.querySelector('webui-browser-app').shadowRoot.querySelectorAll('.workspace-pill')].map(b=>b.dataset.workspaceId)");
+async function barShot(name) {
+  const clip = await cdp.evaluate(shell, `(() => {const r = document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-bar').getBoundingClientRect(); return {x:r.x, y:r.y - 12, width:r.width, height:r.height + 16, scale:2};})()`);
+  const {data}=await cdp.send('Page.captureScreenshot',{clip},shell);
+  await writeFile(path.join(logs,name+'.png'),Buffer.from(data,'base64'));
+}
+// Presses a workspace pill, moves it horizontally to `toX` in small steps, and releases (or cancels with Escape).
+async function dragPill(id, toX, {shot, cancel, sample} = {}) {
+  const point = await cdp.evaluate(shell, `(() => {const r = document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-pill[data-workspace-id="${id}"]').getBoundingClientRect(); return {x:r.x+r.width/2, y:r.y+r.height/2};})()`);
+  await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point}, shell);
+  await cdp.send('Input.dispatchMouseEvent', {type:'mousePressed', button:'left', buttons:1, clickCount:1, ...point}, shell);
+  const steps = 8;
+  for (let i = 1; i <= steps; i++) await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', button:'left', buttons:1, x:point.x + (toX - point.x) * i / steps, y:point.y}, shell);
+  assert.equal(await cdp.evaluate(shell, `!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-pill.dragging[data-workspace-id="${id}"]')`), true, 'pill lifts while dragged');
+  if (shot) await barShot(shot);
+  if (sample) await cdp.evaluate(shell, `(() => {
+    const pill = document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-pill[data-workspace-id="${id}"]');
+    const samples = window.__pillSamples = [], end = performance.now() + 900;
+    const tick = () => {samples.push(pill.getBoundingClientRect().left); if (performance.now() < end) requestAnimationFrame(tick);};
+    requestAnimationFrame(tick);
+  })()`);
+  if (cancel) for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27},shell);
+  await cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased', button:'left', buttons:0, clickCount:1, x:toX, y:point.y}, shell);
+}
 // Workspace actions open from a pill's context menu.
 async function workspaceMenu(id) {
   await clickShell(id ? `[data-workspace-id="${id}"]` : '.workspace-pill[aria-current="true"]', 'right');
@@ -495,6 +519,61 @@ try {
     assert.equal(await cdp.evaluate(shell, `hydra.database.snapshot().tabs.find(t=>t.id===${JSON.stringify(first.id)}).workspaceId`),targetId);
     assert.equal(await cdp.evaluate(shell, `hydra.workspaces.state().native.find(t=>t.id===${JSON.stringify(first.id)}).nativeId`),before);
     assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'),targetId);
+  });
+  await check('workspace pills drag to reorder, including icon-only and active pills', async()=>{
+    await cdp.send('Page.bringToFront', {}, shell);
+    const garden = await cdp.evaluate(shell, "hydra.workspaces.createWorkspace('Garden', {emoji:'🌸', hue:330})");
+    const fox = await cdp.evaluate(shell, "hydra.workspaces.createWorkspace('Fox', {emoji:'🦊', hue:30})");
+    await cdp.evaluate(shell, 'hydra.workspaces.idle()');
+    assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'), fox.id);
+    // Wide enough that every pill is in view, so the screenshots show the whole row.
+    await resizeSidebar(480);
+    await until('all pills in view', () => cdp.evaluate(shell, "(p => p.scrollWidth <= p.clientWidth)(document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-pills'))"));
+    const saved = async () => (await cdp.evaluate(shell, 'hydra.database.snapshot().workspaces')).sort((a, b) => a.position.localeCompare(b.position)).map(w => w.id);
+    const before = await pillOrder();
+    await barShot('workspace-reorder-before');
+    const leftEdge = await cdp.evaluate(shell, "document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-pill').getBoundingClientRect().x + 2");
+    // An icon-only pill dragged to the front; the pills it passes shift aside mid-drag.
+    // With motion on, the pill glides into its slot and never jumps when the saved order re-renders the row.
+    await cdp.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'no-preference'}]}, shell);
+    await dragPill(garden.id, leftEdge, {shot:'workspace-reorder-dragging-icon', sample:true});
+    const expected = [garden.id, ...before.filter(id => id !== garden.id)];
+    await until('icon-only pill saved at the front', async () => JSON.stringify(await saved()) === JSON.stringify(expected) && JSON.stringify(await pillOrder()) === JSON.stringify(expected));
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    const samples = await cdp.evaluate(shell, 'window.__pillSamples');
+    const jump = Math.max(...samples.slice(1).map((x, i) => Math.abs(x - samples[i])));
+    assert.ok(samples.length > 10 && jump < 12, `pill moved smoothly after the drop (largest frame step ${jump}px over ${samples.length} frames)`);
+    await cdp.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]}, shell);
+    await until('offsets cleared after the drop', () => cdp.evaluate(shell, "![...document.querySelector('webui-browser-app').shadowRoot.querySelectorAll('.workspace-pill')].some(b => b.style.getPropertyValue('--reorder-x'))"));
+    assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'), fox.id, 'dropping does not select the dragged workspace');
+    // The active (named) pill dragged to second place.
+    // Aim the active pill's left edge just inside the second slot (it was grabbed at its centre).
+    const secondX = await cdp.evaluate(shell, `(() => {const root = document.querySelector('webui-browser-app').shadowRoot;
+      const second = root.querySelectorAll('.workspace-pill')[1].getBoundingClientRect(), fox = root.querySelector('.workspace-pill[data-workspace-id="${fox.id}"]').getBoundingClientRect();
+      return second.x + 2 + fox.width / 2;})()`);
+    await dragPill(fox.id, secondX, {shot:'workspace-reorder-dragging-active'});
+    const expected2 = [garden.id, fox.id, ...expected.filter(id => id !== garden.id && id !== fox.id)];
+    await until('active pill saved in second place', async () => JSON.stringify(await saved()) === JSON.stringify(expected2) && JSON.stringify(await pillOrder()) === JSON.stringify(expected2));
+    assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'), fox.id);
+    await barShot('workspace-reorder-after');
+    const ends = () => cdp.evaluate(shell, "(() => {const all = document.querySelector('webui-browser-app').shadowRoot.querySelectorAll('.workspace-pill'); return {left: all[0].getBoundingClientRect().left, right: all[all.length - 1].getBoundingClientRect().right};})()");
+    // The wide active pill dragged past either end swaps with the narrow item there.
+    await dragPill(fox.id, (await ends()).right + 30, {shot:'workspace-reorder-dragging-end'});
+    const atEnd = [...expected2.filter(id => id !== fox.id), fox.id];
+    await until('active pill saved last', async () => JSON.stringify(await saved()) === JSON.stringify(atEnd) && JSON.stringify(await pillOrder()) === JSON.stringify(atEnd));
+    await barShot('workspace-reorder-at-end');
+    await dragPill(fox.id, (await ends()).left - 30);
+    const atStart = [fox.id, ...atEnd.filter(id => id !== fox.id)];
+    await until('active pill saved first', async () => JSON.stringify(await saved()) === JSON.stringify(atStart) && JSON.stringify(await pillOrder()) === JSON.stringify(atStart));
+    assert.equal(await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId'), fox.id);
+    // Escape cancels: nothing moves or saves.
+    await dragPill(garden.id, secondX + 60, {cancel:true});
+    await until('cancelled drag settles back', () => cdp.evaluate(shell, "!document.querySelector('webui-browser-app').shadowRoot.querySelector('.workspace-pill.dragging')"));
+    assert.deepEqual(await saved(), atStart); assert.deepEqual(await pillOrder(), atStart);
+    // A plain click still switches workspace.
+    await clickShell(`.workspace-pill[data-workspace-id="${garden.id}"]`);
+    await until('click selects the workspace', async () => await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId') === garden.id);
+    await resizeSidebar(224);
   });
   await check('long workspace lists scroll in a narrow sidebar', async()=>{
     await cdp.send('Page.bringToFront', {}, shell);

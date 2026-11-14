@@ -1807,3 +1807,22 @@ test('agents read their stack layout and open panes right without moving focus',
     await assert.rejects(run({type: 'read', sessionId: crypto.randomUUID()}), /not open in a tab/);
   });
 });
+
+test('workspaces reorder before another workspace or to the end', async () => {
+  const {storage} = persistence();
+  const repository = await openRepository(storage);
+  const rows = ['A', 'B', 'C', 'D'].map((name, i) => ({...workspace(name), position: String((i + 1) * 1024).padStart(16, '0')}));
+  for (const row of rows) await repository.client.dispatch('putWorkspace', row);
+  const names = () => [...repository.snapshot().workspaces].sort((a, b) => a.position.localeCompare(b.position)).map(row => row.name).join('');
+  await repository.client.dispatch('reorderWorkspace', {id: rows[3].id, beforeId: rows[0].id});
+  assert.equal(names(), 'DABC');
+  await repository.client.dispatch('reorderWorkspace', {id: rows[3].id, beforeId: rows[2].id});
+  assert.equal(names(), 'ABDC');
+  await repository.client.dispatch('reorderWorkspace', {id: rows[0].id, beforeId: null});
+  assert.equal(names(), 'BDCA');
+  await assert.rejects(repository.client.dispatch('reorderWorkspace', {id: crypto.randomUUID(), beforeId: null}), /no longer exists/);
+  await repository.close();
+  const reopened = await openRepository(storage);
+  assert.equal([...reopened.snapshot().workspaces].sort((a, b) => a.position.localeCompare(b.position)).map(row => row.name).join(''), 'BDCA');
+  await reopened.close();
+});

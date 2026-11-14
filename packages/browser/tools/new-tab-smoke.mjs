@@ -5,6 +5,7 @@ import path from 'node:path';
 import {CDP, until} from './cdp.mjs';
 import {repoRoot} from './paths.mjs';
 import {displayArgs, spawnBrowser} from './test-browser.mjs';
+import {checkLauncherSearch} from './new-tab-search-checks.mjs';
 import './ui.mjs';
 
 await mkdir(path.join(repoRoot, '.logs'), {recursive: true});
@@ -88,7 +89,10 @@ try {
   await until('chip picker', () => evaluate(`!!${popup}.querySelector('.ds-menu-select-panel:popover-open')`));
   await screenshot('chip-picker');
   await key('Escape');
-  assert.ok(await evaluate(`${popup}.querySelector('.folder-control-chip')`), 'opening the chip must not remove the folder');
+  await until('Escape closes launcher from folder picker', () => evaluate(`!${popup}`));
+  await screenshot('escape-closed');
+  await open();
+  await until('default folder', () => evaluate(`!!${popup}.querySelector('.folder-control-chip')`));
   await click(input);
   await cdp.send('Input.insertText', {text:'whiteboa'}, shell);
   await until('whiteboard action', () => evaluate(`${popup}.querySelector('[aria-selected="true"] strong')?.textContent === 'New whiteboard'`));
@@ -109,9 +113,7 @@ try {
   assert.ok(await evaluate(`${popup}.querySelector('.folder-control-chip').textContent.includes('project')`));
   await cdp.send('Input.insertText', {text:'@'}, shell);
   await key('Escape');
-  assert.equal(await evaluate(`${popup}.open`), true, 'first Escape dismisses the mention');
-  await key('Escape');
-  await until('closed', () => evaluate(`!${popup}`));
+  await until('one Escape closes launcher with folder suggestions', () => evaluate(`!${popup}`));
   await open();
   await until('default folder', () => evaluate(`!!${popup}.querySelector('.folder-control-chip')`));
   await click(`${popup}.querySelector('.folder-control-remove')`);
@@ -136,8 +138,10 @@ try {
   await key('Enter');
   await until('URL tab', () => evaluate("hydra.database.snapshot().tabs.some(t=>t.url==='https://example.com/')"));
   const capability = await evaluate("import('chrome://resources/js/load_time_data.js').then(({loadTimeData:d}) => d.valueExists('hydraLauncherSearch') && d.getBoolean('hydraLauncherSearch'))");
+  assert.ok(capability, 'launcher search regression requires the native search API');
+  await checkLauncherSearch({evaluate, insertText: text => cdp.send('Input.insertText', {text}, shell), open, key, screenshot, popup, input});
   await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({ui: 'passed', nativeSearchAvailable: capability, nativeShortcut: 'not verified by UI-only check'}, null, 2));
-  console.log('PASS popup focus, whiteboard action, folder mention/Escape, URL submission');
+  console.log('PASS popup focus, whiteboard action, folder mention/Escape, URL submission, search continuity and current-query submission');
   console.log('Artifacts:', artifacts);
   if (!capability) console.log('Native bookmark/history/search and Cmd+T require a rebuilt browser; not verified.');
 } finally {

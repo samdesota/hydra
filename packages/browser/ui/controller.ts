@@ -1,4 +1,4 @@
-import {destinationPane, stackId, paneId, stackPanes} from './panes';
+import {destinationPane, placeInPane, stackId, paneId, stackPanes, type PanePlacement} from './panes';
 import {appIdFromUrl} from '../../app-kit/src/tabs';
 import type {MoveIntent} from './move-plan';
 import {folderTree} from './folder-tree';
@@ -235,6 +235,8 @@ export async function createController(
     state: () => ({workspaceId, selectedId: selections[workspaceId] || '', native: [...native], opening: [...opening], switching, recentIds: [...(history[workspaceId] || [])]}),
     /** The tab each workspace last had selected (for previews of other workspaces). */
     selectionFor: (id: string) => selections[id] || '',
+    /** Recently selected tabs of a workspace, newest first. */
+    historyFor: (id: string) => [...(history[id] || [])],
     idle: () => tail,
     reconcile: () => queued(reconcile),
     selectTab: (id: string) => queued(() => select(id)),
@@ -261,6 +263,9 @@ export async function createController(
         if (!await bridge.bind(created.id, id)) {await api.tabs.close(created.id); throw new Error('Could not restore pane tab');}
         restored = true;
       }
+      // Creating a native tab activates it; that is not the user choosing it,
+      // so an internal selection (e.g. a conversation) keeps focus.
+      if (restored) lastActive = (await bridge.snapshot()).find(tab => tab.local && tab.active)?.id || lastActive;
       if (restored && selected) await select(selected);
     }),
     selectWorkspace: (id: string) => queued(async () => {
@@ -331,6 +336,42 @@ export async function createController(
         await select(row.id);
       } catch (error) { opening.delete(row.id); throw error; }
       return row;
+    }),
+    // Opens a tab in the source's stack. Unless focused, it becomes its pane's
+    // visible tab without moving the selection. `guard` runs inside the queue
+    // so a check of the current layout cannot race another change; when it
+    // fails nothing opens and the result is undefined (not a user-facing error).
+    openInPane: (url: string, title: string, sourceId: string, placement: PanePlacement = 'right', {focus = false, guard}: {focus?: boolean; guard?: () => boolean} = {}) => queued(async () => {
+      await repository.refresh();
+      if (guard && !guard()) return undefined;
+      const state = repository.snapshot(), source = state.tabs.find(tab => tab.id === sourceId);
+      if (!source) throw new Error('Tab no longer exists');
+      const parent = state.tabs.find(tab => tab.id === stackId(source))!;
+      const placed = placeInPane(state.tabs, sourceId, placement);
+      const shifted = placed.tabs.filter((tab, index) => tab !== state.tabs[index]);
+      const row: SavedTab = {id: crypto.randomUUID(), workspaceId: parent.workspaceId, url, title, parentTabId: parent.id, pane: placed.pane,
+        temporary: isTemporary(parent) ? 1 : 0, position: nextPosition([...state.tabs, ...state.folders])};
+      opening.add(row.id); emit();
+      try {
+        await repository.client.dispatch('putTabs', [...shifted, row]);
+        if (focus) await select(row.id);
+        else {
+          const recent = history[row.workspaceId] ||= [];
+          recent.splice(selections[row.workspaceId] ? 1 : 0, 0, row.id);
+          remember();
+        }
+      } catch (error) { opening.delete(row.id); throw error; }
+      return row;
+    }),
+    // Web tabs load through the native API when live; others load when shown.
+    navigateTab: (id: string, url: string) => queued(async () => {
+      const row = repository.snapshot().tabs.find(tab => tab.id === id);
+      if (!row) throw new Error('Tab no longer exists');
+      if (isInternalTab(row.url) !== isInternalTab(url)) throw new Error('This tab cannot switch between a Hydra page and a web page; open a new tab instead.');
+      const live = isInternalTab(url) ? undefined : (await bridge.snapshot()).find(tab => tab.id === id && tab.local);
+      if (live) await api.tabs.navigate(live.nativeId, url);
+      else if (row.url !== url) await repository.client.dispatch('putTabs', [{...row, url}]);
+      emit();
     }),
     // Internal pages (no native tab) may change their own route in place, e.g.
     // a section within the Library. Web tabs navigate through the native API.

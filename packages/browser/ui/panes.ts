@@ -31,3 +31,24 @@ export function splitPane(tabs: SavedTab[], id: string, direction: 'left' | 'rig
     return paneId(tab) > pane.id ? {...tab, pane: paneId(tab) + 1} : tab;
   });
 }
+/** The tab a pane shows: the selection if it is there, else the pane's most recent tab. */
+export function visibleInPane(members: SavedTab[], selectedId: string, recentIds: readonly string[]) {
+  return members.find(tab => tab.id === selectedId)?.id
+    || recentIds.find(id => members.some(tab => tab.id === id)) || members[0]?.id || '';
+}
+/** Where a tab opened beside `sourceId` lands. `index` is a pane's position as shown, left to right. */
+export type PanePlacement = 'right' | 'new' | 'same' | {index: number};
+export function placeInPane(tabs: SavedTab[], sourceId: string, placement: PanePlacement = 'right'): {pane: number; tabs: SavedTab[]} {
+  const source = tabs.find(tab => tab.id === sourceId);
+  if (!source) throw new Error('Tab no longer exists');
+  const panes = stackPanes(tabs, sourceId), own = paneId(source), index = panes.findIndex(pane => pane.id === own);
+  if (placement === 'same') return {pane: own, tabs};
+  if (typeof placement === 'object') {
+    const pane = panes[placement.index];
+    if (!pane) throw new Error(`Pane ${placement.index} does not exist; this stack has ${panes.length} pane(s)`);
+    return {pane: pane.id, tabs};
+  }
+  if (placement === 'right' && panes[index + 1]) return {pane: panes[index + 1].id, tabs};
+  // A new column directly right of the source; later panes shift to make room.
+  return {pane: own + 1, tabs: tabs.map(tab => stackId(tab) === stackId(source) && paneId(tab) > own ? {...tab, pane: paneId(tab) + 1} : tab)};
+}

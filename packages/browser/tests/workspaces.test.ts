@@ -1708,7 +1708,6 @@ test('split right isolates the chosen tab after its siblings and preserves neigh
   });
 });
 
-
 test('tab navigation reveals collapsed folder ancestors without reopening them on polling', async () => {
   await withCloseFixture(async f => {
     const [outside, target] = f.ids;
@@ -1753,5 +1752,44 @@ test('tab navigation reveals collapsed folder ancestors without reopening them o
     await f.controller.selectWorkspace(f.other);
     await f.controller.selectWorkspace(f.home);
     revealed();
+  });
+});
+
+test('agents read their stack layout and open panes right without moving focus', async () => {
+  const {stackPanes} = await import('../ui/panes');
+  const {agentLayoutCommands, STALE_LAYOUT} = await import('../ui/agent-layout');
+  await withCloseFixture(async f => {
+    const sessionId = crypto.randomUUID(), parent = f.ids[0];
+    const agent = await f.controller.createTab(`hydra-agent://${sessionId}`, 'Agent', parent);
+    const run = agentLayoutCommands(f.controller, () => f.repository.snapshot().tabs);
+    const grouped = () => stackPanes(f.repository.snapshot().tabs, parent).map(pane => pane.tabs.map(tab => tab.id));
+    const read = async () => await run({type: 'read', sessionId}) as any;
+    let layout = await read();
+    assert.equal(layout.conversationTabId, agent.id);
+    assert.equal(layout.onScreen, true);
+    const app = await run({type: 'open', sessionId, expected: layout.fingerprint, url: 'hydra-app://notes'}) as any;
+    assert.deepEqual(grouped(), [[parent, agent.id], [app.opened]], 'default opens a new pane right of the conversation');
+    assert.equal(f.controller.state().selectedId, agent.id, 'the conversation keeps focus');
+    assert.equal(app.layout.panes[1].visibleTabId, app.opened, 'the opened tab is shown in its pane');
+    const board = await run({type: 'open', sessionId, expected: app.layout.fingerprint, url: `hydra-whiteboard://${crypto.randomUUID()}`}) as any;
+    assert.deepEqual(grouped(), [[parent, agent.id], [app.opened, board.opened]], 'an existing right pane is reused');
+    assert.equal(board.layout.panes[1].visibleTabId, board.opened);
+    const fresh = await run({type: 'open', sessionId, expected: board.layout.fingerprint, url: `hydra-whiteboard://${crypto.randomUUID()}`, pane: 'new'}) as any;
+    assert.deepEqual(grouped(), [[parent, agent.id], [fresh.opened], [app.opened, board.opened]], 'new inserts directly right');
+    // A URL change by anyone keeps the fingerprint; a structural change does not.
+    await run({type: 'navigate', sessionId, tabId: app.opened, url: 'hydra-app://notes/today'});
+    assert.equal((await read()).fingerprint, fresh.layout.fingerprint);
+    await f.controller.splitTab(parent);
+    await assert.rejects(run({type: 'open', sessionId, expected: fresh.layout.fingerprint, url: 'example.com'}), {message: STALE_LAYOUT});
+    await assert.rejects(run({type: 'close', sessionId, expected: fresh.layout.fingerprint, tabId: board.opened}), {message: STALE_LAYOUT});
+    layout = await read();
+    await assert.rejects(run({type: 'close', sessionId, expected: layout.fingerprint, tabId: agent.id}), /own tab/);
+    await assert.rejects(run({type: 'close', sessionId, expected: layout.fingerprint, tabId: parent}), /close this conversation/);
+    await assert.rejects(run({type: 'close', sessionId, expected: layout.fingerprint, tabId: f.ids[1]}), /not in this conversation/);
+    await assert.rejects(run({type: 'open', sessionId, expected: layout.fingerprint, url: 'javascript:alert(1)'}));
+    await assert.rejects(run({type: 'open', sessionId, expected: layout.fingerprint, url: `hydra-agent://${crypto.randomUUID()}`}), /Unsupported/);
+    await run({type: 'close', sessionId, expected: layout.fingerprint, tabId: fresh.opened});
+    assert.ok(!grouped().flat().includes(fresh.opened));
+    await assert.rejects(run({type: 'read', sessionId: crypto.randomUUID()}), /not open in a tab/);
   });
 });

@@ -15,6 +15,7 @@ import {configuredTitles} from './titles.mjs';
 import {createModelClient} from './model-client.mjs';
 import {createConnectors} from './connectors/service.mjs';
 import {adapters} from '../adapters/index.mjs';
+import {createLayoutHost, createTabLayout} from './tab-layout.mjs';
 import {openAgentEpubLibrary} from '../../epub/server/library.mjs';
 
 // Only the browser owns stdin/stdout. There is no listening socket, port or daemon.
@@ -37,10 +38,15 @@ const apps = await createAppService(path.join(directory, 'apps'), event => {
   appEvents.write(JSON.stringify(event) + '\n');
 }, {ai: {fetch: createModelClient(modelSettings).fetch}});
 const appRequest = createBoardBridge(value => apps.request(value), '/apps');
+// Tab conversations change panes through the shell, woken over the same event pipe.
+const layoutHost = createLayoutHost(event => {
+  if (!appEvents) throw new Error('This browser needs the app subscription event bridge. Rebuild Hydra.');
+  appEvents.write(JSON.stringify(event) + '\n');
+});
 const connectors = await createConnectors(store);
 const epubLibrary = await openAgentEpubLibrary(path.join(directory, 'epubs'));
 const appTools = createAppTools({directory: path.join(directory, 'apps'), kitDirectory: fileURLToPath(new URL('./app-kit', import.meta.url)), apps, readBoard: boardStore.readBoard, mutateCard: boardStore.mutateCard, viewImage: imagePreview});
-service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard, boardStore, connectors, [epubLibrary, appTools], process.env.HYDRA_AGENT_TITLES === 'off' ? undefined : configuredTitles(modelSettings));
+service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard, boardStore, connectors, [epubLibrary, appTools, createTabLayout(layoutHost)], process.env.HYDRA_AGENT_TITLES === 'off' ? undefined : configuredTitles(modelSettings));
 const request = createRequests(store, service, epubLibrary, modelSettings);
 let closing = false;
 async function close() {
@@ -59,7 +65,7 @@ input.on('line', line => {
     try {
       if (line.length > 512 * 1024) throw new Error('Request too large.');
       const message = JSON.parse(line);
-      const result = await (typeof message.path === 'string' && message.path.startsWith('/whiteboards/') ? boardRequest(message) : typeof message.path === 'string' && message.path.startsWith('/apps/') ? appRequest(message) : request(message));
+      const result = await (typeof message.path === 'string' && message.path.startsWith('/whiteboards/') ? boardRequest(message) : typeof message.path === 'string' && message.path.startsWith('/apps/') ? appRequest(message) : typeof message.path === 'string' && message.path.startsWith('/layout-host/') ? layoutHost.request(message) : request(message));
       process.stdout.write(JSON.stringify({result}) + '\n');
     } catch (error) {process.stdout.write(JSON.stringify({error: error.message}) + '\n');}
   });

@@ -1,4 +1,5 @@
-import {stackId, stackPanes} from './panes';
+import {stackId, stackPanes, visibleInPane} from './panes';
+import {agentLayoutCommands, startAgentLayoutHost} from './agent-layout';
 import {createTabAttention} from './tab-attention';
 import {createAgentActivity} from './agent-activity';
 import {createIntegrationViews} from './integrations';
@@ -135,6 +136,9 @@ async function start() {
     previousBrowserCards = current;
   });
   channel.onmessage = () => { void controller.reconcile().catch(report); };
+  // Tab conversations open and read panes beside themselves through the agent worker.
+  if (loadTimeData.valueExists('hydraAgentWorker') && loadTimeData.getBoolean('hydraAgentWorker'))
+    startAgentLayoutHost((path, body) => agentTransport.request(path, body), appEvents, agentLayoutCommands(controller, () => repository.snapshot().tabs));
   Object.defineProperty(window, 'hydra', {value: Object.freeze({...api, layout,
     apps: {request: appRpc}, workspaces: controller, whiteboards: {snapshot: whiteboards.snapshot, client: whiteboards.client, refresh: whiteboards.refresh, uploadFile: whiteboards.uploadFile, uploadBlob: whiteboards.uploadBlob, fileUrl: whiteboards.fileUrl, native: whiteboards.native, readFile: whiteboards.readFile, importBoard: whiteboards.importBoard}, database: {snapshot: repository.snapshot, client: repository.client},
   })});
@@ -322,8 +326,7 @@ async function start() {
     const subtabs = () => displayedState().tabs.filter(tab => tab.parentTabId === activeParent()?.id).sort((a,b)=>a.position.localeCompare(b.position));
     const showSubtabs = () => subtabs().length > 0 || (drag.active() && moveState().tabs.some(tab=>tab.parentTabId===groupOrigin()));
     const panes = () => stackPanes(displayedState().tabs, groupOrigin() || '');
-    const selectedInPane = (members: SavedTab[]) => members.find(tab => tab.id === selection().selectedId)?.id
-      || selection().recentIds.find(id => members.some(tab => tab.id === id)) || members[0]?.id || '';
+    const selectedInPane = (members: SavedTab[]) => visibleInPane(members, selection().selectedId, selection().recentIds);
     const paneSelected = (id: number) => selectedInPane(panes().find(pane => pane.id === id)?.tabs || []);
     // Drag previews reorder the strips; live pages keep their identity and focus until commit.
     const contentPanes = () => stackPanes(moveState().tabs, groupOrigin() || '');

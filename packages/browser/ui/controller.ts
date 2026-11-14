@@ -289,6 +289,10 @@ export async function createController(
       await repository.client.dispatch('updateWorkspace', {id, ...values});
       emit();
     }),
+    reorderWorkspace: (id: string, beforeId: string | null) => queued(async () => {
+      await repository.client.dispatch('reorderWorkspace', {id, beforeId});
+      emit();
+    }),
     renameWorkspace: (id: string, name: string) => queued(async () => {
       await repository.client.dispatch('renameWorkspace', {id, name});
       emit();

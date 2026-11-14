@@ -102,6 +102,7 @@ const inputs = {
   updateWorkspace: appearanceInput.extend({id: z.uuid(), name: workspaceRow.shape.name}),
   renameWorkspace: z.object({id: z.uuid(), name: workspaceRow.shape.name}),
   removeWorkspace: z.object({id: z.uuid(), targetId: z.uuid()}),
+  reorderWorkspace: z.object({id: z.uuid(), beforeId: z.uuid().nullable()}),
 };
 // HyDB transactions expose keyed reads. Capture the same locked snapshot used
 // to materialize this command database so enumeration includes concurrent writes.
@@ -267,6 +268,15 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
     }
     await transaction.delete(workspaces, [id]);
   }}),
+  // Moves a workspace before `beforeId` (or to the end) and renumbers the bar's order.
+  reorderWorkspace: factory.define({input: inputs.reorderWorkspace, async server({transaction}, {id, beforeId}) {
+    const ordered = [...snapshot.workspaces].sort((a, b) => a.position.localeCompare(b.position));
+    if (!ordered.some(row => row.id === id)) throw new Error('Workspace no longer exists');
+    const others = ordered.filter(row => row.id !== id);
+    const index = beforeId ? others.findIndex(row => row.id === beforeId) : others.length;
+    others.splice(index < 0 ? others.length : index, 0, ordered.find(row => row.id === id)!);
+    for (const [i, row] of others.entries()) if (row.position !== positionAt(i)) await transaction.update(workspaces, [row.id], {position: positionAt(i)});
+  }}),
   removeTabs: factory.define({input: inputs.removeTabs, async server({transaction}, ids) {
     for (const child of snapshot.tabs.filter(tab => tab.parentTabId && ids.includes(tab.parentTabId) && !ids.includes(tab.id))) {
       await transaction.update(tabs, [child.id], {parentTabId: null});
@@ -295,6 +305,7 @@ export const clientCommands = hyapp.commandRegistry({
   updateWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.updateWorkspace})}),
   renameWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.renameWorkspace})}),
   removeWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.removeWorkspace})}),
+  reorderWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.reorderWorkspace})}),
   removeTabs: clientFactory.define({contract: createCommandContract({input: inputs.removeTabs})}),
 });
 export const nextPosition = (rows: {position: string}[]) =>

@@ -433,7 +433,8 @@ async function start() {
           closeTab={controller.closeTab} clearTemporary={controller.clearTemporaryTabs} removeFolder={controller.removeFolder} createFolder={controller.createFolder} updateFolder={controller.updateFolder} report={report} renderTab={renderTabRow}/>
         <Show when={__FACTORY_DEV__}><CaptureWidget context={() => {const tab = selection().native.find(t => t.local && t.active); return tab ? `Hydra browser: ${tab.title} (${tab.url})` : 'Hydra browser shell';}}/></Show>
         <WorkspaceBar workspaces={workspaces.data() || []} currentId={selection().workspaceId} swipe={swipe.state()}
-          select={id => act(() => controller.selectWorkspace(id))} create={() => edit('create')} edit={workspace => edit('rename', workspace)} remove={remove}/>
+          select={id => act(() => controller.selectWorkspace(id))} create={() => edit('create')} edit={workspace => edit('rename', workspace)} remove={remove}
+          reorder={(id, beforeId) => {setError(''); return controller.reorderWorkspace(id, beforeId).catch(error => {report(error); throw error;});}}/>
       </aside>
       {/* Mid-swipe, the target workspace's sidebar fades in over the current one (read-only). */}
       <Show when={swipe.state()?.targetId} keyed>{id => <aside class="sidebar sidebar-swipe-preview" inert aria-hidden="true" style={{opacity: String(swipe.state()?.progress ?? 0)}}>

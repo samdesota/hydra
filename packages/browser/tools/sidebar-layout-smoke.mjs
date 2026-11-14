@@ -232,7 +232,46 @@ try {
     await until('tile hosts the extension button', () => evaluate(`!!${element(`.favorite-tile[data-drag-id="${favoriteId}"] webui-browser-extension`)}`));
     assert.equal(await evaluate(`${element('#hydra-sidebar-menu')}.matches(':popover-open')`), false, 'the menu steps aside for the drag');
     await away(); await screenshot('extension-favorite');
-    const tile = `.favorite-tile[data-drag-id="${favoriteId}"]`;
+    // Patch 0034: until the browser has sent every extension, a favorite extension keeps
+    // its tile and the menu says it is loading. Reload the shell with the bar's updates
+    // held back so that state is observable, then release them.
+    if (await evaluate(`'initialized' in ${element('#extensionsBar')}`)) {
+      await check('extensions still loading keep their favorites and say so in the menu', async () => {
+        assert.equal(await evaluate(`${element('#extensionsBar')}.hasAttribute('initialized')`), true, 'the bar reports the full list');
+        await cdp.send('Page.enable', {}, shell);
+        const {identifier} = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
+          const held = []; let release; window.__releaseExtensions = () => {release = true; held.splice(0).forEach(run => run());};
+          const define = customElements.define.bind(customElements);
+          customElements.define = (name, type, options) => {
+            if (name === 'webui-browser-extensions-bar') {
+              // Hold back new buttons and the reflected 'initialized' attribute the shell reads.
+              const added = type.prototype.actionsAddedOrUpdated, set = Element.prototype.setAttribute;
+              type.prototype.actionsAddedOrUpdated = function (...args) {release ? added.apply(this, args) : held.push(() => added.apply(this, args));};
+              type.prototype.setAttribute = function (name, value) {release || name !== 'initialized' ? set.call(this, name, value) : held.push(() => set.call(this, name, value));};
+            }
+            return define(name, type, options);
+          };
+        })()`}, shell);
+        await cdp.send('Page.reload', {}, shell);
+        await until('reloaded shell', () => evaluate("document.documentElement.dataset.hydraReady === 'true' && !!window.hydra && !!window.__releaseExtensions"));
+        await cdp.send('Page.removeScriptToEvaluateOnNewDocument', {identifier}, shell);
+        await until('placeholder tile', () => evaluate(`!!${element(`.favorite-tile[data-drag-id="${favoriteId}"] .extension-loading`)}`));
+        assert.equal(await evaluate(`!!${element('webui-browser-extension')}`), false, 'no extension has arrived yet');
+        await away(); await screenshot('extension-favorite-loading');
+        await click('.sidebar-menu-trigger');
+        await until('menu open', () => evaluate(`${element('#hydra-sidebar-menu')}.matches(':popover-open')`));
+        assert.equal(await evaluate(`${element('#hydra-sidebar-menu .sidebar-menu-note')}.textContent`), 'Loading extensions…');
+        await screenshot('menu-loading');
+        await evaluate(`${element('#hydra-sidebar-menu')}.hidePopover()`);
+        await evaluate('window.__releaseExtensions()');
+        await until('tile hosts the extension again', () => evaluate(`!!${element(`.favorite-tile[data-drag-id="${favoriteId}"] webui-browser-extension`)} && !${element('.extension-loading')}`));
+        await click('.sidebar-menu-trigger');
+        await until('menu loaded', () => evaluate(`${element('#hydra-sidebar-menu .sidebar-menu-note')}?.textContent === 'All extensions are in Favorites.'`));
+        await evaluate(`${element('#hydra-sidebar-menu')}.hidePopover()`);
+        await away(); await screenshot('extension-favorite-loaded');
+      });
+    } else {results.push({name: 'extensions loading state', skipped: true, reason: 'binary predates patch 0034'}); console.log('SKIP extensions loading state: binary predates patch 0034');}
+    const tile =`.favorite-tile[data-drag-id="${favoriteId}"]`;
     const popupTargets = async () => (await cdp.send('Target.getTargets')).targetInfos.filter(info =>
       info.type !== 'tab' && info.url === `chrome-extension://${extensionId}/popup.html`);
     await evaluate(`(() => {

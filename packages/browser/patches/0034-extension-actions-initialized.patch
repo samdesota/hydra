@@ -1,0 +1,123 @@
+--- a/chrome/browser/resources/webui_browser/extensions_bar.ts
++++ b/chrome/browser/resources/webui_browser/extensions_bar.ts
+@@ -36,10 +36,13 @@
+   static override get properties() {
+     return {
+       visible: {type: Boolean, reflect: true},
++      initialized: {type: Boolean, reflect: true},
+     };
+   }
+ 
+   accessor visible: boolean = false;
++  // Hydra: set once the browser has sent every action (or there are none).
++  accessor initialized: boolean = false;
+ 
+   private callbackRouter: PageCallbackRouter = new PageCallbackRouter();
+   private handler: PageHandlerRemote = new PageHandlerRemote();
+@@ -81,6 +84,9 @@
+         this.actionRemoved.bind(this));
+     this.callbackRouter.actionPoppedOut.addListener(
+         this.actionPoppedOut.bind(this));
++    this.callbackRouter.actionsInitialized.addListener(() => {
++      this.initialized = true;
++    });
+   }
+ 
+   protected override firstUpdated() {
+--- a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc
++++ b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc
+@@ -197,6 +197,18 @@
+               : nullptr) {
+   CreateActions();
+   observe_actions_.Observe(&model_.get());
++  // Hydra: at startup the page can bind and extensions can load before the
++  // window has a tab; NotifyOfAllActions() skips that update, so send it once
++  // a tab becomes active.
++  active_tab_subscription_ = browser.RegisterActiveTabDidChange(
++      base::BindRepeating(
++          [](WebUIToolbarExtensionsContainer* container,
++             BrowserWindowInterface*) {
++            if (container->page_ && !container->page_initialized_) {
++              container->NotifyOfAllActions();
++            }
++          },
++          base::Unretained(this)));
+ }
+ 
+ WebUIToolbarExtensionsContainer::~WebUIToolbarExtensionsContainer() {
+@@ -435,6 +447,7 @@
+   receiver_.Bind(std::move(receiver));
+   page_.reset();
+   page_.Bind(std::move(page));
++  page_initialized_ = false;
+   if (push_icon_table_updates_) {
+     page_->ActionsAddedOrUpdated(
+         icon_table_->GetFullState(),
+@@ -448,6 +461,7 @@
+     return;
+   }
+   if (actions_.empty()) {
++    MaybeNotifyPageInitialized();
+     return;
+   }
+ 
+@@ -474,6 +488,16 @@
+     observer_->OnActionsAddedOrUpdated(std::move(icon_updates),
+                                        std::move(updates));
+   }
++  MaybeNotifyPageInitialized();
++}
++
++void WebUIToolbarExtensionsContainer::MaybeNotifyPageInitialized() {
++  // Before the model initializes, an empty list only means "not loaded yet".
++  if (!page_ || page_initialized_ || !model_->actions_initialized()) {
++    return;
++  }
++  page_initialized_ = true;
++  page_->ActionsInitialized();
+ }
+ 
+ void WebUIToolbarExtensionsContainer::NotifyOfOneAction(
+--- a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h
++++ b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h
+@@ -8,6 +8,7 @@
+ #include <map>
+ #include <string_view>
+ 
++#include "base/callback_list.h"
+ #include "base/gtest_prod_util.h"
+ #include "base/observer_list_types.h"
+ #include "base/scoped_observation.h"
+@@ -102,6 +103,8 @@
+             mojo::PendingReceiver<extensions_bar::mojom::PageHandler> receiver);
+ 
+   void NotifyOfAllActions();
++  // Hydra: tells the page the full action list was delivered, once per page.
++  void MaybeNotifyPageInitialized();
+   void NotifyOfOneAction(const ToolbarActionsModel::ActionId& action_id);
+ 
+   // Returns the ElementIdentifier for the extension button with
+@@ -193,6 +196,11 @@
+                                       ui::TrackedElement* unused_anchor);
+ 
+   std::vector<AnchoredWidget> anchored_widgets_;
++
++  // Hydra: whether the bound page has been sent ActionsInitialized().
++  bool page_initialized_ = false;
++  // Hydra: retries a full update that had no active tab to describe actions with.
++  base::CallbackListSubscription active_tab_subscription_;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_WEBUI_WEBUI_TOOLBAR_WEBUI_TOOLBAR_EXTENSIONS_CONTAINER_H_
+--- a/components/browser_apis/ui_controllers/toolbar/extensions_bar.mojom
++++ b/components/browser_apis/ui_controllers/toolbar/extensions_bar.mojom
+@@ -77,4 +77,9 @@
+   //
+   // There will also be an ActionsAddedOrUpdated before this message.
+   ActionPoppedOut() => ();
++
++  // Hydra: the full action list has been delivered once the profile's
++  // extensions have loaded, so the page can tell "still loading" from "none
++  // installed". Sent again after the page reconnects.
++  ActionsInitialized();
+ };

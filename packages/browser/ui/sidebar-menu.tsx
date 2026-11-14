@@ -31,7 +31,7 @@ export function SidebarMenu(props: {
         }
       }}>
       <p class="sidebar-menu-heading">Extensions</p>
-      <Show when={rest().length} fallback={<p class="sidebar-menu-note">{props.extensions.actions().length ? 'All extensions are in Favorites.' : 'No extensions installed.'}</p>}>
+      <Show when={rest().length} fallback={<p class="sidebar-menu-note">{!props.extensions.ready() ? 'Loading extensions…' : props.extensions.actions().length ? 'All extensions are in Favorites.' : 'No extensions installed.'}</p>}>
         <For each={rest()}>{action => <div class="sidebar-menu-extension" data-drag-id={action.id} data-drag-surface="extensions"
           onPointerDown={event => props.drag.start(event, action.id)}
           on:contextmenu={{capture: true, handleEvent: (event: MouseEvent) => void props.extensionMenu.open(event, action.id, [{label: 'Add to favorites', run: () => props.favorite(action.id)}])}}>

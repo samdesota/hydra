@@ -351,13 +351,16 @@ export async function createController(
       const shifted = placed.tabs.filter((tab, index) => tab !== state.tabs[index]);
       const row: SavedTab = {id: crypto.randomUUID(), workspaceId: parent.workspaceId, url, title, parentTabId: parent.id, pane: placed.pane,
         temporary: isTemporary(parent) ? 1 : 0, position: nextPosition([...state.tabs, ...state.folders])};
-      await repository.client.dispatch('putTabs', [...shifted, row]);
-      if (focus) await select(row.id);
-      else {
-        const recent = history[row.workspaceId] ||= [];
-        recent.splice(selections[row.workspaceId] ? 1 : 0, 0, row.id);
-        remember();
-      }
+      opening.add(row.id); emit();
+      try {
+        await repository.client.dispatch('putTabs', [...shifted, row]);
+        if (focus) await select(row.id);
+        else {
+          const recent = history[row.workspaceId] ||= [];
+          recent.splice(selections[row.workspaceId] ? 1 : 0, 0, row.id);
+          remember();
+        }
+      } catch (error) { opening.delete(row.id); throw error; }
       return row;
     }),
     // Web tabs load through the native API when live; others load when shown.

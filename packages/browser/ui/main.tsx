@@ -1,13 +1,13 @@
 import {stackId, stackPanes, visibleInPane} from './panes';
 import {agentLayoutCommands, startAgentLayoutHost} from './agent-layout';
-import {agentBrowserCommands, createBrowserControlState, createPermissionQueue, isBrowserCommand} from './agent-browser';
+import {agentBrowserCommands, createBrowserControlState, createPermissionQueue, isBrowserCommand, shellToken, type AppTabs} from './agent-browser';
 import {AgentControlIcon, AgentControlPill, AgentPermissionDialog} from './agent-browser-ui';
 import {createTabAttention} from './tab-attention';
 import {createAgentActivity} from './agent-activity';
 import {createIntegrationViews} from './integrations';
 import {matchIntegrationTab} from '../../integrations/src/bundled';
 import {passageContent} from '../../epub/src/model';
-import {AppFrame, type AppEvents} from '../../app-kit/src/frame';
+import {AppFrame, type AppEvents, type AppFrameControl} from '../../app-kit/src/frame';
 import {appIdFromUrl, appUrl, parseAppUrl} from '../../app-kit/src/tabs';
 import {boardRpc} from '../../whiteboard/src/bridge';
 import type {Installed} from './apps-panel';
@@ -145,9 +145,14 @@ async function start() {
   // Agents also ask here to describe, load and open tabs they control, and for the user's permission.
   const agentWorker = loadTimeData.valueExists('hydraAgentWorker') && loadTimeData.getBoolean('hydraAgentWorker');
   const browserPermissions = createPermissionQueue();
+  // App tab views live in the Shell component; it installs them here once mounted.
+  let appTabs: AppTabs | undefined;
+  const appTabsUnavailable = () => Promise.reject(new Error('Hydra is still starting. Try again in a moment.'));
+  shellToken();
   if (agentWorker) {
     const layoutCommands = agentLayoutCommands(controller, () => repository.snapshot().tabs);
-    const browserCommands = agentBrowserCommands(controller, () => repository.snapshot().tabs, () => repository.snapshot().workspaces, browserPermissions.ask);
+    const browserCommands = agentBrowserCommands(controller, () => repository.snapshot().tabs, () => repository.snapshot().workspaces, browserPermissions.ask,
+      {control: tabId => appTabs ? appTabs.control(tabId) : appTabsUnavailable(), navigate: (tabId, route) => appTabs ? appTabs.navigate(tabId, route) : appTabsUnavailable()});
     startAgentLayoutHost((path, body) => agentTransport.request(path, body), appEvents, command => isBrowserCommand(command) ? browserCommands(command) : layoutCommands(command));
   }
   Object.defineProperty(window, 'hydra', {value: Object.freeze({...api, layout,
@@ -208,9 +213,11 @@ async function start() {
     // boards does not reload them. Keys include the app id so a changed app restarts.
     type KeptApp = {id: string; route?: string; onRoute: (route: string) => void; onName?: (name: string) => void; openLink: (url: string) => void};
     const appNames = new Map<string, string>();
+    // Agents controlling app tabs act through each running view's control.
+    const appControls = new Map<string, AppFrameControl>();
     const keptApps = createKeptViews<KeptApp>(parkedViews, (key, props) => <AppFrame id={props().id} route={props().route}
       onRoute={route => props().onRoute(route)} onName={name => {appNames.set(key, name); props().onName?.(name);}}
-      rpc={appRpc} events={appEvents} previewSource={appSource} openLink={url => props().openLink(url)}/>);
+      rpc={appRpc} events={appEvents} previewSource={appSource} openLink={url => props().openLink(url)} control={control => appControls.set(key, control)}/>);
     const keptApp = (key: string, props: KeptApp) => {
       // The app reports its name once on open; replay it to a remounted card.
       const name = appNames.get(key); if (name) props.onName?.(name);
@@ -225,7 +232,37 @@ async function start() {
         ...whiteboards.appCards().map(card => appCardKey(card.id, card.url))]);
       keptApps.retain(keys);
       for (const key of appNames.keys()) if (!keys.has(key)) appNames.delete(key);
+      for (const key of appControls.keys()) if (!keys.has(key)) appControls.delete(key);
     });
+    const appTabProps = (tabId: string, id: string): KeptApp => ({id, get route() {return appTab(tabId)?.route;}, onRoute: route => saveAppRoute(tabId, id, route),
+      openLink: url => act(() => controller.createTab(url, 'New tab', tabId))});
+    const appTabOf = (tabId: string) => {
+      const tab = repository.snapshot().tabs.find(row => row.id === tabId), id = tab && appIdFromUrl(tab.url);
+      if (!tab || !id) throw new Error('That tab is not an app tab.');
+      return {tab, id};
+    };
+    appTabs = {
+      async control(tabId) {
+        const {id} = appTabOf(tabId), key = appTabKey(tabId, id);
+        // An app tab the user has not opened yet starts parked, off screen.
+        keptApps.ensure(key, appTabProps(tabId, id));
+        // Wait until the app has rendered, not just connected, so the first
+        // snapshot is not of an empty page. A busy app gets 5 s past connecting.
+        let connected: number | undefined;
+        for (const started = Date.now(); Date.now() - started < 20_000; await new Promise(resolve => setTimeout(resolve, 100))) {
+          const control = appControls.get(key);
+          if (!control?.running()) continue;
+          connected ??= Date.now();
+          if (control.settled() || Date.now() - connected > 5000) return control;
+        }
+        throw new Error('The app did not start. Read apps_logs for its errors.');
+      },
+      async navigate(tabId, route) {
+        const {tab, id} = appTabOf(tabId);
+        await controller.replaceInternalUrl(tabId, appUrl(id, route), tab.title);
+      },
+    };
+    onCleanup(() => {appTabs = undefined;});
     const selectedAgent = () => agentIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
     async function openAgent(id: string, parentTabId: string | null = null, inSourcePane = false) {
       const existing = repository.snapshot().tabs.find(tab => agentIdFromUrl(tab.url) === id);
@@ -497,7 +534,7 @@ async function start() {
         return <Show when={internal()}><div class="pane-internal" style={{left: `calc(var(--hydra-sidebar) + (100% - var(--hydra-sidebar)) * ${paneOffsets(contentFractions())[index()] ?? 0})`, width: `calc((100% - var(--hydra-sidebar)) * ${contentFractions()[index()] ?? 0})`}}
           ref={element => element.addEventListener('pointerdown', () => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}, true)} onFocusIn={() => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}}>
           <Show when={row() && matchIntegrationTab(row()!.url) && row()!.url} keyed>{url => <div classList={{"integration-host": !boardIdFromUrl(url) && !agentIdFromUrl(url)}}>{views.tab(url)}</div>}</Show>
-          <Show when={appTab(tabId)?.id} keyed>{id => <div class="app-host"><div class="app-toolbar"><TabIcon url={appUrl(id)}/><strong>{installedApp(appUrl(id))?.manifest.name || 'App'}</strong><Button size="sm" variant="ghost" onClick={() => manageApp(appUrl(id))}>Manage app</Button></div><div class="app-view">{keptApp(appTabKey(tabId, id), {id, get route() {return appTab(tabId)?.route;}, onRoute: route => saveAppRoute(tabId, id, route), openLink: url => act(() => controller.createTab(url, 'New tab', tabId))})}</div></div>}</Show>
+          <Show when={appTab(tabId)?.id} keyed>{id => <div class="app-host"><div class="app-toolbar"><TabIcon url={appUrl(id)}/><strong>{installedApp(appUrl(id))?.manifest.name || 'App'}</strong><Show when={browserControl.get(tabId)}>{control => <AgentControlPill control={control()} stop={() => act(() => browserControl.release(tabId))}/>}</Show><Button size="sm" variant="ghost" onClick={() => manageApp(appUrl(id))}>Manage app</Button></div><div class="app-view">{keptApp(appTabKey(tabId, id), appTabProps(tabId, id))}</div></div>}</Show>
         </div></Show>;
       }}</For>
       <Show when={contentPanes().length > 1 && !drag.active()}><PaneResizer host={app} fractions={contentFractions()} resize={resizePanes}/></Show>

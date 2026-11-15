@@ -43,6 +43,7 @@ automatic restart/resume mechanism. Editing and testing do not publish changes.
 | `apps_validate` | `{workspaceId}` | Freeze, typecheck, build, run app tests, and check fresh/upgrade startup. |
 | `apps_preview` | `{workspaceId, validationId, operation?, input?, route?, width?, height?, theme?, target?, text?, key?}` | Render the candidate in Hydra’s hidden preview renderer (never shown; one stable preview per working copy): inspect, screenshot, click/type/press, or exercise its gateway, functions and streams. |
 | `apps_logs` | `{installationId \| workspaceId, target?, level?, since?, limit?}` | Recent console output and errors of a live app or a working copy’s preview; `target` is `frontend`, `backend` or `all`. |
+| `apps_eval` | `{installationId \| workspaceId, code, timeoutMs?, maxChars?, saveTo?}` | Runs JavaScript (an async body or one expression) against a live app's or preview's server with `db`, `hydb`, `tables`, `gateway`, `reads`, `call`, `assets`, `ai` and a captured `console` in scope; returns JSON, optionally saving the full result to an authorized folder. Agents ask before changing live data. |
 | `apps_apply` | `{workspaceId, validationId}` | Publish the unchanged validated candidate against its expected base. |
 | `apps_discard` | `{workspaceId}` | Remove the copy/preview and revoke access; keep the installation. |
 
@@ -81,6 +82,16 @@ UI operations report that the renderer is unavailable while backend operations
 still work.
 
 ### Logs
+
+Installed apps run Hydra's current bootstrap (`src/bootstrap.ts`: the app
+connection, agent actions and snapshots, console capture, links, forms and theme
+sync), not the copy in their package, so these update with Hydra. The worker
+build compiles it (`kit/bootstrap.js`), and the app service serves it to every
+package that records the same contract (`runtime.json`, written by the build).
+`src/contract.ts` defines exactly what app bundles may rely on. A package
+published before versioning has no `runtime.json`; it gets contract 1 stamped on
+first launch and an info line in its frontend log. Packages that record a
+different contract keep running their own bootstrap.
 
 `apps_logs` reads per-installation ring buffers (1000 entries) in the app service.
 Backend entries come from the app's server code: console output (attributed by

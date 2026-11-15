@@ -1,5 +1,6 @@
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {readFile} from 'node:fs/promises';
 import {createAppTools} from '../../app-kit/server/agent-tools.mjs';
 import {createWriteStream} from 'node:fs';
 import {createAppService} from '../../app-kit/server/service.ts';
@@ -34,11 +35,14 @@ const boardRequest = createBoardBridge(value => boardStore.request(value));
 const appEvents = process.env.HYDRA_APP_EVENTS_FD ? createWriteStream('', {fd: Number(process.env.HYDRA_APP_EVENTS_FD)}) : undefined;
 appEvents?.on('error', () => {void close();});
 const modelSettings = createModelSettings(store.directory);
+let hostBootstrap;
 // Apps reach the user's configured models through an OpenAI-compatible fetch.
 const apps = await createAppService(path.join(directory, 'apps'), event => {
   if (!appEvents) throw new Error('This browser needs the app subscription event bridge. Rebuild Hydra.');
   appEvents.write(JSON.stringify(event) + '\n');
-}, {ai: {fetch: createModelClient(modelSettings).fetch}});
+}, {ai: {fetch: createModelClient(modelSettings).fetch},
+  // Installed apps run Hydra's current bootstrap, built with this worker (app-kit/src/contract.ts).
+  bootstrap: () => hostBootstrap ||= readFile(new URL('./app-kit/bootstrap.js', import.meta.url), 'utf8').catch(error => {hostBootstrap = undefined; throw error;})});
 const appRequest = createBoardBridge(value => apps.request(value), '/apps');
 // Tab conversations change panes through the shell, woken over the same event pipe.
 const layoutHost = createLayoutHost(event => {
@@ -49,7 +53,7 @@ const layoutHost = createLayoutHost(event => {
 let cdp;
 const browserControl = await createBrowserControl({
   connect: () => process.env.HYDRA_CDP_FD ? (cdp ||= openCdpSocket(Number(process.env.HYDRA_CDP_FD))) : undefined,
-  host: layoutHost, title: async id => (await store.get(sessions, id))?.title || 'An agent', viewImage: imagePreview,
+  host: layoutHost, title: async id => (await store.get(sessions, id))?.title || 'An agent', viewImage: imagePreview, apps,
   outputDirectory: path.join(directory, 'browser'),
   notify: event => {if (!appEvents) throw new Error('This browser needs the app subscription event bridge. Rebuild Hydra.'); appEvents.write(JSON.stringify(event) + '\n');},
 });

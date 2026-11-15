@@ -6,6 +6,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {copySource} from '../server/source.mjs';
 import {manifestSchema} from '../src/protocol.ts';
+import {APP_CONTRACT} from '../src/contract.ts';
 import {createNativeAnalysis, copyNative, devOnlyImports, writeNativeRecord} from './dependencies.mjs';
 import {generateAppCss} from './css.mjs';
 
@@ -25,6 +26,13 @@ export function resolutionOptions(kitDirectory) {
 // npm packages are bundled into the frontend and server output. Server packages
 // with native code or install scripts (or depending on one) stay external and
 // are copied into the bundle's node_modules with their dependencies.
+/**
+ * Compiles Hydra's app bootstrap. Packages keep a copy, but Hydra serves its
+ * own current build to apps that speak the same contract (src/contract.ts).
+ */
+export async function buildBootstrap(kitDirectory, outfile) {
+  await build({...resolutionOptions(kitDirectory), entryPoints: [path.join(kitDirectory, 'src/bootstrap.ts')], outfile, bundle: true, platform: 'browser', format: 'iife', target: 'es2022', define: {'process.env.NODE_ENV': '"production"', 'process.env.HYOS_BOOT_TRACE': '"0"'}});
+}
 export async function buildApp(directory, options = {}) {
   const kitDirectory = options.kitDirectory || fileURLToPath(new URL('..', import.meta.url));
   const resolution = resolutionOptions(kitDirectory);
@@ -69,7 +77,8 @@ export async function buildApp(directory, options = {}) {
     dependencies.installed = await copyNative(directory, analysis, native, output);
     await writeNativeRecord(output, {packages: dependencies.native, installed: dependencies.installed, modules: process.versions.modules, platform: process.platform, arch: process.arch});
   }
-  await build({...resolution, entryPoints: [path.join(kitDirectory, 'src/bootstrap.ts')], outfile: path.join(output, 'bootstrap.js'), bundle: true, platform: 'browser', format: 'iife', target: 'es2022', define: {'process.env.NODE_ENV': '"production"', 'process.env.HYOS_BOOT_TRACE': '"0"'}});
+  await buildBootstrap(kitDirectory, path.join(output, 'bootstrap.js'));
+  await writeFile(path.join(output, 'runtime.json'), JSON.stringify({contract: APP_CONTRACT}));
   const title = manifest.name.replace(/[&<>"']/g, character => `&#${character.charCodeAt(0)};`);
   const css = await readFile(path.join(output, 'public/main.css')).then(() => '<link rel="stylesheet" href="/main.css">', () => '');
   await writeFile(path.join(output, 'public/index.html'), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>${css}</head><body><div id="root"></div><script type="module" src="/main.js"></script></body></html>`);

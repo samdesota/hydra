@@ -35,6 +35,9 @@ export async function prepareWorker(destination = path.join(root, '.local/agents
     await symlink(process.execPath, path.join(destination, 'node'));
     await symlink(path.join(root, 'node_modules'), path.join(destination, 'node_modules'));
   }
+  // Hydra serves this bootstrap to every installed app (app-kit/src/contract.ts).
+  const {buildBootstrap} = await import(pathToFileURL(path.join(root, 'packages/app-kit/tools/build.mjs')).href);
+  await buildBootstrap(kit, path.join(kit, 'bootstrap.js'));
   // Fail the build if the runtime dependency no longer ships its guide.
   await readAppGuides(kit);
   console.log('Browser agent runtime ready:', destination);

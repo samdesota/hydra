@@ -1,5 +1,7 @@
 import {mkdir, open, rm} from 'node:fs/promises';
 import path from 'node:path';
+import {format} from 'node:util';
+import vm from 'node:vm';
 import {hydb} from '@438d/hydb';
 import {openNodeStorage} from '@438d/hydb/node';
 import {hyapp} from '@438d/hyapp';
@@ -8,6 +10,18 @@ import type {AppAI, AppDefinition, FunctionContext} from './definition.ts';
 import {openAssets} from './assets.ts';
 import type {FunctionContract} from '../src/functions.ts';
 
+// Agent scripts (apps_eval) run as an async function body, or as one expression
+// whose value is returned. Synchronous work is bounded by `timeout` too.
+function compileScript(code: string) {
+  try {return new vm.Script(`(async () => (\n${code.trim().replace(/;+$/, '')}\n))()`, {filename: 'apps_eval.js'});}
+  catch {return new vm.Script(`(async () => {\n${code}\n})()`, {filename: 'apps_eval.js'});}
+}
+// HyDB keeps a schema's tables under its `hydb.schema` symbol (getSchemaDefinition is not exported).
+function schemaTables(schema: object) {
+  const key = Object.getOwnPropertySymbols(schema).find(symbol => symbol.description === 'hydb.schema');
+  return (key && (schema as Record<symbol, {tables?: Record<string, unknown>}>)[key]?.tables) || {};
+}
+const MAX_OUTPUT = 400, MAX_LINE = 4000;
 const unavailableAI: AppAI = {fetch: async () => new Response(JSON.stringify({error: {message: 'AI models are not available in this Hydra host.', type: 'unavailable'}}), {status: 503, headers: {'content-type': 'application/json'}})};
 // Only the browser-owned worker opens this runtime. There is no HTTP listener.
 export async function openApp(options: {manifest: AppManifest; definition: AppDefinition; directory: string; installationId: string; ai?: AppAI}) {
@@ -113,6 +127,50 @@ export async function openApp(options: {manifest: AppManifest; definition: AppDe
         if (operation === 'assets.read') {const {asset, bytes} = await assets.read(principal, input?.id); return {mimeType: asset.mimeType, data: bytes.toString('base64')};}
         if (operation === 'assets.remove') {await assets.remove(principal, input?.id); return null;}
         throw new Error('Unknown app operation');
+      },
+      /**
+       * Runs agent JavaScript with this app's server objects in scope: `db`
+       * (HyDB database, bypassing read policies), `hydb`, `tables`, `schema`,
+       * `gateway` (the app principal's policy-checked session), `reads`,
+       * `call(name, input)` for server functions, `assets`, `ai`, `principal`
+       * and a `console` whose output is returned. Code runs in a separate VM
+       * context of this worker; it is trusted like the agent's own shell.
+       */
+      async evaluate(code: string, settings: {timeout?: number; signal?: AbortSignal} = {}) {
+        if (closed) throw new Error('App is closed');
+        const timeout = settings.timeout ?? 30_000, output: string[] = [];
+        const write = (level: string) => (...args: unknown[]) => {
+          if (output.length === MAX_OUTPUT) output.push('…(further console output dropped)');
+          if (output.length > MAX_OUTPUT) return;
+          const line = format(...args);
+          output.push((level ? `[${level}] ` : '') + (line.length > MAX_LINE ? line.slice(0, MAX_LINE) + '…' : line));
+        };
+        const sandboxConsole = {log: write(''), info: write(''), debug: write('debug'), warn: write('warn'), error: write('error'), dir: write(''), table: write('')};
+        const script = compileScript(code);
+        const controller = new AbortController(), abort = () => controller.abort(settings.signal?.reason);
+        if (settings.signal?.aborted) abort(); else settings.signal?.addEventListener('abort', abort, {once: true});
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          return await run(controller.signal, async context => {
+            const call = async (name: string, input: unknown) => {
+              const {contract, handler} = lookup(name, false), parsed = parseInput(name, contract, input);
+              const result = await handler(context, parsed);
+              return contract.output ? contract.output.parse(result) : result ?? null;
+            };
+            const scope = vm.createContext({
+              db: database, hydb, schema: options.definition.schema, tables: schemaTables(options.definition.schema),
+              gateway: session, reads: options.definition.reads, call, assets: appAssets, ai, principal, signal: context.signal, console: sandboxConsole,
+              setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, structuredClone, URL, URLSearchParams, TextEncoder, TextDecoder, Buffer, AbortController, AbortSignal,
+            });
+            const running = Promise.resolve(script.runInContext(scope, {timeout}));
+            const stopped = new Promise<never>((_, reject) => {
+              timer = setTimeout(() => {const error = new Error(`Script did not finish within ${timeout} ms.`); reject(error); controller.abort(error);}, timeout);
+              context.signal.addEventListener('abort', () => reject(context.signal.reason instanceof Error ? context.signal.reason : new Error('Cancelled')), {once: true});
+            });
+            try {return {result: await Promise.race([running, stopped]), output};}
+            catch (error) {throw Object.assign(error instanceof Error ? error : new Error(String(error)), {output});}
+          });
+        } finally {clearTimeout(timer); settings.signal?.removeEventListener('abort', abort);}
       },
       async close() {if (closed) return; closed = true; for (const stop of subscriptions) stop(); for (const controller of running) controller.abort(new Error('App closed')); try {await database!.close();} finally {await release();}},
     };

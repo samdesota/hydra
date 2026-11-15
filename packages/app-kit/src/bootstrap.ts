@@ -21,7 +21,8 @@ addEventListener('message', function receive(event: MessageEvent) {
   port.onmessage = event => {
     if (event.data?.type !== 'preview-action') return forward.call(port, event);
     const {id, action} = event.data;
-    void Promise.resolve().then(() => runPreviewAction(action)).then(result => port.postMessage({type: 'preview-action-result', id, result}),
+    // Snapshots and probes carry the app's current route, which the host learns only after a debounce.
+    void Promise.resolve().then(() => runPreviewAction(action)).then(value => ['snapshot', 'probe'].includes(action?.type) && value ? {...value, route: connection.currentRoute()} : value).then(result => port.postMessage({type: 'preview-action-result', id, result}),
       (error: unknown) => port.postMessage({type: 'preview-action-result', id, error: error instanceof Error ? error.message : String(error)}));
   };
   reportPreview(window.hydraAppConnection!, () => port.postMessage({type: 'settled'}));

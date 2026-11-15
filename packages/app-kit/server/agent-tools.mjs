@@ -3,6 +3,7 @@ import path from 'node:path';
 import {homedir} from 'node:os';
 import {createHash, randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
+import {types} from 'node:util';
 import {parseWire, stringifyWire} from '@438d/hyapp/wire';
 import {z} from 'zod';
 import {appEmoji} from '../src/appearance.ts';
@@ -24,6 +25,8 @@ const definitions = [
     route: z.string().max(2048).optional(), width: z.number().int().min(240).max(1600).optional(), height: z.number().int().min(200).max(1600).optional(), theme: z.enum(['light', 'dark']).optional(), reset: z.boolean().optional(),
     target: z.string().min(1).max(500).optional(), text: z.string().max(10000).optional(), key: z.string().min(1).max(40).optional(), submit: z.boolean().optional(), screenshot: z.boolean().optional()})],
   ['logs', 'Read recent console output and errors of an app: the live installation (installationId) or this working copy’s hidden preview (workspaceId). target filters backend (server.ts: console, failed commands/functions, startup and migration errors), frontend (the app document: console and uncaught errors; live apps report only while a card or tab is open) or all. Pass the returned next as since to read only newer entries.', z.object({installationId: z.string().min(1).optional(), workspaceId: z.uuid().optional(), target: z.enum(['frontend', 'backend', 'all']).default('all'), level: z.enum(['debug', 'info', 'warn', 'error']).optional(), since: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(1000).default(200)}).strict().refine(value => Boolean(value.installationId) !== Boolean(value.workspaceId), 'Provide exactly one of installationId or workspaceId')],
+  ['eval', 'Run JavaScript on the server of a running app (a REPL): the live installation (installationId, the user’s real data) or this working copy’s preview (workspaceId). Use it to query and extract stored data, check what the UI shows against the database, or call server functions. The code is an async function body (use return) or a single expression, with in scope: db (the app’s HyDB database, bypassing read policies; e.g. db.fetch(hydb.query(tables.events).where(row => row.status.eq("review")).limit(50).many())), hydb, tables (schema tables by name), schema, gateway (policy-checked session: gateway.fetch(reads.<name>), gateway.dispatch(command, input)), reads, call(name, input) for server functions, assets, ai, principal and console (output is returned). Read model.ts/server.ts (apps_checkout) for table and column names. Results are JSON (Map/Set/BigInt/bytes converted) truncated to maxChars; saveTo writes the full result as JSON to an absolute file path in this conversation’s folders or app working copies, for large extractions. Read live data freely, but ask the user before changing or deleting live data (db.transact, gateway.dispatch, mutating functions). Stops after timeoutMs.', z.object({installationId: z.string().min(1).optional(), workspaceId: z.uuid().optional(), code: z.string().min(1).max(200_000),
+    timeoutMs: z.number().int().min(1000).max(300_000).default(30_000), maxChars: z.number().int().min(1000).max(400_000).default(40_000), saveTo: z.string().min(1).optional()}).strict().refine(value => Boolean(value.installationId) !== Boolean(value.workspaceId), 'Provide exactly one of installationId or workspaceId')],
   ['apply', 'Publish an unchanged validated working copy only if its installed base revision still matches. Preserve installation/card identity and current data. Failed migration restores data and code.', workspace.extend({validationId: z.uuid()})],
   ['discard', 'Delete this working copy and its disposable previews. Never deletes the installed app. End this provider turn if restartRequired; access is revoked on automatic resume.', workspace],
 ];
@@ -42,6 +45,20 @@ async function collectStream(call, input, signal, timeout = 120_000) {
   }
 }
 const reply = value => ({content: [{type: 'text', text: JSON.stringify(value)}]});
+// JSON for apps_eval results: Maps, Sets, BigInts and bytes become readable values.
+// Scripts run in their own VM realm, so test kinds with util.types, not instanceof.
+export function evalJson(value, space) {
+  const seen = new WeakSet();
+  return JSON.stringify(value === undefined ? null : value, (key, item) => {
+    if (typeof item === 'bigint') return item.toString();
+    if (types.isMap(item)) return Object.fromEntries([...item].map(([name, entry]) => [String(name), entry]));
+    if (types.isSet(item)) return [...item];
+    if (ArrayBuffer.isView(item) || types.isAnyArrayBuffer(item)) return `<${item.byteLength} bytes>`;
+    if (typeof item === 'function') return `<function ${item.name || 'anonymous'}>`;
+    if (item && typeof item === 'object') {if (seen.has(item)) return '<circular>'; seen.add(item);}
+    return item;
+  }, space);
+}
 const handoff = 'End this provider turn now. Hydra will resume this conversation with native editing access updated. Continue automatically; do not ask the user.';
 // `viewImage` turns a PNG data URL into a bounded MCP image ({image, description}).
 export function createAppTools({directory, kitDirectory, apps, readBoard, mutateCard, workspaceDirectory, viewImage}) {
@@ -131,6 +148,35 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
           }
           signal.throwIfAborted();
           return apps.request({type: 'update', id: args.installationId, ...(args.name !== undefined ? {name: args.name} : {}), ...(icon !== undefined ? {icon} : {})});
+        }
+        if (tool === 'eval') {
+          let id = args.installationId;
+          if (id) {if (!(await apps.request({type: 'list'})).some(app => app.id === id)) throw new Error('App installation not found');}
+          else {
+            id = previewOf(await load(args.workspaceId));
+            if (!id) throw new Error('This working copy has no preview yet. Validate it first.');
+          }
+          let saveTo;
+          if (args.saveTo) {
+            if (!path.isAbsolute(args.saveTo)) throw new Error('saveTo must be an absolute path');
+            const parent = await realpath(path.dirname(args.saveTo));
+            const roots = await Promise.all([...(runtime.folders || []), ...await Promise.all((await all()).map(editable))].map(folder => realpath(folder)));
+            if (!roots.some(root => parent === root || parent.startsWith(root + path.sep))) throw new Error('saveTo is outside this conversation’s authorized folders and app working copies');
+            saveTo = path.join(parent, path.basename(args.saveTo));
+          }
+          const started = Date.now();
+          try {
+            const {result, output} = await apps.evaluate(id, args.code, {timeout: args.timeoutMs, signal});
+            const json = evalJson(result, 2);
+            if (saveTo) await writeFile(saveTo, json);
+            const truncated = json.length > args.maxChars;
+            return {installationId: id, ...(args.workspaceId ? {preview: true} : {}), result: truncated ? json.slice(0, args.maxChars) : json, ...(truncated ? {truncated: true, totalChars: json.length} : {}),
+              ...(saveTo ? {savedTo: args.saveTo} : {}), ...(output.length ? {console: output} : {}), ms: Date.now() - started};
+          } catch (error) {
+            const failure = new Error(error?.stack?.split('\n').slice(0, 6).join('\n') || String(error));
+            if (error?.output?.length) failure.message += `\nConsole:\n${error.output.join('\n')}`;
+            throw failure;
+          }
         }
         if (tool === 'list') return {installed: await apps.request({type: 'list'}), workspaces: await Promise.all((await all()).map(describe))};
         if (tool === 'logs' && args.installationId) {
@@ -241,7 +287,7 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
         return {applied: true, ...installed, cardId: record.cardId, workspaceId: record.workspaceId, url: `hydra-app://${installed.id}`};
       }
       return {
-        toolset: {name: 'apps', guides: () => readAppGuides(kitDirectory), description: 'Create, check out, validate, preview and publish SolidJS apps with HyDB and assets.', instructions: 'Use apps_update to rename an installed app or set an emoji/image icon without changing app code or data. Use apps_list, then apps_create or apps_checkout. When restartRequired is returned, end this provider turn; Hydra resumes automatically with native editing access. Read and edit only the returned directory using your normal Read/Edit/Write or apply_patch tools. Read app.json, model.ts, server.ts and main.tsx first. Give every distinct screen a route with HydraRouter from @hydra/app-kit/router so Hydra restores it. Build the UI from @hydra/app-kit/ui components and layouts (see the UI kit guide section); they follow Hydra’s light/dark theme and fit narrow cards. Use <Input variant="minimal"> and <Select variant="minimal"> for search and filter fields in an ActionBar above tables and lists. Let Box, Stack, Row and CardGrid own padding and spacing, and style the app’s own elements with css() from @hydra/app-kit/css using Hydra’s tokens. Add npm packages with npm install <package> in the working copy and keep package.json and package-lock.json; Hydra already provides solid-js, @solidjs/router, zod, @438d/hydb, @438d/hyapp and @hydra/app-kit (including @hydra/app-kit/ui and the Panda CSS behind @hydra/app-kit/css), so never install those or another CSS framework. To use AI, call the user’s connected models from server functions with ai.fetch and the openai package (model "default"), streaming output through a streaming function; for other OpenRouter APIs such as Decisions, use @openrouter/sdk with ai.fetch as its fetcher; see the AI models guide section. Do not launch Hydra, run repository browser tests, or edit installed packages/data. Use apps_status to review your diff; apps_validate to typecheck/build/test frozen source and exercise fresh/upgrade startup on disposable data; apps_preview to render it in Hydra’s hidden preview renderer (inspect, screenshot, click/type/press) and exercise its backend — look at screenshots to check layout and spacing before publishing; apps_logs ({workspaceId} for the preview, {installationId} for a live app; target frontend|backend|all) for console output and errors; apps_apply with that validationId to publish. The preview is never shown to the user and is not placed on the whiteboard; apps_apply places the published app. Any edit requires revalidation. Preserve app identity, gateway contracts and existing migrations; append migrations for stored data changes. Preview/test data is never published. apps_discard removes a working copy, not the installed app.'},
+        toolset: {name: 'apps', guides: () => readAppGuides(kitDirectory), description: 'Create, check out, validate, preview and publish SolidJS apps with HyDB and assets.', instructions: 'Use apps_update to rename an installed app or set an emoji/image icon without changing app code or data. Use apps_list, then apps_create or apps_checkout. When restartRequired is returned, end this provider turn; Hydra resumes automatically with native editing access. Read and edit only the returned directory using your normal Read/Edit/Write or apply_patch tools. Read app.json, model.ts, server.ts and main.tsx first. Give every distinct screen a route with HydraRouter from @hydra/app-kit/router so Hydra restores it. Build the UI from @hydra/app-kit/ui components and layouts (see the UI kit guide section); they follow Hydra’s light/dark theme and fit narrow cards. Use <Input variant="minimal"> and <Select variant="minimal"> for search and filter fields in an ActionBar above tables and lists. Let Box, Stack, Row and CardGrid own padding and spacing, and style the app’s own elements with css() from @hydra/app-kit/css using Hydra’s tokens. Add npm packages with npm install <package> in the working copy and keep package.json and package-lock.json; Hydra already provides solid-js, @solidjs/router, zod, @438d/hydb, @438d/hyapp and @hydra/app-kit (including @hydra/app-kit/ui and the Panda CSS behind @hydra/app-kit/css), so never install those or another CSS framework. To use AI, call the user’s connected models from server functions with ai.fetch and the openai package (model "default"), streaming output through a streaming function; for other OpenRouter APIs such as Decisions, use @openrouter/sdk with ai.fetch as its fetcher; see the AI models guide section. Do not launch Hydra, run repository browser tests, or edit installed packages/data. Use apps_status to review your diff; apps_validate to typecheck/build/test frozen source and exercise fresh/upgrade startup on disposable data; apps_preview to render it in Hydra’s hidden preview renderer (inspect, screenshot, click/type/press) and exercise its backend — look at screenshots to check layout and spacing before publishing; apps_logs ({workspaceId} for the preview, {installationId} for a live app; target frontend|backend|all) for console output and errors; apps_eval ({installationId} for a live app, {workspaceId} for the preview) to run JavaScript against the app’s server and query its database — when investigating or fixing an app’s behavior, check the actual stored data with it rather than reasoning from code alone, and ask before changing live data; app tabs the user has open can be read and operated with the browser toolset; apps_apply with that validationId to publish. The preview is never shown to the user and is not placed on the whiteboard; apps_apply places the published app. Any edit requires revalidation. Preserve app identity, gateway contracts and existing migrations; append migrations for stored data changes. Preview/test data is never published. apps_discard removes a working copy, not the installed app.'},
         get restartRequested() {return pending;}, acknowledgeWorkspace() {pending = false;},
         async workspaceFolders() {return Promise.all((await all()).map(editable));},
         tools: definitions.map(([name, description, schema]) => ({name: 'apps_' + name, description, inputSchema: z.toJSONSchema(schema)})),

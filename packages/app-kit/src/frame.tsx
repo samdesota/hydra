@@ -11,8 +11,9 @@ export type AppEvents = (receive: (event: AppEvent) => void) => () => void;
 // `route` is the app's saved in-app route (from its tab or card URL). Route
 // changes reported by the app reach `onRoute` (debounced, flushed on close) so
 // the host can persist them; later `route` changes navigate the running app.
-/** Host-side control of a running app view, used by Hydra's hidden preview renderer. */
-export type AppFrameControl = {act(action: unknown): Promise<unknown>; frame(): HTMLIFrameElement | undefined};
+/** Host-side control of a running app view, used by Hydra's hidden preview renderer and by agents controlling app tabs. */
+// `settled` turns true once the connected app first reports a quiet DOM (it has rendered).
+export type AppFrameControl = {act(action: unknown): Promise<unknown>; frame(): HTMLIFrameElement | undefined; running(): boolean; settled(): boolean};
 export function AppFrame(props: {id: string; route?: string; onRoute?: (route: string) => void; onName?: (name: string) => void; rpc: AppRpc; events: AppEvents; previewSource: (code: string) => string; openLink?: (url: string) => void;
   onSettled?: () => void; control?: (control: AppFrameControl) => void}) {
   let disposed = false, capability: string | undefined, port: MessagePort | undefined, frame: HTMLIFrameElement | undefined, sentTheme = '';
@@ -47,11 +48,11 @@ export function AppFrame(props: {id: string; route?: string; onRoute?: (route: s
     if (route === currentRoute || pendingRoute) return;
     currentRoute = route; port?.postMessage({type: 'navigate', path: route});
   }, {defer: true}));
-  let initialized = false, loadGeneration = 0;
+  let initialized = false, loadGeneration = 0, rendered = false;
   const [failure, setFailure] = createSignal('');
   let actionSequence = 0;
   const actions = new Map<number, {resolve: (value: unknown) => void; reject: (error: Error) => void}>();
-  props.control?.({frame: () => frame, act(action) {
+  props.control?.({frame: () => frame, running: () => !!port && !disposed, settled: () => !!port && !disposed && rendered, act(action) {
     if (!port) return Promise.reject(new Error('The app is not running yet'));
     const id = ++actionSequence, target = port;
     return new Promise((resolve, reject) => {
@@ -98,7 +99,7 @@ export function AppFrame(props: {id: string; route?: string; onRoute?: (route: s
         if (initialized) {port?.close(); void props.rpc({type: 'close', capability: value.capability}); setFailure('The app navigated away. Reopen it to reconnect.'); return;}
         initialized = true;
         observeTheme(event.currentTarget);
-        port?.close(); const channel = new MessageChannel(); port = channel.port1;
+        port?.close(); const channel = new MessageChannel(); port = channel.port1; rendered = false;
         const bound = value.capability; let pending = 0;
         channel.port1.onmessage = async ({data}) => {
           if (data?.type === 'route') {
@@ -107,7 +108,7 @@ export function AppFrame(props: {id: string; route?: string; onRoute?: (route: s
             if (route) reportRoute(route);
             return;
           }
-          if (data?.type === 'settled') {if (!disposed) props.onSettled?.(); return;}
+          if (data?.type === 'settled') {rendered = true; if (!disposed) props.onSettled?.(); return;}
           if (data?.type === 'preview-action-result') {
             const entry = actions.get(data.id); actions.delete(data.id);
             if (entry) typeof data.error === 'string' ? entry.reject(new Error(data.error)) : entry.resolve(data.result);

@@ -28,7 +28,7 @@ async function fixture(t, packaged = false, options = {}) {
 }
 test('native edits remain private, validation is exact, previews are disposable, apply preserves data and card identity', async t => {
   const {call, context, apps, gateway, cards, builder, sessionId} = await fixture(t);
-  assert.equal(context.tools.length, 10); assert.ok(context.tools.every(tool => tool.inputSchema.type === 'object'), 'MCP requires object-root tool schemas'); assert.ok(!context.tools.some(t => /apps_(read|write|install)/.test(t.name)));
+  assert.equal(context.tools.length, 11); assert.ok(context.tools.every(tool => tool.inputSchema.type === 'object'), 'MCP requires object-root tool schemas'); assert.ok(!context.tools.some(t => /apps_(read|write|install)/.test(t.name)));
   const created = await call('create', {app: 'todos', name: 'Tasks'}), args = {workspaceId: created.workspaceId};
   assert.ok(created.restartRequired); assert.deepEqual(await context.workspaceFolders(), [created.directory]);
   assert.equal(context.restartRequested, true); context.acknowledgeWorkspace(); assert.equal(context.restartRequested, false);
@@ -259,4 +259,30 @@ test('a failed validation keeps the working copy preview and its logs, and drops
   assert.match(crashed.error, /startup crash/);
   assert.match(crashed.error, /about to crash/, crashed.error);
   assert.equal((await call('status', brokenArgs)).previewId, undefined);
+});
+
+test('apps_eval queries a live app’s database and its preview’s, saves large extractions, and reports errors', async t => {
+  const {call, gateway} = await fixture(t);
+  const created = await call('create', {app: 'evaluated', name: 'Evaluated'}), args = {workspaceId: created.workspaceId};
+  const valid = await call('validate', args);
+  // The preview has its own disposable data (publishing removes it).
+  const preview = await call('eval', {workspaceId: created.workspaceId, code: "call('noteStats', {})"});
+  assert.equal(preview.preview, true); assert.deepEqual(JSON.parse(preview.result), {notes: 0, words: 0});
+  const installed = await call('apply', {...args, validationId: valid.validationId});
+  const rows = Array.from({length: 40}, (_, index) => ({id: randomUUID(), title: `Note ${String(index).padStart(2, '0')}`, body: 'x'.repeat(200)}));
+  for (const row of rows) await gateway(installed.id, 'dispatch', {command: 'saveNote', input: row});
+  const live = await call('eval', {installationId: installed.id, code: "const notes = await db.fetch(hydb.query(tables.notes).many());\nconsole.log('rows', notes.length);\nreturn {count: notes.length, first: notes.map(note => note.title).sort()[0], ids: new Set(notes.slice(0, 1).map(note => note.id))};"});
+  assert.ok(!live.error, live.error);
+  assert.deepEqual(JSON.parse(live.result), {count: 40, first: 'Note 00', ids: [JSON.parse(live.result).ids[0]]});
+  assert.deepEqual(live.console, ['rows 40']);
+  // Large results are truncated; saveTo keeps the full extraction in an authorized folder.
+  const saveTo = path.join(created.directory, 'notes.json');
+  const big = await call('eval', {installationId: installed.id, code: 'db.fetch(hydb.query(tables.notes).many())', maxChars: 1000, saveTo});
+  assert.equal(big.truncated, true); assert.equal(big.result.length, 1000); assert.equal(big.savedTo, saveTo);
+  assert.equal(JSON.parse(await readFile(saveTo, 'utf8')).length, 40);
+  assert.match((await call('eval', {installationId: installed.id, code: '1', saveTo: path.join(tmpdir(), 'escape.json')})).error, /authorized folders/);
+  const failed = await call('eval', {installationId: installed.id, code: "console.log('partial'); return tables.missing.id"});
+  assert.match(failed.error, /TypeError/); assert.match(failed.error, /partial/);
+  assert.match((await call('eval', {installationId: 'app-missing', code: '1'})).error, /not found/);
+  assert.match((await call('eval', {code: '1'})).error, /exactly one/);
 });

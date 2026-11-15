@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdir, mkdtemp, readFile, rm} from 'node:fs/promises';
+import {cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {stringifyWire, parseWire} from '@438d/hyapp/wire';
 import {buildApp} from '../tools/build.mjs';
+import {APP_CONTRACT} from '../src/contract.ts';
 import {createAppService} from '../server/service.ts';
 import {createBoardBridge} from '../../whiteboard/server/bridge.ts';
 import {boardRpc} from '../../whiteboard/src/bridge.ts';
@@ -236,4 +237,43 @@ export default {...definition, functions: implementFunctions({
     assert.match(batch.error, /not being read/);
     assert.ok(batch.chunks.length < 25);
   } finally {streamLimits.bufferBytes = previous;}
+});
+
+test('apps run Hydra’s current bootstrap; packages from before versioning are stamped on first launch', async t => {
+  await mkdir(path.join(root, '.logs'), {recursive: true});
+  const directory = await mkdtemp(path.join(root, '.logs/app-bootstrap-'));
+  const services = [];
+  t.after(async () => {for (const service of services) await service.close(); await rm(directory, {recursive: true, force: true});});
+  const {output} = await buildApp(path.join(root, 'packages/app-kit/starter'));
+  assert.deepEqual(JSON.parse(await readFile(path.join(output, 'runtime.json'), 'utf8')), {contract: APP_CONTRACT}, 'new bundles record their contract');
+  // Bundles as earlier Hydra versions built them: their own bootstrap, no runtime.json.
+  const variant = async (name, runtime) => {
+    const copy = path.join(directory, name); await cp(output, copy, {recursive: true});
+    await writeFile(path.join(copy, 'bootstrap.js'), `/* ${name} package bootstrap */`);
+    if (runtime) await writeFile(path.join(copy, 'runtime.json'), JSON.stringify(runtime)); else await rm(path.join(copy, 'runtime.json'));
+    return copy;
+  };
+  const legacy = await variant('legacy'), current = await variant('current', {contract: APP_CONTRACT}), other = await variant('other', {contract: APP_CONTRACT + 1});
+  let failing = false;
+  const service = await createAppService(path.join(directory, 'profile'), () => {}, {bootstrap: async () => {if (failing) throw new Error('kit/bootstrap.js missing'); return '/* host bootstrap */';}});
+  services.push(service);
+  const install = async bundle => (await service.request({type: 'install', directory: bundle})).id;
+  const opened = async id => {const view = await service.request({type: 'open', id}); await service.request({type: 'close', capability: view.capability}); return view.bootstrap;};
+  const legacyId = await install(legacy), currentId = await install(current), otherId = await install(other);
+  assert.equal(await opened(legacyId), '/* host bootstrap */', 'a legacy app is upgraded on launch');
+  assert.equal(await opened(currentId), '/* host bootstrap */');
+  assert.equal(await opened(otherId), '/* other package bootstrap */', 'a package with another contract keeps its own');
+  const runtimes = await Promise.all((await readdir(path.join(directory, 'profile/packages'))).map(async revision => JSON.parse(await readFile(path.join(directory, 'profile/packages', revision, 'runtime.json'), 'utf8')).contract));
+  assert.deepEqual(runtimes.sort(), [APP_CONTRACT, APP_CONTRACT, APP_CONTRACT + 1], 'the legacy package was stamped with contract 1');
+  const notes = service.logs(legacyId, {target: 'frontend'}).entries;
+  assert.equal(notes.length, 1); assert.match(notes[0].message, /published before Hydra versioned its app bootstrap/);
+  assert.equal(await opened(legacyId), '/* host bootstrap */'); assert.equal(service.logs(legacyId, {target: 'frontend'}).entries.length, 1, 'stamped once');
+  failing = true;
+  assert.equal(await opened(currentId), '/* current package bootstrap */', 'falls back to the package copy if Hydra’s is unavailable');
+  assert.match(service.logs(currentId, {level: 'error'}).entries[0].message, /bootstrap is unavailable/);
+  // Without a host bootstrap (older workers, tests), apps run their own copy.
+  await service.close(); services.length = 0;
+  const plain = await createAppService(path.join(directory, 'profile')); services.push(plain);
+  const view = await plain.request({type: 'open', id: legacyId});
+  assert.equal(view.bootstrap, '/* legacy package bootstrap */');
 });

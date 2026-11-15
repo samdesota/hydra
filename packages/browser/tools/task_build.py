@@ -115,7 +115,13 @@ def main():
         profile.mkdir(parents=True, exist_ok=True)
         options = launch_command(worktree, executable)
         print('Launching task profile from the immutable native runtime (new native versions may need macOS validation)…', flush=True)
-        child = subprocess.Popen(options, cwd=worktree)
+        # Chromium's crashpad handlers daemonize and outlive the browser; if they inherited our
+        # stdout/stderr, Factory would keep seeing the action as running after the app quits.
+        log = worktree / '.local/factory-app.log'
+        print('Browser output:', log, flush=True)
+        with log.open('w') as output:
+            child = subprocess.Popen(options, cwd=worktree, stdin=subprocess.DEVNULL,
+                                     stdout=output, stderr=subprocess.STDOUT)
     try:
         prepare_task(repository, worktree, preview=args.estimate, allow_large=args.allow_large_build, on_ready=launch)
         return child.wait() if child else 0

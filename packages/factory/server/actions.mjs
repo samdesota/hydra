@@ -5,7 +5,7 @@ import {z} from 'zod';
 import {runQuery, sessionQuery} from '../src/model.ts';
 import {repoRoot} from './paths.mjs';
 const configSchema = z.object({actions: z.array(z.object({id: z.string().regex(/^[a-z0-9-]+$/), label: z.string().min(1).max(80), command: z.array(z.string().min(1)).min(1).max(100), cwd: z.string().default('.')})).max(30).default([])});
-export function createActionService(store, {repository = repoRoot} = {}) {
+export function createActionService(store, {repository = repoRoot, outputGraceMs = 1000} = {}) {
   const jobs = new Map(), starting = new Set(); let closed = false;
   async function config() {
     let raw;
@@ -60,7 +60,17 @@ export function createActionService(store, {repository = repoRoot} = {}) {
         const append = data => {job.output = (job.output + data.toString()).slice(-200000);};
         child.stdout.on('data', append); child.stderr.on('data', append);
         child.on('error', e => append(`\n${e.message}\n`));
-        job.done = new Promise(resolve => child.once('close', (code, sig) => {job.exitCode = code; job.state = code === 0 ? 'finished' : sig ? 'stopped' : 'failed'; resolve();}));
+        // Settle on exit, not 'close': detached descendants (e.g. Chromium's crashpad handler) can
+        // inherit stdout/stderr and keep the pipes open long after the action itself has exited.
+        job.done = new Promise(resolve => {
+          const settle = (code, sig) => {
+            if (job.state !== 'running') return;
+            job.exitCode = code; job.state = code === 0 ? 'finished' : sig || job.stopping ? 'stopped' : 'failed'; resolve();
+            const drain = setTimeout(() => {child.stdout.destroy(); child.stderr.destroy();}, outputGraceMs);
+            drain.unref(); child.once('close', () => clearTimeout(drain));
+          };
+          child.once('exit', settle); child.once('close', settle);
+        });
         jobs.set(key, job); return view(job);
       } finally {starting.delete(key);}
     },

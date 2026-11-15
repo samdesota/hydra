@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, writeFile, rm, symlink} from 'node:fs/promises';
+import {mkdtemp, mkdir, writeFile, readFile, rm, symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createActionService} from '../server/actions.mjs';
@@ -44,6 +44,20 @@ test('stop and shutdown terminate actions; removed configuration retains running
   await f.configure([{id:'server',label:'Server',command:[process.execPath,'-e','setInterval(()=>{},1000)']}]);
   await f.service.start(f.id,'server'); await f.service.close();
   assert.equal((await f.service.list(f.id))[0].state,'stopped');
+});
+test('actions settle when they exit even if a detached descendant keeps their output open', async t => {
+  const f = await fixture(t), pidFile = path.join(f.worktree, 'helper.pid');
+  // Mirrors Chromium's crashpad handler: a setsid'd helper inherits stdio and outlives the app.
+  const helper = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 30000)`;
+  const parent = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(helper)}], {detached: true, stdio: 'inherit'}).unref(); console.log('launched'); setTimeout(() => process.exit(0), 200)`;
+  t.after(async () => {try {process.kill(Number(await readFile(pidFile, 'utf8')));} catch {}});
+  await f.configure([{id: 'app', label: 'App', command: [process.execPath, '-e', parent]}]);
+  await f.service.start(f.id, 'app');
+  const row = await until(async () => {const [r] = await f.service.list(f.id); return r.state !== 'running' && r;});
+  assert.equal(row.state, 'finished'); assert.ok(row.output.includes('launched'));
+  process.kill(Number(await readFile(pidFile, 'utf8')), 0); // the helper really is still holding the pipe
+  await f.service.stop(f.id, 'app'); // stopping an exited action returns immediately
+  assert.equal((await f.service.list(f.id))[0].state, 'finished');
 });
 test('action config rejects escaping cwd, duplicate IDs and malformed JSON', async t => {
   const f=await fixture(t);

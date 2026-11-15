@@ -5,6 +5,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseWire, stringifyWire} from '@438d/hyapp/wire';
 import {z} from 'zod';
 import {identifier, manifestSchema, type AppManifest} from '../src/protocol.ts';
+import {APP_CONTRACT} from '../src/contract.ts';
 import {appIconSchema, appIconInput, type AppIcon, type AppAppearance} from '../src/appearance.ts';
 import {normalizeAppIcon} from './icon.ts';
 import {copySource} from './source.mjs';
@@ -27,6 +28,8 @@ const requestSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('previewHost.next')}).strict(),
   z.object({type: z.literal('previewHost.result'), id: z.uuid(), result: z.unknown().optional(), error: z.string().max(4000).optional()}).strict(),
 ]);
+// runtime.json in a package: the bootstrap contract its bundle was built for (src/contract.ts).
+const runtimeSchema = z.object({contract: z.number().int().min(1)}).passthrough();
 const logReport = z.object({entries: z.array(z.object({level: z.enum(['debug', 'info', 'warn', 'error']), message: z.string().max(8000), time: z.number().optional()}).strict()).max(50)}).strict();
 export type PreviewHostCommand = {app: string; route?: string; width?: number; height?: number; theme?: 'light' | 'dark'; reset?: boolean; capture?: boolean;
   act?: {type: 'click' | 'type' | 'press'; target?: string; text?: string; key?: string; submit?: boolean}};
@@ -36,7 +39,9 @@ type AppEventNotice = {capability?: string; subscription?: number; refresh?: boo
 // Streaming function limits. Output the app has not read yet is buffered here;
 // a stream whose reader stops draining it is stopped rather than growing forever.
 export const streamLimits = {perView: 8, bufferBytes: 4 * 1024 * 1024, maxDurationMs: 15 * 60 * 1000};
-export async function createAppService(directory: string, notify: (event: AppEventNotice) => void = () => {}, options: {ai?: AppAI; previewHostTimeouts?: {pickup: number; total: number}} = {}) {
+// `bootstrap` supplies Hydra's current app bootstrap (built with the worker).
+// Without it, every app runs the copy in its own package.
+export async function createAppService(directory: string, notify: (event: AppEventNotice) => void = () => {}, options: {ai?: AppAI; previewHostTimeouts?: {pickup: number; total: number}; bootstrap?: () => Promise<string>} = {}) {
   const records = new Map<string, z.infer<typeof recordSchema>>();
   const runtimes = new Map<string, Awaited<ReturnType<typeof openApp>>>();
   const capabilities = new Map<string, {id: string; touched: number}>();
@@ -115,6 +120,27 @@ export async function createAppService(directory: string, notify: (event: AppEve
     }
     return value;
   }
+  // App documents run Hydra's current bootstrap when their package speaks the
+  // same contract, so host-side behavior updates without republishing. A
+  // package from before versioning (no runtime.json) is stamped with contract
+  // 1 on its first launch: every bundle published so far relies only on that.
+  async function bootstrapFor(record: z.infer<typeof recordSchema>) {
+    const own = () => readFile(path.join(packagePath(record), 'bootstrap.js'), 'utf8');
+    if (!options.bootstrap) return own();
+    const file = path.join(packagePath(record), 'runtime.json');
+    let runtime = await readFile(file, 'utf8').then(text => runtimeSchema.parse(JSON.parse(text)), (error: any) => {if (error.code === 'ENOENT') return undefined; throw error;});
+    if (!runtime) {
+      runtime = {contract: 1, migratedAt: Date.now()};
+      await writeFile(file + '.tmp', JSON.stringify(runtime)); await rename(file + '.tmp', file);
+      logs.add(record.id, 'frontend', 'info', 'This app was published before Hydra versioned its app bootstrap. It now runs Hydra’s current bootstrap (contract 1); its code and data are unchanged.');
+    }
+    if (runtime.contract !== APP_CONTRACT) return own();
+    try {return await options.bootstrap();}
+    catch (error) {
+      logs.add(record.id, 'frontend', 'error', `Hydra’s app bootstrap is unavailable, so this app runs the copy it was published with: ${errorText(error)}`);
+      return own();
+    }
+  }
   let tail: Promise<unknown> = Promise.resolve(), closed = false;
   async function handle(value: unknown) {
     if (closed) throw new Error('App service is closed');
@@ -151,6 +177,9 @@ export async function createAppService(directory: string, notify: (event: AppEve
           await mkdir(path.dirname(path.join(destination, file)), {recursive: true});
           await writeFile(path.join(destination, file), bytes);
         }
+        // Bundles built before versioning have none; they are stamped on first launch.
+        const runtimeFile = await readFile(path.join(input.directory, 'runtime.json'), 'utf8').catch(error => {if (error.code === 'ENOENT') return undefined; throw error;});
+        if (runtimeFile !== undefined) await writeFile(path.join(destination, 'runtime.json'), JSON.stringify(runtimeSchema.parse(JSON.parse(runtimeFile))));
         if (await access(path.join(input.directory, 'source')).then(() => true, () => false)) await copySource(path.join(input.directory, 'source'), path.join(destination, 'source'));
         // Bundles with native npm packages carry them prebuilt; link host packages beside them.
         if (await access(path.join(input.directory, 'native.json')).then(() => true, () => false)) {
@@ -199,7 +228,7 @@ export async function createAppService(directory: string, notify: (event: AppEve
       await runtime(record); // Fail closed on migration errors before sending code.
       const [code, css] = await Promise.all(['main.js', 'main.css'].map(file => readFile(path.join(packagePath(record), 'public', file), 'utf8')));
       const capability = randomUUID(); capabilities.set(capability, {id: record.id, touched: Date.now()});
-      return {...publicRecord(record), code, css, capability, bootstrap: await readFile(path.join(packagePath(record), 'bootstrap.js'), 'utf8')};
+      return {...publicRecord(record), code, css, capability, bootstrap: await bootstrapFor(record)};
     }
     if (input.type === 'close') {revoke(input.capability); return null;}
     if (input.type === 'previewHost.next') {
@@ -373,6 +402,16 @@ export async function createAppService(directory: string, notify: (event: AppEve
       await rm(path.join(directory, 'instances', id), {recursive: true, force: true});
       await rm(packagePath(record), {recursive: true, force: true});
     });},
+    /**
+     * Runs agent-supplied JavaScript against an installation's running server
+     * (see openApp's evaluate). Host-only: the renderer RPC cannot reach it.
+     * Only startup waits in the request queue, so long scripts never block app views.
+     */
+    async evaluate(id: string, code: string, options: {timeout?: number; signal?: AbortSignal} = {}) {
+      const record = records.get(id); if (!record) throw new Error('App installation not found');
+      const host = await serial(() => runtime(record));
+      return logs.capture(id, () => host.evaluate(code, options));
+    },
     inspectPreview(id: string) {
       return [...previews.entries()].filter(([capability]) => capabilities.get(capability)?.id === id).map(([, report]) => report).sort((a, b) => b.updatedAt - a.updatedAt)[0];
     },

@@ -261,6 +261,22 @@ tab-layout queue, and reads `/browser-control/state` when the worker emits
 their toolbar (pulsing while an agent acts) whose **Stop** posts
 `/browser-control/release`.
 
+App tabs (`hydra-app://…`) are not browser pages: each app runs in a sandboxed
+frame inside the shell, so Playwright cannot reach it. `browser_control_tab` grants
+them like web tabs (`kind: "app"` in `browser_list_tabs`), and the page tools run
+through the shell's `browserApp` command instead (`server/browser-app.mjs`):
+snapshots are a compact outline of the visible page (headings, text runs and each
+control once, with refs like `e12` that click, type, hover and fill accept;
+about 6,000 characters at most, or one section via `target`), and actions return a
+short result rather than a new snapshot. These run in Hydra's current app
+bootstrap, which every installed app gets whenever it was published
+(`app-kit/src/contract.ts`); `browser_navigate` takes an in-app route; screenshots crop
+the shell window to the app frame, or use the hidden preview renderer when the tab
+is off screen; `browser_console_messages` reads the app's frontend log. An app tab
+the user never opened starts parked off screen. Agents query an app's stored data
+with `apps_eval` (app-kit), not by reading the screen. `npm run test:agent-app
+--workspace=@hydra/browser` covers this end to end.
+
 The worker loads Playwright only when an agent first uses a tab, so it never
 delays startup; tool definitions are stored in `server/browser-tools.json`.
 After upgrading `@playwright/mcp`, regenerate it with

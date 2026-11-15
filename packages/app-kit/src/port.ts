@@ -3,11 +3,13 @@ import type {AppManifest} from './protocol.ts';
 import type {AppConnection, AppRouteChannel, StreamBatch} from './client.ts';
 import {appRoute} from './tabs.ts';
 import {applyHostTheme} from './host-theme.ts';
-export function portConnection(port: MessagePort, manifest: AppManifest, installationId: string, initialRoute?: unknown): AppConnection & {navigate(path: unknown): void} {
+export function portConnection(port: MessagePort, manifest: AppManifest, installationId: string, initialRoute?: unknown): AppConnection & {navigate(path: unknown): void; currentRoute(): string} {
   let sequence = 0;
   const routeListeners = new Set<(path: string) => void>();
-  const route: AppRouteChannel = {initial: appRoute(initialRoute) || '/',
-    report(path) {const value = appRoute(path); if (value) port.postMessage({type: 'route', path: value});},
+  // The app's own latest route; the host learns it only after a debounce.
+  let current = appRoute(initialRoute) || '/';
+  const route: AppRouteChannel = {initial: current,
+    report(path) {const value = appRoute(path); if (value) {current = value; port.postMessage({type: 'route', path: value});}},
     follow(listener) {routeListeners.add(listener); return () => {routeListeners.delete(listener);};}};
   const navigate = (path: unknown) => {const value = appRoute(path); if (value) for (const listener of [...routeListeners]) listener(value);};
   const pending = new Map<number, {resolve: (value: unknown) => void; reject: (reason: Error) => void; timer: ReturnType<typeof setTimeout>}>();
@@ -27,7 +29,7 @@ export function portConnection(port: MessagePort, manifest: AppManifest, install
       try {entry.resolve(parseWire(event.data.value));} catch (error) {entry.reject(error as Error);}
     }
   };
-  const connection: AppConnection & {navigate(path: unknown): void} = {manifest, installationId, route, navigate,
+  const connection: AppConnection & {navigate(path: unknown): void; currentRoute(): string} = {manifest, installationId, route, navigate, currentRoute: () => current,
     subscribe(name, receive, onError) {
       const subscription = ++sequence;
       subscriptions.set(subscription, {receive, onError});

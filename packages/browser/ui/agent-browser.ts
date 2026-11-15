@@ -1,20 +1,27 @@
 import {createSignal, onCleanup} from 'solid-js';
 import {agentIdFromUrl} from '../../agents/src/tabs';
+import {appIdFromUrl, appRoute, parseAppUrl} from '../../app-kit/src/tabs';
 import {agentTabTarget} from './agent-layout';
 import type {SavedTab, Workspace} from './model';
+import type {AppFrameControl} from '../../app-kit/src/frame';
 import {stackPanes, type PanePlacement} from './panes';
 
 // Agents operate web tabs the user lets them control (packages/agents/server/
 // browser-control.mjs). The worker asks the shell, over the same queue as tab
 // layout commands, to describe tabs, ask the user for permission, load tabs
 // and open new ones. The shell shows which tabs are controlled and can stop it.
+// App tabs (hydra-app://) render inside the shell, not as browser pages, so
+// the worker drives them through `browserApp`: in-app actions over the app
+// frame's host channel, in-app navigation, and the frame's on-screen bounds.
 
 export type BrowserCommand =
   | {type: 'browserTabs'; sessionId: string}
   | {type: 'browserTab'; sessionId: string; tabId: string}
   | {type: 'browserPermission'; sessionId: string; tabId: string; agent: string; previous?: string}
   | {type: 'browserLoad'; sessionId: string; tabId: string}
-  | {type: 'browserOpen'; sessionId: string; url: string};
+  | {type: 'browserOpen'; sessionId: string; url: string}
+  | {type: 'browserApp'; sessionId: string; tabId: string; action: AppTabAction};
+export type AppTabAction = {type: 'act'; act: unknown} | {type: 'navigate'; route: string} | {type: 'frame'} | {type: 'info'};
 export const isBrowserCommand = (command: {type: string}): command is BrowserCommand => command.type.startsWith('browser');
 
 export const controllableUrl = (url: string) => /^(https?:|about:blank$)/.test(url);
@@ -33,19 +40,34 @@ export function createPermissionQueue() {
   return {ask, current};
 }
 
+/** The shell's running app views for app tabs. */
+export interface AppTabs {
+  /** Starts the tab's app view if it is not running and returns its control once the app is connected. */
+  control(tabId: string): Promise<AppFrameControl>;
+  navigate(tabId: string, route: string): Promise<void>;
+}
+
+/** Window identity, so the worker can find this shell among its DevTools targets. */
+export function shellToken() {
+  return document.documentElement.dataset.hydraShell ||= crypto.randomUUID();
+}
+
 interface Controller {
   ensureVisibleTabs(ids: string[]): Promise<void>;
   openInPane(url: string, title: string, sourceId: string, placement?: PanePlacement, options?: {focus?: boolean}): Promise<SavedTab | undefined>;
 }
 
-export function agentBrowserCommands(controller: Controller, tabs: () => SavedTab[], workspaces: () => Workspace[], ask: (request: PermissionRequest) => Promise<boolean>) {
+const isAppTab = (url: string) => !!appIdFromUrl(url);
+
+export function agentBrowserCommands(controller: Controller, tabs: () => SavedTab[], workspaces: () => Workspace[], ask: (request: PermissionRequest) => Promise<boolean>, apps?: AppTabs) {
   const conversation = (sessionId: string) => tabs().find(tab => agentIdFromUrl(tab.url) === sessionId);
   const stack = (sessionId: string) => {
     const self = conversation(sessionId);
     return new Set(self ? stackPanes(tabs(), self.id).flatMap(pane => pane.tabs.map(tab => tab.id)) : []);
   };
   const describe = (tab: SavedTab, members: Set<string>) => ({id: tab.id, title: tab.title, url: tab.url,
-    workspace: workspaces().find(row => row.id === tab.workspaceId)?.name || '', inStack: members.has(tab.id)});
+    workspace: workspaces().find(row => row.id === tab.workspaceId)?.name || '', inStack: members.has(tab.id),
+    ...(isAppTab(tab.url) ? {kind: 'app', installationId: appIdFromUrl(tab.url)} : {})});
   const find = (id: string) => {
     const tab = tabs().find(row => row.id === id);
     if (!tab) throw new Error('That tab no longer exists. Call browser_list_tabs for current tabs.');
@@ -54,7 +76,7 @@ export function agentBrowserCommands(controller: Controller, tabs: () => SavedTa
   return async function run(command: BrowserCommand) {
     if (command.type === 'browserTabs') {
       const members = stack(command.sessionId);
-      return {tabs: tabs().filter(tab => controllableUrl(tab.url)).slice(0, 300).map(tab => describe(tab, members))};
+      return {tabs: tabs().filter(tab => controllableUrl(tab.url) || (apps && isAppTab(tab.url))).slice(0, 300).map(tab => describe(tab, members))};
     }
     if (command.type === 'browserTab') return describe(find(command.tabId), stack(command.sessionId));
     if (command.type === 'browserPermission') {
@@ -62,7 +84,9 @@ export function agentBrowserCommands(controller: Controller, tabs: () => SavedTa
       return {allowed: await ask({agent: command.agent, previous: command.previous, tab: {title: tab.title || 'Untitled tab', url: tab.url}})};
     }
     if (command.type === 'browserLoad') {
-      if (!controllableUrl(find(command.tabId).url)) throw new Error('Only web pages can be controlled.');
+      const url = find(command.tabId).url;
+      if (apps && isAppTab(url)) {await apps.control(command.tabId); return {};}
+      if (!controllableUrl(url)) throw new Error('Only web pages and app tabs can be controlled.');
       await controller.ensureVisibleTabs([command.tabId]);
       return {};
     }
@@ -75,6 +99,27 @@ export function agentBrowserCommands(controller: Controller, tabs: () => SavedTa
       if (!row) throw new Error('Could not open the tab.');
       await controller.ensureVisibleTabs([row.id]);
       return {tabId: row.id};
+    }
+    if (command.type === 'browserApp') {
+      const tab = find(command.tabId);
+      if (!apps || !isAppTab(tab.url)) throw new Error('That tab is no longer an app tab.');
+      const action = command.action;
+      if (action.type === 'navigate') {
+        const route = appRoute(action.route);
+        if (!route) throw new Error('Give an in-app route such as /notes/42.');
+        await apps.navigate(command.tabId, route);
+        return {route};
+      }
+      const control = await apps.control(command.tabId);
+      const route = () => parseAppUrl(find(command.tabId).url)?.route || '/';
+      if (action.type === 'info') return {title: tab.title, route: route()};
+      if (action.type === 'frame') {
+        const frame = control.frame();
+        const rect = frame?.getBoundingClientRect();
+        const visible = !!frame && !!rect && rect.width > 0 && rect.height > 0 && frame.checkVisibility({visibilityProperty: true} as CheckVisibilityOptions);
+        return {shell: shellToken(), visible, route: route(), ...(rect ? {rect: {x: rect.x, y: rect.y, width: rect.width, height: rect.height}} : {})};
+      }
+      return {result: await control.act(action.act), route: route()};
     }
     throw new Error('Unknown browser command');
   };

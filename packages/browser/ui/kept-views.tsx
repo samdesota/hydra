@@ -69,6 +69,18 @@ export function createKeptViews<P>(parking: HTMLElement, render: (key: string, p
   }
   return {
     view,
+    /**
+     * Starts a view that has never been shown, parked at a default size, so
+     * agents can drive an app tab the user has not opened yet. When a slot
+     * shows it later, the running view moves there.
+     */
+    ensure(key: string, props: P) {
+      if (entries.has(key)) return;
+      const entry = create(key, props);
+      Object.assign(entry.container.style, {width: '1000px', height: '760px', visibility: 'hidden'});
+      entry.container.inert = true;
+      move(entry.container, parking);
+    },
     /** Disposes every view whose key is not in `keys` (its tab or card was closed). */
     retain(keys: ReadonlySet<string>) {for (const key of [...entries.keys()]) if (!keys.has(key)) remove(key);},
   };

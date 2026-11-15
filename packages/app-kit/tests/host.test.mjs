@@ -181,3 +181,24 @@ test('streaming functions validate chunks and output, abort on close, and receiv
   const withAI = await f.open({definition: {...definition, functions: implementFunctions(contracts, handlers)}, ai});
   assert.equal(await withAI.host.call('call', {name: 'aiStatus', input: {}}), 200);
 });
+test('evaluate runs agent scripts against the app server: database, gateway, functions, console, errors and timeouts', async t => {
+  const f = await fixture(t), a = await f.open();
+  const row = {id: randomUUID(), title: 'Query me', body: 'two words'};
+  await a.client.dispatch('saveNote', row);
+  // A single expression returns its value; HyDB queries read the database directly.
+  assert.deepEqual((await a.host.evaluate('db.fetch(hydb.query(tables.notes).many());')).result, [row]);
+  const body = await a.host.evaluate("const rows = await db.fetch(hydb.query(tables.notes).where(note => note.title.eq('Query me')).many());\nconsole.log('found', rows.length);\nreturn {titles: rows.map(note => note.title), stats: await call('noteStats', {})};");
+  // Objects created by the script belong to its VM realm; the agent tool serializes them as JSON.
+  assert.deepEqual(JSON.parse(JSON.stringify(body.result)), {titles: ['Query me'], stats: {notes: 1, words: 4}});
+  assert.deepEqual(body.output, ['found 1']);
+  // Writes go through the policy-checked gateway like the app's own commands.
+  await a.host.evaluate(`gateway.dispatch('deleteNote', {id: ${JSON.stringify(row.id)}})`);
+  assert.deepEqual(await a.client.fetch(noteQuery), []);
+  const failed = await a.host.evaluate("console.warn('before'); throw new Error('boom')").then(() => undefined, error => error);
+  assert.match(failed.message, /boom/); assert.deepEqual(failed.output, ['[warn] before']);
+  await assert.rejects(a.host.evaluate('new Promise(() => {})', {timeout: 200}), /within 200 ms/);
+  await assert.rejects(a.host.evaluate('for (;;) {}', {timeout: 200}), /timed out/i);
+  const abort = new AbortController(); setTimeout(() => abort.abort(new Error('stopped by user')), 50);
+  await assert.rejects(a.host.evaluate('new Promise(() => {})', {signal: abort.signal}), /stopped by user/);
+  assert.equal((await a.host.evaluate('typeof process + typeof require')).result, 'undefinedundefined', 'scripts get app objects, not the worker’s globals');
+});

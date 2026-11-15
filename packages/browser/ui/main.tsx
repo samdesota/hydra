@@ -1,5 +1,7 @@
 import {stackId, stackPanes, visibleInPane} from './panes';
 import {agentLayoutCommands, startAgentLayoutHost} from './agent-layout';
+import {agentBrowserCommands, createBrowserControlState, createPermissionQueue, isBrowserCommand} from './agent-browser';
+import {AgentControlIcon, AgentControlPill, AgentPermissionDialog} from './agent-browser-ui';
 import {createTabAttention} from './tab-attention';
 import {createAgentActivity} from './agent-activity';
 import {createIntegrationViews} from './integrations';
@@ -140,8 +142,14 @@ async function start() {
   });
   channel.onmessage = () => { void controller.reconcile().catch(report); };
   // Tab conversations open and read panes beside themselves through the agent worker.
-  if (loadTimeData.valueExists('hydraAgentWorker') && loadTimeData.getBoolean('hydraAgentWorker'))
-    startAgentLayoutHost((path, body) => agentTransport.request(path, body), appEvents, agentLayoutCommands(controller, () => repository.snapshot().tabs));
+  // Agents also ask here to describe, load and open tabs they control, and for the user's permission.
+  const agentWorker = loadTimeData.valueExists('hydraAgentWorker') && loadTimeData.getBoolean('hydraAgentWorker');
+  const browserPermissions = createPermissionQueue();
+  if (agentWorker) {
+    const layoutCommands = agentLayoutCommands(controller, () => repository.snapshot().tabs);
+    const browserCommands = agentBrowserCommands(controller, () => repository.snapshot().tabs, () => repository.snapshot().workspaces, browserPermissions.ask);
+    startAgentLayoutHost((path, body) => agentTransport.request(path, body), appEvents, command => isBrowserCommand(command) ? browserCommands(command) : layoutCommands(command));
+  }
   Object.defineProperty(window, 'hydra', {value: Object.freeze({...api, layout,
     apps: {request: appRpc}, workspaces: controller, whiteboards: {snapshot: whiteboards.snapshot, client: whiteboards.client, refresh: whiteboards.refresh, uploadFile: whiteboards.uploadFile, uploadBlob: whiteboards.uploadBlob, fileUrl: whiteboards.fileUrl, native: whiteboards.native, readFile: whiteboards.readFile, importBoard: whiteboards.importBoard}, database: {snapshot: repository.snapshot, client: repository.client},
   })});
@@ -168,6 +176,7 @@ async function start() {
   const sidebarLoaded = new Promise<void>(resolve => {markSidebarLoaded = resolve;});
   function Shell() {
     const activity = createAgentActivity(agentApi);
+    const browserControl = agentWorker ? createBrowserControlState((path, body) => agentTransport.request(path, body), appEvents) : {get: () => undefined, release: async () => {}};
     const tabSessions = (tab: SavedTab) => {
       const session = agentIdFromUrl(tab.url);
       if (session) return [session];
@@ -398,6 +407,8 @@ async function start() {
       <Button variant="ghost" class="tab-select" aria-current={selection().selectedId === tab().id ? 'page' : undefined}
         onClick={() => act(() => controller.selectTab(tab().id))}>
         {renderTabIcon(tab())}<span>{boardTitle(tab().url) || tab().title || 'New tab'}</span>
+        <Show when={browserControl.get(tab().id)}>{control => <span class="tab-agent-control" classList={{acting: control().acting}} role="img"
+          aria-label={`Controlled by ${control().agent}`} title={`Controlled by ${control().agent}`}><AgentControlIcon size={12}/></span>}</Show>
       </Button>
       <span class="tab-activity" classList={{working: tabWorking(tab()), unread: unread(tab().id)}}>
         <Show when={tabWorking(tab())}><span class="tab-working" role="img" aria-label="Agent is working" title="Agent is working"><span class="tab-working-ring"/></span></Show>
@@ -410,6 +421,7 @@ async function start() {
     }
     return <TabIconContext.Provider value={iconContext}>
       <ItemMoveDialog drag={drag} state={moveState}/>
+      <AgentPermissionDialog request={browserPermissions.current()}/>
       {extensionMenu.element}
       <span class="tab-reorder-announcement" role="status" aria-live="polite">{drag.announcement()}</span>
       <div class="shell-titlebar" aria-hidden="true"/>
@@ -419,7 +431,8 @@ async function start() {
             pane={id} parentId={activeParent()!.id} focused={panes().find(pane => pane.id === id)?.tabs.some(tab => tab.id === selection().selectedId)}
             tabs={panes().find(pane => pane.id === id)?.tabs || []} selectedId={paneSelected(id)} title={tab => boardTitle(tab.url) || tab.title || 'New tab'}
             split={(tabId, direction) => act(() => controller.splitTab(tabId, direction))} select={tabId => act(() => controller.selectTab(tabId))} close={tabId => act(() => controller.closeTab(tabId))} create={() => openNewTab(paneSelected(id), true)}/></Show>
-          <Show when={selection().native.find(tab => tab.local && tab.id === paneSelected(id))}>{tab => <NavigationBar search={searchAddresses} api={api.tabs} report={report} run={act} tab={tab()} focus={() => {if (selection().selectedId !== tab().id) act(() => controller.selectTab(tab().id));}}/>}</Show>
+          <Show when={selection().native.find(tab => tab.local && tab.id === paneSelected(id))}>{tab => <NavigationBar search={searchAddresses} api={api.tabs} report={report} run={act} tab={tab()} focus={() => {if (selection().selectedId !== tab().id) act(() => controller.selectTab(tab().id));}}
+            control={browserControl.get(tab().id) && <AgentControlPill control={browserControl.get(tab().id)!} stop={() => act(() => browserControl.release(tab().id))}/>}/>}</Show>
         </div>}</For>
       </div>
       <div class="sidebar-header" classList={{searching: searching()}}>

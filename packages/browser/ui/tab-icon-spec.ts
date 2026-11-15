@@ -18,7 +18,7 @@ export type TabIconSpec =
   | {type: 'web'; url: string};
 
 /** Icons for launcher actions that are not yet a tab. */
-export const actionIcons = {agent: 'layers', whiteboard: 'grid', search: 'search'} as const satisfies Record<string, IconName>;
+export const actionIcons = {agent: 'layers', whiteboard: 'grid', apps: 'puzzle', search: 'search'} as const satisfies Record<string, IconName>;
 
 /**
  * The profile's stored favicon for a page that has no live tab (history,

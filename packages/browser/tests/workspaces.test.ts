@@ -500,6 +500,18 @@ test('launcher distinguishes URLs, short searches, and multiword agent prompts',
   assert.equal(launcherResults('book', [], [integration])[0]?.title, 'A Book');
 });
 
+test('launcher offers the app manager and installed apps', async () => {
+  const {launcherResults} = await import('../ui/new-tab-model');
+  const apps = [{id: 'app-notes', manifest: {name: 'Notes', version: '1.2.0'}}, {id: 'app-timer', manifest: {name: 'Timer', version: '0.1.0'}}];
+  const empty = launcherResults('', [], [], 'Search the web', apps);
+  assert.deepEqual(empty.filter(r => r.kind === 'apps').map(r => r.title), ['Apps']);
+  assert.deepEqual(empty.filter(r => r.kind === 'app').map(r => r.url), ['hydra-app://app-notes', 'hydra-app://app-timer']);
+  assert.equal(launcherResults('app', [], [], 'Search the web', apps)[0]?.kind, 'apps');
+  const notes = launcherResults('note', [], [], 'Search the web', apps);
+  assert.deepEqual(notes.filter(r => r.kind === 'app' || r.kind === 'apps'), [{id: 'app:app-notes', kind: 'app', title: 'Notes', detail: 'App · 1.2.0', url: 'hydra-app://app-notes'}]);
+  assert.equal(notes[0]?.kind, 'app');
+});
+
 test('launcher deduplicates history and bookmarks and ignores email addresses as folder mentions', async () => {
   const {folderMention, launcherResults, latestFolders} = await import('../ui/new-tab-model');
   assert.deepEqual(folderMention('help @hyd', 9), {start: 5, end: 9, query: 'hyd'});

@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 import sys
 import subprocess
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -203,6 +204,26 @@ class TaskBuildTest(unittest.TestCase):
         with patch('task_build_clone.subprocess.check_output', return_value='Hydra.app/\n'):
             with self.assertRaisesRegex(RuntimeError, 'escapes'):
                 snapshot(self.repository, self.repository / 'unsafe')
+
+
+class TaskLaunchTest(unittest.TestCase):
+    def test_browser_output_goes_to_log_not_action_pipes(self):
+        # Daemonized helpers (crashpad) inherit the browser's stdio; it must not be Factory's pipe.
+        with tempfile.TemporaryDirectory() as directory:
+            worktree = Path(directory)
+            browser = worktree / 'browser'
+            browser.write_text('#!/bin/sh\necho browser says hi\n')
+            browser.chmod(0o755)
+            argv = ['task_build.py', '--repository', directory, '--worktree', directory, '--launch']
+            with patch.object(sys, 'argv', argv), patch('task_build.processes', return_value=[]), \
+                    patch('task_build.prepare_task', side_effect=lambda *a, on_ready, **k: on_ready(browser)), \
+                    patch('task_build.subprocess.Popen', wraps=subprocess.Popen) as spawn:
+                self.assertEqual(task_build.main(), 0)
+            options = spawn.call_args.kwargs
+            self.assertIs(options['stdin'], subprocess.DEVNULL)
+            self.assertIs(options['stderr'], subprocess.STDOUT)
+            self.assertNotIn(options['stdout'], (None, sys.stdout))
+            self.assertEqual((worktree / '.local/factory-app.log').read_text(), 'browser says hi\n')
 
 
 if __name__ == '__main__':

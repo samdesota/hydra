@@ -10,7 +10,7 @@ import {TabIcon} from './tab-icon';
 import {actionIcons, storedFaviconUrl} from './tab-icon-spec';
 import {bundledIntegrations} from '../../integrations/src/bundled';
 import type {IntegrationLauncherResult} from '../../integrations/src/registry';
-import {folderMention, latestFolders, launcherResults, type LauncherResult, type Suggestion} from './new-tab-model';
+import {folderMention, latestFolders, launcherResults, type LauncherApp, type LauncherResult, type Suggestion} from './new-tab-model';
 
 type Provider = {id: string; name: string; models: {id: string; name: string; default?: boolean}[]};
 const basename = (path: string) => path.split('/').filter(Boolean).at(-1) || path;
@@ -20,6 +20,8 @@ export function NewTabPopup(props: {
   search: (query: string) => Promise<Suggestion[]>;
   navigate: (url: string, title?: string) => Promise<unknown>;
   whiteboard: () => Promise<unknown>;
+  apps: LauncherApp[];
+  manageApps: () => void;
   agent: (id: string) => Promise<unknown>;
   close: () => void;
 }) {
@@ -40,7 +42,7 @@ export function NewTabPopup(props: {
   const mention = () => folderMention(query(), caret());
   const recentFolders = () => [...new Set(recent().flatMap(s => s.folders))].filter(f => !folders().includes(f));
   const matchingFolders = () => recentFolders().filter(f => f.toLowerCase().includes(mention()?.query.toLowerCase() || ''));
-  const rows = createMemo(() => launcherResults(query(), suggestions(), integrationResults(), searchLabel()));
+  const rows = createMemo(() => launcherResults(query(), suggestions(), integrationResults(), searchLabel(), props.apps));
   const ids = () => mention() ? [...matchingFolders().map(f => `folder:${f}`), 'browse'] : rows().map(r => r.id);
   const selected = () => ids().includes(active()) ? active() : ids()[0];
   createEffect(() => {
@@ -117,6 +119,7 @@ export function NewTabPopup(props: {
     setBusy(true);
     try {
       if (row.kind === 'whiteboard') await props.whiteboard();
+      else if (row.kind === 'apps') props.manageApps();
       else if (row.kind === 'agent' && !query().trim()) await props.agent(sessionId);
       else if (row.kind === 'agent') {
         const choice = selectedModel()!;
@@ -131,7 +134,7 @@ export function NewTabPopup(props: {
         if (disposed) return;
         if (!search) throw new Error('No search provider is available.');
         await props.navigate(search.url);
-      } else if (row.url) await props.navigate(row.url, row.kind === 'integration' ? row.title : undefined);
+      } else if (row.url) await props.navigate(row.url, row.kind === 'integration' || row.kind === 'app' ? row.title : undefined);
       props.close();
     } catch (cause) {setError(String(cause));} finally {setBusy(false);}
   }

@@ -1,9 +1,11 @@
 import type {IntegrationLauncherResult} from '../../integrations/src/registry';
 import {navigationUrl} from './navigation';
+import {appUrl} from '../../app-kit/src/tabs';
 import type {Session} from '../../agents/src/types';
 
 export type Suggestion = {kind: 'bookmark' | 'history' | 'search'; title: string; url: string};
-export type LauncherResult = {id: string; kind: Suggestion['kind'] | 'url' | 'agent' | 'whiteboard' | 'integration'; title: string; detail: string; url?: string};
+export type LauncherResult = {id: string; kind: Suggestion['kind'] | 'url' | 'agent' | 'whiteboard' | 'apps' | 'app' | 'integration'; title: string; detail: string; url?: string};
+export type LauncherApp = {id: string; manifest: {name: string; version: string}};
 
 // A single word is a search, unless it has the shape of an address. Do not
 // treat navigationUrl's permissive single-label hostname parsing as detection.
@@ -21,13 +23,17 @@ export function latestFolders(sessions: Session[]) {
   // The sessions endpoint orders by creation time, newest first.
   return [...(sessions[0]?.folders || [])];
 }
-export function launcherResults(input: string, suggestions: Suggestion[], integrations: IntegrationLauncherResult[] = [], searchLabel = 'Search the web'): LauncherResult[] {
+export function launcherResults(input: string, suggestions: Suggestion[], integrations: IntegrationLauncherResult[] = [], searchLabel = 'Search the web', apps: LauncherApp[] = []): LauncherResult[] {
   const query = input.trim(), url = address(query);
   const result: LauncherResult[] = [];
   if (url) result.push({id: 'url', kind: 'url', title: query, detail: 'Open website', url});
   const agent: LauncherResult = {id: 'agent', kind: 'agent', title: query ? `Ask agent: ${query}` : 'New agent', detail: 'Start an agent session'};
   if (query && agentIntent(query)) result.push(agent);
   if (!query || 'new whiteboard'.includes(query.toLowerCase())) result.push({id: 'whiteboard', kind: 'whiteboard', title: 'New whiteboard', detail: 'Create a blank canvas'});
+  const lower = query.toLowerCase();
+  if (!query || 'apps manage installed apps'.includes(lower)) result.push({id: 'apps', kind: 'apps', title: 'Apps', detail: 'Manage installed apps'});
+  for (const app of apps) if (!query || app.manifest.name.toLowerCase().includes(lower))
+    result.push({id: `app:${app.id}`, kind: 'app', title: app.manifest.name, detail: `App · ${app.manifest.version}`, url: appUrl(app.id)});
   result.push(...integrations.map(item => ({...item, kind: 'integration' as const})));
   const seen = new Set(url ? [url] : []);
   for (const row of suggestions) {

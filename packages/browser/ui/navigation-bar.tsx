@@ -1,6 +1,6 @@
 import {AddressBar} from './address-bar';
 import type {AddressSearch} from './address-results';
-import {createEffect, createSignal, onCleanup} from 'solid-js';
+import {createEffect, createSignal, onCleanup, type JSX} from 'solid-js';
 import {IconButton} from './design-system';
 import type {NativeTab} from './controller';
 import {type NavigationApi} from './navigation';
@@ -10,6 +10,8 @@ export function NavigationBar(props: {
   focus?: () => void;
   tab?: NativeTab; search: AddressSearch; api: NavigationApi; report: (error: unknown) => void;
   run: (action: () => Promise<void>) => void;
+  /** Shown when an agent controls this tab. */
+  control?: JSX.Element;
 }) {
   const [history, setHistory] = createSignal({canGoBack: false, canGoForward: false});
   let previousId: string | undefined;
@@ -30,7 +32,7 @@ export function NavigationBar(props: {
     const tab = props.tab;
     if (tab) props.run(() => props.api[action](tab.nativeId));
   }
-  return <nav onPointerDown={props.focus} class="navigation-bar" aria-label="Browser navigation" style={pageToolbarStyle(props.tab?.backgroundColor)}>
+  return <nav onPointerDown={props.focus} class="navigation-bar" classList={{'agent-controlled': !!props.control}} aria-label="Browser navigation" style={pageToolbarStyle(props.tab?.backgroundColor)}>
     <IconButton class="navigation-back" variant="ghost" size="sm" icon="arrow" label="Back"
       disabled={!props.tab || !history().canGoBack} onClick={() => navigate('back')}/>
     <IconButton variant="ghost" size="sm" icon="arrow" label="Forward"
@@ -39,6 +41,6 @@ export function NavigationBar(props: {
       disabled={!props.tab} onClick={() => navigate('reload')}/>
     <AddressBar display="url" identity={props.tab?.nativeId} url={props.tab?.url || ''} title={props.tab?.title} label="Address"
       disabled={!props.tab} search={props.search} navigate={url => props.tab ? props.api.navigate(props.tab.nativeId, url) : Promise.resolve()}/>
-
+    {props.control}
   </nav>;
 }

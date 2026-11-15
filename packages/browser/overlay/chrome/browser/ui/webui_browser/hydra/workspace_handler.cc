@@ -10,6 +10,14 @@
 #include "chrome/browser/ui/webui_browser/hydra/dev_resources.h"
 
 #include "base/functional/bind.h"
+#include <sys/socket.h>
+#include <unistd.h>
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/memory/ref_counted.h"
+#include "base/posix/eintr_wrapper.h"
+#include "base/task/bind_post_task.h"
+#include "content/public/browser/devtools_agent_host.h"
 #include "base/command_line.h"
 #include "base/files/file_util.h"
 #include "base/strings/string_util.h"
@@ -41,8 +49,9 @@
 
 namespace hydra {
 AgentWorker::AgentWorker(base::FilePath profile,
-                         base::RepeatingCallback<void(std::string)> event)
-    : profile_(std::move(profile)), event_(std::move(event)) {}
+                         base::RepeatingCallback<void(std::string)> event,
+                         base::RepeatingCallback<void(base::ScopedFD)> devtools)
+    : profile_(std::move(profile)), event_(std::move(event)), devtools_(std::move(devtools)) {}
 AgentWorker::~AgentWorker() { Stop(); }
 AgentWorkerOwner::AgentWorkerOwner(Profile* profile) : profile_(profile) {
   worker = base::SequenceBound<AgentWorker>(
@@ -56,9 +65,105 @@ AgentWorkerOwner::AgentWorkerOwner(Profile* profile) : profile_(profile) {
             if (event.find("\"previewHost\"") != std::string::npos)
               WakeAppPreviewHost(owner->profile_);
             owner->events.Notify(event);
+          }, weak_factory_.GetWeakPtr())),
+      base::BindPostTaskToCurrentDefault(base::BindRepeating(
+          [](base::WeakPtr<AgentWorkerOwner> owner, base::ScopedFD socket) {
+            if (owner) owner->devtools_ = std::make_unique<AgentDevTools>(std::move(socket));
           }, weak_factory_.GetWeakPtr())));
 }
 AgentWorkerOwner::~AgentWorkerOwner() = default;
+
+class AgentDevToolsChannel : public base::RefCountedThreadSafe<AgentDevToolsChannel> {
+ public:
+  explicit AgentDevToolsChannel(base::ScopedFD value);
+  base::ScopedFD fd;
+ private:
+  friend class base::RefCountedThreadSafe<AgentDevToolsChannel>;
+  ~AgentDevToolsChannel();
+};
+AgentDevToolsChannel::AgentDevToolsChannel(base::ScopedFD value) : fd(std::move(value)) {}
+AgentDevToolsChannel::~AgentDevToolsChannel() = default;
+namespace {
+void ReadDevTools(scoped_refptr<AgentDevToolsChannel> channel,
+                  base::RepeatingCallback<void(std::optional<std::string>)> receive) {
+  std::string pending;
+  char buffer[16384];
+  while (true) {
+    const ssize_t count = HANDLE_EINTR(read(channel->fd.get(), buffer, sizeof(buffer)));
+    if (count <= 0) break;
+    pending.append(buffer, count);
+    size_t end;
+    while ((end = pending.find('\0')) != std::string::npos) {
+      receive.Run(pending.substr(0, end));
+      pending.erase(0, end + 1);
+    }
+    if (pending.size() > 64 * 1024 * 1024) break;
+  }
+  receive.Run(std::nullopt);
+}
+void WriteDevTools(scoped_refptr<AgentDevToolsChannel> channel, std::string message) {
+  message.push_back('\0');
+  size_t offset = 0;
+  while (offset < message.size()) {
+    const std::string_view rest = std::string_view(message).substr(offset);
+    const ssize_t count = HANDLE_EINTR(write(channel->fd.get(), rest.data(), rest.size()));
+    if (count <= 0) return;
+    offset += count;
+  }
+}
+}  // namespace
+AgentDevTools::AgentDevTools(base::ScopedFD socket)
+    : channel_(base::MakeRefCounted<AgentDevToolsChannel>(std::move(socket))),
+      writer_(base::ThreadPool::CreateSequencedTaskRunner(
+          {base::MayBlock(), base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN})) {
+  host_ = content::DevToolsAgentHost::CreateForBrowser(
+      nullptr, content::DevToolsAgentHost::CreateServerSocketCallback());
+  host_->AttachClient(this);
+  base::ThreadPool::PostTask(FROM_HERE,
+      {base::MayBlock(), base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+      base::BindOnce(&ReadDevTools, channel_, base::BindPostTaskToCurrentDefault(
+          base::BindRepeating(&AgentDevTools::Receive, weak_factory_.GetWeakPtr()))));
+}
+AgentDevTools::~AgentDevTools() {
+  if (host_) host_->DetachClient(this);
+  // Unblocks the reader; the descriptor closes once both tasks release it.
+  shutdown(channel_->fd.get(), SHUT_RDWR);
+}
+void AgentDevTools::DispatchProtocolMessage(content::DevToolsAgentHost*,
+                                            base::span<const uint8_t> message) {
+  Send(std::string(message.begin(), message.end()));
+}
+void AgentDevTools::AgentHostClosed(content::DevToolsAgentHost*) { host_ = nullptr; }
+void AgentDevTools::Send(std::string message) {
+  writer_->PostTask(FROM_HERE, base::BindOnce(&WriteDevTools, channel_, std::move(message)));
+}
+void AgentDevTools::Receive(std::optional<std::string> message) {
+  if (!message) {
+    // The worker exited; drop the browser session until it restarts.
+    if (host_) host_->DetachClient(this);
+    host_ = nullptr;
+    return;
+  }
+  std::optional<base::DictValue> value = base::JSONReader::ReadDict(*message, base::JSON_PARSE_RFC);
+  const std::string* method = value ? value->FindString("method") : nullptr;
+  if (value && method && *method == "Hydra.listTabs" && !value->Find("sessionId")) {
+    base::ListValue tabs;
+    for (const auto& host : content::DevToolsAgentHost::GetOrCreateAll()) {
+      auto* contents = host->GetType() == content::DevToolsAgentHost::kTypePage ? host->GetWebContents() : nullptr;
+      if (!contents) continue;
+      const std::string tab = GetTabIdentity(contents);
+      // Only the primary main frame's page target represents the tab.
+      if (tab.empty() || content::DevToolsAgentHost::GetOrCreateFor(contents) != host) continue;
+      tabs.Append(base::DictValue().Set("tabId", tab).Set("targetId", host->GetId()));
+    }
+    base::DictValue response;
+    if (const base::Value* id = value->Find("id")) response.Set("id", id->Clone());
+    response.Set("result", base::DictValue().Set("tabs", std::move(tabs)));
+    Send(base::WriteJson(response).value_or("{}"));
+    return;
+  }
+  if (host_) host_->DispatchProtocolMessage(this, base::as_byte_span(*message));
+}
 namespace {
 // Uploads are staged for the agent worker, which imports them into the board's
 // file store. Keep in sync with packages/whiteboard/server/store.ts.

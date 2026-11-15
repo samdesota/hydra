@@ -6,7 +6,9 @@ import {createAppService} from '../../app-kit/server/service.ts';
 import {openBoardStore} from '../../whiteboard/server/store.ts';
 import {createBoardBridge} from '../../whiteboard/server/bridge.ts';
 import readline from 'node:readline';
-import {openStore} from './store.mjs';
+import {openStore, sessions} from './store.mjs';
+import {openCdpSocket} from './browser-cdp.mjs';
+import {createBrowserControl} from './browser-control.mjs';
 import {imagePreview} from './image-preview.mjs';
 import {createService} from './service.mjs';
 import {createRequests} from './requests.mjs';
@@ -43,10 +45,18 @@ const layoutHost = createLayoutHost(event => {
   if (!appEvents) throw new Error('This browser needs the app subscription event bridge. Rebuild Hydra.');
   appEvents.write(JSON.stringify(event) + '\n');
 });
+// Agents operate web tabs over Hydra's private DevTools socket, scoped per conversation.
+let cdp;
+const browserControl = await createBrowserControl({
+  connect: () => process.env.HYDRA_CDP_FD ? (cdp ||= openCdpSocket(Number(process.env.HYDRA_CDP_FD))) : undefined,
+  host: layoutHost, title: async id => (await store.get(sessions, id))?.title || 'An agent', viewImage: imagePreview,
+  outputDirectory: path.join(directory, 'browser'),
+  notify: event => {if (!appEvents) throw new Error('This browser needs the app subscription event bridge. Rebuild Hydra.'); appEvents.write(JSON.stringify(event) + '\n');},
+});
 const connectors = await createConnectors(store);
 const epubLibrary = await openAgentEpubLibrary(path.join(directory, 'epubs'));
 const appTools = createAppTools({directory: path.join(directory, 'apps'), kitDirectory: fileURLToPath(new URL('./app-kit', import.meta.url)), apps, readBoard: boardStore.readBoard, mutateCard: boardStore.mutateCard, viewImage: imagePreview});
-service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard, boardStore, connectors, [epubLibrary, appTools, createTabLayout(layoutHost)], process.env.HYDRA_AGENT_TITLES === 'off' ? undefined : configuredTitles(modelSettings));
+service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard, boardStore, connectors, [epubLibrary, appTools, createTabLayout(layoutHost), browserControl], process.env.HYDRA_AGENT_TITLES === 'off' ? undefined : configuredTitles(modelSettings));
 const request = createRequests(store, service, epubLibrary, modelSettings);
 let closing = false;
 async function close() {
@@ -54,7 +64,7 @@ async function close() {
   closing = true;
   const force = setTimeout(() => process.exit(0), 5000); force.unref();
   // Finish any accepted import/save before closing its durable storage.
-  await tail; await service.close(); await connectors.close(); await apps.close(); await boardStore.close(); await store.close(); process.exit(0);
+  await tail; await service.close(); await browserControl.close(); await connectors.close(); await apps.close(); await boardStore.close(); await store.close(); process.exit(0);
 }
 process.on('SIGTERM', close); process.on('SIGINT', close);
 process.stdout.on('error', close);
@@ -65,7 +75,7 @@ input.on('line', line => {
     try {
       if (line.length > 512 * 1024) throw new Error('Request too large.');
       const message = JSON.parse(line);
-      const result = await (typeof message.path === 'string' && message.path.startsWith('/whiteboards/') ? boardRequest(message) : typeof message.path === 'string' && message.path.startsWith('/apps/') ? appRequest(message) : typeof message.path === 'string' && message.path.startsWith('/layout-host/') ? layoutHost.request(message) : request(message));
+      const result = await (typeof message.path === 'string' && message.path.startsWith('/whiteboards/') ? boardRequest(message) : typeof message.path === 'string' && message.path.startsWith('/apps/') ? appRequest(message) : typeof message.path === 'string' && message.path.startsWith('/layout-host/') ? layoutHost.request(message) : typeof message.path === 'string' && message.path.startsWith('/browser-control/') ? browserControl.request(message) : request(message));
       process.stdout.write(JSON.stringify({result}) + '\n');
     } catch (error) {process.stdout.write(JSON.stringify({error: error.message}) + '\n');}
   });

@@ -52,6 +52,7 @@
     "test:subtabs": "node tools/subtabs-smoke.mjs",
     "test:split-panes": "node tools/split-panes-smoke.mjs",
     "test:agent-panes": "node tools/agent-panes-smoke.mjs",
+    "test:agent-browser": "node tools/agent-browser-smoke.mjs",
     "test:permissions": "node tools/permission-smoke.mjs",
     "test:tab-folders": "node tools/tab-folders-smoke.mjs",
     "test:tab-sections": "node tools/tab-sections-smoke.mjs",

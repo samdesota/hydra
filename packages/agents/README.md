@@ -229,6 +229,48 @@ answer controls and are never inferred to mean consent by their option labels.
 If the runtime emits requests sequentially, only already-pending requests can be
 listed or approved; Approve all does not authorize future requests.
 
+## Browser control
+
+Agents can operate the user's web tabs through the `browser` toolset
+(`server/browser-control.mjs`). `browser_control_tab({tabId})` grants control:
+tabs in the conversation's own stack (IDs from `read_tab_layout`) are granted
+immediately; any other tab (from `browser_list_tabs`) shows a permission prompt in
+the shell and the call waits for the answer. The page tools are
+[Playwright MCP](https://github.com/microsoft/playwright-mcp)'s
+(`browser_snapshot`, `browser_click`, `browser_type`, `browser_fill_form`,
+`browser_navigate`, `browser_take_screenshot`, …), each with a required `tabId`.
+Code evaluation, file upload, closing tabs and the browser are not exposed.
+`browser_release_tab` gives a tab back. Grants last until released, stopped by
+the user, the tab closes, or the worker restarts.
+
+Hydra gives the worker browser-wide DevTools over a private socket (`HYDRA_CDP_FD`,
+NUL-framed JSON; `browser/overlay/.../hydra/agent_devtools.h`); there is no
+debugging port. Its `Hydra.listTabs` method maps Hydra tab UUIDs to page target IDs.
+Each conversation's Playwright connects to its own relay (`server/browser-relay.mjs`)
+on a loopback WebSocket with an unguessable path. The relay uses a separate
+browser session, shows only granted pages, releases every other page immediately,
+never pauses the user's new tabs, and refuses or ignores profile-wide operations
+(cookies, downloads, permissions, windows, closing) and focus changes. Popups from
+a controlled page join the same grant; new tabs Playwright asks for open beside the
+conversation via the shell.
+
+The shell (`browser/ui/agent-browser.ts`) answers the worker's `browserTabs`,
+`browserTab`, `browserPermission`, `browserLoad` and `browserOpen` commands over the
+tab-layout queue, and reads `/browser-control/state` when the worker emits
+`{browserControl: true}`. Controlled tabs show a badge in the sidebar and a pill in
+their toolbar (pulsing while an agent acts) whose **Stop** posts
+`/browser-control/release`.
+
+The worker loads Playwright only when an agent first uses a tab, so it never
+delays startup; tool definitions are stored in `server/browser-tools.json`.
+After upgrading `@playwright/mcp`, regenerate it with
+`node packages/agents/tools/browser-tools.mjs` (a test fails while it is stale).
+
+`node --test tests/browser-control.test.mjs` covers the relay's scoping against a
+fake Chromium. `npm run test:agent-browser --workspace=@hydra/browser` runs a
+fixture agent end to end in headless Hydra; it needs a native build that includes
+`agent_devtools.h`.
+
 ## Tab conversations and split panes
 
 Conversations open in a tab (not on a whiteboard) get `read_tab_layout`,

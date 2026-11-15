@@ -28,6 +28,7 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/webui_browser/hydra/agent_devtools.h"
 
 namespace hydra {
 // One worker per browser profile, independent of tabs and shell reloads. All
@@ -35,7 +36,9 @@ namespace hydra {
 // private socket; Node treats EOF as shutdown and cancels its SDK children.
 class AgentWorker {
  public:
-  AgentWorker(base::FilePath profile, base::RepeatingCallback<void(std::string)> event);
+  // `devtools` receives the browser end of the worker's private DevTools socket.
+  AgentWorker(base::FilePath profile, base::RepeatingCallback<void(std::string)> event,
+              base::RepeatingCallback<void(base::ScopedFD)> devtools);
   ~AgentWorker();
   std::string Request(std::string request) {
     if (request.size() > 512 * 1024) return Error("Agent request is too large.");
@@ -97,6 +100,14 @@ class AgentWorker {
     base::ScopedFD event_parent(event_pair[0]), event_child(event_pair[1]);
     fcntl(event_parent.get(), F_SETFD, FD_CLOEXEC);
     fcntl(event_child.get(), F_SETFD, FD_CLOEXEC);
+    int devtools_pair[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, devtools_pair) != 0) return false;
+    base::ScopedFD devtools_parent(devtools_pair[0]), devtools_child(devtools_pair[1]);
+    fcntl(devtools_parent.get(), F_SETFD, FD_CLOEXEC);
+    fcntl(devtools_child.get(), F_SETFD, FD_CLOEXEC);
+#if BUILDFLAG(IS_MAC)
+    setsockopt(devtools_parent.get(), SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe));
+#endif
     base::CommandLine launch(node);
     launch.AppendArgPath(script);
     launch.AppendArgPath(profile_.AppendASCII("Agents"));
@@ -105,10 +116,13 @@ class AgentWorker {
     options.fds_to_remap.emplace_back(child.get(), STDOUT_FILENO);
     options.fds_to_remap.emplace_back(event_child.get(), 3);
     options.environment["HYDRA_APP_EVENTS_FD"] = "3";
+    options.fds_to_remap.emplace_back(devtools_child.get(), 4);
+    options.environment["HYDRA_CDP_FD"] = "4";
     process_ = base::LaunchProcess(launch, options);
     if (!process_.IsValid()) return false;
     socket_ = std::move(parent);
     events_ = std::move(event_parent);
+    devtools_.Run(std::move(devtools_parent));
     if (!event_thread_.Start()) { Stop(); return false; }
     event_thread_.task_runner()->PostTask(FROM_HERE, base::BindOnce(
         &AgentWorker::ReadEvents, base::Unretained(this)));
@@ -143,6 +157,7 @@ class AgentWorker {
   }
   base::FilePath profile_;
   base::RepeatingCallback<void(std::string)> event_;
+  base::RepeatingCallback<void(base::ScopedFD)> devtools_;
   base::ScopedFD events_;
   base::Thread event_thread_{"HydraAppEvents"};
   base::ScopedFD socket_;
@@ -156,6 +171,8 @@ class AgentWorkerOwner : public base::SupportsUserData::Data {
   base::SequenceBound<AgentWorker> worker;
  private:
   raw_ptr<Profile> profile_;
+  // Replaced whenever the worker (re)starts; lives on the UI thread.
+  std::unique_ptr<AgentDevTools> devtools_;
   base::WeakPtrFactory<AgentWorkerOwner> weak_factory_{this};
 };
 inline AgentWorkerOwner* GetAgentWorker(Profile* profile) {

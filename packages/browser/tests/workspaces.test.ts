@@ -1246,6 +1246,38 @@ test('subtabs persist, reject invalid parents, and move with a parent inside a f
   await restored.close();
 });
 
+test('sidebar stack selection restores recent members while explicit selection stays direct', async () => {
+  await withCloseFixture(async f => {
+    const [parent, first, second, outside] = f.ids;
+    const children = f.repository.snapshot().tabs.filter(tab => [first, second].includes(tab.id));
+    await f.repository.client.dispatch('putTabs', children.map(tab => ({...tab, parentTabId: parent})));
+    await f.controller.selectStack(parent);
+    assert.equal(f.controller.state().selectedId, parent, 'no child history falls back to parent');
+    await f.controller.selectTab(first);
+    await f.controller.selectTab(second);
+    await f.controller.selectTab(outside);
+    await f.restart();
+    await f.controller.selectStack(parent);
+    assert.equal(f.controller.state().selectedId, second, 'latest child is restored across controller restart');
+    await f.controller.selectStack(first);
+    assert.equal(f.controller.state().selectedId, first, 'explicit sidebar child stays direct');
+    await f.controller.selectTab(parent);
+    await f.controller.selectTab(outside);
+    await f.controller.selectStack(parent);
+    assert.equal(f.controller.state().selectedId, parent, 'explicit Home selection is remembered');
+    await f.controller.selectTab(first);
+    await f.controller.selectTab(second);
+    await f.controller.selectTab(outside);
+    await f.repository.client.dispatch('putTabs', [{...children[1], parentTabId: null}]);
+    await f.controller.selectStack(parent);
+    assert.equal(f.controller.state().selectedId, first, 'moved child is excluded');
+    await f.controller.closeTab(first);
+    await f.controller.selectTab(outside);
+    await f.controller.selectStack(parent);
+    assert.equal(f.controller.state().selectedId, parent, 'closed child is excluded');
+  });
+});
+
 test('subtab selection survives restart and parent closure respects cancellation', async () => {
   await withCloseFixture(async fixture => {
     const {controller, repository, ids} = fixture;

@@ -240,6 +240,15 @@ export async function createController(
     idle: () => tail,
     reconcile: () => queued(reconcile),
     selectTab: (id: string) => queued(() => select(id)),
+    /** Sidebar parents reopen the last active member; explicit subtabs select directly. */
+    selectStack: (id: string) => queued(() => {
+      const tabs = repository.snapshot().tabs;
+      const parent = tabs.find(tab => tab.id === id);
+      const members = new Set(tabs.filter(tab => tab.workspaceId === parent?.workspaceId && stackId(tab) === id).map(tab => tab.id));
+      const recent = parent && !parent.parentTabId
+        ? history[parent.workspaceId]?.find(candidate => members.has(candidate)) : undefined;
+      return select(recent || id);
+    }),
     // Surface focus already activates Chromium; reflect it without activating again.
     focusNativeTab: (nativeId: string) => {
       const instance = native.find(tab => tab.nativeId === nativeId && tab.local);

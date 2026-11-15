@@ -405,7 +405,7 @@ async function start() {
     }
     const renderTabRow = (tab: () => SavedTab) => <>
       <Button variant="ghost" class="tab-select" aria-current={selection().selectedId === tab().id ? 'page' : undefined}
-        onClick={() => act(() => controller.selectTab(tab().id))}>
+        onClick={() => act(() => controller.selectStack(tab().id))}>
         {renderTabIcon(tab())}<span>{boardTitle(tab().url) || tab().title || 'New tab'}</span>
         <Show when={browserControl.get(tab().id)}>{control => <span class="tab-agent-control" classList={{acting: control().acting}} role="img"
           aria-label={`Controlled by ${control().agent}`} title={`Controlled by ${control().agent}`}><AgentControlIcon size={12}/></span>}</Show>
@@ -462,7 +462,7 @@ async function start() {
         </Show>
         <FavoritesGrid drag={drag} favorites={workspaceFavorites()} empty={!workspaceFavorites(moveState()).length} tabs={displayedState().tabs} selectedId={selection().selectedId} extensions={extensions}
           renderIcon={renderTabIcon} title={tab => boardTitle(tab.url) || tab.title || 'New tab'} matches={tabMatches} filtering={!!query()}
-          select={id => act(() => controller.selectTab(id))} close={id => act(() => controller.closeTab(id))}
+          select={id => act(() => controller.selectStack(id))} close={id => act(() => controller.closeTab(id))}
           unfavorite={id => act(() => controller.moveItems(id.includes('/') ? {kind: 'unfavorite', id} : {kind: 'move', ids: [id], workspaceId: selection().workspaceId, containerId: null, beforeId: null, temporary: false}))}
           extensionMenu={extensionMenu}/>
         <SidebarTabs drag={drag} workspaces={workspaces.data() ?? []} moveToWorkspace={controller.moveItemsToWorkspace} tabs={visibleTabs()} workspaceId={selection().workspaceId} selectedId={selection().selectedId}

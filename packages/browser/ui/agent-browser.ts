@@ -4,6 +4,7 @@ import {appIdFromUrl, appRoute, parseAppUrl} from '../../app-kit/src/tabs';
 import {agentTabTarget} from './agent-layout';
 import type {SavedTab, Workspace} from './model';
 import type {AppFrameControl} from '../../app-kit/src/frame';
+import type {FloatingWindow} from './floating-model';
 import {stackPanes, type PanePlacement} from './panes';
 
 // Agents operate web tabs the user lets them control (packages/agents/server/
@@ -59,10 +60,13 @@ interface Controller {
 
 const isAppTab = (url: string) => !!appIdFromUrl(url);
 
-export function agentBrowserCommands(controller: Controller, tabs: () => SavedTab[], workspaces: () => Workspace[], ask: (request: PermissionRequest) => Promise<boolean>, apps?: AppTabs) {
+export function agentBrowserCommands(controller: Controller, tabs: () => SavedTab[], workspaces: () => Workspace[], ask: (request: PermissionRequest) => Promise<boolean>, apps?: AppTabs,
+  floating: () => FloatingWindow[] = () => []) {
   const conversation = (sessionId: string) => tabs().find(tab => agentIdFromUrl(tab.url) === sessionId);
   const stack = (sessionId: string) => {
-    const self = conversation(sessionId);
+    // A floating conversation pinned to a tab works beside that tab's stack.
+    const pinned = floating().find(row => agentIdFromUrl(row.url) === sessionId)?.pinnedTabId;
+    const self = conversation(sessionId) || tabs().find(tab => tab.id === pinned);
     return new Set(self ? stackPanes(tabs(), self.id).flatMap(pane => pane.tabs.map(tab => tab.id)) : []);
   };
   const describe = (tab: SavedTab, members: Set<string>) => ({id: tab.id, title: tab.title, url: tab.url,

@@ -53,6 +53,7 @@
     "test:subtabs": "node tools/subtabs-smoke.mjs",
     "test:split-panes": "node tools/split-panes-smoke.mjs",
     "test:agent-panes": "node tools/agent-panes-smoke.mjs",
+    "test:floating-windows": "node tools/floating-windows-smoke.mjs",
     "test:agent-browser": "node tools/agent-browser-smoke.mjs",
     "test:agent-app": "node tools/agent-app-smoke.mjs",
     "test:permissions": "node tools/permission-smoke.mjs",

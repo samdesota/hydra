@@ -1,10 +1,10 @@
 #hydra-shell { --address-menu-text: var(--ds-text); --address-menu-muted: var(--ds-text-muted); }
-.address-control { position: relative; flex: 1; min-width: 0; height: 30px; color: var(--ds-text); border: 1px solid transparent; border-radius: 6px; pointer-events: auto; }
-.address-control:hover { background: var(--ds-surface-hover); border-color: var(--ds-border); }
+.address-control { position: relative; flex: 1; min-width: 0; height: 28px; margin: 1px 4px; color: var(--ds-text); border: 1px solid transparent; border-radius: 6px; pointer-events: auto; }
+.address-control:hover { border-color: var(--ds-border-strong); }
 .address-control.address-editing { color: var(--address-menu-text); background: var(--ds-surface); border-color: var(--ds-focus); }
-.address-control .address-input { display: block; width: 100%; min-width: 0; height: 100%; padding: 3px 28px 3px 9px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: 12px var(--ds-font); text-overflow: ellipsis; outline: none; cursor: text; }
+.address-control .address-input { display: block; width: 100%; min-width: 0; height: 100%; padding: 2px 24px 2px 6px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: 12px var(--ds-font); text-overflow: ellipsis; outline: none; cursor: text; }
 .wb .address-control .address-input:focus-visible { outline: none; }
-.address-edit-icon { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); opacity: .55; pointer-events: none; display: flex; }
+.address-edit-icon { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); opacity: .55; pointer-events: none; display: flex; }
 .address-control:hover .address-edit-icon, .address-editing .address-edit-icon { opacity: 1; }
 .address-suggestions { position: fixed; inset: auto; margin: 0; padding: 5px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface); color: var(--address-menu-text); box-shadow: 0 12px 32px #0003; font: 12px/1.4 var(--ds-font); pointer-events: auto; -webkit-app-region: no-drag; }
 .address-suggestions-heading { padding: 5px 8px 7px; font-size: 10px; color: var(--address-menu-muted); }
@@ -18,7 +18,7 @@
 .address-enter { color: var(--address-menu-muted); font-size: 12px; }
 .address-feedback { margin: 6px 8px; color: var(--address-menu-muted); font-size: 11px; }
 .address-control:not(.address-editing):has(.address-display) .address-input { color: transparent; }
-.address-display { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding: 3px 28px 3px 9px; font: 12px var(--ds-font); pointer-events: none; overflow: hidden; }
+.address-display { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding: 2px 24px 2px 6px; font: 12px var(--ds-font); pointer-events: none; overflow: hidden; }
 .address-url, .address-page-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .address-url { flex: 1; }
 .address-page-title { flex: 0 1 auto; max-width: 65%; }

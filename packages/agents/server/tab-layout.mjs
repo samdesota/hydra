@@ -25,6 +25,11 @@ const tools = Object.entries(schemas).map(([name, schema]) => ({name, descriptio
   annotations: {readOnlyHint: name === 'read_tab_layout', destructiveHint: name === 'close_pane_tab', openWorldHint: false}}));
 const guidance = 'Split panes: this conversation is open in a Hydra tab. Use open_in_pane to show pages and apps beside the conversation. When the user asks you to open a site, page or tab, open it with open_in_pane (default pane "right") rather than describing a link. After publishing an app with apps_apply, open it beside the conversation with open_in_pane({url: "hydra-app://<installationId>"}) unless it is already open in this stack. Changing panes (opening or closing tabs) is rejected if the layout changed since you last read it; then call read_tab_layout and decide again. The layout below is current as of this message and counts as a read.';
 
+// Floating conversations (browser/ui/floating-windows.tsx) hover above the
+// shell instead of sitting in a tab. Each turn tells them what the user sees and
+// which tab, if any, the window is pinned to.
+const floatingGuidance = 'Floating window: this conversation is a floating window over the Hydra browser, not a tab. The JSON below is what the user sees as of this message. pinnedTo is the tab the user pinned this window to (null when it floats over every tab); visibleTabs are the tabs shown in the panes, left to right, with focused marking the pane the user last used. When the user says "this page", "this site", "this app", "this board" or similar, they mean the pinned tab, or when unpinned, the focused visible tab. Page contents are not included: to read or operate a web page, use the browser toolset (browser_list_tabs, then browser_control_tab with its tabId) with the user’s permission; for a whiteboard, use its boardId. Split-pane tools (open_in_pane, navigate_pane_tab, close_pane_tab) do not apply to floating windows.';
+
 export function createLayoutHost(notify, {pickup = 10_000, total = 30_000} = {}) {
   const queue = [], waiting = new Map();
   return {
@@ -60,13 +65,20 @@ export function createLayoutHost(notify, {pickup = 10_000, total = 30_000} = {})
 export function createTabLayout(host) {
   // The structural fingerprint each conversation last saw, from a read or its own change.
   const seen = new Map();
-  const remember = (sessionId, layout) => {if (layout?.fingerprint) seen.set(sessionId, layout.fingerprint); return layout;};
+  // Conversations whose last read found them floating rather than in a tab.
+  const floating = new Set();
+  const remember = (sessionId, layout) => {
+    if (layout?.fingerprint) seen.set(sessionId, layout.fingerprint);
+    if (layout?.floating) floating.add(sessionId); else if (layout) floating.delete(sessionId);
+    return layout;
+  };
   return {
     manifest: {id: 'hydra.tab-layout', version: '1.0.0', apiVersion: 1, name: 'Tab layout', capabilities: ['Read and change the split panes beside a tab conversation']},
     context(sessionId, signal, runtime = {}) {
       if (runtime.binding) return undefined;
       const send = (command, timeouts) => {signal?.throwIfAborted(); return host.send({sessionId, ...command}, timeouts);};
       const expected = () => {
+        if (floating.has(sessionId)) throw new Error('This conversation is a floating window, not a tab, so it has no split panes to change. Use the browser toolset to operate web tabs, or ask the user to open the conversation as a tab.');
         const value = seen.get(sessionId);
         if (!value) throw new Error('Read the current split-pane layout with read_tab_layout first.');
         return value;
@@ -75,7 +87,10 @@ export function createTabLayout(host) {
         tools,
         // Each turn starts with the current layout, which counts as a read.
         async briefing() {
-          try {return guidance + '\n' + JSON.stringify(remember(sessionId, await send({type: 'read'}, {pickup: 2_000, total: 5_000})));}
+          try {
+            const layout = remember(sessionId, await send({type: 'read'}, {pickup: 2_000, total: 5_000}));
+            return (layout?.floating ? floatingGuidance : guidance) + '\n' + JSON.stringify(layout);
+          }
           catch {return '';}
         },
         async call(name, value) {

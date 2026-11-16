@@ -131,7 +131,7 @@ test('legacy profiles acquire preferences without losing workspace or tab data',
   await repository.client.dispatch('setSidebarWidth', 300);
   assert.deepEqual(repository.snapshot().workspaces, [work]);
   assert.deepEqual(repository.snapshot().tabs, [{...tab, parentTabId: null, temporary: null}]);
-  assert.equal(repository.snapshot().version, 7);
+  assert.equal(repository.snapshot().version, 8);
   assert.equal(repository.snapshot().revision, 8);
   await repository.close();
   const reopened = await openRepository(storage);
@@ -293,7 +293,7 @@ test('legacy workspace appearance preserves the old hue once and defaults invali
     const legacy = {version, revision: 5, workspaces: [row], tabs: [], ...(version === 2 ? {preferences: [{id: 'profile', sidebarWidth: 300}]} : {})};
     const migrated = migrateSnapshot(legacy, '145');
     assert.deepEqual(migrated.workspaces, [{...row, emoji: '', hue: 145}]);
-    assert.equal(migrated.version, 7);
+    assert.equal(migrated.version, 8);
     assert.equal(migrated.revision, 5);
     assert.deepEqual(migrateSnapshot(migrated, 300), migrated, 'legacy global hue no longer controls migrated workspaces');
     assert.equal(migrateSnapshot(legacy, 'bad').workspaces[0].hue, 250);
@@ -985,7 +985,7 @@ test('v3 profiles migrate losslessly and folders preserve membership through met
   const disk = persistence(), home = workspace('Folders');
   const rows = ['First', 'Second', 'Third'].map((title, index) => ({id: crypto.randomUUID(), workspaceId: home.id, title, url: 'about:blank', position: String(index)}));
   const migrated = migrateSnapshot({version: 3, revision: 9, workspaces: [home], tabs: rows, preferences: []});
-  assert.equal(migrated.version, 7); assert.deepEqual(migrated.tabs, rows); assert.deepEqual(migrated.folders, []);
+  assert.equal(migrated.version, 8); assert.deepEqual(migrated.tabs, rows); assert.deepEqual(migrated.folders, []);
   await disk.storage.write(migrated);
   const repo = await openRepository(disk.storage), folder = crypto.randomUUID();
   await repo.client.dispatch('createFolder', {id: folder, workspaceId: home.id, tabIds: [rows[0].id, rows[2].id], name: 'Reading'});
@@ -1318,7 +1318,7 @@ test('version 4 profiles migrate to subtab-aware storage without losing folder s
   const migrated = migrateSnapshot({version: 4, revision: 3, workspaces: [work], preferences: [],
     tabs: [{id, workspaceId: work.id, title: 'Tab', url: 'about:blank', position: '1'}],
     folders: [], folderTabs: []});
-  assert.equal(migrated.version, 7);
+  assert.equal(migrated.version, 8);
   assert.equal(migrated.tabs[0].id, id);
   assert.equal(migrated.tabs[0].parentTabId ?? null, null);
 });
@@ -1586,7 +1586,7 @@ test('favorites: one list per workspace, planned like moves, and cleaned up on c
   }});
   // Version 5 profiles gain an empty favorites list; shared version 6 favorites join a workspace.
   const legacy = migrateSnapshot({version: 5, revision: 2, workspaces: [], tabs: [], preferences: [], folders: [], folderTabs: []});
-  assert.equal(legacy.version, 7); assert.deepEqual(legacy.favorites, []);
+  assert.equal(legacy.version, 8); assert.deepEqual(legacy.favorites, []);
   const w1 = workspace('One'), w2 = workspace('Two');
   const shared = {id: crypto.randomUUID(), workspaceId: w2.id, url: 'https://shared.example/', title: 'Shared', position: '1'};
   const v6 = migrateSnapshot({version: 6, revision: 2, workspaces: [w1, w2], tabs: [shared], preferences: [], folders: [], folderTabs: [],
@@ -1870,4 +1870,92 @@ test('workspaces reorder before another workspace or to the end', async () => {
   const reopened = await openRepository(storage);
   assert.equal([...reopened.snapshot().workspaces].sort((a, b) => a.position.localeCompare(b.position)).map(row => row.name).join(''), 'BDCA');
   await reopened.close();
+});
+
+test('v7 profiles gain floating windows; windows save, merge edits and close with their tab', async () => {
+  const {floatingOnScreen} = await import('../ui/floating-model');
+  const home = workspace('Home'), other = workspace('Other');
+  const tab = {id: crypto.randomUUID(), workspaceId: home.id, url: 'https://example.com/', title: 'Example', position: '1'};
+  const v7 = {version: 7, revision: 3, workspaces: [home, other], tabs: [tab], preferences: [], folders: [], folderTabs: [], favorites: []};
+  const migrated = migrateSnapshot(v7);
+  assert.equal(migrated.version, 8); assert.deepEqual(migrated.floatingWindows, []); assert.deepEqual(migrated.tabs, [tab]);
+  const {storage} = persistence();
+  await storage.write(snapshotSchema.parse(v7));
+  const repository = await openRepository(storage);
+  const window = (values: Record<string, unknown> = {}) => ({id: crypto.randomUUID(), workspaceId: home.id, url: 'hydra-agent://' + crypto.randomUUID(), title: 'Agent session',
+    pinnedTabId: null, x: 40, y: 40, width: 460, height: 640, minimized: 0, z: 1, ...values});
+  const global = window(), pinned = window({url: 'https://example.org/', title: 'Example', pinnedTabId: tab.id, z: 2});
+  await repository.client.dispatch('putFloatingWindow', global);
+  await repository.client.dispatch('putFloatingWindow', pinned);
+  await assert.rejects(repository.client.dispatch('putFloatingWindow', window({workspaceId: other.id, pinnedTabId: tab.id})), /no longer open in this workspace/);
+  await assert.rejects(repository.client.dispatch('putFloatingWindow', window({width: 10})), 'windows have a minimum size');
+  // Edits that race each other merge instead of overwriting.
+  await Promise.all([repository.client.dispatch('patchFloatingWindow', {id: pinned.id, patch: {url: 'https://example.org/next'}}),
+    repository.client.dispatch('patchFloatingWindow', {id: pinned.id, patch: {title: 'Next page'}})]);
+  const saved = () => repository.snapshot().floatingWindows;
+  assert.deepEqual(saved().find(row => row.id === pinned.id), {...pinned, url: 'https://example.org/next', title: 'Next page'});
+  // Pinned windows show only while their tab is visible; minimized ones go to the taskbar.
+  assert.deepEqual(floatingOnScreen(saved(), {workspaceId: home.id, visibleTabIds: []}).open.map(row => row.id), [global.id]);
+  assert.deepEqual(floatingOnScreen(saved(), {workspaceId: home.id, visibleTabIds: [tab.id]}).open.map(row => row.id), [global.id, pinned.id]);
+  assert.deepEqual(floatingOnScreen(saved(), {workspaceId: other.id, visibleTabIds: [tab.id]}).open, [], 'windows belong to one workspace');
+  await repository.client.dispatch('patchFloatingWindow', {id: global.id, patch: {minimized: 1}});
+  const minimized = floatingOnScreen(saved(), {workspaceId: home.id, visibleTabIds: []});
+  assert.deepEqual([minimized.open.length, minimized.minimized.map(row => row.id)], [0, [global.id]]);
+  // A pinned window follows its tab to another workspace, and closes with it.
+  await repository.client.dispatch('moveItems', {kind: 'move', ids: [tab.id], workspaceId: other.id, containerId: null, beforeId: null});
+  assert.equal(saved().find(row => row.id === pinned.id)?.workspaceId, other.id);
+  await repository.client.dispatch('removeTabs', [tab.id]);
+  assert.deepEqual(saved().map(row => row.id), [global.id]);
+  await repository.close();
+  const reopened = await openRepository(storage);
+  assert.deepEqual(reopened.snapshot().floatingWindows, [{...global, minimized: 1}]);
+  await reopened.client.dispatch('removeWorkspace', {id: home.id, targetId: other.id});
+  assert.equal(reopened.snapshot().floatingWindows[0]?.workspaceId, other.id, 'windows move with a removed workspace');
+  await reopened.close();
+});
+
+test('floating windows stay reachable inside the viewport', async () => {
+  const {clampFloating, MIN_FLOATING_WIDTH} = await import('../ui/floating-model');
+  const viewport = {width: 1200, height: 800};
+  assert.deepEqual(clampFloating({x: 100, y: 100, width: 400, height: 300}, viewport), {x: 100, y: 100, width: 400, height: 300});
+  assert.deepEqual(clampFloating({x: -5000, y: -40, width: 400, height: 300}, viewport), {x: 80 - 400, y: 0, width: 400, height: 300});
+  assert.deepEqual(clampFloating({x: 5000, y: 5000, width: 10, height: 5000}, viewport), {x: 1200 - 80, y: 800 - 36, width: MIN_FLOATING_WIDTH, height: 800});
+});
+
+test('floating conversations learn their pin and what is on screen; they cannot change panes', async () => {
+  const {agentLayoutCommands, describeFloatingContext, FLOATING_PANES} = await import('../ui/agent-layout');
+  await withCloseFixture(async f => {
+    const sessionId = crypto.randomUUID(), board = `hydra-whiteboard://${crypto.randomUUID()}`;
+    const boardTab = await f.controller.createTab(board, 'Whiteboard', f.ids[0]);
+    await f.controller.splitTab(boardTab.id);
+    const row = {id: crypto.randomUUID(), workspaceId: f.home, url: `hydra-agent://${sessionId}`, title: 'Agent session', pinnedTabId: boardTab.id, x: 0, y: 0, width: 460, height: 640, minimized: 0, z: 1};
+    const other = {...row, id: crypto.randomUUID(), url: 'https://example.org/', title: 'Example', pinnedTabId: null, z: 2};
+    let windows = [row, other];
+    const run = agentLayoutCommands(f.controller, () => f.repository.snapshot().tabs, () => windows);
+    const context = await run({type: 'read', sessionId}) as any;
+    assert.equal(context.floating, true);
+    assert.deepEqual(context.pinnedTo, {tabId: boardTab.id, title: 'Whiteboard', url: board, kind: 'whiteboard', boardId: board.slice('hydra-whiteboard://'.length)});
+    assert.equal(context.onScreen, true);
+    assert.deepEqual(context.visibleTabs.map((tab: any) => [tab.tabId, tab.kind, !!tab.focused]), [[boardTab.id, 'whiteboard', true], [f.ids[0], 'web page', false]]);
+    assert.deepEqual(context.otherFloatingWindows, [{title: 'Example', url: 'https://example.org/', kind: 'web page'}]);
+    await assert.rejects(run({type: 'open', sessionId, expected: '', url: 'example.com'}), {message: FLOATING_PANES});
+    // Switching to another tab hides the pinned window; unpinned it floats everywhere.
+    await f.controller.selectTab(f.ids[1]);
+    assert.equal((await run({type: 'read', sessionId}) as any).onScreen, false);
+    windows = [{...row, pinnedTabId: null}, other];
+    const unpinned = describeFloatingContext(f.repository.snapshot().tabs, windows, sessionId, {selectedId: f.ids[1], recentIds: [], current: true})!;
+    assert.deepEqual([unpinned.pinnedTo, unpinned.onScreen, unpinned.visibleTabs.map(tab => tab.tabId)], [null, true, [f.ids[1]]]);
+  });
+});
+
+test('floating windows resize from any edge, keeping the opposite sides fixed', async () => {
+  const {resizeFrom, MIN_FLOATING_WIDTH, MIN_FLOATING_HEIGHT} = await import('../ui/floating-model');
+  const viewport = {width: 1200, height: 800}, start = {x: 300, y: 200, width: 500, height: 400};
+  assert.deepEqual(resizeFrom(start, 'e', 50, 999, viewport), {x: 300, y: 200, width: 550, height: 400});
+  assert.deepEqual(resizeFrom(start, 'w', -50, 0, viewport), {x: 250, y: 200, width: 550, height: 400});
+  assert.deepEqual(resizeFrom(start, 'n', 0, -40, viewport), {x: 300, y: 160, width: 500, height: 440});
+  assert.deepEqual(resizeFrom(start, 'se', 20, 30, viewport), {x: 300, y: 200, width: 520, height: 430});
+  assert.deepEqual(resizeFrom(start, 'nw', 1000, 1000, viewport), {x: 800 - MIN_FLOATING_WIDTH, y: 600 - MIN_FLOATING_HEIGHT, width: MIN_FLOATING_WIDTH, height: MIN_FLOATING_HEIGHT}, 'shrinking stops at the minimum without moving the far sides');
+  assert.deepEqual(resizeFrom(start, 'n', 0, -500, viewport), {x: 300, y: 0, width: 500, height: 600}, 'the top edge stops at the viewport');
+  assert.deepEqual(resizeFrom(start, 'e', 900, 0, viewport), {x: 300, y: 200, width: 900, height: 400}, 'the right edge stops at the viewport');
 });

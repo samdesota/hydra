@@ -10,7 +10,7 @@ export async function openExternalLink(
     workspaceId: string, open: (id: string) => Promise<boolean>) {
   await repository.refresh();
   const row: SavedTab = {id: request.id, workspaceId, url: request.url,
-    title: request.url, position: nextPosition(repository.snapshot().tabs)};
+    title: request.url, temporary: 1, position: nextPosition(repository.snapshot().tabs)};
   await repository.client.dispatch('putTabs', [row]);
   // An explicit rejection means no native tab exists. A transport failure is
   // ambiguous: retain the saved identity so a created tab cannot be misassigned.

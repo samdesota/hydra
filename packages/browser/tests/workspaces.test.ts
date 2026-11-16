@@ -363,6 +363,7 @@ test('external link assignment is durable before native insertion, with distinct
       const saved = (await storage.read())!.tabs.find(tab => tab.id === id);
       assert.equal(saved?.workspaceId, target.id);
       assert.equal(saved?.url, request.url);
+      assert.equal(saved?.temporary, 1, 'external links are saved as temporary before native insertion');
       return true;
     });
   }

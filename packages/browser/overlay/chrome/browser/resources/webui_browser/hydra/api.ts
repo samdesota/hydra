@@ -84,29 +84,29 @@ export async function connect(app: WebuiBrowserAppElement) {
   stage.id = 'hydra-fullscreen';
   stage.hidden = true;
   Object.assign(stage.style, {position: 'fixed', inset: '0', zIndex: '2147483647', background: 'black'});
-  app.shadowRoot!.append(stage);
-  let lifted: {view: HTMLElement, host: ParentNode} | undefined;
+  app.shadowRoot.append(stage);
+  let lifted: {id: string, view: HTMLElement, host: ParentNode} | undefined;
   function syncFullscreen() {
     if (app.getAttribute('fullscreen-mode') === 'tab') {
       if (lifted) return;
       const active = region.activeWebview;
-      const view = active && embedded.get(active.tabId) === active ? active : [...embedded.entries()]
-          .find(([id]) => tabs.get(id)?.isActive)?.[1];
+      const [id, view] = active && embedded.get(active.tabId) === active ? [active.tabId, active] : [...embedded.entries()]
+          .find(([id]) => tabs.get(id)?.isActive) ?? [undefined, undefined];
       // Parked views wait in the content region and are not on screen.
-      if (!view?.parentNode || view.parentNode === region.shadowRoot) return;
-      lifted = {view, host: view.parentNode};
+      if (!id || !view?.parentNode || view.parentNode === region.shadowRoot) return;
+      lifted = {id, view, host: view.parentNode};
       stage.hidden = false;
       stage.moveBefore(view, null);
-      diagnostic('fullscreen-lift', {id: (view as any).tabId});
+      diagnostic('fullscreen-lift', {id});
     } else if (lifted) {
-      const {view, host} = lifted;
+      const {id, view, host} = lifted;
       lifted = undefined;
       stage.hidden = true;
       if (view.parentNode !== stage) return;
       // Return to the card, or park if the card went away meanwhile.
       if ((host as Node).isConnected) host.moveBefore(view, null);
       else region.shadowRoot.moveBefore(view, null);
-      diagnostic('fullscreen-restore', {id: (view as any).tabId});
+      diagnostic('fullscreen-restore', {id});
     }
   }
   new MutationObserver(syncFullscreen).observe(app, {attributes: true, attributeFilter: ['fullscreen-mode']});

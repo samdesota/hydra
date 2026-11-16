@@ -138,6 +138,9 @@ try {
     assert.equal((await shells()).length, 1);
     const rows = await cdp.evaluate(shell, `hydra.database.snapshot().tabs.filter(t => t.url === ${JSON.stringify(url)})`);
     assert.equal(rows.length, 1); assert.equal(rows[0].workspaceId, work.id);
+    assert.equal(rows[0].temporary, 1);
+    await until('external link in temporary section', () => cdp.evaluate(shell,
+      `document.querySelector('webui-browser-app').shadowRoot.querySelector('[data-tab-id="${rows[0].id}"]')?.dataset.section === 'temporary'`));
     await until('external page committed', () => cdp.evaluate(shell, `hydra.workspaces.state().native.some(t => t.local && t.active && t.url === ${JSON.stringify(url)} && t.title === 'External link')`));
     await capture(shell, 'opened-in-work');
   });
@@ -162,6 +165,7 @@ try {
     const rows = await cdp.evaluate(shell, `hydra.database.snapshot().tabs.filter(t => t.url === ${JSON.stringify(url)})`);
     assert.equal(new Set(rows.map(row => row.id)).size, 3);
     assert.ok(rows.every(row => row.workspaceId === work.id));
+    assert.ok(rows.every(row => row.temporary === 1), 'queued external links stay temporary');
     assert.equal((await shells()).length, 1);
   });
   console.log('Artifacts:', artifacts);

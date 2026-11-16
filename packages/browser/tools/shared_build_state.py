@@ -46,6 +46,23 @@ def build_lock(local):
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
+@contextlib.contextmanager
+def try_build_lock(local):
+    """Like build_lock, but yields False instead of waiting when another holder owns it."""
+    directory = local / 'shared-build'
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / 'lock').open('a') as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
 def source_identity(root):
     overlay = {str(p.relative_to(root / 'overlay')): digest(p.read_bytes())
                for p in sorted((root / 'overlay').rglob('*'))

@@ -1,4 +1,7 @@
 {
+  "cleanup": {
+    "command": ["python3", "{repo}/packages/browser/tools/task_build_cleanup.py", "--repository", "{repo}"]
+  },
   "actions": [
     {
       "id": "run-app",

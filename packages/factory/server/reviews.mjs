@@ -9,6 +9,7 @@ import {packageRoot} from './paths.mjs';
 import {receiveScreenshotRounds} from './screenshot-rounds.mjs';
 import {receiveRevisions} from './revision-inbox.mjs';
 import {createMergeService} from './merge.mjs';
+import {cleanedMessage, exists} from './cleanup.mjs';
 const reportSchema = z.object({runId: z.uuid(), sourceTree: z.string().regex(/^[0-9a-f]{40,64}$/).optional(), sourceHead: z.string().regex(/^[0-9a-f]{40,64}$/).optional(), outcome: z.enum(['complete', 'blocked']), summary: z.string().max(20000), screenshots: z.array(z.string()).max(20).default([])});
 const checkSchema = z.object({id: z.uuid(), command: z.array(z.string()).min(1), cwd: z.string(), startedAt: z.string(), endedAt: z.string(), exitCode: z.number().int(), output: z.string().max(600000), truncated: z.boolean()});
 const now = () => new Date().toISOString();
@@ -150,7 +151,7 @@ export async function createReviewService(store, directory, {executable, generat
         const allRuns = await runRows();
         for (const review of await reviewRows()) if (review.state === 'ready' && !review.stale) {
           const run = allRuns.find(row => row.id === review.id);
-          if (run && await captureTree(run.context.worktree).catch(() => '') !== review.sourceTree) await patch(reviews, review.id, {stale: true});
+          if (run && await exists(run.context.worktree) && await captureTree(run.context.worktree).catch(() => '') !== review.sourceTree) await patch(reviews, review.id, {stale: true});
         }
       }
     } catch (error) {console.error('Factory review queue:', error.message);} finally {polling = false;}
@@ -169,6 +170,7 @@ export async function createReviewService(store, directory, {executable, generat
         if (parent.evidence.merge) throw new Error('Finish the pending merge before updating the summary.');
         const task = (await store.database.fetch(taskQuery)).find(row => row.id === parent.taskId);
         if (!task || task.archived || task.status === 'done') throw new Error('Only an unmerged active task can update its summary.');
+        if (!await exists(parent.context.worktree)) throw new Error(cleanedMessage);
         const head = (await git(parent.context.worktree, ['rev-parse', 'HEAD'])).trim();
         const sourceTree = await captureTree(parent.context.worktree);
         const main = await fetchMain(parent.context.worktree, head);
@@ -237,6 +239,7 @@ export async function createReviewService(store, directory, {executable, generat
     async liveDiff(id) {
       const all = await runRows(), run = all.find(row => row.id === id);
       if (!run || all.filter(row => row.taskId === run.taskId).at(-1)?.id !== id) throw new Error('Open the latest revision to view current changes.');
+      if (!await exists(run.context.worktree)) throw new Error(cleanedMessage);
       const head = (await git(run.context.worktree, ['rev-parse', 'HEAD'])).trim();
       const tree = await captureTree(run.context.worktree);
       const main = await fetchMain(run.context.worktree, head);

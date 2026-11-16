@@ -18,7 +18,7 @@ export const tasks = hydb.table('tasks', {
 export const counters = hydb.table('counters', {id: id().primaryKey(), value: integer().notNull()});
 export const sessions = hydb.table('sessions', {
   id: id().primaryKey(), taskId: text().notNull(), kind: text().notNull(),
-  state: text().notNull(), snapshot: json<{provider?: 'codex' | 'claude'; title: string; description: string; revision: number; worktree?: string; branch?: string; baseCommit?: string; baselineTree?: string; threadId?: string}>().notNull(),
+  state: text().notNull(), snapshot: json<{provider?: 'codex' | 'claude'; title: string; description: string; revision: number; worktree?: string; branch?: string; baseCommit?: string; baselineTree?: string; threadId?: string; cleanedAt?: string}>().notNull(),
   createdAt: text().notNull(), updatedAt: text().notNull(), endedAt: text().notNull(),
   exitCode: integer().notNull(), error: text().notNull(), activity: text(), completedTurn: text(), readTurn: text(),
 });

@@ -118,6 +118,16 @@ On the latest Change Summary, click **Merge changes**. An outdated or failed wal
 
 Conflicts stop the merge without changing remote main; any task commit already created is retained. Resolve conflicts in the task branch and generate a new summary. Failed pushes retain the local merge and offer **Retry push**, including after restart. If remote main has diverged from a pending merge, Factory asks for manual reconciliation instead of overwriting it. The task moves to **Done** only after a successful push. A successful merge is recorded persistently to prevent duplicate merges. Only a successful merge and push automatically closes the task’s sessions; conflicts and failed pushes leave them available for revisions.
 
+## Cleanup
+
+Factory removes checkouts for tasks that are **Done** or archived once the task has been unchanged for 24 hours. It sweeps a minute after startup and then hourly. Tasks with a running session, implementation, summary generation, pending merge, or running action are skipped until the next sweep. Removed are the task worktrees under `worktrees/` and the frozen review copies under `implementations/<run>/source`. Task branches, `refs/factory/*`, and saved summaries, patches and screenshots are kept, so Change Summaries stay readable. A cleaned session cannot be resumed and runs no actions; unarchiving a task means starting a new session, which creates a fresh worktree from `origin/main`.
+
+After each sweep Factory runs the optional `cleanup.command` from `factory.json` in the main checkout. `{repo}` expands as for actions. The command receives `{"worktrees": [...]}` on stdin, listing every checkout Factory has cleaned up. Hydra's hook (`packages/browser/tools/task_build_cleanup.py`) deletes those tasks' `.local/task-builds/` pointers. It then removes a shared runtime from `.local/task-runtimes/builds/` only when no pointer references it, no running process uses it, and it is not among the four most recently published runtimes. Anything locked by an in-progress build is left for the next sweep.
+
+```json
+{"cleanup": {"command": ["python3", "{repo}/packages/browser/tools/task_build_cleanup.py", "--repository", "{repo}"]}}
+```
+
 ## Repository actions
 
 Define actions in the repository root's `factory.json`. Factory reads this file from its main checkout on each request, so existing task worktrees can use new actions without copying configuration. Other top-level settings may be added later; an absent file or absent `actions` section means no actions.
@@ -139,7 +149,7 @@ Hydra's included **Run app** builds the task's development UI, prepares native c
 
 Native builds queue behind the same lock used by the normal Hydra build command. Run app prints a waiting message when another build owns it. The lock covers source synchronization, compilation, and runtime copying, then releases before launch. Cancelling a queued action does not cancel the existing build.
 
-Runtimes under `.local/task-runtimes/builds/` contain Chromium's GN-declared runtime dependencies (app bundles, libraries, and resources), with copy-on-write files independent of mutable build output on macOS/APFS. Per-task pointers remain under `.local/task-builds/`. A generation lock ensures concurrent matching tasks publish only one runtime. Runtimes contain no full Chromium source tree or compiled object cache. Rebuilding for another branch cannot overwrite a published runtime. Existing per-task snapshots are left intact; the first request after migration creates a shared runtime. Remove a shared runtime only after all task apps using it have closed.
+Runtimes under `.local/task-runtimes/builds/` contain Chromium's GN-declared runtime dependencies (app bundles, libraries, and resources), with copy-on-write files independent of mutable build output on macOS/APFS. Per-task pointers remain under `.local/task-builds/`. A generation lock ensures concurrent matching tasks publish only one runtime. Runtimes contain no full Chromium source tree or compiled object cache. Rebuilding for another branch cannot overwrite a published runtime. Existing per-task snapshots are left intact; the first request after migration creates a shared runtime. Remove a shared runtime only after all task apps using it have closed; Factory's [cleanup](#cleanup) prunes unused ones automatically.
 
 Run app generates the build graph before estimating compilation. Small, recognized plans (at most 12 C++ compilations, 60 preview steps, and an estimated three minutes including a relink allowance) build automatically. Larger or uncertain plans show an explicit build command. Compilation stops after the automatic time limit; explicit retries reuse partial work. Estimates cannot predict every downstream relink.
 

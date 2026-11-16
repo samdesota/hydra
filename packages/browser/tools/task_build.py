@@ -18,8 +18,12 @@ from task_build_sign import identity as signing_identity, sign
 VERSION = 3
 
 
+def task_key(worktree):
+    return hashlib.sha256(str(worktree.resolve()).encode()).hexdigest()[:16]
+
+
 def location(repository, worktree):
-    task = hashlib.sha256(str(worktree.resolve()).encode()).hexdigest()[:16]
+    task = task_key(worktree)
     inputs = {'version': VERSION, 'source': source_identity(worktree / 'packages/browser'),
               'signer': signing_identity(repository)}
     generation = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:20]

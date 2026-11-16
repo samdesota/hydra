@@ -4,6 +4,7 @@ import path from 'node:path';
 import {z} from 'zod';
 import {runQuery, sessionQuery} from '../src/model.ts';
 import {repoRoot} from './paths.mjs';
+import {cleanedMessage} from './cleanup.mjs';
 const configSchema = z.object({actions: z.array(z.object({id: z.string().regex(/^[a-z0-9-]+$/), label: z.string().min(1).max(80), command: z.array(z.string().min(1)).min(1).max(100), cwd: z.string().default('.')})).max(30).default([])});
 export function createActionService(store, {repository = repoRoot, outputGraceMs = 1000} = {}) {
   const jobs = new Map(), starting = new Set(); let closed = false;
@@ -21,6 +22,7 @@ export function createActionService(store, {repository = repoRoot, outputGraceMs
     if (!run || all.filter(r => r.taskId === run.taskId).at(-1)?.id !== id) throw new Error('Open the latest change to run an action.');
     const session = (await store.database.fetch(sessionQuery)).find(s => s.id === run.sessionId);
     if (!session?.snapshot.worktree) throw new Error('The task has no worktree.');
+    if (session.snapshot.cleanedAt) throw new Error(cleanedMessage);
     return {key: session.id, worktree: await realpath(session.snapshot.worktree)};
   }
   const view = job => job ? {state: job.state, output: job.output, exitCode: job.exitCode, startedAt: job.startedAt} : {state: 'idle', output: '', exitCode: null};
@@ -74,6 +76,7 @@ export function createActionService(store, {repository = repoRoot, outputGraceMs
         jobs.set(key, job); return view(job);
       } finally {starting.delete(key);}
     },
+    running(sessionId) {return [...jobs].some(([key, job]) => key.startsWith(sessionId + ':') && job.state === 'running');},
     async stop(id, actionId) {const ctx = await context(id); await stopJob(jobs.get(`${ctx.key}:${actionId}`)); return {};},
     async close() {closed = true; await Promise.all([...jobs.values()].map(stopJob));},
   };

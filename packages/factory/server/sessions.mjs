@@ -10,6 +10,7 @@ import path from 'node:path';
 import {z} from 'zod';
 import {sessions, sessionQuery, runQuery, tasks} from '../src/model.ts';
 import {prepareWorktree} from './worktrees.mjs';
+import {cleanedMessage} from './cleanup.mjs';
 import {repoRoot, packageRoot} from './paths.mjs';
 
 const startInput = z.object({id: z.uuid(), taskId: z.uuid(), revision: z.number().int().positive(), provider: z.enum(['codex', 'claude']).default('codex')});
@@ -137,6 +138,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
       const session = (await rows()).find(row => row.id === id);
       if (!session?.snapshot.worktree) throw new Error('This session has no worktree.');
       if (session.state === 'merged') throw new Error('This task has already been merged.');
+      if (session.snapshot.cleanedAt) throw new Error(cleanedMessage);
       let entry = processes.get(id), revived = false;
       if (!entry || entry.finished) {
         revived = true;
@@ -176,6 +178,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
       z.uuid().parse(id);
       if (closing) throw new Error('Factory is shutting down.');
       const session = (await rows()).find(row => row.id === id);
+      if (session?.snapshot.cleanedAt) throw new Error(cleanedMessage);
       if (!session?.snapshot.threadId || !session.snapshot.worktree) throw new Error('No saved conversation to resume.');
       if (session.state === 'merged') throw new Error('This task has already been merged.');
       if (processes.get(id) && !processes.get(id).finished) return session;

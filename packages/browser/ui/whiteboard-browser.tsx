@@ -2,6 +2,7 @@ import {WhiteboardLinkContext} from '../../whiteboard/src/link-menu';
 // @ts-ignore Chromium-provided bridge
 import {sendWithPromise, addWebUiListener, removeWebUiListener} from 'chrome://resources/js/cr.js';
 import {AddressBar} from './address-bar';
+import {BrowserControls} from './browser-controls';
 import type {AddressSearch} from './address-results';
 import {createSignal, onCleanup, onMount, Show, useContext} from 'solid-js';
 import type {BrowserRenderer} from '../../whiteboard/src/editor';
@@ -16,6 +17,8 @@ export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
   search: AddressSearch; api: EmbeddedApi; changes: EventTarget;
   ensure: (id: string, url: string) => Promise<string>;
   snapshot: () => Promise<{nativeId: string; url: string; title: string; whiteboardLinks?: boolean}[]>;
+  /** Reports the page title as it changes (floating windows show it). */
+  onTitle?: (title: string) => void;
 }) {
   let host!: HTMLDivElement;
   const links = useContext(WhiteboardLinkContext);
@@ -44,6 +47,7 @@ export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
       }
       setHistory(state);
       setPage({url: tab.url, title: tab.title});
+      if (tab.title) props.onTitle?.(tab.title);
       if (tab.url && tab.url !== props.card().content) props.onNavigate(tab.url);
     } catch (cause) {report(cause);}
   }
@@ -83,7 +87,7 @@ export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
     // page, form values and history without detaching the native connector.
     if (bound) props.api.park(bound);
   });
-  async function navigate(action: 'back' | 'forward') {
+  async function navigate(action: 'back' | 'forward' | 'reload') {
     const id = nativeId(); if (!id) return;
     setError('');
     try {
@@ -92,8 +96,7 @@ export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
   }
   return <div class="wb-browser">
     <nav class="wb-browser-navigation" aria-label="Browser card navigation">
-      <button type="button" aria-label="Back" disabled={!history().canGoBack} onClick={() => void navigate('back')}>←</button>
-      <button type="button" aria-label="Forward" disabled={!history().canGoForward} onClick={() => void navigate('forward')}>→</button>
+      <BrowserControls history={history()} disabled={!nativeId()} navigate={action => void navigate(action)}/>
       <AddressBar display="title-url" identity={nativeId()} url={page().url} title={page().title} label="Browser address" disabled={!nativeId()}
         search={props.search} navigate={url => props.api.navigate(nativeId(), url)}/>
     </nav>

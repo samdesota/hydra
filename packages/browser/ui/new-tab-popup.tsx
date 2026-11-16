@@ -3,7 +3,7 @@ import {api} from '../../agents/src/client';
 import {FolderControls} from '../../agents/src/folder-controls';
 import {FolderPicker} from '../../agents/src/folder-picker';
 import type {Session} from '../../agents/src/types';
-import {ParentTabControl, type ParentTabChoice} from './parent-tab-control';
+import type {ParentTabChoice} from './parent-tab-control';
 import {MenuSelect} from './design-system/menu-select';
 import {Icon, IconButton} from './design-system';
 import {TabIcon} from './tab-icon';
@@ -12,10 +12,13 @@ import {bundledIntegrations} from '../../integrations/src/bundled';
 import type {IntegrationLauncherResult} from '../../integrations/src/registry';
 import {folderMention, latestFolders, launcherResults, type LauncherApp, type LauncherResult, type Suggestion} from './new-tab-model';
 
+export type LaunchPlacement = 'tab' | 'pinned' | 'floating';
 type Provider = {id: string; name: string; models: {id: string; name: string; default?: boolean}[]};
 const basename = (path: string) => path.split('/').filter(Boolean).at(-1) || path;
 export function NewTabPopup(props: {
   chooseCurrentParent: () => void;
+  /** The current group's parent tab, offered as "New subtab" in the placement menu. */
+  currentParent?: ParentTabChoice;
   parents: ParentTabChoice[]; parent: string | null; setParent: (id: string | null) => void;
   search: (query: string) => Promise<Suggestion[]>;
   navigate: (url: string, title?: string) => Promise<unknown>;
@@ -26,6 +29,8 @@ export function NewTabPopup(props: {
   // Launcher rows contributed by installed modules, matched against the query.
   contributions?: (query: string) => IntegrationLauncherResult[];
   close: () => void;
+  /** Where results open: a new tab (default), or a floating window pinned to `target` or over every tab. */
+  placement?: {value: LaunchPlacement; target?: string; set: (value: LaunchPlacement) => void};
 }) {
   const [query, setQuery] = createSignal(''), [caret, setCaret] = createSignal(0);
   const [searchLabel, setSearchLabel] = createSignal('Search the web');
@@ -158,9 +163,11 @@ export function NewTabPopup(props: {
       dialog.querySelector('#launcher-results [role="option"][aria-selected="true"]')?.scrollIntoView({block: 'nearest'});
     } else if (event.key === 'Enter' && !event.shiftKey) {event.preventDefault(); choose();}
   }
-  return <dialog ref={dialog} class="new-tab-popup agent-app" aria-label="New tab" onCancel={event => {event.preventDefault(); if (!busy()) props.close();}}
+  const floating = () => !!props.placement && props.placement.value !== 'tab';
+  return <dialog ref={dialog} class="new-tab-popup agent-app" classList={{floating: floating()}} aria-label={floating() ? 'New floating window' : 'New tab'} onCancel={event => {event.preventDefault(); if (!busy()) props.close();}}
     onClick={event => {if (event.target === dialog && !busy()) {const r = dialog.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) props.close();}}}>
     <IconButton class="launcher-close" icon="close" variant="ghost" label="Close new tab" disabled={busy()} onClick={props.close}/>
+    <Show when={props.placement}>{placement => <PlacementMenu placement={placement()} parents={props.parents} parent={props.parent} setParent={props.setParent} currentParent={props.currentParent} disabled={busy()}/>}</Show>
     <div class="launcher-composer">
       <textarea ref={input} role="combobox" aria-label="Search or ask an agent" aria-autocomplete="list" aria-expanded="true" aria-controls="launcher-results" aria-activedescendant={selected() ? `launcher-option-${ids().indexOf(selected()!)}` : undefined}
         placeholder="Search, enter a URL, or ask an agent…" rows={2} value={query()} disabled={busy()} spellcheck={false}
@@ -185,7 +192,55 @@ export function NewTabPopup(props: {
     </div>
     <Show when={error() || searchError()}><p class="launcher-error" role="alert">{error() || searchError()}</p></Show>
     <Show when={!loading() && !providers().length}><p class="launcher-error">To use agents, sign in with <code>codex login</code> or <code>claude auth login</code>, or start Ollama, then refresh models.</p></Show>
-    <div class="launcher-footer"><div class="launcher-hints"><span>↑ ↓ to select · Enter to open</span><span>{busy() ? 'Opening…' : searching() && !mention() ? 'Searching…' : 'Esc to close'}</span></div><div class="launcher-parent"><Show when={props.parent}><span class="launcher-parent-label">Parent</span></Show><ParentTabControl parents={props.parents} parent={props.parent} setParent={props.setParent} disabled={busy()}/></div></div>
+    <div class="launcher-footer"><div class="launcher-hints"><span>↑ ↓ to select · Enter to open</span><span>{busy() ? 'Opening…' : searching() && !mention() ? 'Searching…' : 'Esc to close'}</span></div></div>
     <Show when={browse()}><FolderPicker choose={addFolder} close={() => {setBrowse(false); input.focus();}}/></Show>
   </dialog>;
+}
+
+const placementLabel = (value: LaunchPlacement, target?: string, parent?: string) =>
+  value === 'tab' ? (parent ? `New subtab of ${parent}` : 'Open as a new tab') : value === 'pinned' ? `Floating, pinned to ${target || 'this tab'}` : 'Floating over every tab';
+
+/**
+ * Beside the launcher's close button: where the result opens. The icon shows
+ * the choice: a new tab, a subtab of the current group's parent, a floating
+ * window pinned to the current tab, or one floating over every tab.
+ */
+function PlacementMenu(props: {placement: NonNullable<Parameters<typeof NewTabPopup>[0]['placement']>; parents: ParentTabChoice[]; parent: string | null;
+  setParent: (id: string | null) => void; currentParent?: ParentTabChoice; disabled?: boolean}) {
+  let trigger!: HTMLButtonElement, menu!: HTMLDivElement;
+  const tab = () => props.placement.value === 'tab';
+  const parent = () => tab() ? props.parents.find(row => row.id === props.parent) : undefined;
+  const icon = () => props.placement.value === 'pinned' ? 'pin' : props.placement.value === 'floating' ? 'float' : parent() ? 'subtab' : 'new-tab';
+  const label = () => placementLabel(props.placement.value, props.placement.target, parent()?.title || undefined);
+  function toggle() {
+    if (menu.matches(':popover-open')) {menu.hidePopover(); return;}
+    menu.showPopover();
+    const box = trigger.getBoundingClientRect();
+    Object.assign(menu.style, {top: `${box.bottom + 4}px`, left: `${Math.max(8, box.right - menu.offsetWidth)}px`});
+  }
+  const choose = (value: LaunchPlacement, parentId: string | null = null) => {
+    menu.hidePopover();
+    if (value === 'tab') props.setParent(parentId);
+    props.placement.set(value);
+  };
+  const check = (on: boolean) => <Show when={on}><Icon name="check" size={15} class="floating-state-check"/></Show>;
+  return <>
+    <button ref={trigger} type="button" class="floating-control launcher-placement" aria-haspopup="menu" aria-label={label()} title={label()}
+      disabled={props.disabled} onClick={toggle}><Icon name={icon()} size={16}/></button>
+    <div ref={menu} class="floating-state-menu launcher-placement-menu" popover="auto" role="menu" aria-label="Open in">
+      <button type="button" role="menuitemradio" aria-checked={tab() && !parent()} onClick={() => choose('tab')}>
+        <Icon name="new-tab" size={15}/><span>New tab<small>Opens in a tab</small></span>{check(tab() && !parent())}
+      </button>
+      <Show when={parent() || props.currentParent}>{group => <button type="button" role="menuitemradio" aria-checked={!!parent()} onClick={() => choose('tab', group().id)}>
+        <Icon name="subtab" size={15}/><span>New subtab<small>Under {group().title || 'New tab'}</small></span>{check(!!parent())}
+      </button>}</Show>
+      <hr/>
+      <button type="button" role="menuitemradio" aria-checked={props.placement.value === 'pinned'} disabled={!props.placement.target} onClick={() => choose('pinned')}>
+        <Icon name="pin" size={15}/><span>Pin to this tab<small>{props.placement.target ? `Floating on ${props.placement.target}` : 'No tab open'}</small></span>{check(props.placement.value === 'pinned')}
+      </button>
+      <button type="button" role="menuitemradio" aria-checked={props.placement.value === 'floating'} onClick={() => choose('floating')}>
+        <Icon name="float" size={15}/><span>Float over every tab<small>Stays as you switch tabs</small></span>{check(props.placement.value === 'floating')}
+      </button>
+    </div>
+  </>;
 }

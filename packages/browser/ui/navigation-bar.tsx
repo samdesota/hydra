@@ -1,7 +1,7 @@
 import {AddressBar} from './address-bar';
 import type {AddressSearch} from './address-results';
 import {createEffect, createSignal, onCleanup, type JSX} from 'solid-js';
-import {IconButton} from './design-system';
+import {BrowserControls} from './browser-controls';
 import type {NativeTab} from './controller';
 import {type NavigationApi} from './navigation';
 import {pageToolbarStyle} from './page-toolbar-style';
@@ -33,12 +33,7 @@ export function NavigationBar(props: {
     if (tab) props.run(() => props.api[action](tab.nativeId));
   }
   return <nav onPointerDown={props.focus} class="navigation-bar" classList={{'agent-controlled': !!props.control}} aria-label="Browser navigation" style={pageToolbarStyle(props.tab?.backgroundColor)}>
-    <IconButton class="navigation-back" variant="ghost" size="sm" icon="arrow" label="Back"
-      disabled={!props.tab || !history().canGoBack} onClick={() => navigate('back')}/>
-    <IconButton variant="ghost" size="sm" icon="arrow" label="Forward"
-      disabled={!props.tab || !history().canGoForward} onClick={() => navigate('forward')}/>
-    <IconButton variant="ghost" size="sm" icon="reload" label="Reload"
-      disabled={!props.tab} onClick={() => navigate('reload')}/>
+    <BrowserControls history={history()} disabled={!props.tab} navigate={navigate}/>
     <AddressBar display="url" identity={props.tab?.nativeId} url={props.tab?.url || ''} title={props.tab?.title} label="Address"
       disabled={!props.tab} search={props.search} navigate={url => props.tab ? props.api.navigate(props.tab.nativeId, url) : Promise.resolve()}/>
     {props.control}

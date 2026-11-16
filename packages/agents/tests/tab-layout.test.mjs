@@ -50,6 +50,21 @@ test('layout changes require the latest read; URL changes do not', async () => {
   await assert.rejects(context.call('open_in_pane', {url: 'x', pane: 'left'}));
 });
 
+test('floating conversations are briefed on their pin and what is visible', async () => {
+  const pinnedTo = {tabId: randomUUID(), title: 'Docs', url: 'https://example.com/docs', kind: 'web page'};
+  const shell = fakeShell(async command => {
+    if (command.type === 'read') return {floating: true, conversationWindowId: randomUUID(), pinnedTo, onScreen: true, visibleTabs: [{pane: 0, ...pinnedTo, focused: true}], otherFloatingWindows: []};
+    throw new Error('This conversation is a floating window, not a tab, so it has no split panes to change.');
+  });
+  const context = createTabLayout(shell.host).context(randomUUID(), new AbortController().signal);
+  const briefing = await context.briefing();
+  assert.match(briefing, /^Floating window:/);
+  assert.doesNotMatch(briefing, /^Split panes/, 'the split-pane guidance is for tab conversations');
+  assert.match(briefing, /"pinnedTo":\{"tabId":"[^"]+","title":"Docs","url":"https:\/\/example.com\/docs"/);
+  assert.match(briefing, /browser_control_tab/);
+  await assert.rejects(context.call('open_in_pane', {url: 'example.com'}), /floating window/);
+});
+
 test('without a Hydra window, tools fail and the briefing is skipped', async () => {
   const context = createTabLayout(createLayoutHost(() => {}, {pickup: 50, total: 200})).context(randomUUID(), new AbortController().signal);
   assert.equal(await context.briefing(), '');

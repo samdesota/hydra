@@ -33,7 +33,7 @@
 .shell-titlebar { position: absolute; inset: 0 0 auto; height: var(--hydra-topbar); pointer-events: auto; -webkit-app-region: drag; }
 .navigation-bar {
   position: absolute; top: 0; left: var(--hydra-sidebar); right: 0;
-  height: var(--hydra-topbar); display: flex; align-items: center; gap: 4px; padding: 0; border-bottom: 1px solid var(--ds-border);
+  height: var(--hydra-topbar); display: flex; align-items: center; gap: 4px; padding: 0 8px 0 0; border-bottom: 1px solid var(--ds-border);
   pointer-events: auto; -webkit-app-region: no-drag;
 }
 .navigation-back .ds-icon { transform: rotate(180deg); }
@@ -133,7 +133,7 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .tab-reorder-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .wb-browser { height: 100%; display: flex; flex-direction: column; position: relative; }
 .wb-browser-navigation { height: 38px; flex-shrink: 0; display: flex; align-items: center; gap: 2px; padding: 3px 60px 3px 12px; border-bottom: 1px solid var(--wb-border); }
-.wb .wb-browser-navigation button { padding: 2px 7px; font-size: 16px; }
+.wb .wb-browser-navigation button:not(.ds-icon-button) { padding: 2px 7px; font-size: 16px; }
 .wb-browser-surface { flex: 1; min-height: 0; position: relative; overflow: hidden; background: white; }
 .wb-browser-error { position: absolute; bottom: 8px; left: 8px; right: 8px; padding: 8px; background: var(--wb-surface); color: var(--ds-danger); z-index: 2; }
 
@@ -502,3 +502,101 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .module-actions { display: flex; gap: 8px; flex-shrink: 0; }
 .module-details .module-auto-update { margin-top: 10px; }
 .module-details .module-auto-update p { margin-top: 4px; }
+
+/* Floating windows (ui/floating-windows.tsx). One top-layer popover holds them
+   all, above embedded tab surfaces; it ignores the pointer except on windows. */
+.floating-layer {
+  position: fixed; inset: 0; width: auto; height: auto; margin: 0; padding: 0; border: 0;
+  background: transparent; overflow: hidden; pointer-events: none; color: var(--ds-text); font: 13px var(--ds-font);
+}
+/* Tab fullscreen lifts a page over the shell; keep windows out of its way without unmounting them. */
+:host([fullscreen-mode="tab"]) .floating-layer { visibility: hidden; }
+.floating-window {
+  position: absolute; display: flex; flex-direction: column; box-sizing: border-box; min-width: 0;
+  border: 1px solid var(--ds-border-strong); border-radius: var(--ds-radius-lg); overflow: visible;
+  background: var(--ds-pane); box-shadow: var(--ds-shadow-lg); pointer-events: auto; -webkit-app-region: no-drag;
+  --wb-border: var(--ds-border); --wb-surface: var(--ds-surface-raised);
+}
+.floating-titlebar {
+  border-radius: var(--ds-radius-lg) var(--ds-radius-lg) 0 0;
+  flex: none; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 4px 0 10px;
+  border-bottom: 1px solid var(--ds-border); background: var(--ds-canvas); cursor: grab; user-select: none; touch-action: none;
+}
+.floating-window.dragging .floating-titlebar { cursor: grabbing; }
+.floating-icon { flex: none; display: grid; place-items: center; width: 18px; height: 18px; }
+.floating-title { flex: 1 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+/* Plain icon controls: the first shows pinned (pin) or floating everywhere (float icon). */
+.floating-controls { flex: none; display: flex; align-items: center; gap: 2px; }
+.floating-control { display: grid; place-items: center; width: 28px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--ds-text-muted); cursor: pointer; }
+.floating-control:hover, .floating-control[aria-expanded="true"] { background: var(--ds-surface-hover); color: var(--ds-text); }
+.floating-control.close:hover { background: color-mix(in srgb, var(--ds-danger) 16%, transparent); color: var(--ds-danger); }
+.floating-control:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: -2px; }
+.floating-state-menu { position: fixed; inset: auto; margin: 0; width: 240px; padding: 5px; box-sizing: border-box; border: 1px solid var(--ds-border-strong); border-radius: var(--ds-radius-lg);
+  background: var(--ds-surface-raised); color: var(--ds-text); box-shadow: var(--ds-shadow-lg); font: 13px var(--ds-font); pointer-events: auto; }
+.floating-state-menu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 8px; border: 0; border-radius: 7px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.floating-state-menu button:hover:not(:disabled) { background: var(--ds-surface-hover); }
+.floating-state-menu button:disabled { opacity: .5; cursor: default; }
+.floating-state-menu button > span { flex: 1; min-width: 0; }
+.floating-state-menu small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ds-text-muted); font-size: 11px; }
+.floating-state-check { color: var(--ds-accent); }
+.floating-state-menu hr { margin: 4px 2px; border: 0; border-top: 1px solid var(--ds-border); }
+.floating-working { position: relative; right: auto; flex: none; }
+.floating-body { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: 0 0 var(--ds-radius-lg) var(--ds-radius-lg); }
+/* Agent views size their minimum height from the shell viewport (100vh), which
+   leaves a window-sized gap below a short conversation. Size from the window.
+   (Not a size container: one around an embedded page breaks Blink layout at startup.) */
+.floating-body .agent-app { display: flex; flex-direction: column; }
+.floating-body .conversation, .floating-body .setup { flex: 1 0 auto; min-height: 0; box-sizing: border-box; }
+/* Hosts that normally sit beside the sidebar fill the window instead. */
+#hydra-shell .floating-body > .agent-host, #hydra-shell .floating-body > .app-host, #hydra-shell .floating-body > .whiteboard-host, #hydra-shell .floating-body > .integration-host { position: absolute; inset: 0; top: 0; }
+.floating-body .wb-browser-navigation { padding-right: 12px; }
+.floating-grip { display: none; }
+/* Compact windows (web pages), like whiteboard browser cards: no title bar. The
+   grip and window controls overlay the URL row, which reserves room for them. */
+.floating-window.compact .floating-titlebar { position: absolute; z-index: 3; top: 0; left: 0; right: 0; height: 38px; padding: 0 6px 0 0; border: 0; background: transparent; pointer-events: none; }
+.floating-window.compact :is(.floating-icon, .floating-title, .floating-working) { display: none; }
+.floating-window.compact .floating-controls { margin-left: auto; pointer-events: auto; }
+.floating-window.compact .floating-grip { display: block; align-self: stretch; width: 12px; pointer-events: auto; cursor: grab; }
+.floating-window.compact .floating-body { border-radius: var(--ds-radius-lg); }
+.floating-body .floating-window.compact .wb-browser-navigation, .floating-window.compact .floating-body .wb-browser-navigation { height: 38px; padding: 3px 104px 3px 14px; cursor: grab; }
+/* Resize from any edge or corner: thin hit areas straddling the border. */
+.floating-edge { position: absolute; z-index: 4; touch-action: none; }
+.floating-edge-n, .floating-edge-s { left: 10px; right: 10px; height: 8px; cursor: ns-resize; }
+.floating-edge-n { top: -4px; } .floating-edge-s { bottom: -4px; }
+.floating-edge-e, .floating-edge-w { top: 10px; bottom: 10px; width: 8px; cursor: ew-resize; }
+.floating-edge-e { right: -4px; } .floating-edge-w { left: -4px; }
+.floating-edge-ne, .floating-edge-nw, .floating-edge-se, .floating-edge-sw { width: 14px; height: 14px; }
+.floating-edge-ne { top: -5px; right: -5px; cursor: nesw-resize; } .floating-edge-sw { bottom: -5px; left: -5px; cursor: nesw-resize; }
+.floating-edge-nw { top: -5px; left: -5px; cursor: nwse-resize; } .floating-edge-se { bottom: -5px; right: -5px; cursor: nwse-resize; }
+/* Covers every surface while a window moves or resizes, so the drag keeps the pointer. */
+.floating-shield { position: fixed; inset: 0; width: auto; height: auto; margin: 0; padding: 0; border: 0; background: transparent; outline: none; pointer-events: auto; user-select: none; touch-action: none; -webkit-app-region: no-drag; }
+
+/* Minimized windows: an icon with a count that expands into a taskbar on hover. */
+.floating-taskbar { position: absolute; right: 16px; bottom: 16px; z-index: 99999; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: auto; }
+.floating-taskbar-badge {
+  position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; cursor: pointer;
+  border: 1px solid var(--ds-border-strong); border-radius: 14px; background: var(--ds-surface-raised); color: var(--ds-text); box-shadow: var(--ds-shadow-lg);
+}
+.floating-taskbar-badge .floating-icon { width: 22px; height: 22px; }
+.floating-taskbar-count {
+  position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px;
+  background: var(--ds-accent); color: var(--ds-on-accent); font: 600 11px/18px var(--ds-font); text-align: center;
+}
+.floating-taskbar-list {
+  display: none; flex-direction: column; gap: 2px; width: 300px; max-height: min(60vh, 420px); overflow: auto; margin: 0; padding: 6px; list-style: none;
+  border: 1px solid var(--ds-border-strong); border-radius: var(--ds-radius-lg); background: var(--ds-surface-raised); box-shadow: var(--ds-shadow-lg);
+}
+.floating-taskbar.expanded .floating-taskbar-list { display: flex; }
+.floating-taskbar-item { display: flex; align-items: center; gap: 2px; border-radius: var(--ds-radius-md); }
+.floating-taskbar-item:hover { background: var(--ds-surface-hover); }
+.floating-taskbar-restore { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.floating-taskbar-restore .tab-working { position: relative; right: auto; flex: none; }
+.floating-taskbar-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.floating-taskbar-text strong, .floating-taskbar-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.floating-taskbar-text strong { font-weight: 600; }
+.floating-taskbar-text small { color: var(--ds-text-muted); font-size: 11px; }
+
+/* Beside the launcher's close button: where the result opens (ui/new-tab-popup.tsx PlacementMenu). */
+.new-tab-popup .launcher-placement { position: absolute; top: 12px; right: 48px; width: 30px; height: 28px; }
+.new-tab-popup .launcher-composer textarea { padding-right: 80px; }
+.launcher-placement-menu { width: 260px; max-height: min(70vh, 520px); overflow: auto; }

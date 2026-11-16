@@ -119,7 +119,7 @@ try {
   assert.equal(await evaluate(`!!${popup}`), false);
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', {key:'†',code:'KeyT',metaKey:true,altKey:true,bubbles:true}))`);
   await until('subtab chooser', () => evaluate(`!!${popup}?.open`));
-  assert.match(await evaluate(`${popup}.querySelector('[aria-label="Parent"]').textContent`), /Project board|whiteboard/i);
+  assert.match(await evaluate(`${popup}.querySelector('.launcher-placement').getAttribute('aria-label')`), /^New subtab of .*(Project board|whiteboard)/i);
   await screenshot('parent-prefilled');
   await click(input);
   // Use a local fixture URL accepted by the chooser, without requiring network.
@@ -373,24 +373,30 @@ try {
   await until('parent reordered with children', () => evaluate(`${root}.querySelector('.tab-row')?.dataset.tabId===${JSON.stringify(board.id)} && ${root}.querySelectorAll('.subtab-row').length===1`));
   assert.equal(await evaluate(`hydra.database.snapshot().tabs.find(t=>t.id===${JSON.stringify(childTab.id)}).parentTabId`), board.id);
 
-  // The parent picker also enables subtabs from a normal new-tab chooser.
+  // The launcher's placement menu (beside its close button) also makes a subtab of the current group's parent.
   await settled();
+  await evaluate(`hydra.workspaces.selectTab(${JSON.stringify(board.id)})`);
   await open();
-  assert.equal(await evaluate(`${popup}.querySelector('[aria-label="Parent"]').textContent`), 'Parent');
+  const placement = `${popup}.querySelector('.launcher-placement')`;
+  const placementLabel = () => evaluate(`${placement}.getAttribute('aria-label')`);
+  const menuItem = text => `[...${root}.querySelectorAll('.launcher-placement-menu:popover-open [role="menuitemradio"]')].find(row => ${text})`;
+  const openPlacement = async () => {
+    await click(placement);
+    await until('placement menu', () => evaluate(`!!${root}.querySelector('.launcher-placement-menu:popover-open')`));
+  };
+  assert.equal(await placementLabel(), 'Open as a new tab');
   assert.equal(await evaluate(`!!${popup}.querySelector('[aria-label="Add folder"]')`), true, 'folder + remains separate');
-  assert.equal(await evaluate(`!!${popup}.querySelector('[aria-label="Parent"] .parent-tab-chevron')`), true, 'empty parent uses a down chevron');
+  assert.equal(await evaluate(`!!${popup}.querySelector('.launcher-footer .ds-menu-select')`), false, 'the footer no longer has a parent picker');
   await until('chooser search settled', () => evaluate(`!${popup}.querySelector('.launcher-footer').textContent.includes('Searching')`));
-  const emptyParent = await evaluate(`(() => {const label=${popup}.querySelector('.launcher-parent-label'),icon=${popup}.querySelector('.parent-tab-chevron'),r=label.getBoundingClientRect(),i=icon.getBoundingClientRect();return {inButton:!!label.closest('button'),size:i.width,gap:i.left-r.right,x:r.x+r.width/2,y:r.y+r.height/2}})()`);
-  assert.equal(emptyParent.inButton, true);
-  assert.equal(emptyParent.size, 10);
-  assert.equal(emptyParent.gap, 4);
   await screenshot('no-parent');
-  await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',x:emptyParent.x,y:emptyParent.y}, shell);
-  assert.notEqual(await evaluate(`getComputedStyle(${popup}.querySelector('.parent-tab-control')).backgroundColor`), 'rgba(0, 0, 0, 0)');
-  await screenshot('empty-parent-hover');
-  await click(`${popup}.querySelector('.launcher-parent-label')`);
+  await openPlacement();
+  assert.match(await evaluate(`${menuItem(`row.textContent.startsWith('New subtab')`)}.textContent`), /Under .*whiteboard/i);
   await screenshot('parent-picker');
-  await click(`[...${popup}.querySelectorAll('.ds-menu-select-panel:popover-open [role="option"]')].find(row => row.textContent.includes("whiteboard"))`);
+  await click(menuItem(`row.textContent.startsWith('New subtab')`));
+  assert.match(await placementLabel(), /^New subtab of .*whiteboard/i);
+  // A subtab shows the child-tab icon, the same size as the other placement icons.
+  assert.equal(await evaluate(`${placement}.querySelector('.ds-icon').getBoundingClientRect().width`), 16);
+  await screenshot('parent-chip');
   await click(`${popup}.querySelector('#launcher-results .launcher-result:first-child')`);
   await until('whiteboard subtab', () => evaluate(`hydra.database.snapshot().tabs.filter(t=>t.parentTabId===${JSON.stringify(board.id)}).length===2 && !${popup}`));
   const boardChild = await evaluate(`hydra.database.snapshot().tabs.find(t=>t.parentTabId===${JSON.stringify(board.id)} && t.url.startsWith('hydra-whiteboard:'))`);
@@ -399,33 +405,20 @@ try {
   await evaluate(`window.dispatchEvent(new Event('hydra-new-subtab'))`);
   await until('chooser reopened', () => evaluate(`!!${popup}`));
   await until('reopened chooser search settled', () => evaluate(`!${popup}.querySelector('.launcher-footer').textContent.includes('Searching')`));
-  assert.match(await evaluate(`${popup}.querySelector('[aria-label="Parent"]').textContent`), /Project board|whiteboard/i);
-  assert.equal(await evaluate(`${popup}.querySelector('[aria-label="Parent"]').textContent.includes('Parent')`), false, 'chip title has no Parent prefix');
-  const chipPoint = await evaluate(`(() => {const r=${popup}.querySelector('.parent-tab-control').getBoundingClientRect();return {x:r.x+10,y:r.y+r.height/2}})()`);
-  await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',...chipPoint}, shell);
-  assert.equal(await evaluate(`!!${popup}.querySelector('.parent-tab-clear')`), false);
-  assert.equal(await evaluate(`${popup}.querySelector('.parent-tab-icon').getBoundingClientRect().width`), 12);
-  const footer = await evaluate(`(() => {const chip=${popup}.querySelector('.parent-tab-control'),label=${popup}.querySelector('.launcher-parent-label');return {inFooter:!!chip.closest('.launcher-footer'),label:label.textContent,caps:getComputedStyle(label).textTransform,background:getComputedStyle(chip).backgroundColor}})()`);
-  assert.equal(footer.inFooter, true);
-  assert.equal(footer.label, 'Parent');
-  assert.equal(footer.caps, 'uppercase');
-  assert.notEqual(footer.background, 'rgba(0, 0, 0, 0)');
-  await screenshot('parent-chip');
-  await click(`${popup}.querySelector('[aria-label="Parent"]')`);
+  assert.match(await placementLabel(), /^New subtab of .*(Project board|whiteboard)/i);
+  await openPlacement();
   await screenshot('parent-none-option');
-  await click(`[...${popup}.querySelectorAll('.ds-menu-select-panel:popover-open [role="option"]')].find(row => row.textContent==='None')`);
-  assert.equal(await evaluate(`${popup}.querySelector('[aria-label="Parent"]').textContent`), 'Parent');
-  assert.equal(await evaluate(`!!${popup}.querySelector('.parent-tab-clear')`), false);
+  await click(menuItem(`row.textContent.startsWith('New tab')`));
+  assert.equal(await placementLabel(), 'Open as a new tab');
   // Option in a chord does not pick a parent; tapping it alone does.
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'Alt',altKey:true}));window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true}));window.dispatchEvent(new KeyboardEvent('keyup',{key:'Alt'}))`);
-  assert.equal(await evaluate(`${popup}.querySelector('[aria-label="Parent"]').textContent`), 'Parent');
+  assert.equal(await placementLabel(), 'Open as a new tab');
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'Alt',altKey:true}));window.dispatchEvent(new KeyboardEvent('keyup',{key:'Alt'}))`);
-  assert.match(await evaluate(`${popup}.querySelector('[aria-label="Parent"]').textContent`), /whiteboard/i);
+  assert.match(await placementLabel(), /whiteboard/i);
   await screenshot('option-selects-parent');
-  await click(`${popup}.querySelector('[aria-label="Parent"]')`);
-  await until('parent search focused', () => evaluate(`${root}.activeElement?.getAttribute('aria-label')==='Search parent'`));
-  await key('Home'); await key('Enter');
-  assert.equal(await evaluate(`${popup}.querySelector('[aria-label="Parent"]').textContent`), 'Parent', 'keyboard None selection clears the parent');
+  await openPlacement();
+  await click(menuItem(`row.textContent.startsWith('New tab')`));
+  assert.equal(await placementLabel(), 'Open as a new tab', 'New tab clears the parent');
   await click(`${popup}.querySelector('#launcher-results .launcher-result:first-child')`);
   await until('top-level creation', () => evaluate(`!${popup} && hydra.database.snapshot().tabs.filter(t=>!t.parentTabId && t.url.startsWith('hydra-whiteboard:')).length===2`));
   await evaluate(`hydra.workspaces.selectTab(${JSON.stringify(childTab.id)})`);

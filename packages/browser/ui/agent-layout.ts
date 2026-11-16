@@ -1,5 +1,7 @@
 import {agentIdFromUrl} from '../../agents/src/tabs';
-import {parseAppUrl} from '../../app-kit/src/tabs';
+import {appIdFromUrl, parseAppUrl} from '../../app-kit/src/tabs';
+import {boardIdFromUrl} from '../../whiteboard/src/model';
+import type {FloatingWindow} from './floating-model';
 import {matchIntegrationTab} from '../../integrations/src/bundled';
 import type {SavedTab} from './model';
 import {navigationUrl} from './navigation';
@@ -35,6 +37,51 @@ export function describeAgentLayout(tabs: SavedTab[], sessionId: string, view: {
 }
 export type AgentLayout = ReturnType<typeof describeAgentLayout>;
 
+/** What a tab or floating window shows, so an agent can tell pages, apps and boards apart. */
+export function contentKind(url: string) {
+  if (agentIdFromUrl(url)) return {kind: 'agent conversation' as const};
+  const boardId = boardIdFromUrl(url);
+  if (boardId) return {kind: 'whiteboard' as const, boardId};
+  const appId = appIdFromUrl(url);
+  if (appId) return {kind: 'app' as const, appId};
+  if (matchIntegrationTab(url)) return {kind: 'hydra page' as const};
+  return {kind: 'web page' as const};
+}
+const describeTab = (tab: SavedTab) => ({tabId: tab.id, title: tab.title, url: tab.url, ...contentKind(tab.url)});
+
+export const FLOATING_PANES = 'This conversation is a floating window, not a tab, so it has no split panes to change. Use the browser toolset to operate web tabs, or ask the user to open the conversation as a tab.';
+
+/**
+ * A floating conversation's view of the screen: the tab it is pinned to (if
+ * any), the tabs visible in the panes of its workspace, and other windows
+ * floating there. Titles and addresses only; page contents stay with the page.
+ */
+export function describeFloatingContext(tabs: SavedTab[], windows: FloatingWindow[], sessionId: string,
+  view: {selectedId: string; recentIds: readonly string[]; current: boolean}) {
+  const self = windows.find(row => agentIdFromUrl(row.url) === sessionId);
+  if (!self) return undefined;
+  const pinned = self.pinnedTabId ? tabs.find(tab => tab.id === self.pinnedTabId) : undefined;
+  const selected = tabs.find(tab => tab.id === view.selectedId && tab.workspaceId === self.workspaceId);
+  const visible = selected ? stackPanes(tabs, selected.id).flatMap((pane, index) => {
+    const tab = tabs.find(row => row.id === visibleInPane(pane.tabs, view.selectedId, view.recentIds));
+    return tab ? [{pane: index, ...describeTab(tab), ...(tab.id === view.selectedId ? {focused: true} : {})}] : [];
+  }) : [];
+  const shown = (row: FloatingWindow) => !row.pinnedTabId || visible.some(tab => tab.tabId === row.pinnedTabId);
+  return {
+    floating: true as const,
+    conversationWindowId: self.id,
+    // The tab the user pinned this window to, or null when it floats over every tab.
+    pinnedTo: pinned ? describeTab(pinned) : null,
+    // Whether the user can see this window right now.
+    onScreen: view.current && !self.minimized && shown(self),
+    userInThisWorkspace: view.current,
+    // Left to right; `focused` marks the pane the user last used.
+    visibleTabs: visible,
+    otherFloatingWindows: windows.filter(row => row.id !== self.id && row.workspaceId === self.workspaceId && shown(row))
+      .map(row => ({title: row.title, url: row.url, ...contentKind(row.url), ...(row.minimized ? {minimized: true} : {})})),
+  };
+}
+
 /** Hydra pages (apps, whiteboards, books) or web addresses; never other agents or browser internals. */
 export function agentTabTarget(input: string) {
   const value = input.trim();
@@ -67,8 +114,15 @@ interface Controller {
   closeTab(id: string): Promise<void>;
 }
 
-export function agentLayoutCommands(controller: Controller, tabs: () => SavedTab[]) {
+export function agentLayoutCommands(controller: Controller, tabs: () => SavedTab[], floating: () => FloatingWindow[] = () => []) {
+  const floatingContext = (sessionId: string) => {
+    const self = floating().find(row => agentIdFromUrl(row.url) === sessionId);
+    if (!self || tabs().some(tab => agentIdFromUrl(tab.url) === sessionId)) return undefined;
+    return describeFloatingContext(tabs(), floating(), sessionId, {selectedId: controller.selectionFor(self.workspaceId),
+      recentIds: controller.historyFor(self.workspaceId), current: controller.state().workspaceId === self.workspaceId});
+  };
   const describe = (sessionId: string) => {
+    if (floatingContext(sessionId)) throw new Error(FLOATING_PANES);
     const self = tabs().find(tab => agentIdFromUrl(tab.url) === sessionId);
     const workspace = self?.workspaceId || '';
     return describeAgentLayout(tabs(), sessionId, {selectedId: controller.selectionFor(workspace), recentIds: controller.historyFor(workspace),
@@ -82,7 +136,7 @@ export function agentLayoutCommands(controller: Controller, tabs: () => SavedTab
     if (!layout.panes.some(pane => pane.tabs.some(tab => tab.id === tabId))) throw new Error('That tab is not in this conversation’s tab stack. Call read_tab_layout for current tab IDs.');
   };
   return async function run(command: LayoutCommand) {
-    if (command.type === 'read') return describe(command.sessionId);
+    if (command.type === 'read') return floatingContext(command.sessionId) || describe(command.sessionId);
     if (command.type === 'open') {
       const url = agentTabTarget(command.url), source = describe(command.sessionId).conversationTabId;
       const row = await controller.openInPane(url, command.title?.trim() || defaultTitle(url), source, command.pane ?? 'right',

@@ -1,5 +1,5 @@
 import type {JSX} from 'solid-js';
-export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'book' | 'more' | 'warning' | 'reload' | 'new-tab' | 'hierarchy' | 'board-add' | 'import' | 'highlight' | 'menu' | 'history' | 'download' | 'puzzle' | 'pin' | 'back' | 'calendar' | 'star' | 'user' | 'image' | 'filter' | 'note' | 'inbox';
+export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'book' | 'more' | 'warning' | 'reload' | 'new-tab' | 'hierarchy' | 'board-add' | 'import' | 'highlight' | 'menu' | 'history' | 'download' | 'puzzle' | 'pin' | 'back' | 'calendar' | 'star' | 'user' | 'image' | 'filter' | 'note' | 'inbox' | 'terminal';
 const paths: Record<IconName, () => JSX.Element> = {
   back: () => <path d="m15 5-7 7 7 7"/>,
   calendar: () => <><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4m8-4v4"/></>,
@@ -8,6 +8,7 @@ const paths: Record<IconName, () => JSX.Element> = {
   image: () => <><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m3 17 5-4 4 3 3-2 6 5"/></>,
   filter: () => <path d="M4 6h16M7 12h10M10 18h4"/>,
   note: () => <><path d="M6 3h9l4 4v14H6Z"/><path d="M14 3v5h5M9 12h7m-7 4h5"/></>,
+  terminal: () => <><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7.5 9.5 3 2.5-3 2.5M12.5 15H17"/></>,
   inbox: () => <><path d="M3 13h5l1.5 3h5l1.5-3h5"/><path d="M5.5 5h13L21 13v6H3v-6Z"/></>,
   highlight: () => <><path d="m9 15-3 3v2h4l3-3"/><path d="m9 15 8-8 3 3-8 8Z"/><path d="M15 21h6"/></>,
   menu: () => <path d="M4 7h16M4 12h16M4 17h16"/>,
@@ -43,6 +44,8 @@ const paths: Record<IconName, () => JSX.Element> = {
   more: () => <><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></>,
   warning: () => <><path d="m12 3 10 18H2Z M12 9v5m0 3v.1"/></>,
 };
+// Names that come from data (for example an app manifest) must be checked.
+export function isIconName(value: unknown): value is IconName {return typeof value === 'string' && Object.hasOwn(paths, value);}
 export function Icon(props: {name: IconName; size?: number; class?: string}) {
   return <svg class={`ds-icon ${props.class || ''}`} width={props.size || 18} height={props.size || 18} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{paths[props.name]()}</svg>;
 }

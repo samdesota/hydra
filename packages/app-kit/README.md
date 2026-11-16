@@ -143,6 +143,13 @@ An update preserves the installation ID and data, revokes existing app views,
 backs up data, applies migrations before publication, and refreshes open views.
 Installing the same bundle again creates an independent installation.
 
+## Modules
+
+An app whose `app.json` declares `contributes` (launcher rows, whiteboard
+add-card items) is a **module**. Modules are installed from a registry folder
+in Settings › Modules, and can define an `uninstall` hook. See
+[modules](../../modules/README.md) and the terminal module there.
+
 ## App authoring
 
 The starter includes editable Solid components, styles, notes and workspace

@@ -56,9 +56,10 @@ async function shot(name) {
   const {data} = await cdp.send('Page.captureScreenshot', {format: 'png'}, shell);
   const filename = path.join(artifacts, `${name}.png`); await writeFile(filename, Buffer.from(data, 'base64')); screenshots.push(filename);
 }
-async function click(session, expression) {
+async function click(session, expression, button = 'left') {
   const point = await cdp.evaluate(session, `(() => {const node=${expression};node.scrollIntoView({block:'center'});const r=node.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
-  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, ...point}, session);
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point}, session);
+  for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button, clickCount: 1, ...point}, session);
 }
 async function fill(session, expression, value) {
   await click(session, expression); await cdp.evaluate(session, `${expression}.select()`);
@@ -96,7 +97,12 @@ try {
   let frame = await appFrame();
   await shot('02-app-tab');
   await fill(frame, "document.querySelector('[name=title]')", 'Draft survives renaming');
-  await click(shell, element('.app-toolbar button'));
+  // Manage app lives in the app tab's right-click menu (app tabs have no top bar).
+  await click(shell, `${root}.querySelector('.tab-row.selected')`, 'right');
+  await until('tab menu', () => cdp.evaluate(shell, `[...${root}.querySelectorAll('[role=menuitem]')].some(item => item.textContent === 'Manage app' && item.checkVisibility())`));
+  // The app frame still holds pointer focus from typing above, so activate the
+  // item directly (modules-browser.mjs covers the real mouse click).
+  await cdp.evaluate(shell, `[...${root}.querySelectorAll('[role=menuitem]')].find(item => item.textContent === 'Manage app').click()`);
   await until('manage app editor', () => cdp.evaluate(shell, `!!${element('.app-appearance-editor')}`));
   assert.equal(await cdp.evaluate(shell, `!!${element('.apps-panel ul')}`), false, 'management replaces the app list');
   await fill(shell, element('[aria-label="App name"]'), 'Discard this name');
@@ -110,7 +116,7 @@ try {
   await shot('06-choose-emoji');
   await click(shell, element('[aria-label="Plant growth"]'));
   await click(shell, element('.app-appearance-editor button[type=submit]'));
-  await until('renamed app', () => cdp.evaluate(shell, `${element('.app-toolbar')}?.textContent.includes('Project Notebook') && !${element('.app-appearance-editor')}`));
+  await until('renamed app', () => cdp.evaluate(shell, `[...${root}.querySelectorAll('.tab-row')].some(row => row.textContent.includes('Project Notebook')) && !${element('.app-appearance-editor')}`));
   await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27}, shell);
   await cdp.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27}, shell);
   assert.equal(await cdp.evaluate(frame, "document.querySelector('[name=title]').value"), 'Draft survives renaming');
@@ -191,11 +197,8 @@ try {
   const edges = await cdp.evaluate(frame, `(() => {const left = selector => Math.round(document.querySelector(selector).getBoundingClientRect().left);
     return {pill: left('.ds-navbar-item'), stats: left('#note-stats'), row: left('nav[aria-label=Notes] .ds-list-row')};})()`);
   assert.ok(edges.pill === edges.stats && edges.stats === edges.row, 'starter edges align: ' + JSON.stringify(edges));
-  // The app tab's bar shares the app's edge line: its icon starts where the first nav pill does.
-  const barEdge = await cdp.evaluate(shell, `(() => {const view = ${element('.app-view')}.getBoundingClientRect().left;
-    return Math.round(${element('.app-toolbar')}.firstElementChild.getBoundingClientRect().left - view);})()`);
-  assert.equal(barEdge, edges.pill, 'app tab bar aligns with the app');
-  assert.equal(await cdp.evaluate(shell, `getComputedStyle(${element('.app-toolbar')}).borderBottomWidth`), '0px', 'no rule between the tab bar and the app');
+  // App tabs have no top bar: the app fills the pane.
+  assert.equal(await cdp.evaluate(shell, `${element('.app-view')}.getBoundingClientRect().top === ${element('.app-host')}.getBoundingClientRect().top`), true, 'the app starts at the top of its tab');
   // Saving a new note moves to its route, and the tab URL records it.
   const noteRoute = await until('note route saved in tab URL', async () => {const url = await appTabUrl(saved.id); return /^hydra-app:\/\/app-[a-z0-9-]+\/notes\/[0-9a-f-]{36}$/.test(url) && url.slice(saved.url.length);});
   await click(frame, section('Files'));

@@ -62,5 +62,9 @@ export interface AppDefinition<Commands extends ServerCommandRegistry = ServerCo
     maxFileBytes?: number;
     maxTotalBytes?: number;
   };
+  // Called once before Hydra removes this installation (its code and data are
+  // deleted afterwards). Stop anything the app started outside Hydra, such as
+  // detached helper processes. Updates and restarts never call it.
+  uninstall?(context: {principal: AppPrincipal}): void | Promise<void>;
 }
 export function defineApp<const Commands extends ServerCommandRegistry>(definition: Omit<AppDefinition<Commands>, 'principal'>) {return {...definition, principal: appPrincipal};}

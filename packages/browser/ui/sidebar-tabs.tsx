@@ -8,6 +8,7 @@ import type {ItemDrag} from './item-drag';
 type Section = 'permanent' | 'temporary';
 type SidebarItem = {id:string;folderId:string|null;kind:'tab'|'folder';depth:number;section:Section};
 import {Button, Dialog, Icon, IconButton} from './design-system';
+import type {IconName} from './design-system/icons';
 
 export function SidebarTabs(props: {
   drag: ItemDrag;
@@ -25,6 +26,8 @@ export function SidebarTabs(props: {
   filter?: (tab: SavedTab) => boolean;
   filterFolder?: (folder: Folder) => boolean;
   footer?: JSX.Element;
+  /** Extra right-click menu items for a tab (for example Manage app). */
+  tabActions?: (tab: SavedTab) => {label: string; icon: IconName; run: () => void}[];
 }) {
   let list!: HTMLElement, menu!: HTMLDivElement;
   const drag = props.drag;
@@ -221,6 +224,9 @@ export function SidebarTabs(props: {
           menu.hidePopover();
           void props.moveToWorkspace(ids, workspaceId, id).catch(props.report);
         }}/>
+      </Show>
+      <Show when={contextItem()?.kind === 'tab' && tabById().get(contextItem()!.id)} keyed>{tab =>
+        <For each={props.tabActions?.(tab) ?? []}>{action => <button type="button" role="menuitem" onClick={() => {menu.hidePopover(); action.run();}}><Icon name={action.icon} size={15}/>{action.label}</button>}</For>}
       </Show>
       <Show when={contextItem()?.kind === 'tab'}>
         <button type="button" role="menuitem" class="sidebar-close-tab" onClick={() => {

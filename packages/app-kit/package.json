@@ -23,7 +23,9 @@
     "test:browser": "node tests/browser.mjs",
     "design": "node tools/design.mjs",
     "design:build": "node tools/design.mjs --build",
-    "css:codegen": "cd ui/css && panda codegen --config panda.config.mjs --clean"
+    "css:codegen": "cd ui/css && panda codegen --config panda.config.mjs --clean",
+    "test:modules": "node tests/terminal-module.mjs",
+    "test:modules-browser": "node tests/modules-browser.mjs"
   },
   "dependencies": {
     "@438d/hyapp": "0.1.3",

@@ -1,0 +1,7 @@
+/* The terminal fills its tab or card. */
+html, body, #root { height: 100%; margin: 0; }
+.terminal-page { position: relative; height: 100%; display: flex; flex-direction: column; background: var(--terminal-bg, #fbfbfa); }
+:root[data-theme="dark"] .terminal-page { --terminal-bg: #1b1b1d; }
+.terminal-surface { flex: 1; min-height: 0; padding: 6px 4px 4px 8px; box-sizing: border-box; }
+.terminal-surface .xterm { height: 100%; }
+.terminal-status { padding: 4px 10px; font: 12px/1.4 system-ui, sans-serif; color: var(--ds-text-muted, #666); border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }

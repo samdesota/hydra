@@ -35,8 +35,9 @@ To add a bundled integration:
    It also contributes `list_highlights`, which reads a mirror of the reader's
    highlights and notes (optionally filtered by book or text).
 
-Registration is trusted, bundled code. This is not a third-party code loader or
-plugin marketplace. Untrusted document content must remain in the sandboxed
+Registration is trusted, bundled code. Installable features are modules instead
+(app-kit apps with launcher and whiteboard contributions, installed from a
+registry folder; see [modules](../../modules/README.md)). Untrusted document content must remain in the sandboxed
 preview; registering a component does not grant document scripts shell access.
 
 EPUB stores original files and main reading progress in the profile's

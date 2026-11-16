@@ -14,7 +14,7 @@ export async function prepareWorker(destination = path.join(root, '.local/agents
   const localClient = path.join(checkout, '.local/connectors/google-client.json');
   await mkdir(destination, {recursive: true});
   await build({entryPoints: [path.join(root, 'packages/agents/server/worker.mjs')], outfile: path.join(destination, 'worker.mjs'),
-    define: {HYDRA_LOCAL_GOOGLE_CLIENT_FILE: JSON.stringify(localClient)},
+    define: {HYDRA_LOCAL_GOOGLE_CLIENT_FILE: JSON.stringify(localClient), HYDRA_MODULE_REPO: JSON.stringify(root)},
     bundle: true, platform: 'node', format: 'esm', target: 'node24', packages: 'external'});
   const kit = path.join(destination, 'app-kit');
   for (const name of ['src', 'ui', 'starter', 'guides']) await cp(path.join(root, 'packages/app-kit', name), path.join(kit, name), {recursive: true, filter: value => !['.hydra', 'node_modules'].includes(path.basename(value))});

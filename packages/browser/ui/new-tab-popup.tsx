@@ -23,6 +23,8 @@ export function NewTabPopup(props: {
   apps: LauncherApp[];
   manageApps: () => void;
   agent: (id: string) => Promise<unknown>;
+  // Launcher rows contributed by installed modules, matched against the query.
+  contributions?: (query: string) => IntegrationLauncherResult[];
   close: () => void;
 }) {
   const [query, setQuery] = createSignal(''), [caret, setCaret] = createSignal(0);
@@ -56,7 +58,8 @@ export function NewTabPopup(props: {
           const search = native.value.find(row => row.kind === 'search');
           if (text && search?.title.endsWith(`: ${text}`)) setSearchLabel(search.title.slice(0, -text.length - 2));
         } else setSearchError(String(native.reason));
-        if (integrations.status === 'fulfilled') setIntegrationResults(integrations.value);
+        const contributed = (() => {try {return props.contributions?.(text) ?? [];} catch {return [];}})();
+        setIntegrationResults([...contributed, ...(integrations.status === 'fulfilled' ? integrations.value : [])]);
         setSearching(false);
       });
     }, 120);

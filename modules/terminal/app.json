@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "id": "terminal",
+  "name": "Terminal",
+  "version": "1.1.0",
+  "description": "Shells in tabs and whiteboard cards. Terminals keep running across tab switches, module updates and Hydra restarts.",
+  "icon": {
+    "type": "glyph",
+    "name": "terminal"
+  },
+  "frontend": "main.tsx",
+  "server": "server.ts",
+  "contributes": {
+    "launcher": [
+      {
+        "id": "new",
+        "title": "New terminal",
+        "detail": "Open a shell in a new tab",
+        "route": "/t/{uuid}"
+      }
+    ],
+    "boardMenu": [
+      {
+        "id": "new",
+        "title": "Terminal",
+        "route": "/t/{uuid}",
+        "width": 720,
+        "height": 440
+      }
+    ]
+  }
+}

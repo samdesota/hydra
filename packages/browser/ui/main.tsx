@@ -9,6 +9,9 @@ import {matchIntegrationTab} from '../../integrations/src/bundled';
 import {passageContent} from '../../epub/src/model';
 import {AppFrame, type AppEvents, type AppFrameControl} from '../../app-kit/src/frame';
 import {appIdFromUrl, appUrl, parseAppUrl} from '../../app-kit/src/tabs';
+import {contributionRouteFor} from '../../app-kit/src/protocol';
+import type {IntegrationLauncherResult} from '../../integrations/src/registry';
+import type {CardContribution} from '../../whiteboard/src/editor';
 import {boardRpc} from '../../whiteboard/src/bridge';
 import type {Installed} from './apps-panel';
 import {AppsPanel} from './apps-panel';
@@ -209,6 +212,18 @@ async function start() {
     const stopAppUpdates = appEvents(event => {if (event.appId) void refreshApps();});
     onCleanup(stopAppUpdates);
     const manageApp = (url: string) => {setManageAppId(appIdFromUrl(url) || ''); setAppsOpen(true);};
+    // Installed modules contribute launcher rows and whiteboard add-card items.
+    // Each opens one of the module's own routes; `{uuid}` makes it a new resource.
+    const launcherContributions = (query: string): IntegrationLauncherResult[] => {
+      const value = query.trim().toLowerCase();
+      return (installedApps() || []).flatMap(installed => (installed.manifest.contributes?.launcher || [])
+        .filter(item => !value || `${item.title} ${item.detail || ''} ${installed.manifest.name}`.toLowerCase().includes(value))
+        .map(item => ({id: `${installed.id}:${item.id}`, integrationId: installed.id, title: item.title, detail: item.detail || installed.manifest.name, url: appUrl(installed.id, contributionRouteFor(item.route))})));
+    };
+    const cardContributions = (): CardContribution[] => (installedApps() || []).flatMap(installed => (installed.manifest.contributes?.boardMenu || []).map(item => ({
+      id: `${installed.id}:${item.id}`, title: item.title,
+      card: () => ({kind: 'app' as const, content: appUrl(installed.id, contributionRouteFor(item.route)), width: item.width ?? 720, height: item.height ?? 480}),
+    })));
     // App cards and app tabs keep one running AppFrame each, so switching tabs or
     // boards does not reload them. Keys include the app id so a changed app restarts.
     type KeptApp = {id: string; route?: string; onRoute: (route: string) => void; onName?: (name: string) => void; openLink: (url: string) => void};
@@ -285,7 +300,7 @@ async function start() {
     };
     const creationInSourcePane = () => newTabInSourcePane() && creationSource() === newTabSource();
     const boardTitle = (url: string) => { if (appIdFromUrl(url)) return installedApp(url)?.manifest.name; boardRevision(); const id = boardIdFromUrl(url); return id ? whiteboards.title(id) : undefined; };
-    const iconContext = {appIcon: (id: string) => installedApps()?.find(app => app.id === id)?.icon, boardEmoji: (id: string) => {boardRevision(); return whiteboards.summary(id)?.emoji;}};
+    const iconContext = {appIcon: (id: string) => {const app = installedApps()?.find(app => app.id === id); return app?.icon ?? app?.manifest.icon;}, boardEmoji: (id: string) => {boardRevision(); return whiteboards.summary(id)?.emoji;}};
     // A tab being opened counts as live, so it never shows a stored icon.
     const liveTab = (id: string) => selection().native.find(native => native.id === id) || (selection().opening.includes(id) ? {} : undefined);
     const renderTabIcon = (tab: SavedTab) => <TabIcon url={tab.url} favicon={tabFaviconUrl(tab.url, liveTab(tab.id))}/>;
@@ -316,7 +331,7 @@ async function start() {
         if (!repository.snapshot().tabs.some(tab => tab.url === boardUrl(id))) await controller.createTab(boardUrl(id), whiteboards.title(id) || 'Whiteboard', null, {permanent: !boardId});
       },
       agent: id => <div class="agent-host"><AgentView openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={id} open={id => act(() => openAgent(id))} title={title => act(() => {const tab = repository.snapshot().tabs.find(tab => agentIdFromUrl(tab.url) === id); if (tab) return controller.renameTab(tab.id, title);})}/></div>,
-      whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor manageApp={manageApp} appIcon={url => <TabIcon url={url}/>} chooseApp={() => {setManageAppId(''); setAppsOpen(true);}} app={props => keptApp(appCardKey(props.cardId, props.url), {id: appIdFromUrl(props.url)!, get route() {return parseAppUrl(props.url)?.route;}, onName: props.onName,
+      whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor contributions={cardContributions} manageApp={manageApp} appIcon={url => <TabIcon url={url}/>} chooseApp={() => {setManageAppId(''); setAppsOpen(true);}} app={props => keptApp(appCardKey(props.cardId, props.url), {id: appIdFromUrl(props.url)!, get route() {return parseAppUrl(props.url)?.route;}, onName: props.onName,
         onRoute: route => props.onNavigate(appUrl(appIdFromUrl(props.url)!, route)), openLink: url => act(() => controller.createTab(url, 'New tab', source()))})} checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
         ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <AgentView openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={card.sessionId!} whiteboard={{boardId, cardId: card.id}} beforeSend={() => whiteboards.flush()} open={id => act(() => openAgent(id))} title={title => {if (whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>,
     });
@@ -502,7 +517,7 @@ async function start() {
           select={id => act(() => controller.selectStack(id))} close={id => act(() => controller.closeTab(id))}
           unfavorite={id => act(() => controller.moveItems(id.includes('/') ? {kind: 'unfavorite', id} : {kind: 'move', ids: [id], workspaceId: selection().workspaceId, containerId: null, beforeId: null, temporary: false}))}
           extensionMenu={extensionMenu}/>
-        <SidebarTabs drag={drag} workspaces={workspaces.data() ?? []} moveToWorkspace={controller.moveItemsToWorkspace} tabs={visibleTabs()} workspaceId={selection().workspaceId} selectedId={selection().selectedId}
+        <SidebarTabs tabActions={tab => appIdFromUrl(tab.url) ? [{label: 'Manage app', icon: 'sliders', run: () => manageApp(tab.url)}] : []} drag={drag} workspaces={workspaces.data() ?? []} moveToWorkspace={controller.moveItemsToWorkspace} tabs={visibleTabs()} workspaceId={selection().workspaceId} selectedId={selection().selectedId}
           folders={displayedState().folders.filter(folder => folder.workspaceId === selection().workspaceId)} memberships={displayedState().folderTabs}
           newTab={() => openNewTab()} filter={query() ? tabMatches : undefined} filterFolder={folder => folder.name.toLowerCase().includes(query())}
           footer={<For each={elsewhere()}>{row => <button type="button" class="sidebar-search-elsewhere" onClick={() => act(() => controller.selectWorkspace(row.workspace.id))}>
@@ -534,14 +549,14 @@ async function start() {
         return <Show when={internal()}><div class="pane-internal" style={{left: `calc(var(--hydra-sidebar) + (100% - var(--hydra-sidebar)) * ${paneOffsets(contentFractions())[index()] ?? 0})`, width: `calc((100% - var(--hydra-sidebar)) * ${contentFractions()[index()] ?? 0})`}}
           ref={element => element.addEventListener('pointerdown', () => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}, true)} onFocusIn={() => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}}>
           <Show when={row() && matchIntegrationTab(row()!.url) && row()!.url} keyed>{url => <div classList={{"integration-host": !boardIdFromUrl(url) && !agentIdFromUrl(url)}}>{views.tab(url)}</div>}</Show>
-          <Show when={appTab(tabId)?.id} keyed>{id => <div class="app-host"><div class="app-toolbar"><TabIcon url={appUrl(id)}/><strong>{installedApp(appUrl(id))?.manifest.name || 'App'}</strong><Show when={browserControl.get(tabId)}>{control => <AgentControlPill control={control()} stop={() => act(() => browserControl.release(tabId))}/>}</Show><Button size="sm" variant="ghost" onClick={() => manageApp(appUrl(id))}>Manage app</Button></div><div class="app-view">{keptApp(appTabKey(tabId, id), appTabProps(tabId, id))}</div></div>}</Show>
+          <Show when={appTab(tabId)?.id} keyed>{id => <div class="app-host"><Show when={browserControl.get(tabId)}>{control => <div class="app-agent-control"><AgentControlPill control={control()} stop={() => act(() => browserControl.release(tabId))}/></div>}</Show><div class="app-view">{keptApp(appTabKey(tabId, id), appTabProps(tabId, id))}</div></div>}</Show>
         </div></Show>;
       }}</For>
       <Show when={contentPanes().length > 1 && !drag.active()}><PaneResizer host={app} fractions={contentFractions()} resize={resizePanes}/></Show>
       <SidebarResizer host={app} initialWidth={repository.snapshot().preferences.find(row => row.id === 'profile')?.sidebarWidth}
         save={width => act(() => repository.client.dispatch('setSidebarWidth', width))}/>
       <Show when={newTabOpen()}><NewTabPopup chooseCurrentParent={() => {setNewTabInSourcePane(false); setNewTabParent(activeParent()?.id ?? null); setNewTabSource(selection().selectedId);}} parents={visibleTabs().filter(tab => !tab.parentTabId).map(tab => ({id: tab.id, title: boardTitle(tab.url) || tab.title, url: tab.url, faviconUrl: tabFaviconUrl(tab.url, liveTab(tab.id))}))} parent={newTabParent()} setParent={id => {setNewTabInSourcePane(false); setNewTabParent(id);}} close={() => setNewTabOpen(false)} navigate={(url, title) => controller.createTab(url, title || 'New tab', creationSource(), {inSourcePane: creationInSourcePane()})} whiteboard={() => createWhiteboard(creationSource(), creationInSourcePane())} apps={installedApps() || []} manageApps={() => {setManageAppId(''); setAppsOpen(true);}} agent={id => openAgent(id, creationSource(), creationInSourcePane())}
-        search={searchAddresses}/></Show>
+        contributions={launcherContributions} search={searchAddresses}/></Show>
       <div class="empty-state" classList={{"has-whiteboard": !!selectedBoard(), "has-agent": !!selectedAgent(), "has-integration": !!selectedInternal(), "has-app": !!selectedApp()}}><div class="ds-empty"><h3>Nothing here yet</h3></div></div>
       <Show when={!editing() && !removing() && (error() || workspaces.error() || tabs.error())}><div class="error" role="alert">{error() || String(workspaces.error() || tabs.error())}</div></Show>
       <Show when={appsOpen()}><AppsPanel close={() => setAppsOpen(false)} initialManageId={manageAppId()} rpc={appRpc} onChange={() => void refreshApps()} open={async installed => {await controller.createTab(appUrl(installed.id), installed.manifest.name); setAppsOpen(false);}}

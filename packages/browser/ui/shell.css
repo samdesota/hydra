@@ -378,11 +378,10 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .apps-panel small { display: block; opacity: .65; }
 .apps-panel form { display: grid; gap: 12px; }
 .app-host { display: flex; flex-direction: column; }
-/* The app tab's bar is part of the app's sheet: same colour, no rule, and padded to
-   the app kit's edge line (24px) so the icon and Manage app line up with the app below. */
-.app-toolbar { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 24px 0; background: var(--ds-pane); }
-.app-toolbar strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .app-view { flex: 1; min-height: 0; }
+/* Shown over the app only while an agent controls the tab; app tabs have no toolbar. */
+.app-agent-control { position: absolute; top: 8px; right: 12px; z-index: 1; }
+.app-agent-control .agent-control-pill { margin: 0; box-shadow: var(--ds-shadow-sm, 0 1px 4px rgb(0 0 0 / .15)); }
 .app-icon-image { object-fit: contain; border-radius: 4px; }
 .app-list-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .app-list-name strong { overflow-wrap: anywhere; }
@@ -490,3 +489,16 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .agent-permission-note { margin-top: 12px !important; }
 @keyframes agent-control-pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .tab-agent-control.acting, .agent-control-pill.acting .agent-control-icon { animation: none; } }
+
+/* Settings › Modules */
+.modules-registry { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; align-items: end; }
+.modules-registry-actions { grid-column: 1 / -1; display: flex; gap: 8px; }
+.modules-list { margin-top: 20px; border-top: 1px solid var(--ds-border); }
+.module-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--ds-border); }
+.module-details strong { font-size: 13px; font-weight: 550; }
+.module-details span { display: block; margin-top: 5px; font-size: 12px; color: var(--ds-text-secondary); }
+.module-details p { margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: var(--ds-text-secondary); }
+.module-details .module-error { color: var(--ds-danger); white-space: pre-wrap; max-height: 8em; overflow: auto; }
+.module-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.module-details .module-auto-update { margin-top: 10px; }
+.module-details .module-auto-update p { margin-top: 4px; }

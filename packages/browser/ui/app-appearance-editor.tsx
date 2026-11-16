@@ -1,3 +1,4 @@
+import {isIconName} from './design-system/icons';
 import {createSignal, Show} from 'solid-js';
 import type {AppRpc} from '../../app-kit/src/frame';
 import type {AppIconInput} from '../../app-kit/src/appearance';
@@ -32,7 +33,7 @@ export function AppAppearanceEditor(props: {app: Installed; rpc: AppRpc; saved: 
       <div class="app-identity-fields">
         <button type="button" class="app-icon-change" aria-label="Change app icon" onClick={() => picker.togglePopover()}>
           <span class="app-appearance-preview" aria-label="App icon preview">
-            <Show when={icon()?.type === 'image'} fallback={<Show when={icon()?.type === 'emoji'} fallback={<Icon name="layers" size={32}/>}><span>{(icon() as {value: string}).value}</span></Show>}><img src={image()} alt="App icon preview"/></Show>
+            <Show when={icon()?.type === 'image'} fallback={<Show when={icon()?.type === 'emoji'} fallback={<Icon name={props.app.manifest.icon && isIconName(props.app.manifest.icon.name) ? props.app.manifest.icon.name : 'layers'} size={32}/>}><span>{(icon() as {value: string}).value}</span></Show>}><img src={image()} alt="App icon preview"/></Show>
           </span><span>Change</span>
         </button>
         <Field label="App name">{field => <Input {...field} aria-label="App name" value={name()} onInput={event => setName(event.currentTarget.value)} required maxlength={100}/>}</Field>

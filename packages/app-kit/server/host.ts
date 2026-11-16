@@ -172,6 +172,8 @@ export async function openApp(options: {manifest: AppManifest; definition: AppDe
           });
         } finally {clearTimeout(timer); settings.signal?.removeEventListener('abort', abort);}
       },
+      // Lets the app stop work it owns outside Hydra before it is removed.
+      async uninstall() {if (closed) throw new Error('App is closed'); await options.definition.uninstall?.({principal});},
       async close() {if (closed) return; closed = true; for (const stop of subscriptions) stop(); for (const controller of running) controller.abort(new Error('App closed')); try {await database!.close();} finally {await release();}},
     };
   } catch (error) {try {await database?.close();} finally {await release();} throw error;}

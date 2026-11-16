@@ -27,7 +27,11 @@ export type ConversationRenderer = (card: Card, boardId: string) => JSX.Element;
 export type AppRenderer = (props: {cardId: string; url: string; onName: (name: string) => void; onNavigate: (url: string) => void}) => JSX.Element;
 export type BrowserRenderer = (props: {card: Accessor<Card>; active: Accessor<boolean>; onNavigate: (url: string) => void}) => JSX.Element;
 type Placement = {x: number; y: number; width?: number; height?: number};
+// Add-card menu items supplied by the host (for example installed modules).
+// `card` is called on each use, so a contribution can create a fresh resource.
+export type CardContribution = {id: string; title: string; card: () => {kind: 'app'; content: string; width: number; height: number}};
 export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; resolveFile?: FileResolver; readFileRange?: FileRangeReader; fileUrl?: FileUrlResolver; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; chooseApp?: () => void; previewSource?: (code: string) => string;
+  contributions?: () => CardContribution[]; onContribution?: (item: CardContribution, position: {x: number; y: number}) => void;
   initialViewport?: Viewport; onViewportChange?: (viewport: Viewport) => void;
   onPasteSelection?: (value: BoardClipboard, position: {x: number; y: number}) => Promise<string[]>;
   onChange?: (change: Change) => Promise<void>;
@@ -429,6 +433,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       <Show when={props.browser}><button role="menuitem" onClick={() => {menu.hidePopover(); beginPlacement('browser');}}>New Web Pane</button></Show>
       <Show when={props.chooseApp}><button role="menuitem" onClick={() => {menu.hidePopover(); props.chooseApp?.();}}>New app</button></Show>
       <Show when={props.conversation}><button role="menuitem" onClick={() => {menu.hidePopover(); beginPlacement('conversation');}}>New conversation</button></Show>
+      <For each={props.onContribution ? props.contributions?.() ?? [] : []}>{item => <button role="menuitem" data-contribution={item.id} onClick={() => {menu.hidePopover(); props.onContribution!(item, menuPosition());}}>{item.title}</button>}</For>
     </div></Show>
     <Show when={deleteGroup()}>{id => <GroupDeleteDialog title={props.board.groups?.find(group => group.id === id())?.title || 'Group'} onClose={() => {setDeleteGroup(undefined); viewport.focus({preventScroll: true});}} onRemove={async all => {
       const group = props.board.groups?.find(group => group.id === id());
@@ -441,7 +446,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   </section></WhiteboardLinks>;
 }
 
-export function WhiteboardEditor(props: {id: string; repository: Repository; checkSpelling?: SpellingCheck; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; chooseApp?: () => void; previewSource?: (code: string) => string; openLink?: (url: string) => void}) {
+export function WhiteboardEditor(props: {id: string; repository: Repository; checkSpelling?: SpellingCheck; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; chooseApp?: () => void; previewSource?: (code: string) => string; openLink?: (url: string) => void; contributions?: () => CardContribution[]}) {
   const [revision, setRevision] = createSignal(0);
   const [pending, setPending] = createSignal(0);
   const [error, setError] = createSignal('');
@@ -480,7 +485,7 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; che
     } catch (cause) { report(cause); }
   }
   return <><Show when={board()} fallback={<div class="wb-missing">{storageError() || 'This whiteboard could not be found.'}<Show when={storageError()}><button onClick={() => {void props.repository.refresh().catch(report);}}>Retry storage connection</button></Show></div>}>{value =>
-    <Whiteboard chooseApp={props.chooseApp} checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} readFileRange={(assetId, offset, length) => props.repository.readFileRange(props.id, assetId, offset, length)} fileUrl={props.repository.native ? assetId => props.repository.fileUrl(props.id, assetId) : undefined} conversation={props.conversation} browser={props.browser} integration={props.integration} app={props.app} appIcon={props.appIcon} manageApp={props.manageApp} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} uploadImage={upload} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
+    <Whiteboard chooseApp={props.chooseApp} contributions={props.contributions} onContribution={(item, position) => {void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), ...item.card(), ...position}}).catch(() => {});}} checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} readFileRange={(assetId, offset, length) => props.repository.readFileRange(props.id, assetId, offset, length)} fileUrl={props.repository.native ? assetId => props.repository.fileUrl(props.id, assetId) : undefined} conversation={props.conversation} browser={props.browser} integration={props.integration} app={props.app} appIcon={props.appIcon} manageApp={props.manageApp} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} uploadImage={upload} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
       onPasteSelection={async (value, position) => {
         setError(''); setPending(count => count + 1);
         try {return await props.repository.pasteSelection(props.id, value, position);}

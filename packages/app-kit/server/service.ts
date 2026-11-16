@@ -22,6 +22,7 @@ const requestSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('update'), id: identifier, name: z.string().trim().min(1).max(100).optional(), icon: appIconInput.optional()}).strict(),
   z.object({type: z.literal('install'), directory: z.string().min(1), id: identifier.optional(), expectedRevision: z.uuid().optional(), preview: z.boolean().optional()}),
   z.object({type: z.literal('open'), id: identifier}),
+  z.object({type: z.literal('remove'), id: identifier}).strict(),
   z.object({type: z.literal('close'), capability: z.uuid()}),
   z.object({type: z.literal('call'), capability: z.uuid(), operation: z.string().max(100), input: z.string().max(32 * 1024 * 1024)}),
   // The hidden preview renderer (a privileged shell page) pulls queued commands and posts results.
@@ -33,7 +34,7 @@ const runtimeSchema = z.object({contract: z.number().int().min(1)}).passthrough(
 const logReport = z.object({entries: z.array(z.object({level: z.enum(['debug', 'info', 'warn', 'error']), message: z.string().max(8000), time: z.number().optional()}).strict()).max(50)}).strict();
 export type PreviewHostCommand = {app: string; route?: string; width?: number; height?: number; theme?: 'light' | 'dark'; reset?: boolean; capture?: boolean;
   act?: {type: 'click' | 'type' | 'press'; target?: string; text?: string; key?: string; submit?: boolean}};
-type AppEventNotice = {capability?: string; subscription?: number; refresh?: boolean; appId?: string; appearance?: AppAppearance; previewHost?: boolean; previewClosed?: string};
+type AppEventNotice = {capability?: string; subscription?: number; refresh?: boolean; appId?: string; appearance?: AppAppearance; previewHost?: boolean; previewClosed?: string; removed?: boolean};
 // Requests come exclusively from the privileged shell through the native pipe.
 // App renderers never receive this API or their capability's bearer token.
 // Streaming function limits. Output the app has not read yet is buffered here;
@@ -231,6 +232,24 @@ export async function createAppService(directory: string, notify: (event: AppEve
       return {...publicRecord(record), code, css, capability, bootstrap: await bootstrapFor(record)};
     }
     if (input.type === 'close') {revoke(input.capability); return null;}
+    if (input.type === 'remove') {
+      const record = records.get(input.id); if (!record || record.preview) throw new Error('App installation not found');
+      // Let the app stop what it owns outside Hydra (for example helper
+      // processes) first. A broken app must still be removable.
+      try {await logs.capture(record.id, async () => (await runtime(record)).uninstall());}
+      catch (error) {logs.add(record.id, 'backend', 'warn', `Uninstall hook failed: ${errorText(error)}`);}
+      const views = [...capabilities].filter(([, entry]) => entry.id === record.id).map(([key]) => key);
+      for (const key of views) revoke(key);
+      await runtimes.get(record.id)?.close(); runtimes.delete(record.id);
+      records.delete(record.id); logs.clear(record.id);
+      await rm(path.join(registry, record.id + '.json'), {force: true});
+      await rm(path.join(directory, 'instances', record.id), {recursive: true, force: true});
+      await rm(packagePath(record), {recursive: true, force: true});
+      // Open views reopen and report that the app is no longer installed.
+      for (const capability of views) notify({capability, refresh: true});
+      notify({appId: record.id, removed: true});
+      return {removed: record.id};
+    }
     if (input.type === 'previewHost.next') {
       const commands = hostQueue.splice(0);
       for (const {id} of commands) hostWaiting.get(id)?.picked();

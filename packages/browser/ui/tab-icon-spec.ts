@@ -3,7 +3,9 @@ import type {AppIcon} from '../../app-kit/src/appearance';
 import {matchIntegrationTab} from '../../integrations/src/bundled';
 import {bookRoute} from '../../epub/src/model';
 import {boardIdFromUrl} from '../../whiteboard/src/model';
-import type {IconName} from './design-system/icons';
+import {isIconName, type IconName} from './design-system/icons';
+/** An app's icon: the user's emoji or image, or its manifest's glyph. */
+export type AppIconSpec = AppIcon | {type: 'glyph'; name: string};
 
 /**
  * The single source of truth for what icon represents a URL. Every surface
@@ -36,9 +38,13 @@ export function storedFaviconUrl(url: string) {
   return favicon.toString();
 }
 
-export function tabIconSpec(url: string, context: {boardEmoji?: (id: string) => string | undefined; appIcon?: (id: string) => AppIcon | undefined} = {}): TabIconSpec {
+export function tabIconSpec(url: string, context: {boardEmoji?: (id: string) => string | undefined; appIcon?: (id: string) => AppIconSpec | undefined} = {}): TabIconSpec {
   const app = appIdFromUrl(url);
-  if (app) return context.appIcon?.(app) || {type: 'glyph', name: 'layers'};
+  if (app) {
+    const icon = context.appIcon?.(app);
+    if (icon?.type === 'glyph') return {type: 'glyph', name: isIconName(icon.name) ? icon.name : 'layers'};
+    return icon || {type: 'glyph', name: 'layers'};
+  }
   if (!matchIntegrationTab(url)) return {type: 'web', url};
   const board = boardIdFromUrl(url);
   if (board) {

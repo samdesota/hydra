@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {createAppTools} from '../../app-kit/server/agent-tools.mjs';
 import {createWriteStream} from 'node:fs';
 import {createAppService} from '../../app-kit/server/service.ts';
+import {createModuleRegistry} from '../../app-kit/server/modules.mjs';
 import {openBoardStore} from '../../whiteboard/server/store.ts';
 import {createBoardBridge} from '../../whiteboard/server/bridge.ts';
 import readline from 'node:readline';
@@ -44,6 +45,13 @@ const apps = await createAppService(path.join(directory, 'apps'), event => {
   // Installed apps run Hydra's current bootstrap, built with this worker (app-kit/src/contract.ts).
   bootstrap: () => hostBootstrap ||= readFile(new URL('./app-kit/bootstrap.js', import.meta.url), 'utf8').catch(error => {hostBootstrap = undefined; throw error;})});
 const appRequest = createBoardBridge(value => apps.request(value), '/apps');
+// Installable modules (apps that contribute launcher and whiteboard entries) come
+// from a registry folder. By default it is the `modules` folder of the Hydra
+// checkout this worker was built from; Settings › Modules can point elsewhere.
+/* global HYDRA_MODULE_REPO */
+const moduleRepo = typeof HYDRA_MODULE_REPO === 'string' ? HYDRA_MODULE_REPO : fileURLToPath(new URL('../../../', import.meta.url));
+const modules = createModuleRegistry({directory: path.join(directory, 'apps'), kitDirectory: fileURLToPath(new URL('./app-kit', import.meta.url)), apps,
+  defaultRegistry: {repo: path.resolve(moduleRepo), path: 'modules'}, notify: event => appEvents?.write(JSON.stringify(event) + '\n')});
 // Tab conversations change panes through the shell, woken over the same event pipe.
 const layoutHost = createLayoutHost(event => {
   if (!appEvents) throw new Error('This browser needs the app subscription event bridge. Rebuild Hydra.');
@@ -68,7 +76,7 @@ async function close() {
   closing = true;
   const force = setTimeout(() => process.exit(0), 5000); force.unref();
   // Finish any accepted import/save before closing its durable storage.
-  await tail; await service.close(); await browserControl.close(); await connectors.close(); await apps.close(); await boardStore.close(); await store.close(); process.exit(0);
+  await tail; modules.close(); await service.close(); await browserControl.close(); await connectors.close(); await apps.close(); await boardStore.close(); await store.close(); process.exit(0);
 }
 process.on('SIGTERM', close); process.on('SIGINT', close);
 process.stdout.on('error', close);
@@ -79,7 +87,7 @@ input.on('line', line => {
     try {
       if (line.length > 512 * 1024) throw new Error('Request too large.');
       const message = JSON.parse(line);
-      const result = await (typeof message.path === 'string' && message.path.startsWith('/whiteboards/') ? boardRequest(message) : typeof message.path === 'string' && message.path.startsWith('/apps/') ? appRequest(message) : typeof message.path === 'string' && message.path.startsWith('/layout-host/') ? layoutHost.request(message) : typeof message.path === 'string' && message.path.startsWith('/browser-control/') ? browserControl.request(message) : request(message));
+      const result = await (typeof message.path === 'string' && message.path.startsWith('/whiteboards/') ? boardRequest(message) : typeof message.path === 'string' && message.path.startsWith('/apps/') ? appRequest(message) : typeof message.path === 'string' && message.path.startsWith('/layout-host/') ? layoutHost.request(message) : typeof message.path === 'string' && message.path.startsWith('/browser-control/') ? browserControl.request(message) : typeof message.path === 'string' && (message.path === '/modules' || message.path.startsWith('/modules/')) ? modules.request(message.path, message.body) : request(message));
       process.stdout.write(JSON.stringify({result}) + '\n');
     } catch (error) {process.stdout.write(JSON.stringify({error: error.message}) + '\n');}
   });

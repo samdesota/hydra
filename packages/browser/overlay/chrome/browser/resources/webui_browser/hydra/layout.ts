@@ -36,7 +36,7 @@ export function createLayout(api: HydraApi, region: ContentRegionElement) {
         const left = widths.slice(0, index).reduce((sum, width) => sum + width, 0);
         Object.assign(view.style, {
           visibility: 'visible', position: 'absolute', top: '0', bottom: '0',
-          left: `${left * 100}%`, width: `${widths[index] * 100}%`,
+          left: `${left * 100}%`, width: `${(widths[index] ?? 0) * 100}%`,
           height: '100%', boxSizing: 'border-box',
           borderLeft: index > 0 ? '1px solid var(--ds-border-strong)' : 'none',
         });

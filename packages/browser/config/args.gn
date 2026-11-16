@@ -8,3 +8,8 @@ use_remoteexec = false
 use_siso = true
 use_lld = false
 
+# Decode H.264/AAC/MP4 like Chrome. Without these, sites such as Vimeo fail
+# MediaSource playback ("codec is not supported ... avc1").
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+

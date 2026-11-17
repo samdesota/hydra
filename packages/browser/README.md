@@ -6,6 +6,25 @@ The shell uses SolidJS for a top workspace bar and vertical tab sidebar. Workspa
 
 Drag the sidebar’s right edge to resize it, or focus the separator and use the arrow keys, Home, or End. Each window keeps its own width. Finishing a resize saves the default for new windows in HyDB; existing windows keep their widths. The initial default is 224px, with a 200–480px range that also adapts to smaller windows. Escape cancels an active drag.
 
+Press **⌘B** or the sidebar button beside the traffic lights to collapse the sidebar; content then takes the full window width and the traffic lights hide (patch 0037, `hydraSetWindowControls`), fading back in while the sidebar peeks. Rest the pointer at the window’s left edge for 50 ms to slide the sidebar in over the content (a pointer that crosses the edge on its way out does not reveal it). It slides away 250 ms after the pointer leaves, unless one of its menus or dialogs is open, a drag is in progress, or you are typing in it. ⌘B, or the sidebar button while it is peeking, pins it open again. Collapsing is per window and is not saved. While collapsed, the sidebar is a fixed panel above the content (`ui/sidebar-collapse.ts`); only the edge strip is a top-layer popover.
+
+Window dragging comes from CSS `app-region` (`-webkit-app-region`). In this Chromium it is inherited, and the browser combines the shell's regions in document order, with later rectangles winning. Two consequences: a top-layer popover's full-window `::backdrop` inherits its `app-region`, so a popover marked `no-drag` blocks window dragging everywhere while it is open; and an overlay meant to stay draggable (such as the peeking sidebar) must come after full-window `no-drag` content in the document. Launch with `--hydra-debug-drag-regions` to log the region list the browser actually uses (`HYDRA_DRAG_REGIONS` in the browser output).
+
+## Keyboard shortcuts
+
+Window-wide shortcuts are registered at runtime in `ui/shortcuts.ts`, each with a stable id (for future user configuration) and a binding of modifiers plus a physical key code, e.g. `Meta+Alt+KeyT`. Global shortcuts are sent to a native per-window table (patch 0036), which consumes the key before pages, apps or the shell receive it and reports it to the shell as a `hydra-shortcut` event, so adding or rebinding a shortcut needs no Chromium rebuild. Shell-scoped shortcuts (`scope: 'shell'`, such as ⌘F to filter tabs) apply only while the shell has focus, so pages keep the key. A DOM keydown listener handles those, and stands in for the native table in the design sandbox. `window.hydra.shortcuts` exposes `register`, `rebind`, `list`, and `display`.
+
+| Shortcut | Action |
+| --- | --- |
+| ⌘T | New tab |
+| ⌥⌘T | New subtab |
+| ⌥⌘F | New floating window pinned to the focused tab |
+| ⌘B | Collapse or expand the sidebar |
+| ⌘F | Filter tabs (shell focused) |
+| ⌃⌥⇧⌘T | Capture a Factory task (development builds) |
+
+Headless DevTools key injection does not reliably pass through Chromium’s keyboard pre-handler, so headless tests dispatch `hydra-shortcut` events; the headed capture-shortcut check in `npm run test:browser -- --headed` exercises the native table end to end.
+
 ## Local build
 
 Run the commands below from `packages/browser/` unless noted. Run `npm ci` once at the repository root to install all workspace dependencies. Root shortcuts are listed in the [monorepo README](../../README.md).

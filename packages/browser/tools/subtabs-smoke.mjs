@@ -402,7 +402,7 @@ try {
   const boardChild = await evaluate(`hydra.database.snapshot().tabs.find(t=>t.parentTabId===${JSON.stringify(board.id)} && t.url.startsWith('hydra-whiteboard:'))`);
   assert.ok(boardChild);
   // A shortcut from a child chooses its top-level parent.
-  await evaluate(`window.dispatchEvent(new Event('hydra-new-subtab'))`);
+  await evaluate(`window.dispatchEvent(new CustomEvent('hydra-shortcut', {detail: 'new-subtab'}))`);
   await until('chooser reopened', () => evaluate(`!!${popup}`));
   await until('reopened chooser search settled', () => evaluate(`!${popup}.querySelector('.launcher-footer').textContent.includes('Searching')`));
   assert.match(await placementLabel(), /^New subtab of .*(Project board|whiteboard)/i);

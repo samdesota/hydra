@@ -1,0 +1,29 @@
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -72,6 +72,8 @@
+     "hydra/shortcut_registry.h",
+     "hydra/window_controls.cc",
+     "hydra/window_controls.h",
++    "hydra/drag_regions_debug.cc",
++    "hydra/drag_regions_debug.h",
+     "bookmark_bar_page_handler.cc",
+     "bookmark_bar_page_handler.h",
+     "hydra/app_preview_host.cc",
+--- a/chrome/browser/ui/webui_browser/webui_browser_client_view.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_client_view.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/webui_browser/hydra/drag_regions_debug.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
+ #include "components/permissions/permission_request_manager.h"
+ #include "components/tabs/public/tab_interface.h"
+@@ -73,6 +74,7 @@
+ void WebUIBrowserClientView::DraggableRegionsChanged(
+     const std::vector<blink::mojom::DraggableRegionPtr>& regions) {
+   draggable_region_ = gfx::DraggableRegionsToSkRegion(regions);
++  hydra::LogDraggableRegions(regions);
+ }
+ 
+ BEGIN_METADATA(WebUIBrowserClientView)

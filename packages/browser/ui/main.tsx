@@ -63,6 +63,8 @@ import {SidebarMenu} from './sidebar-menu';
 import {createExtensionHost} from './extensions';
 import {createExtensionMenu} from './extension-menu';
 import {installTooltips} from './tooltip';
+import {createShortcutRegistry} from './shortcuts';
+import {createSidebarCollapse} from './sidebar-collapse';
 import {favoriteExtensionId, favoritesQuery} from './favorite-model';
 import {SidebarResizer} from './sidebar-resizer';
 import {PaneResizer} from './pane-resizer';
@@ -167,7 +169,11 @@ async function start() {
       {control: tabId => appTabs ? appTabs.control(tabId) : appTabsUnavailable(), navigate: (tabId, route) => appTabs ? appTabs.navigate(tabId, route) : appTabsUnavailable()}, floatingRows);
     startAgentLayoutHost((path, body) => agentTransport.request(path, body), appEvents, command => isBrowserCommand(command) ? browserCommands(command) : layoutCommands(command));
   }
+  // One shortcut table per window, mirrored into the native one (patch 0036).
+  const shortcuts = createShortcutRegistry({target: window, native: list => sendWithPromise('hydraSetShortcuts', list)
+    .then((ok: boolean) => {if (!ok) report(new Error('The browser rejected the keyboard shortcuts.'));}, report)});
   Object.defineProperty(window, 'hydra', {value: Object.freeze({...api, layout,
+    shortcuts: {register: shortcuts.register, rebind: shortcuts.rebind, list: shortcuts.list, display: shortcuts.display},
     apps: {request: appRpc}, workspaces: controller, whiteboards: {snapshot: whiteboards.snapshot, client: whiteboards.client, refresh: whiteboards.refresh, uploadFile: whiteboards.uploadFile, uploadBlob: whiteboards.uploadBlob, fileUrl: whiteboards.fileUrl, native: whiteboards.native, readFile: whiteboards.readFile, importBoard: whiteboards.importBoard}, database: {snapshot: repository.snapshot, client: repository.client},
   })});
   const style = document.createElement('link');
@@ -385,26 +391,22 @@ async function start() {
         ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <AgentView openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={card.sessionId!} whiteboard={{boardId, cardId: card.id}} beforeSend={() => whiteboards.flush()} open={id => act(() => openAgent(id))} title={title => {if (whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>,
     });
     const integrationViews = makeIntegrationViews(() => selection().selectedId);
+    // Global shortcuts work from pages and apps too (ui/shortcuts.ts).
+    for (const definition of [
+      {id: 'new-tab', keys: 'Meta+KeyT', label: 'New tab', focusShell: true, run: () => openNewTab()},
+      {id: 'new-subtab', keys: 'Meta+Alt+KeyT', label: 'New subtab', focusShell: true, run: () => openNewTab(selection().selectedId || null)},
+      // A floating window pinned to the focused tab.
+      {id: 'new-floating-window', keys: 'Meta+Alt+KeyF', label: 'New floating window', focusShell: true, run: openFloatingLauncher},
+      // Shell only: pages keep Chromium's find.
+      {id: 'filter-tabs', keys: 'Meta+KeyF', label: 'Filter tabs', scope: 'shell' as const, run: () => openSearch()},
+      ...__FACTORY_DEV__ ? [{id: 'factory-capture', keys: 'Control+Alt+Shift+Meta+KeyT', label: 'Capture a Factory task',
+        run: () => window.dispatchEvent(new Event('factory-capture'))}] : [],
+    ]) onCleanup(shortcuts.register(definition));
     onMount(() => {
+      // File > New Tab (patch 0017).
       const open = () => openNewTab();
-      const subtab = () => openNewTab(selection().selectedId || null);
-      const floating = () => openFloatingLauncher();
-      const shortcut = (event: KeyboardEvent) => {
-        if ((event.metaKey || event.ctrlKey) && !event.shiftKey && (event.code === 'KeyT' || event.key.toLowerCase() === 't')) {
-          event.preventDefault(); event.altKey ? subtab() : open();
-        } else if (event.metaKey && event.altKey && !event.shiftKey && !event.ctrlKey && event.code === 'KeyF') {
-          // Cmd+Option+F: a floating window pinned to the focused tab. Pages reach this through hydra-new-floating.
-          event.preventDefault(); if (!event.repeat) floating();
-        } else if (event.metaKey && !event.shiftKey && !event.altKey && event.code === 'KeyF') {
-          // Only reaches the shell while it has focus; pages keep Chromium's find.
-          event.preventDefault(); openSearch();
-        }
-      };
       window.addEventListener('hydra-new-tab', open);
-      window.addEventListener('hydra-new-subtab', subtab);
-      window.addEventListener('hydra-new-floating', floating);
-      window.addEventListener('keydown', shortcut);
-      onCleanup(() => {window.removeEventListener('hydra-new-tab', open); window.removeEventListener('hydra-new-subtab', subtab); window.removeEventListener('hydra-new-floating', floating); window.removeEventListener('keydown', shortcut);});
+      onCleanup(() => window.removeEventListener('hydra-new-tab', open));
     });
     const extensions = createExtensionHost(app);
     const extensionMenu = createExtensionMenu(extensions);
@@ -497,6 +499,33 @@ async function start() {
       }
     });
     createEffect(() => app.toggleAttribute('hydra-subtabs', showSubtabs()));
+    // Cmd+B or the title bar button collapses the sidebar; it then peeks in from the left edge.
+    let sidebarPanel!: HTMLDivElement, sidebarEdge!: HTMLDivElement;
+    const sidebar = createSidebarCollapse({canHide: () => !drag.active()
+      && !app.shadowRoot!.querySelector('[role="menu"]:popover-open, dialog[open]')
+      && !sidebarPanel.querySelector('input:focus, textarea:focus, [contenteditable]:focus')});
+    onCleanup(sidebar.dispose);
+    onMount(() => {
+      const over = (event: Event) => {if (!sidebarPanel.contains(event.composedPath()[0] as Node)) sidebar.pointerElsewhere();};
+      app.shadowRoot!.addEventListener('pointerover', over);
+      onCleanup(() => app.shadowRoot!.removeEventListener('pointerover', over));
+    });
+    onCleanup(shortcuts.register({id: 'toggle-sidebar', keys: 'Meta+KeyB', label: 'Toggle sidebar', run: sidebar.toggle}));
+    createEffect(() => app.toggleAttribute('hydra-sidebar-collapsed', sidebar.collapsed()));
+    // The traffic lights hide with the collapsed sidebar and fade back in as it slides in.
+    let controlsHidden = false;
+    createEffect(() => {
+      const visible = !sidebar.collapsed() || sidebar.peeking();
+      if (visible !== controlsHidden) return;
+      controlsHidden = !visible;
+      void sendWithPromise('hydraSetWindowControls', visible, !matchMedia('(prefers-reduced-motion: reduce)').matches).catch(report);
+    });
+    // The edge strip lives in the top layer so it catches the pointer over embedded pages.
+    createEffect(() => {
+      if (!sidebar.collapsed()) return;
+      sidebarEdge.showPopover();
+      onCleanup(() => {if (sidebarEdge.matches(':popover-open')) sidebarEdge.hidePopover();});
+    });
     // Floating windows: unpinned ones float over every tab of their workspace;
     // pinned ones show while their tab is visible in a pane.
     const floatingHere = createMemo(() => floatingOnScreen(allFloating(), {workspaceId: selection().workspaceId, visibleTabIds: visibleIds()}));
@@ -596,7 +625,32 @@ async function start() {
             control={browserControl.get(tab().id) && <AgentControlPill control={browserControl.get(tab().id)!} stop={() => act(() => browserControl.release(tab().id))}/>}/>}</Show>
         </div>}</For>
       </div>
+
+      <For each={visibleIds()}>{tabId => {
+        const row = () => tabs.data()?.find(tab => tab.id === tabId);
+        const views = makeIntegrationViews(() => tabId);
+        const internal = () => row() && (matchIntegrationTab(row()!.url) || appIdFromUrl(row()!.url));
+        const index = () => visibleIds().indexOf(tabId);
+        return <Show when={internal()}><div class="pane-internal" style={{left: `calc(var(--hydra-sidebar) + (100% - var(--hydra-sidebar)) * ${paneOffsets(contentFractions())[index()] ?? 0})`, width: `calc((100% - var(--hydra-sidebar)) * ${contentFractions()[index()] ?? 0})`}}
+          ref={element => element.addEventListener('pointerdown', () => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}, true)} onFocusIn={() => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}}>
+          <Show when={row() && matchIntegrationTab(row()!.url) && row()!.url} keyed>{url => <div classList={{"integration-host": !boardIdFromUrl(url) && !agentIdFromUrl(url)}}>{views.tab(url)}</div>}</Show>
+          <Show when={appTab(tabId)?.id} keyed>{id => <div class="app-host"><Show when={browserControl.get(tabId)}>{control => <div class="app-agent-control"><AgentControlPill control={control()} stop={() => act(() => browserControl.release(tabId))}/></div>}</Show><div class="app-view">{keptApp(appTabKey(tabId, id), appTabProps(tabId, id))}</div></div>}</Show>
+        </div></Show>;
+      }}</For>
+      <Show when={contentPanes().length > 1 && !drag.active()}><PaneResizer host={app} fractions={contentFractions()} resize={resizePanes}/></Show>
+      {/* The sidebar follows the pane content: window-drag regions combine in document order (later wins), so its header beats full-window no-drag content such as whiteboards while it peeks. */}
+      <div ref={sidebarEdge} class="sidebar-edge" popover="manual" aria-hidden="true" classList={{active: sidebar.collapsed() && !sidebar.peeking()}}
+        onPointerEnter={sidebar.edgeEnter} onPointerLeave={sidebar.edgeLeave}/>
+      <div ref={sidebarPanel} class="sidebar-panel"
+        classList={{peeking: sidebar.peeking()}} inert={sidebar.collapsed() && !sidebar.peeking()}
+        onPointerEnter={sidebar.panelEnter} onPointerLeave={event => {
+          // Entering the header's window-drag area reads as leaving, at a point still inside the header.
+          const box = sidebarPanel.querySelector('.sidebar-header')?.getBoundingClientRect();
+          sidebar.panelLeave(!!box && event.clientX >= box.left && event.clientX < box.right && event.clientY >= box.top && event.clientY < box.bottom);
+        }}>
       <div class="sidebar-header" classList={{searching: searching()}}>
+        <IconButton class="sidebar-toggle" variant="ghost" size="sm" icon="sidebar" label={sidebar.collapsed() ? 'Keep sidebar open' : 'Hide sidebar'}
+          data-shortcut={shortcuts.display('toggle-sidebar')} aria-controls="hydra-sidebar" aria-expanded={!sidebar.collapsed() || sidebar.peeking()} onClick={sidebar.toggle}/>
         <IconButton class="sidebar-search-trigger" classList={{active: searching()}} variant="ghost" size="sm" icon="search" label="Filter tabs" aria-expanded={searching()} onClick={openSearch}/>
         <SidebarMenu drag={drag} extensions={extensions} favoriteIds={favoriteExtensions()}
           favorite={id => act(() => favoriteAware({kind: 'favorite', id, workspaceId: selection().workspaceId, extension: true, beforeId: null}))} extensionMenu={extensionMenu}
@@ -649,20 +703,8 @@ async function start() {
           closeTab={controller.closeTab} clearTemporary={controller.clearTemporaryTabs} removeFolder={controller.removeFolder} createFolder={controller.createFolder}
           updateFolder={controller.updateFolder} report={report} renderTab={renderTabRow}/>
       </aside>}</Show>
-
-      <For each={visibleIds()}>{tabId => {
-        const row = () => tabs.data()?.find(tab => tab.id === tabId);
-        const views = makeIntegrationViews(() => tabId);
-        const internal = () => row() && (matchIntegrationTab(row()!.url) || appIdFromUrl(row()!.url));
-        const index = () => visibleIds().indexOf(tabId);
-        return <Show when={internal()}><div class="pane-internal" style={{left: `calc(var(--hydra-sidebar) + (100% - var(--hydra-sidebar)) * ${paneOffsets(contentFractions())[index()] ?? 0})`, width: `calc((100% - var(--hydra-sidebar)) * ${contentFractions()[index()] ?? 0})`}}
-          ref={element => element.addEventListener('pointerdown', () => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}, true)} onFocusIn={() => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}}>
-          <Show when={row() && matchIntegrationTab(row()!.url) && row()!.url} keyed>{url => <div classList={{"integration-host": !boardIdFromUrl(url) && !agentIdFromUrl(url)}}>{views.tab(url)}</div>}</Show>
-          <Show when={appTab(tabId)?.id} keyed>{id => <div class="app-host"><Show when={browserControl.get(tabId)}>{control => <div class="app-agent-control"><AgentControlPill control={control()} stop={() => act(() => browserControl.release(tabId))}/></div>}</Show><div class="app-view">{keptApp(appTabKey(tabId, id), appTabProps(tabId, id))}</div></div>}</Show>
-        </div></Show>;
-      }}</For>
-      <Show when={contentPanes().length > 1 && !drag.active()}><PaneResizer host={app} fractions={contentFractions()} resize={resizePanes}/></Show>
-      <SidebarResizer host={app} initialWidth={repository.snapshot().preferences.find(row => row.id === 'profile')?.sidebarWidth}
+      </div>
+      <SidebarResizer host={app} collapsed={sidebar.collapsed()} initialWidth={repository.snapshot().preferences.find(row => row.id === 'profile')?.sidebarWidth}
         save={width => act(() => repository.client.dispatch('setSidebarWidth', width))}/>
       <Show when={newTabOpen()}><NewTabPopup placement={{value: launchPlacement(), target: tabTitle(launchTarget()), set: setLaunchPlacement}}
         currentParent={activeParent() ? {id: activeParent()!.id, title: displayTabTitle(activeParent()!), url: activeParent()!.url} : undefined}

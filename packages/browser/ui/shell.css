@@ -10,7 +10,7 @@
 :host {
   position: fixed; inset: 0; overflow: clip; overscroll-behavior: none;
   /* Keep navigation and window dragging in the native 40px title bar. */
-  --hydra-sidebar: 224px; --hydra-topbar: 40px;
+  --hydra-sidebar: 224px; --hydra-sidebar-width: 224px; --hydra-topbar: 40px;
   --hydra-tools-bottom: 12px; --hydra-tools-height: 32px;
   background: var(--ds-canvas);
 }
@@ -33,14 +33,14 @@
 .shell-titlebar { position: absolute; inset: 0 0 auto; height: var(--hydra-topbar); pointer-events: auto; -webkit-app-region: drag; }
 .navigation-bar {
   position: absolute; top: 0; left: var(--hydra-sidebar); right: 0;
-  height: var(--hydra-topbar); display: flex; align-items: center; gap: 4px; padding: 0 8px 0 0; border-bottom: 1px solid var(--ds-border);
+  height: var(--hydra-topbar); display: flex; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--ds-border);
   pointer-events: auto; -webkit-app-region: no-drag;
 }
 .navigation-back .ds-icon { transform: rotate(180deg); }
 :host([hydra-empty]) .navigation-bar { display: none; }
 
 .sidebar {
-  position: absolute; left: 0; top: var(--hydra-topbar); bottom: 0; width: var(--hydra-sidebar);
+  position: absolute; left: 0; top: var(--hydra-topbar); bottom: 0; width: var(--hydra-sidebar-width);
   padding: 4px 12px 10px; display: flex; flex-direction: column; pointer-events: auto;
 }
 /* No top margin: the button's margin wouldn't collapse with the divider's, leaving more space below the rule than above it. */
@@ -248,7 +248,7 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .tab-section-clear:hover { color: var(--ds-text); }
 
 /* Sidebar header: search and menu share the native title bar row with the traffic lights. */
-.sidebar-header { position: absolute; top: 0; left: 0; width: var(--hydra-sidebar); height: var(--hydra-topbar); display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding: 0 12px 0 84px; pointer-events: auto; -webkit-app-region: drag; z-index: 6; }
+.sidebar-header { position: absolute; top: 0; left: 0; width: var(--hydra-sidebar-width); height: var(--hydra-topbar); display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding: 0 12px 0 84px; pointer-events: auto; -webkit-app-region: drag; z-index: 6; }
 .sidebar-header > *, .sidebar-header button, .sidebar-header input { -webkit-app-region: no-drag; }
 /* A fullscreen whiteboard card leaves the title bar to the window (traffic lights and dragging). */
 #hydra-shell:has(.wb-fullscreen-overlay) .sidebar-header { display: none; }
@@ -620,3 +620,26 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .whiteboard-picker-icon .whiteboard-emoji { font-size: 14px; line-height: 1; }
 .whiteboard-picker-open { flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--ds-accent); }
 .whiteboard-picker-divider { height: 1px; margin: 4px 6px; background: var(--ds-border); }
+
+/* Collapsible sidebar (ui/sidebar-collapse.ts). Expanded, the panel wrapper is an
+   empty static block, so its positioned children lay out against the shell (not
+   display: contents, which made wheel input over the sidebar markedly slower).
+   Collapsed, it becomes a fixed panel above the content that slides in while
+   peeking. Its header keeps the window draggable because the panel follows the
+   pane content in the document (window-drag regions combine in order). */
+.sidebar-header .sidebar-toggle { position: absolute; left: 78px; top: 6px; }
+:host([hydra-sidebar-collapsed]) .sidebar-panel {
+  position: fixed; inset: 0 auto 0 0; width: var(--hydra-sidebar-width); z-index: 50;
+  border-right: 1px solid var(--ds-border); background: var(--ds-canvas); box-shadow: var(--ds-shadow-lg); pointer-events: auto;
+  transform: translateX(calc(-100% - 24px)); visibility: hidden;
+  transition: transform .2s cubic-bezier(.3, 0, .2, 1), visibility 0s linear .2s;
+}
+:host([hydra-sidebar-collapsed]) .sidebar-panel.peeking { transform: none; visibility: visible; transition: transform .2s cubic-bezier(.2, .8, .2, 1); }
+/* A 12px strip along the left edge, below the title bar row (whose back button it would cover), reveals the collapsed sidebar.
+   No app-region: it is inherited, and the popover's full-window ::backdrop would turn the whole window no-drag. */
+.sidebar-edge { display: none; }
+.sidebar-edge:popover-open { display: block; position: fixed; inset: var(--hydra-topbar) auto 0 0; width: 12px; height: auto; margin: 0; padding: 0; border: 0; background: transparent; pointer-events: auto; }
+.sidebar-edge:popover-open:not(.active) { pointer-events: none; }
+:host([hydra-sidebar-collapsed]) .sidebar-resizer { display: none; }
+:host([fullscreen-mode='tab']) .sidebar-edge { display: none; }
+@media (prefers-reduced-motion: reduce) { :host([hydra-sidebar-collapsed]) .sidebar-panel { transition: none !important; } }

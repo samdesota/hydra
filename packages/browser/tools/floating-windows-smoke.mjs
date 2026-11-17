@@ -100,10 +100,11 @@ try {
   await until('article loaded', () => cdp.evaluate(page, "document.readyState === 'complete'"));
 
   await check('Command+Option+F opens the launcher pinned to the focused tab', async () => {
-    // Patch 0035 turns Command+Option+F in a page into this event. DevTools key
-    // injection bypasses Chromium's keyboard pre-handler, so send the event directly.
+    // The native shortcut table (patch 0036) turns Command+Option+F in a page into
+    // this event. DevTools key injection bypasses Chromium's keyboard pre-handler,
+    // so send the event directly.
     await cdp.evaluate(page, 'document.body.focus()');
-    await evaluate(`window.dispatchEvent(new Event('hydra-new-floating'))`);
+    await evaluate(`window.dispatchEvent(new CustomEvent('hydra-shortcut', {detail: 'new-floating-window'}))`);
     await until('floating launcher', () => evaluate(`${popup}?.open && ${popup}.classList.contains('floating')`));
     assert.equal(await evaluate(`${popup}.querySelector('.launcher-placement').getAttribute('aria-label')`), 'Floating, pinned to Research article');
     // The placement menu offers New tab first, then the two floating choices.

@@ -2,6 +2,8 @@
 #include <algorithm>
 #include "chrome/browser/ui/webui_browser/hydra/workspace_handler.h"
 #include "chrome/browser/ui/webui_browser/hydra/launcher_handler.h"
+#include "chrome/browser/ui/webui_browser/hydra/shortcut_registry.h"
+#include "chrome/browser/ui/webui_browser/hydra/window_controls.h"
 #include "chrome/browser/ui/webui_browser/hydra/agent_worker.h"
 #include "chrome/browser/ui/webui_browser/hydra/app_preview_host.h"
 #include "base/memory/weak_ptr.h"
@@ -418,5 +420,7 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
 void InstallWorkspaceHandler(content::WebUI* web_ui, BrowserWindowInterface* browser) {
   web_ui->AddMessageHandler(std::make_unique<WorkspaceHandler>(browser));
   InstallLauncherHandler(web_ui, browser->GetProfile());
+  InstallShortcutHandler(web_ui);
+  InstallWindowControlsHandler(web_ui);
 }
 }  // namespace hydra

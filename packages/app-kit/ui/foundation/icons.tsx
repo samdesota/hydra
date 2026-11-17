@@ -1,10 +1,12 @@
 import type {JSX} from 'solid-js';
-export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'book' | 'more' | 'warning' | 'reload' | 'new-tab' | 'hierarchy' | 'board-add' | 'import' | 'highlight' | 'menu' | 'history' | 'download' | 'puzzle' | 'pin' | 'back' | 'calendar' | 'star' | 'user' | 'image' | 'filter' | 'note' | 'inbox' | 'terminal' | 'minimize' | 'float' | 'subtab' | 'paperclip' | 'file';
+export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'book' | 'more' | 'warning' | 'reload' | 'new-tab' | 'hierarchy' | 'board-add' | 'import' | 'highlight' | 'menu' | 'history' | 'download' | 'puzzle' | 'pin' | 'back' | 'calendar' | 'star' | 'user' | 'image' | 'filter' | 'note' | 'inbox' | 'terminal' | 'minimize' | 'float' | 'sidebar' | 'subtab' | 'paperclip' | 'file';
 const paths: Record<IconName, () => JSX.Element> = {
   back: () => <path d="m15 5-7 7 7 7"/>,
   minimize: () => <path d="M7 12h10"/>,
   // A pane with two tabs above it.
   subtab: () => <><path d="M3 9h18v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 9V5.5A1.5 1.5 0 0 1 4.5 4h5A1.5 1.5 0 0 1 11 5.5V9M13 9V5.5A1.5 1.5 0 0 1 14.5 4h5A1.5 1.5 0 0 1 21 5.5V9"/></>,
+  // A window with its left column split off.
+  sidebar: () => <><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M9.5 4.5v15"/></>,
   // A window floating above a page.
   float: () => <><rect x="3" y="5" width="14" height="11" rx="2"/><rect x="9" y="10" width="12" height="9" rx="2"/></>,
   calendar: () => <><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4m8-4v4"/></>,

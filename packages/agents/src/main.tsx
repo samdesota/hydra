@@ -1,18 +1,19 @@
 import {SpellingTextarea} from './spelling-textarea';
 import {writeApprovalPreference} from './approval-preference';
-import {ApprovalMode, type ApprovalModeValue} from './approval-mode';
+import type {ApprovalModeValue} from './approval-mode';
+import {ComposerBar} from './composer-bar';
+import {AddMenu} from './folder-controls';
 import {ConversationLinkContext} from './conversation-link';
 import {For, Show, createSignal, onCleanup, onMount} from 'solid-js';
 import {createStore, reconcile} from 'solid-js/store';
 import {api, watch} from './client';
 import {AccountsDialog} from './accounts';
-import {MoreMenu} from './more-menu';
 import {Icon} from '../../browser/ui/design-system/icons';
 import {Setup} from './setup';
 import {TurnView} from './turn';
 import {ApprovalGroup} from './approval-group';
 import {readDraft, writeDraft} from './draft';
-import {AttachButton, ComposerAttachmentList, attachmentEvents, composerAttachments} from './attachments';
+import {ComposerAttachmentList, attachmentEvents, composerAttachments} from './attachments';
 import type {Session, Turn, Work, WhiteboardContext} from './types';
 
 const providerNames: Record<string, string> = {codex: 'Codex', anthropic: 'Claude', open: 'Ollama'};
@@ -132,21 +133,16 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
     <footer><Show when={pendingApprovals().length} fallback={<form class="composer" classList={{'is-dragging': drop.dragging()}} onSubmit={send} onPaste={drop.onPaste} onDragOver={drop.onDragOver} onDragLeave={drop.onDragLeave} onDrop={drop.onDrop}>
       <ComposerAttachmentList attachments={attachments}/><SpellingTextarea aria-label="Message agent" placeholder="Follow up with your agent…" rows={2} value={prompt()} onInput={e => setPrompt(e.currentTarget.value)}
       onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e);}}/>
-      <div class="composer-bar">
-        <div class="pill-group" role="group" aria-label="Model and approvals">
-          <span class="pill" title={`${providerNames[state.session?.provider || ''] || state.session?.provider || 'Agent'} model. Chosen when the session starts.`}>{state.session?.model || 'Default model'}</span>
-          <Show when={state.session?.provider === 'codex'}><ApprovalMode compact value={state.session?.approvalsReviewer || 'user'} disabled={active() || sending() || changingMode()} onChange={changeApprovalMode}/></Show>
-        </div>
-        <AttachButton attachments={attachments}/>
-        <Show when={state.session?.folders.length}><div class="pill-group" role="group" aria-label="Working folders">
+      <ComposerBar integrations={{count: accountIds().length, open: () => setIntegrations(true)}} status={active() ? 'Agent is working' : '⌘ Enter to send'}
+        model={<span class="pill" title={`${providerNames[state.session?.provider || ''] || state.session?.provider || 'Agent'} model. Chosen when the session starts.`}>{state.session?.model || 'Default model'}</span>}
+        approval={state.session?.provider === 'codex' ? {value: state.session?.approvalsReviewer || 'user', disabled: active() || sending() || changingMode(), onChange: changeApprovalMode} : undefined}
+        context={<><Show when={state.session?.folders.length}><div class="pill-group" role="group" aria-label="Working folders">
           <span class="pill" title={state.session!.folders.join('\n')}><Icon name="folder" size={14}/>{basename(state.session!.folders[0])}<Show when={state.session!.folders.length > 1}><small>+{state.session!.folders.length - 1}</small></Show></span>
-        </div></Show>
-        <MoreMenu label="More options" items={[{label: 'Integrations', icon: 'grid', detail: accountIds().length ? `${accountIds().length} on` : undefined, onSelect: () => setIntegrations(true)}]}/>
-        <span class="composer-status">{active() ? 'Agent is working' : '⌘ Enter to send'}</span>
+        </div></Show><AddMenu attachments={attachments}/></>}>
         <Show when={active()} fallback={<button class="primary send-button" aria-label="Send" title="Send" disabled={!canSend()}><Icon name="arrow" class="point-up" size={16}/></button>}>
           <button type="button" class="send-button stop-button" aria-label="Stop" title="Stop" onClick={stop}><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="2"/></svg></button>
         </Show>
-      </div>
+      </ComposerBar>
     </form>}>
       <div class="approval-dock"><div class="approval-dock-content"><ApprovalGroup sessionId={props.id} items={pendingApprovals()} stop={stop}/></div>
       </div>

@@ -496,6 +496,15 @@ test('launcher distinguishes URLs, short searches, and multiword agent prompts',
   assert.equal(launcherResults('please help me', suggestions)[0]?.kind, 'agent');
   assert.ok(launcherResults('please help me', suggestions).some(r => r.kind === 'search'));
   assert.equal(launcherResults('whiteboa', suggestions)[0]?.kind, 'whiteboard');
+  // "New agent" is a real result: typing it opens a blank agent instead of asking one.
+  for (const query of ['new agent', 'New Agent', 'agent', 'new ag']) {
+    const rows = launcherResults(query, suggestions);
+    assert.equal(rows.find(r => r.kind === 'agent')?.id, 'new-agent', query);
+    assert.equal(rows.some(r => r.id === 'agent'), false, query);
+  }
+  assert.deepEqual(launcherResults('new', suggestions).slice(0, 2).map(r => r.id), ['whiteboard', 'new-agent']);
+  assert.equal(launcherResults('hello', suggestions).some(r => r.id === 'new-agent'), false);
+  assert.equal(launcherResults('', suggestions).at(-1)?.id, 'new-agent');
   assert.equal(launcherResults('example.com', suggestions)[0]?.kind, 'url');
   const integration = {id: 'hydra.epub:book:1', integrationId: 'hydra.epub', title: 'A Book', detail: 'An Author · EPUB book', url: 'hydra-books://abc'};
   assert.equal(launcherResults('book', [], [integration])[0]?.title, 'A Book');

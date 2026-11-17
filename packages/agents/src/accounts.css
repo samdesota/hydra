@@ -1,9 +1,5 @@
 @scope (.agent-app) {
   .accounts-control { flex-shrink: 0; }
-  .composer-context { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
-  .integrations-trigger { display: inline-flex; align-items: center; gap: 7px; padding: 6px 8px; border: 0; background: transparent; color: var(--ds-text-muted); font-size: 12px; white-space: nowrap; }
-  .integrations-trigger:hover, .integrations-trigger[aria-expanded=true] { background: var(--ds-surface-muted); color: var(--ds-text); }
-  .integration-count { display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 5px; background: var(--ds-surface-muted); color: var(--ds-text); font-size: 10px; }
   .accounts-control .ds-dialog { width: min(500px, calc(100vw - 32px)); text-align: left; }
   .accounts-control .ds-dialog-heading h2 { color: var(--ds-text); }
   .integration-provider { display: flex; align-items: center; gap: 12px; }

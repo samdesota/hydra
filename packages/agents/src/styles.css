@@ -299,9 +299,6 @@ label {
 
 
 .setup { max-width: 850px; padding: 28px 32px 28px; min-height: calc(100vh - var(--hydra-workspace-bar, 36px)); display: flex; flex-direction: column; }
-.setup-welcome { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 0 100px; text-align: center; }
-.agent-mark { color: var(--ds-text-muted); margin-bottom: 16px; }
-.setup h1 { font: 500 clamp(24px, 2.3vw, 29px)/1.2 "New York", "Iowan Old Style", ui-serif, Charter, Georgia, serif; letter-spacing: -.01em; margin: 0; }
 .setup-dock { width: 100%; margin-top: auto; }
 .setup .composer { background: none; border: 0; border-radius: 0; box-shadow: none; overflow: visible; }
 /* Shared by the setup composer and the new-tab launcher. */
@@ -312,13 +309,11 @@ label {
 .folder-controls .ds-menu-select-trigger, .folder-controls .folder-control-remove { border: 0; background: transparent; box-shadow: none; }
 .folder-controls .folder-control-remove { display: grid; place-items: center; padding: 4px; width: 22px; height: 28px; flex-shrink: 0; color: var(--ds-text-muted); border-radius: 5px; }
 .folder-controls .ds-menu-select-trigger:hover, .folder-controls .ds-menu-select-trigger[aria-expanded=true], .folder-controls .folder-control-remove:hover { background: transparent; color: var(--ds-text); }
-.setup .composer textarea { resize: none; min-height: 86px; padding: 8px 12px; border: 0; background: transparent; box-shadow: none; outline: none; font-size: 15px; line-height: 1.55; }
+/* Every agent composer starts at two lines and grows with its text up to 300px, then scrolls. */
+.composer textarea { field-sizing: content; max-height: 300px; overflow-y: auto; }
+.setup .composer textarea { resize: none; min-height: calc(2lh + 16px); padding: 8px 12px; border: 0; background: transparent; box-shadow: none; outline: none; font-size: 15px; line-height: 1.55; }
 .setup .composer textarea:focus-visible { outline: none; }
 .setup .composer textarea::placeholder { color: var(--ds-text-muted); }
-.setup .composer > .setup-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0 0; }
-.model-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.model-actions select { max-width: min(260px, 34vw); text-overflow: ellipsis; }
-.send-agent { display: grid; place-items: center; border: 0; border-radius: 50%; padding: 0; width: 34px; height: 34px; flex-shrink: 0; }
 .point-up { transform: rotate(-90deg); }
 .provider-panel { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 10px; padding: 16px; margin-bottom: 12px; font-size: 12px; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; }
@@ -357,7 +352,7 @@ label {
 kbd { font: inherit; font-size: 10px; border: 1px solid var(--ds-border); border-radius: 3px; padding: 1px 4px; }
 .picker-choose { display: flex; align-items: center; gap: 12px; padding: 6px 9px; border-color: var(--ds-border-strong); white-space: nowrap; }
 .picker-limit { margin: 0; padding: 0 16px 10px; font-size: 10px; color: var(--ds-text-muted); }
-@media (max-width: 650px) { .setup { padding: 20px 16px; } .setup-welcome { padding-bottom: 60px; } .setup-composer-actions { gap: 4px; } }
+@media (max-width: 650px) { .setup { padding: 20px 16px; } }
 
 /* Paper: one sheet, no rules or outlines between regions. Hierarchy comes from
    type, spacing and soft tonal washes (see app-kit/ui/paper.css). Shaded shapes
@@ -449,7 +444,7 @@ kbd { font: inherit; font-size: 10px; border: 1px solid var(--ds-border); border
 .conversation footer::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 32px; background: linear-gradient(to top, var(--ds-pane), transparent); pointer-events: none; }
 .conversation .composer, .approval-dock { max-width: var(--column); margin: 0 auto; }
 .conversation .composer { display: grid; gap: 4px; border: 0; background: none; border-radius: 0; overflow: visible; }
-.conversation .composer textarea { display: block; resize: none; min-height: 54px; max-height: 40vh; padding: 8px var(--inset) 4px; border: 0; background: transparent; box-shadow: none; outline: none; font-size: 15px; line-height: 1.55; }
+.conversation .composer textarea { display: block; resize: none; min-height: calc(2lh + 12px); padding: 8px var(--inset) 4px; border: 0; background: transparent; box-shadow: none; outline: none; font-size: 15px; line-height: 1.55; }
 .conversation .composer textarea:focus-visible { outline: none; }
 .conversation .composer textarea::placeholder { color: var(--ds-text-muted); }
 .composer-bar { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -458,6 +453,15 @@ kbd { font: inherit; font-size: 10px; border: 1px solid var(--ds-border); border
 .pill small { font-size: 11.5px; }
 .pill-group .ds-menu-select-trigger { height: 28px; min-width: 28px; padding: 0 6px; justify-content: center; border: 0; border-radius: 999px; background: transparent; box-shadow: none; color: var(--ds-text-secondary); }
 .pill-group .ds-menu-select-trigger:hover, .pill-group .ds-menu-select-trigger[aria-expanded=true] { background: var(--wash-strong); color: var(--ds-text); }
+/* Before the session starts the model is a picker; it reads as the same pill. */
+.pill-group .ds-menu-select:not(:has(.ds-menu-select-icon)) .ds-menu-select-trigger { gap: 4px; max-width: min(220px, 40vw); padding: 0 8px 0 11px; font-size: 12.5px; }
+.composer-bar .folder-controls { flex: 0 1 auto; gap: 6px; }
+.composer-bar .folder-control-chip { padding: 2px; border-radius: 999px; background: var(--wash); }
+.composer-bar .folder-controls .folder-control-chip .ds-menu-select-trigger { height: 28px; padding: 0 2px 0 11px; border-radius: 999px; font-size: 12.5px; color: var(--ds-text-secondary); }
+.composer-bar .folder-controls .folder-control-remove { border-radius: 999px; }
+.composer-add { display: inline-flex; flex: none; }
+.composer-bar .composer-add .ds-menu-select-trigger { width: 30px; height: 30px; padding: 0; justify-content: center; border: 0; border-radius: 8px; background: none; box-shadow: none; color: var(--ds-text-muted); }
+.composer-bar .composer-add .ds-menu-select-trigger:hover, .composer-bar .composer-add .ds-menu-select-trigger[aria-expanded=true] { background: var(--wash); color: var(--ds-text); }
 .more-trigger { display: grid; place-items: center; width: 24px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--ds-text-muted); }
 .more-trigger:hover, .more-trigger[aria-expanded=true] { background: none; color: var(--ds-text); }
 .more-menu-panel { margin: 0; padding: 6px; border: 0; border-radius: 14px; background: var(--ds-surface-raised, var(--ds-surface)); color: var(--ds-text); box-shadow: 0 12px 40px oklch(.2 .02 var(--ds-hue) / .18), 0 0 0 1px var(--wash); inset: auto; position: fixed; }
@@ -483,20 +487,11 @@ kbd { font: inherit; font-size: 10px; border: 1px solid var(--ds-border); border
 @scope (.agent-app.agent-embedded) {
   :scope { height: 100%; overflow: hidden; border-radius: 0 0 12px 12px; container-type: inline-size; --edge: 16px; }
   .setup { min-height: 100%; height: 100%; overflow: auto; overscroll-behavior: contain; padding: 16px; }
-  .setup-welcome { padding: 16px 0 24px; }
-  .setup h1 { font-size: 22px; }
-  .setup-welcome p { max-width: 300px; font-size: 12px; }
-  .agent-mark { margin-bottom: 8px; }
   .conversation { min-height: 0; height: 100%; }
   .transcript { overflow: auto; overscroll-behavior: contain; min-height: 0; padding: 4px 16px 12px; }
   .conversation footer { position: relative; flex-shrink: 0; padding: 0 12px 12px; }
-  .conversation .composer textarea { min-height: 48px; }
   .composer-bar { flex-wrap: wrap; }
-  .model-actions { max-width: 100%; }
-  .model-actions .ds-menu-select-trigger { max-width: 200px; }
   @container (max-width: 380px) {
-    .setup-composer-actions { flex-wrap: wrap; }
-    .model-actions { margin-left: auto; }
     .composer-status { display: none; }
   }
 }
@@ -558,9 +553,6 @@ kbd { font: inherit; font-size: 10px; border: 1px solid var(--ds-border); border
 .composer > .agent-text-menu { display: block; padding: 5px; }
 
 /* Attachments: thumbnail cards above the composer and above sent messages. */
-.composer-context { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 1; }
-.attach-button { display: grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: none; box-shadow: none; color: var(--ds-text-muted); }
-.attach-button:hover:not(:disabled) { background: var(--wash); color: var(--ds-text); }
 .attachment-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .composer-attachments { padding: 6px var(--inset, 12px) 2px; }
 .turn-attachments { justify-self: end; justify-content: flex-end; max-width: 82%; }

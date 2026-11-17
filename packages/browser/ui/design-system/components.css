@@ -126,6 +126,7 @@
 .ds-menu-select-panel:popover-open { display: flex; flex-direction: column; }
 .ds-menu-select-panel .ds-menu-select-search { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--ds-border); color: var(--ds-text-muted); }
 .ds-menu-select-panel .ds-menu-select-search input { padding: 0; border: 0; border-radius: 0; outline: none; box-shadow: none; background: transparent; color: var(--ds-text); font: inherit; flex: 1; min-width: 0; }
+.ds-menu-select-panel .ds-menu-select-search.is-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); border: 0; }
 .ds-menu-select-options { overflow: auto; padding: 4px; min-height: 0; }
 .ds-menu-select-group { color: var(--ds-text-muted); font-size: 10px; font-weight: 600; padding: 9px 9px 5px; }
 .ds-menu-select-option { display: flex; align-items: center; gap: 8px; padding: 8px 9px; border-radius: 5px; cursor: pointer; }

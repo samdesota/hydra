@@ -2,7 +2,13 @@ import {For, Show, createEffect, createMemo, createSignal, onCleanup, onMount} f
 import {api} from '../../agents/src/client';
 import {FolderControls} from '../../agents/src/folder-controls';
 import {FolderPicker} from '../../agents/src/folder-picker';
+import {ComposerBar} from '../../agents/src/composer-bar';
+import {AccountsDialog} from '../../agents/src/accounts';
+import {ComposerAttachmentList, attachmentEvents, composerAttachments} from '../../agents/src/attachments';
+import {readApprovalPreference, writeApprovalPreference} from '../../agents/src/approval-preference';
+import type {ApprovalModeValue} from '../../agents/src/approval-mode';
 import type {Session} from '../../agents/src/types';
+import {defaultModel, fetchProviders, readCachedProviders} from '../../agents/src/providers';
 import type {ParentTabChoice} from './parent-tab-control';
 import {MenuSelect} from './design-system/menu-select';
 import {Icon, IconButton} from './design-system';
@@ -13,7 +19,6 @@ import type {IntegrationLauncherResult} from '../../integrations/src/registry';
 import {folderMention, latestFolders, launcherResults, type LauncherApp, type LauncherResult, type Suggestion} from './new-tab-model';
 
 export type LaunchPlacement = 'tab' | 'pinned' | 'floating';
-type Provider = {id: string; name: string; models: {id: string; name: string; default?: boolean}[]};
 const basename = (path: string) => path.split('/').filter(Boolean).at(-1) || path;
 export function NewTabPopup(props: {
   chooseCurrentParent: () => void;
@@ -35,11 +40,17 @@ export function NewTabPopup(props: {
   const [query, setQuery] = createSignal(''), [caret, setCaret] = createSignal(0);
   const [searchLabel, setSearchLabel] = createSignal('Search the web');
   const [suggestions, setSuggestions] = createSignal<Suggestion[]>([]), [integrationResults, setIntegrationResults] = createSignal<IntegrationLauncherResult[]>([]), [active, setActive] = createSignal('');
-  const [providers, setProviders] = createSignal<Provider[]>([]), [model, setModel] = createSignal('');
+  // Cached models show at once and are replaced when discovery finishes.
+  const cachedProviders = readCachedProviders();
+  const [providers, setProviders] = createSignal(cachedProviders), [model, setModel] = createSignal(defaultModel(cachedProviders));
   const [folders, setFolders] = createSignal<string[]>([]), [recent, setRecent] = createSignal<Session[]>([]);
   const [browse, setBrowse] = createSignal(false), [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal(''), [searchError, setSearchError] = createSignal('');
   const [loading, setLoading] = createSignal(true), [searching, setSearching] = createSignal(false);
+  const [approvalMode, setApprovalMode] = createSignal<ApprovalModeValue>(readApprovalPreference());
+  const [connectionIds, setConnectionIds] = createSignal<string[]>([]), [integrations, setIntegrations] = createSignal(false);
+  const attachments = composerAttachments(message => setError(message));
+  const drop = attachmentEvents(attachments, busy);
   let dialog!: HTMLDialogElement, input!: HTMLTextAreaElement;
   let generation = 0, disposed = false, foldersTouched = false;
   let requestId = crypto.randomUUID(), previousAttempt = '', createdSession: Session | undefined;
@@ -72,7 +83,7 @@ export function NewTabPopup(props: {
   });
   async function load() {
     setLoading(true); setError('');
-    const [providerResult, sessionResult] = await Promise.allSettled([api<Provider[]>('/providers'), api<Session[]>('/sessions')]);
+    const [providerResult, sessionResult] = await Promise.allSettled([fetchProviders(), api<Session[]>('/sessions')]);
     if (disposed) return;
     if (providerResult.status === 'fulfilled') {
       setProviders(providerResult.value);
@@ -90,7 +101,8 @@ export function NewTabPopup(props: {
     let optionAlone = false;
     const down = (event: KeyboardEvent) => {
       // Close the launcher in one press, including from folder suggestions and controls.
-      if (event.key === 'Escape' && !event.isComposing) {
+      // The integrations dialog closes itself first.
+      if (event.key === 'Escape' && !event.isComposing && !integrations()) {
         event.preventDefault(); event.stopPropagation();
         if (!busy()) props.close();
         return;
@@ -123,19 +135,23 @@ export function NewTabPopup(props: {
   async function launch(row?: LauncherResult) {
     if (!row || busy()) return;
     setError('');
-    if (row.kind === 'agent' && query().trim() && !selectedModel()) {setError('Connect an agent provider, then refresh models.'); return;}
+    // New agent ignores the typed command; attached files still start the session.
+    const prompt = row.id === 'new-agent' ? '' : query().trim(), message = !!prompt || attachments.items.length > 0;
+    if (row.kind === 'agent' && message && !selectedModel()) {setError('Connect an agent provider, then refresh models.'); return;}
+    if (row.kind === 'agent' && (attachments.uploading() || attachments.failed())) {setError(attachments.failed() ? 'Remove failed attachments before starting.' : 'Wait for attachments to finish uploading.'); return;}
     setBusy(true);
     try {
       if (row.kind === 'whiteboard') await props.whiteboard();
       else if (row.kind === 'apps') props.manageApps();
-      else if (row.kind === 'agent' && !query().trim()) await props.agent(sessionId);
+      else if (row.kind === 'agent' && !message) await props.agent(sessionId);
       else if (row.kind === 'agent') {
         const choice = selectedModel()!;
-        const values = {provider: choice.provider, model: choice.id, folders: folders(), prompt: query().trim()};
+        const values = {approvalsReviewer: choice.provider === 'codex' ? approvalMode() : 'user', provider: choice.provider, model: choice.id, folders: folders(), connectionIds: connectionIds(), prompt, attachments: attachments.payload()};
         const signature = JSON.stringify(values);
         if (previousAttempt && previousAttempt !== signature) {requestId = crypto.randomUUID(); createdSession = undefined;}
         previousAttempt = signature;
         createdSession ||= await api<Session>('/sessions', {id: requestId, sessionId, ...values});
+        attachments.sent(values.attachments.map(file => file.id));
         await props.agent(createdSession.id);
       } else if (row.kind === 'search') {
         const search = (await props.search(query().trim())).find(item => item.kind === 'search');
@@ -168,17 +184,17 @@ export function NewTabPopup(props: {
     onClick={event => {if (event.target === dialog && !busy()) {const r = dialog.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) props.close();}}}>
     <IconButton class="launcher-close" icon="close" variant="ghost" label="Close new tab" disabled={busy()} onClick={props.close}/>
     <Show when={props.placement}>{placement => <PlacementMenu placement={placement()} parents={props.parents} parent={props.parent} setParent={props.setParent} currentParent={props.currentParent} disabled={busy()}/>}</Show>
-    <div class="launcher-composer">
+    <div class="launcher-composer composer" classList={{'is-dragging': drop.dragging()}} onPaste={drop.onPaste} onDragOver={drop.onDragOver} onDragLeave={drop.onDragLeave} onDrop={drop.onDrop}>
+      <ComposerAttachmentList attachments={attachments}/>
       <textarea ref={input} role="combobox" aria-label="Search or ask an agent" aria-autocomplete="list" aria-expanded="true" aria-controls="launcher-results" aria-activedescendant={selected() ? `launcher-option-${ids().indexOf(selected()!)}` : undefined}
         placeholder="Search, enter a URL, or ask an agent…" rows={2} value={query()} disabled={busy()} spellcheck={false}
         onInput={event => {setQuery(event.currentTarget.value); setCaret(event.currentTarget.selectionStart);}}
         onClick={() => setCaret(input.selectionStart)} onKeyUp={() => setCaret(input.selectionStart)} onKeyDown={key}/>
-      <div class="launcher-options">
-        <FolderControls folders={folders()} recent={recent().flatMap(session => session.folders)} disabled={busy()} onChange={value => {foldersTouched = true; setFolders(value);}}/>
-        <MenuSelect label="Model" align="end" value={model()} disabled={loading() || busy()} placeholder={loading() ? 'Loading models…' : 'No models connected'} options={providers().flatMap(p => p.models.map(m => ({value: JSON.stringify([p.id, m.id]), label: m.name, group: p.name})))} onChange={setModel} action={{label: 'Refresh models', icon: 'reload', onSelect: () => void load()}}/>
-        <button class="primary launcher-send" aria-label="Start agent" disabled={busy() || loading() || !query().trim() || !selectedModel()} onClick={() => void launch({id: 'agent', kind: 'agent', title: '', detail: ''})}><Icon name="arrow" class="point-up" size={16}/></button>
-      </div>
-
+      <ComposerBar integrations={{count: connectionIds().length, open: () => setIntegrations(true)}}
+        model={<MenuSelect label="Model" value={model()} disabled={(loading() && !providers().length) || busy()} placeholder={loading() ? 'Loading models…' : 'No models connected'} options={providers().flatMap(p => p.models.map(m => ({value: JSON.stringify([p.id, m.id]), label: m.name, group: p.name})))} onChange={setModel} action={{label: 'Refresh models', icon: 'reload', onSelect: () => void load()}}/>}
+        approval={selectedModel()?.provider === 'codex' ? {value: approvalMode(), disabled: busy(), onChange: value => {setApprovalMode(value); writeApprovalPreference(value);}} : undefined}
+        context={<FolderControls folders={folders()} recent={recent().flatMap(session => session.folders)} attachments={attachments} disabled={busy()} onChange={value => {foldersTouched = true; setFolders(value);}}/>}/>
+      <div class="accounts-control"><AccountsDialog open={integrations()} onClose={() => setIntegrations(false)} selected={connectionIds()} change={setConnectionIds}/></div>
     </div>
     <div class="launcher-results" id="launcher-results" role="listbox" aria-label={mention() ? 'Recent folders' : 'Suggestions'} aria-busy={searching()}>
       <Show when={mention()} fallback={<For each={rows()}>{(row, index) => <div role="option" id={`launcher-option-${index()}`} aria-selected={selected() === row.id} class="launcher-result" onMouseMove={() => setActive(row.id)} onMouseDown={e => e.preventDefault()} onClick={() => void launch(row)}>

@@ -87,7 +87,8 @@ try {
   await monitor();
   if (process.argv.includes('--setup-states')) await cdp.evaluate(shell, `window.setupProviders=[]; const previous=chrome.send; chrome.send=function(name,args) {
     if(name==='hydraAgentRequest') {const request=JSON.parse(args[1]); let result;
-      if(request.path==='/providers') result=setupProviders;
+      // holdProviders delays discovery so tests can see the cached list first.
+      if(request.path==='/providers') {if(window.holdProviders) {window.releaseProviders=()=>cr.webUIResponse(args[0],true,JSON.stringify({result:setupProviders}));return;} result=setupProviders;}
       if(request.path==='/sessions' && !request.body) result=[{folders:['/tmp/hydra-project','/tmp/another-project']}];
       if(request.path.startsWith('/folders?')) {
         const url=new URL(request.path,'https://agent.invalid'), path=url.searchParams.get('path')||'/Users/test';
@@ -99,9 +100,13 @@ try {
   };`);
   await until('new tab control', () => evaluate('return !!root.querySelector(".new-tab");'));
   await evaluate('root.querySelector(".new-tab").click();');
-  await until('launcher ready', () => evaluate("return root.querySelector('#launcher-results').getAttribute('aria-busy') === 'false' && !root.querySelector('.launcher-options [data-select-trigger]').disabled;"));
+  await until('launcher ready', () => evaluate("return root.querySelector('#launcher-results').getAttribute('aria-busy') === 'false' && !root.querySelector('.launcher-composer [aria-label=\"Model\"]').disabled;"));
   assert.deepEqual(await evaluate("return [...root.querySelectorAll('#launcher-results strong')].map(node=>node.textContent);"), ['New whiteboard', 'Apps', 'Library', 'New agent']);
   await screenshot('new-tab-options');
+  await click('.launcher-composer [data-select-trigger][aria-label="Add files or folders"]');
+  assert.equal(await evaluate("return root.querySelector('.ds-menu-select-panel:popover-open [role=option]').textContent;"),'Upload files…');
+  await screenshot('new-tab-add-menu');
+  await evaluate("root.querySelector('.ds-menu-select-panel:popover-open').hidePopover();");
   await click('#launcher-results [role=option]:last-child');
   await until('launcher closed',()=>evaluate("return !root.querySelector('.new-tab-popup');"));
   if (process.argv.includes('--unsupported-native')) {
@@ -139,13 +144,15 @@ try {
     await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13},shell);
     assert.equal(await evaluate("return root.querySelector('[data-select-trigger][aria-label=\"Model\"]').textContent.includes('Model Two');"),true);
     assert.equal(await evaluate("return !!root.querySelector('.folder-control-chip');"),false);
-    await click('[data-select-trigger][aria-label="Add folder"]');
+    await click('[data-select-trigger][aria-label="Add files or folders"]');
     await screenshot('select-recent-folders');
+    assert.deepEqual(await evaluate("return [...root.querySelectorAll('.ds-menu-select-panel:popover-open .ds-menu-select-group')].map(e=>e.textContent);"),['Files','Recent folders']);
     await evaluate("[...root.querySelectorAll('.ds-menu-select-panel:popover-open [role=option]')].find(e=>e.textContent.includes('/tmp/hydra-project')).click();");
     assert.equal(await evaluate("return root.querySelector('.folder-control-chip').textContent.includes('hydra-project');"),true);
     await screenshot('setup-connected-recent-folder');
-    await click('[data-select-trigger][aria-label="Add folder"]');
-    await evaluate("root.querySelector('.ds-menu-select-panel:popover-open [role=option]').click();");
+    await click('[data-select-trigger][aria-label="Add files or folders"]');
+    assert.equal(await evaluate("return root.querySelector('.ds-menu-select-panel:popover-open [role=option]').textContent;"),'Upload files…');
+    await evaluate("[...root.querySelectorAll('.ds-menu-select-panel:popover-open [role=option]')].find(e=>e.textContent.includes('/')).click();");
     assert.equal(await evaluate("return root.querySelectorAll('.folder-control-chip').length === 2;"),true);
     await click('.folder-control-chip [data-select-trigger]'); await screenshot('select-multiple-folders');
     assert.equal(await evaluate("return !!root.querySelector('.folder-control-chip .ds-select-chevron');"), false);
@@ -153,7 +160,7 @@ try {
     await click('[aria-label="Remove folder another-project"]');
     assert.equal(await evaluate("return root.querySelectorAll('.folder-control-chip').length;"), 1);
     await screenshot('folder-removed');
-    await click('[data-select-trigger][aria-label="Add folder"]');
+    await click('[data-select-trigger][aria-label="Add files or folders"]');
     for (const name of ['Tab','Enter']) {for(const type of ['keyDown','keyUp']) await cdp.send('Input.dispatchKeyEvent',{type,key:name,code:name,windowsVirtualKeyCode:name==='Tab'?9:13,...(name==='Enter' && type==='keyDown' ? {text:'\r',unmodifiedText:'\r'} : {})},shell);}
     await until('folder browser',()=>evaluate("return !!root.querySelector('.folder-picker[open]') && !!root.querySelector('.picker-row');"));
     assert.equal(await evaluate("return root.activeElement?.getAttribute('aria-label');"),'Search folders');
@@ -180,8 +187,8 @@ try {
     await cdp.send('Input.insertText',{text:'hyd'},shell);await until('selectable folder',()=>evaluate("return root.querySelector('.picker-row')?.textContent==='hydra';"));
     await key('Enter',13);
     await until('folder selected',()=>evaluate("return !root.querySelector('.folder-picker') && root.querySelectorAll('.folder-control-chip').length === 2;"));
-    assert.equal(await evaluate("return root.activeElement?.getAttribute('aria-label');"),'Add folder');
-    await click('[data-select-trigger][aria-label="Add folder"]');await click('.ds-menu-select-panel:popover-open .ds-menu-select-action');await until('reopen at home',()=>evaluate("return root.querySelector('.picker-path')?.textContent==='~' && !!root.querySelector('.picker-row');"));
+    assert.equal(await evaluate("return root.activeElement?.getAttribute('aria-label');"),'Add files or folders');
+    await click('[data-select-trigger][aria-label="Add files or folders"]');await click('.ds-menu-select-panel:popover-open .ds-menu-select-action');await until('reopen at home',()=>evaluate("return root.querySelector('.picker-path')?.textContent==='~' && !!root.querySelector('.picker-row');"));
     await key('Escape',27);await until('escape closes',()=>evaluate("return !root.querySelector('.folder-picker');"));
     const before=await evaluate("return getComputedStyle(root.querySelector('.agent-app')).backgroundColor;");
     await cdp.evaluate(shell, "const w=hydra.database.snapshot().workspaces.find(w=>w.id===hydra.workspaces.state().workspaceId);hydra.workspaces.updateWorkspace(w.id,{name:w.name,emoji:w.emoji,hue:315});");
@@ -189,7 +196,50 @@ try {
     await screenshot('setup-workspace-hue');
     await cdp.evaluate(shell,"localStorage.setItem('hydra.design.theme','light');window.dispatchEvent(new StorageEvent('storage',{key:'hydra.design.theme',storageArea:localStorage}));");
     await until('light theme',()=>cdp.evaluate(shell,"document.querySelector('webui-browser-app').dataset.theme==='light'")); await screenshot('setup-light');
-    console.log('PASS: disconnected/connected models, connect panel, recent folders, folder browser, and reactive workspace hue');
+    // Discovered models are cached; the launcher shows them before discovery finishes, then updates.
+    assert.match(await cdp.evaluate(shell,"localStorage.getItem('hydra.agents.providers')"),/Model One/);
+    await cdp.evaluate(shell,"window.holdProviders=true;window.setupProviders=[{id:'codex',name:'Codex',models:[{id:'model-one',name:'Model One',default:true},{id:'model-two',name:'Model Two'},{id:'model-three',name:'Model Three'}]}];");
+    await evaluate('root.querySelector(".new-tab").click();');
+    await until('launcher with cached models',()=>evaluate("const t=root.querySelector('.launcher-composer [data-select-trigger][aria-label=\"Model\"]');return !!t && !t.disabled && t.textContent.includes('Model One');"));
+    assert.equal(await cdp.evaluate(shell,"typeof window.releaseProviders"),'function','discovery is still pending');
+    await screenshot('launcher-cached-models');
+    await cdp.evaluate(shell,"window.holdProviders=false;window.releaseProviders();");
+    await until('cache refreshed',()=>cdp.evaluate(shell,"localStorage.getItem('hydra.agents.providers').includes('Model Three')"));
+    await click('.launcher-composer [data-select-trigger][aria-label="Model"]');
+    await until('fresh models shown',()=>evaluate("return [...root.querySelectorAll('.ds-menu-select-panel:popover-open [role=option]')].some(e=>e.textContent.includes('Model Three'));"));
+    await screenshot('launcher-refreshed-models');
+    await evaluate("root.querySelector('.ds-menu-select-panel:popover-open').hidePopover();");
+    // Composer text boxes start at two lines, grow with their text, and stop at 300px.
+    const composerGrowth=async(label,prefix)=>{
+      const height=()=>evaluate(`return root.querySelector('[aria-label="${label}"]').getBoundingClientRect().height;`);
+      const lines=()=>evaluate(`const t=root.querySelector('[aria-label="${label}"]'),s=getComputedStyle(t);return (t.clientHeight-parseFloat(s.paddingTop)-parseFloat(s.paddingBottom))/parseFloat(s.lineHeight);`);
+      assert.ok(Math.abs(await lines()-2)<0.1,`${label} starts at two lines`);
+      const empty=await height();
+      await click(`[aria-label="${label}"]`); await cdp.send('Input.insertText',{text:'one\ntwo\nthree\nfour'},shell);
+      const four=await height(); assert.ok(four>empty+20,`${label} grows with its text`);
+      await screenshot(`${prefix}-composer-grown`);
+      await cdp.send('Input.insertText',{text:'\nmore'.repeat(30)},shell);
+      assert.equal(await height(),300,`${label} stops growing at 300px`);
+      assert.ok(await evaluate(`const t=root.querySelector('[aria-label="${label}"]');return t.scrollHeight>t.clientHeight;`),`${label} scrolls past 300px`);
+      await screenshot(`${prefix}-composer-max`);
+      await evaluate(`root.querySelector('[aria-label="${label}"]').select();`); await cdp.send('Input.insertText',{text:'x'},shell);
+      await cdp.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Backspace',code:'Backspace',windowsVirtualKeyCode:8},shell);await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Backspace',code:'Backspace',windowsVirtualKeyCode:8},shell);
+      assert.equal(await height(),empty,`${label} shrinks back to two lines`);
+    };
+    await composerGrowth('Search or ask an agent','launcher');
+    // Typing "new agent" selects a real New agent result, which opens a blank agent.
+    await click('[aria-label="Search or ask an agent"]'); await cdp.send('Input.insertText',{text:'new agent'},shell);
+    await until('new agent result',()=>evaluate("return root.querySelector('#launcher-results [aria-selected=true] strong')?.textContent==='New agent';"));
+    assert.equal(await evaluate("return [...root.querySelectorAll('#launcher-results strong')].some(e=>e.textContent.startsWith('Ask agent'));"),false);
+    await screenshot('launcher-new-agent-typed');
+    const tabsBefore=await cdp.evaluate(shell,'hydra.database.snapshot().tabs.length');
+    for(const type of ['keyDown','keyUp']) await cdp.send('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,...(type==='keyDown'?{text:'\r',unmodifiedText:'\r'}:{})},shell);
+    await until('blank agent opened',()=>cdp.evaluate(shell,`hydra.database.snapshot().tabs.length===${tabsBefore}+1`));
+    await until('launcher closed after new agent',()=>evaluate("return !root.querySelector('.new-tab-popup');"));
+    await until('blank agent setup',()=>evaluate("return root.querySelector('[aria-label=\"First prompt\"]')?.value==='';"));
+    await screenshot('launcher-new-agent-opened');
+    await composerGrowth('First prompt','setup');
+    console.log('PASS: disconnected/connected models, connect panel, recent folders, folder browser, reactive workspace hue, and cached models');
     await writeFile(path.join(artifacts,'results.json'),JSON.stringify({passed:true,screenshots},null,2));console.log(screenshots.join('\n'));
   } else if (process.argv.includes('--attachments')) {
     await checkAttachments({cdp, shell, evaluate, click, screenshot, artifacts});

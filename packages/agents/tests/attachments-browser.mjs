@@ -28,7 +28,7 @@ async function run({cdp, shell, evaluate, click, screenshot, artifacts}) {
 
   await until('native setup', () => evaluate("return !!root.querySelector('[aria-label=\"First prompt\"]');"));
   await until('connected models', () => evaluate("return root.querySelector('[data-select-trigger][aria-label=\"Model\"]')?.textContent.includes('Test model');"));
-  assert.equal(await evaluate("return !!root.querySelector('.setup [aria-label=\"Attach images or files\"]');"), true);
+  assert.equal(await evaluate("return !!root.querySelector('.setup [aria-label=\"Add files or folders\"]');"), true);
   await cdp.send('DOM.enable', {}, shell);
   async function choose(selector, paths) {
     const {result} = await cdp.send('Runtime.evaluate', {expression: `${dom}.querySelector(${JSON.stringify(selector)})`}, shell);
@@ -66,6 +66,13 @@ async function run({cdp, shell, evaluate, click, screenshot, artifacts}) {
   assert.equal(await evaluate("return root.querySelectorAll('.composer-attachments').length;"), 0, 'Sending clears the composer');
   assert.ok(await evaluate("const cards = root.querySelector('.turn-attachments').getBoundingClientRect(), message = root.querySelector('.user-message').getBoundingClientRect(); return cards.bottom <= message.top;"), 'Cards sit above the message');
   await screenshot('attachments-03-sent-message');
+
+  // Folders are fixed once a session starts, so the + menu only uploads files.
+  await click('[data-select-trigger][aria-label="Add files"]');
+  assert.deepEqual(await evaluate("return [...root.querySelectorAll('.ds-menu-select-panel:popover-open [role=option]')].map(e => e.textContent);"), ['Upload files…']);
+  assert.equal(await evaluate("return !!root.querySelector('.ds-menu-select-panel:popover-open .ds-menu-select-action');"), false);
+  await screenshot('attachments-03b-follow-up-add-menu');
+  await evaluate("root.querySelector('.ds-menu-select-panel:popover-open').hidePopover();");
 
   // Follow-up: paste an image and send it without text.
   await evaluate(`const input = root.querySelector('[aria-label="Message agent"]'); input.focus();

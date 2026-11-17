@@ -1,4 +1,5 @@
 import {claudeToolText} from './tool-text.mjs';
+import {imageBlocks} from './attachments.mjs';
 export function anthropicAdapter(query, fork = async (...args) => (await import('@anthropic-ai/claude-agent-sdk')).forkSession(...args)) {
   return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'tokens', approvals: false},
     async duplicate({session}) {
@@ -7,17 +8,24 @@ export function anthropicAdapter(query, fork = async (...args) => (await import(
       if (!result?.sessionId || result.sessionId === session.resumeId) throw new Error('Claude did not create an independent session.');
       return {resumeId: result.sessionId};
     },
-    async *run({session, prompt, cwd, signal, whiteboard, integrations}) {
+    async *run({session, prompt, cwd, signal, whiteboard, integrations, attachments = [], readableFolders = []}) {
       const abortController = new AbortController();
       const abort = () => abortController.abort();
       signal.addEventListener('abort', abort, {once: true});
       if (signal.aborted) abort();
       let lastTextId = '', messageId = '', resumeId = session.resumeId, blocks = new Map();
       const tools = new Map(), lastEmission = new Map();
-      const stream = query({prompt: whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt, options: {cwd, additionalDirectories: session.folders.slice(1),
+      const text = whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt;
+      const images = await imageBlocks(attachments);
+      // Image input needs a structured user message; plain prompts stay strings.
+      const input = images.length ? (async function* () {
+        yield {type: 'user', parent_tool_use_id: null, message: {role: 'user', content: [{type: 'text', text},
+          ...images.map(image => ({type: 'image', source: {type: 'base64', media_type: image.mimeType, data: image.data}}))]}};
+      })() : text;
+      const stream = query({prompt: input, options: {cwd, additionalDirectories: [...session.folders.slice(1), ...readableFolders],
         model: session.model || undefined, resume: session.resumeId || undefined,
         abortController, includePartialMessages: true, settingSources: [],
-        tools: session.folders.length ? ['Read', 'Glob', 'Grep', 'Edit', 'Write'] : [],
+        tools: session.folders.length ? ['Read', 'Glob', 'Grep', 'Edit', 'Write'] : readableFolders.length ? ['Read', 'Glob', 'Grep'] : [],
         ...((whiteboard || integrations) ? {mcpServers: {...(whiteboard ? {hydra_whiteboard: whiteboard.mcp} : {}), ...(integrations ? {hydra_integrations: integrations.mcp} : {})}, allowedTools: [...(whiteboard?.tools.map(tool => `mcp__hydra_whiteboard__${tool.name}`) || []), ...(integrations?.tools.map(tool => `mcp__hydra_integrations__${tool.name}`) || [])]} : {}),
         permissionMode: 'acceptEdits',
         canUseTool: async (name, input) => (whiteboard?.tools.some(tool => name === `mcp__hydra_whiteboard__${tool.name}`) || integrations?.tools.some(tool => name === `mcp__hydra_integrations__${tool.name}`))

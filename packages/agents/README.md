@@ -125,6 +125,29 @@ The same worker now hosts the whiteboard HyDB store under `Agents/whiteboards`;
 whiteboard commands and synchronization use `/whiteboards/*` requests on the
 existing private bridge. See `packages/whiteboard/README.md` for migration.
 
+## Attachments
+
+The composer accepts images and files from the paperclip button, paste, or drag and
+drop (up to 10 per message, 20 MB each). They appear as cards above the text. Each
+card can be removed, and an image card opens a lightbox. Uploads start immediately,
+as sequential 192 KiB base64 pages to `/attachments/upload`. The worker stages them
+until a turn claims them; staged files left over from an earlier worker are deleted
+at startup. A message may consist of attachments alone.
+
+Claimed files live under `<store>/attachments/<attachmentId>/` and their metadata
+in `agentTurnAttachments`, which is joined into turn summaries and events. Sent
+messages show the same cards. Thumbnails come from `/sessions/:id/attachments/:aid/thumbnail`
+and lightbox originals from 256 KiB pages of `/sessions/:id/attachments/:aid`.
+Duplicated conversations reference the same immutable files. The shell's CSP allows
+`data:` images only, so previews never use `blob:` URLs.
+
+Providers receive every attachment's local path in the prompt, and earlier
+attachments in the session remain readable. Claude gets read-only tools for
+attachment folders, and open models get read-only file tools. PNG, JPEG, GIF and WebP
+images are also sent as image input: to Codex as `localImage`, and to Claude and
+Ollama as bounded viewing copies (`imagePreview`). `node packages/agents/tests/browser.mjs
+--attachments` covers the composer, lightbox, sending, paste and reloading history.
+
 ## Transport and history contract
 
 `AgentTransport.request(path, body?)` is the frontend execution boundary. The

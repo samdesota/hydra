@@ -12,6 +12,7 @@ import {Setup} from './setup';
 import {TurnView} from './turn';
 import {ApprovalGroup} from './approval-group';
 import {readDraft, writeDraft} from './draft';
+import {AttachButton, ComposerAttachmentList, attachmentEvents, composerAttachments} from './attachments';
 import type {Session, Turn, Work, WhiteboardContext} from './types';
 
 const providerNames: Record<string, string> = {codex: 'Codex', anthropic: 'Claude', open: 'Ollama'};
@@ -22,6 +23,9 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
   const [error, setError] = createSignal('');
   const [prompt, updatePrompt] = createSignal(readDraft(props.id)), [sending, setSending] = createSignal(false), [older, setOlder] = createSignal(false);
   function setPrompt(value: string) {updatePrompt(value); writeDraft(props.id, value);}
+  const attachments = composerAttachments(message => setError(message));
+  const drop = attachmentEvents(attachments, () => false);
+  const canSend = () => !sending() && !attachments.uploading() && !attachments.failed() && (!!prompt().trim() || attachments.items.length > 0);
   const pendingApprovals = () => state.turns.filter(turn => turn.status === 'running').flatMap(turn =>
     (state.work[turn.id] || []).filter(item => item.kind === 'approval' && item.status === 'pending'));
   const [accountIds, setAccountIds] = createSignal<string[]>([]), [integrations, setIntegrations] = createSignal(false);
@@ -92,14 +96,17 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
     } catch (error) {setError(String(error));}
   }
   async function send(event: Event) {
-    event.preventDefault(); if (sending() || active() || !prompt().trim()) return;
+    event.preventDefault(); if (active() || !canSend()) return;
     setSending(true); setError('');
-    if (previousPrompt && previousPrompt !== prompt()) requestId = crypto.randomUUID();
-    const sentPrompt = prompt();
-    previousPrompt = sentPrompt;
+    const sentPrompt = prompt(), sentAttachments = attachments.payload();
+    // A retry reuses the request ID only when the message is unchanged.
+    const signature = JSON.stringify([sentPrompt, sentAttachments.map(file => file.id)]);
+    if (previousPrompt && previousPrompt !== signature) requestId = crypto.randomUUID();
+    previousPrompt = signature;
     try {
       await props.beforeSend?.();
-      const turn = await api<Turn>(`/sessions/${props.id}/turns`, {id: requestId, prompt: sentPrompt});
+      const turn = await api<Turn>(`/sessions/${props.id}/turns`, {id: requestId, prompt: sentPrompt, attachments: sentAttachments});
+      attachments.sent(sentAttachments.map(file => file.id));
       mergeTurns([turn]); if (prompt() === sentPrompt) setPrompt(''); requestId = crypto.randomUUID(); previousPrompt = '';
     } catch (error) {setError(String(error));} finally {setSending(false);}
   }
@@ -122,19 +129,21 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
         load={() => loadWork(turn.id, !!pages.has(turn.id) && !!moreWork[turn.id])} more={!!moreWork[turn.id]} error={workErrors[turn.id] || ''}/>}</For>
       <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
     </div></main>
-    <footer><Show when={pendingApprovals().length} fallback={<form class="composer" onSubmit={send}><SpellingTextarea aria-label="Message agent" placeholder="Follow up with your agent…" rows={2} value={prompt()} onInput={e => setPrompt(e.currentTarget.value)}
+    <footer><Show when={pendingApprovals().length} fallback={<form class="composer" classList={{'is-dragging': drop.dragging()}} onSubmit={send} onPaste={drop.onPaste} onDragOver={drop.onDragOver} onDragLeave={drop.onDragLeave} onDrop={drop.onDrop}>
+      <ComposerAttachmentList attachments={attachments}/><SpellingTextarea aria-label="Message agent" placeholder="Follow up with your agent…" rows={2} value={prompt()} onInput={e => setPrompt(e.currentTarget.value)}
       onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e);}}/>
       <div class="composer-bar">
         <div class="pill-group" role="group" aria-label="Model and approvals">
           <span class="pill" title={`${providerNames[state.session?.provider || ''] || state.session?.provider || 'Agent'} model. Chosen when the session starts.`}>{state.session?.model || 'Default model'}</span>
           <Show when={state.session?.provider === 'codex'}><ApprovalMode compact value={state.session?.approvalsReviewer || 'user'} disabled={active() || sending() || changingMode()} onChange={changeApprovalMode}/></Show>
         </div>
+        <AttachButton attachments={attachments}/>
         <Show when={state.session?.folders.length}><div class="pill-group" role="group" aria-label="Working folders">
           <span class="pill" title={state.session!.folders.join('\n')}><Icon name="folder" size={14}/>{basename(state.session!.folders[0])}<Show when={state.session!.folders.length > 1}><small>+{state.session!.folders.length - 1}</small></Show></span>
         </div></Show>
         <MoreMenu label="More options" items={[{label: 'Integrations', icon: 'grid', detail: accountIds().length ? `${accountIds().length} on` : undefined, onSelect: () => setIntegrations(true)}]}/>
         <span class="composer-status">{active() ? 'Agent is working' : '⌘ Enter to send'}</span>
-        <Show when={active()} fallback={<button class="primary send-button" aria-label="Send" title="Send" disabled={sending() || !prompt().trim()}><Icon name="arrow" class="point-up" size={16}/></button>}>
+        <Show when={active()} fallback={<button class="primary send-button" aria-label="Send" title="Send" disabled={!canSend()}><Icon name="arrow" class="point-up" size={16}/></button>}>
           <button type="button" class="send-button stop-button" aria-label="Stop" title="Stop" onClick={stop}><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="2"/></svg></button>
         </Show>
       </div>

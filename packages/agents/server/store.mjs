@@ -1,7 +1,7 @@
 import {hydb, text, integer, json, index} from '@438d/hydb';
 import {openNodeStorage, ddl, defineMigration} from '@438d/hydb/node';
 import {z} from 'zod';
-import {mkdir, readFile, writeFile, rename, open} from 'node:fs/promises';
+import {mkdir, readFile, writeFile, rename, open, rm, stat, appendFile} from 'node:fs/promises';
 import path from 'node:path';
 
 export const sessions = hydb.table('agentSessions', {
@@ -26,24 +26,76 @@ export const sessionBoards = hydb.table('agentSessionBoards', {id: text().primar
 export const sessionApprovals = hydb.table('agentSessionApprovals', {id: text().primaryKey(), reviewer: text().notNull()});
 export const connections = hydb.table('agentConnections', {id: text().primaryKey(), connectorId: text().notNull(), email: text().notNull(), state: text().notNull()});
 export const sessionConnections = hydb.table('agentSessionConnections', {id: text().primaryKey(), connectionIds: json().notNull()});
-const schema = hydb.schema({sessions, turns, work, events, sessionBoards, connections, sessionConnections, sessionApprovals});
+// Files the user attached to a turn's prompt. The bytes live outside the database
+// (see attachmentPath); rows keep only metadata. Duplicated sessions share them.
+export const turnAttachments = hydb.table('agentTurnAttachments', {id: text().primaryKey(), sessionId: text().notNull(), files: json().notNull()},
+  c => [index('attachment_session').on(c.sessionId)]);
+export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024, MAX_ATTACHMENTS = 10;
+const ATTACHMENT_PAGE = 256 * 1024;
+export const attachmentFileName = name => name.replace(/[\u0000-\u001f\u007f/\\:]/g, '_').replace(/^\.+/, '').trim().slice(0, 200) || 'file';
+const schema = hydb.schema({sessions, turns, work, events, sessionBoards, connections, sessionConnections, sessionApprovals, turnAttachments});
 const migrations = [defineMigration({id: '0001-session-boards', steps: [ddl.addTable(sessionBoards)]}),
   defineMigration({id: '0002-connectors', steps: [ddl.addTable(connections), ddl.addTable(sessionConnections)]}),
-  defineMigration({id: '0003-session-approvals', steps: [ddl.addTable(sessionApprovals)]})];
+  defineMigration({id: '0003-session-approvals', steps: [ddl.addTable(sessionApprovals)]}),
+  defineMigration({id: '0004-turn-attachments', steps: [ddl.addTable(turnAttachments)]})];
 const principal = z.object({scope: z.literal('local')});
 const writes = hydb.writePolicy(principal);
 export async function openStore(directory) {
   await mkdir(directory, {recursive: true, mode: 0o700});
   const payloadDirectory = path.join(directory, 'payloads');
   await mkdir(payloadDirectory, {recursive: true, mode: 0o700});
+  const attachmentDirectory = path.join(directory, 'attachments'), staging = path.join(attachmentDirectory, '.staging');
+  // Uploads never span a worker restart, so anything staged earlier was abandoned.
+  await rm(staging, {recursive: true, force: true});
+  await mkdir(staging, {recursive: true, mode: 0o700});
   const storage = await openNodeStorage({schema, directory: path.join(directory, 'db'), migrations});
   const database = await hydb.database({schema, storage});
   const transact = callback => database.transact({principalSchema: principal, principal: {scope: 'local'},
-    defaultPolicy: [sessions, turns, work, events, sessionBoards, sessionApprovals, connections, sessionConnections].map(table => writes.allowAll(table))}, callback);
+    defaultPolicy: [sessions, turns, work, events, sessionBoards, sessionApprovals, connections, sessionConnections, turnAttachments].map(table => writes.allowAll(table))}, callback);
   const get = (table, id) => database.fetch(hydb.query(table).where(r => r.id.eq(id)).one());
   const safeName = id => {if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('Invalid payload ID'); return path.join(payloadDirectory, id);};
+  const uuid = id => {if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) throw new Error('Invalid attachment ID.'); return id;};
+  const attachmentPath = file => path.join(attachmentDirectory, uuid(file.id), attachmentFileName(file.name));
+  // Turn rows stay unchanged; attachments are joined in wherever turns are returned.
+  async function withAttachments(rows) {
+    return Promise.all(rows.map(async turn => {
+      const row = await get(turnAttachments, turn.id);
+      return row ? {...turn, attachments: row.files} : turn;
+    }));
+  }
   return {
-    directory, database, transact, get,
+    directory, database, transact, get, withAttachments, attachmentPath,
+    attachmentDirectories: async sessionId => (await database.fetch(hydb.query(turnAttachments).where(r => r.sessionId.eq(sessionId)).many()))
+      .flatMap(row => row.files.map(file => path.dirname(attachmentPath(file)))),
+    // Uploads arrive as sequential base64 pages over the bridge and are staged
+    // until a turn claims them.
+    async stageAttachment(id, offset, data) {
+      const file = path.join(staging, uuid(id));
+      const size = offset ? await stat(file).then(info => info.size, () => -1) : 0;
+      if (size !== offset) throw new Error('Invalid attachment upload offset.');
+      const bytes = Buffer.from(data, 'base64');
+      if (offset + bytes.length > MAX_ATTACHMENT_BYTES) throw new Error(`Attachments must be at most ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MiB.`);
+      if (offset) await appendFile(file, bytes); else await writeFile(file, bytes, {mode: 0o600});
+      return {size: offset + bytes.length};
+    },
+    async claimAttachment(file) {
+      const source = path.join(staging, uuid(file.id)), target = attachmentPath(file);
+      const existing = await stat(target).catch(() => undefined);
+      if (existing) return existing.size;
+      const {size} = await stat(source).catch(() => {throw new Error(`${file.name} was not uploaded. Attach it again.`);});
+      await mkdir(path.dirname(target), {recursive: true, mode: 0o700});
+      await rename(source, target);
+      return size;
+    },
+    async readAttachment(file, offset = 0) {
+      const handle = await open(attachmentPath(file), 'r');
+      try {
+        const {size} = await handle.stat();
+        const buffer = Buffer.alloc(Math.min(ATTACHMENT_PAGE, Math.max(0, size - offset)));
+        const {bytesRead} = await handle.read(buffer, 0, buffer.length, offset);
+        return {base64: buffer.subarray(0, bytesRead).toString('base64'), next: offset + bytesRead, size};
+      } finally {await handle.close();}
+    },
     async payload(id, data) {
       const file = safeName(id);
       await writeFile(file + '.tmp', JSON.stringify(data, null, 2), {mode: 0o600});
@@ -72,8 +124,8 @@ export async function openStore(directory) {
     },
     activeSessions: async () => (await database.fetch(hydb.query(sessions).where(r => r.activeTurn.ne('')).many())).map(row => row.id),
     listSessions: () => database.fetch(hydb.query(sessions).orderBy(r => r.createdAt.desc()).limit(100).many()),
-    listTurns: (id, before = Number.MAX_SAFE_INTEGER) => database.fetch(hydb.query(turns)
-      .where(r => r.sessionId.eq(id).and(r.number.lt(before))).orderBy(r => r.number.desc()).limit(30).many()),
+    listTurns: async (id, before = Number.MAX_SAFE_INTEGER) => withAttachments(await database.fetch(hydb.query(turns)
+      .where(r => r.sessionId.eq(id).and(r.number.lt(before))).orderBy(r => r.number.desc()).limit(30).many())),
     listWork: (id, after = 0) => database.fetch(hydb.query(work)
       .where(r => r.turnId.eq(id).and(r.position.gt(after))).orderBy(r => r.position.asc()).limit(100).many()),
     listEvents: (id, after) => database.fetch(hydb.query(events)

@@ -3,6 +3,7 @@ import {codexSessions} from './codex-sessions.mjs';
 import {autoReviewEvent} from './codex-auto-review.mjs';
 import {codexApproval} from './codex-approval.mjs';
 import {codexToolText} from './tool-text.mjs';
+import {imageTypes} from './attachments.mjs';
 
 export function codexAdapter(connect = codexTransport, options) {
   const pool = codexSessions(connect, options);
@@ -19,7 +20,7 @@ export function codexAdapter(connect = codexTransport, options) {
         return {resumeId: thread.id, checkpoint: structuredClone(checkpoint)};
       } finally {await client.close();}
     },
-    async *run({session, prompt, cwd, signal, whiteboard, integrations, checkpoint}) {
+    async *run({session, prompt, cwd, signal, whiteboard, integrations, checkpoint, attachments = []}) {
       const lease = await pool.acquire({session, cwd, signal, whiteboard, integrations, checkpoint});
       const {entry} = lease, client = entry.client;
       let completed = false;
@@ -38,7 +39,8 @@ export function codexAdapter(connect = codexTransport, options) {
         }
         const thread = entry.thread;
         yield {type: 'resume', id: thread.id};
-        const {turn} = await client.request('turn/start', {threadId: thread.id, summary: 'auto', input: [{type: 'text', text: whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt}]});
+        const {turn} = await client.request('turn/start', {threadId: thread.id, summary: 'auto', input: [{type: 'text', text: whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt},
+          ...attachments.filter(file => imageTypes.includes(file.mimeType)).map(file => ({type: 'localImage', path: file.path}))]});
         for await (const message of client.messages()) {
           signal.throwIfAborted();
           const {method, params = {}} = message;

@@ -1,5 +1,15 @@
 import sharp from 'sharp';
 import {createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+
+// Small transcript thumbnails, so a conversation never transfers originals just to show cards.
+export async function attachmentThumbnail(file) {
+  try {
+    const {data, info} = await sharp(await readFile(file), {limitInputPixels: 64 * 1024 * 1024, animated: false}).rotate()
+      .resize({width: 480, height: 480, fit: 'inside', withoutEnlargement: true}).webp({quality: 80}).toBuffer({resolveWithObject: true});
+    return {mimeType: 'image/webp', base64: data.toString('base64'), width: info.width, height: info.height};
+  } catch {throw new Error('Could not show a preview of this image.');}
+}
 
 // Viewing policy, not a claim about a provider's request-size limit. Originals
 // remain in the asset store. PNG preserves alpha; photographs use JPEG.

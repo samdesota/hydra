@@ -11,11 +11,22 @@ import path from 'node:path';
 import {EventEmitter} from 'node:events';
 import {z} from 'zod';
 import {hydb} from '@438d/hydb';
-import {sessions, turns, work, events, sessionBoards, sessionApprovals} from './store.mjs';
+import {sessions, turns, work, events, sessionBoards, sessionApprovals, turnAttachments, MAX_ATTACHMENTS} from './store.mjs';
 import {fallbackTitle} from './titles.mjs';
+// Images go to the model as image input; every attachment is also readable as a local file.
+import {imageTypes} from '../adapters/attachments.mjs';
 
 const reviewerInput = z.object({approvalsReviewer: z.enum(['user', 'auto_review'])}).strict();
-const promptInput = z.object({id: z.uuid(), prompt: z.string().trim().min(1).max(100000)});
+const attachmentInput = z.object({id: z.uuid(), name: z.string().trim().min(1).max(300), mimeType: z.string().max(200).regex(/^[\w.+-]+\/[\w.+-]+$/).or(z.literal('')),
+  // Informational; the stored size is measured from the uploaded file.
+  size: z.number().int().nonnegative().optional()}).strict();
+const promptInput = z.object({id: z.uuid(), prompt: z.string().trim().max(100000), attachments: z.array(attachmentInput).max(MAX_ATTACHMENTS).default([])});
+const formatSize = bytes => bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+export function attachmentNote(files) {
+  if (!files.length) return '';
+  return '\n\nThe user attached these files to this message. They are saved locally; read them from these paths with your file tools.'
+    + files.map(file => `\n- ${JSON.stringify(file.name)} (${file.mimeType || 'unknown type'}, ${formatSize(file.size)}${imageTypes.includes(file.mimeType) ? ', also included as an image' : ''}): ${file.path}`).join('');
+}
 const sessionInput = promptInput.extend({sessionId: z.uuid(), provider: z.enum(['codex', 'anthropic', 'open']),
   approvalsReviewer: z.enum(['user', 'auto_review']).default('user'), model: z.string().trim().max(200), connectionIds: z.array(z.uuid()).max(16).default([]), folders: z.array(z.string().min(1).max(4096)).max(16), whiteboard: z.object({boardId: z.uuid(), cardId: z.uuid()}).strict().optional()});
 export async function createService(store, adapters, readBoard = async () => undefined, mutateCard, boardFiles, connectors, localIntegrations = [], titles) {
@@ -62,7 +73,8 @@ export async function createService(store, adapters, readBoard = async () => und
       const {id, ...values} = result;
       await tx.update(turns, [turnId], values);
       await tx.update(sessions, [sessionId], {activeTurn: ''});
-      await publish(tx, sessionId, {type: 'turn', turn: result});
+      const attachments = (await tx.get(turnAttachments, [turnId]))?.files;
+      await publish(tx, sessionId, {type: 'turn', turn: attachments ? {...result, attachments} : result});
     });
     notifications.emit(sessionId);
   }
@@ -95,12 +107,15 @@ export async function createService(store, adapters, readBoard = async () => und
       const toolsets = await sessionToolsets(contexts, {signal: abort.signal, checkpoint: value => store.checkpoint(session.id + '-toolsets', value)});
       // Default profile workspaces are not projects. Only explicitly placed
       // workspace instructions apply, even when a dev profile is under a repo.
-      let prompt = turn.prompt;
+      const attached = ((await store.get(turnAttachments, turn.id))?.files || []).map(file => ({...file, path: store.attachmentPath(file)}));
+      const readableFolders = await Promise.all([...new Set(await store.attachmentDirectories(session.id))].map(folder => realpath(folder).catch(() => folder)));
+      const userPrompt = turn.prompt + attachmentNote(attached);
+      let prompt = userPrompt;
       if (runtimeSession.managedWorkspace) {
         const instructions = await readFile(path.join(workspace, 'AGENTS.md'), 'utf8').catch(error => {if (error.code === 'ENOENT') return ''; throw error;});
         prompt = 'This is a managed Hydra workspace. Instructions from ancestor repositories do not apply. '
           + (whiteboard ? '' : appBuildingGuidance + '\n')
-          + (instructions ? `Workspace AGENTS.md instructions:\n${instructions.slice(0, 32000)}\n\n` : '') + turn.prompt;
+          + (instructions ? `Workspace AGENTS.md instructions:\n${instructions.slice(0, 32000)}\n\n` : '') + userPrompt;
       }
       // Integrations may describe live state the agent should start from, e.g. its tab layout.
       const briefings = (await Promise.all(contexts.map(context => context.briefing?.()))).filter(Boolean);
@@ -117,7 +132,9 @@ export async function createService(store, adapters, readBoard = async () => und
         let handoff = false;
         const appInstructions = await Promise.all(appFolders.map(folder => readFile(path.join(folder, 'AGENTS.md'), 'utf8').then(text => `Instructions for ${folder}:\n${text.slice(0, 32000)}`, error => {if (error.code === 'ENOENT') return ''; throw error;})));
         const runtimePrompt = prompt + (appInstructions.some(Boolean) ? '\n' + appInstructions.filter(Boolean).join('\n') : '') + (toolsets.overview ? '\n\n' + toolsets.overview : '');
+        // Images are part of the original message only; resumed rounds already have them in history.
         for await (const event of adapter.run({session: runtimeSession, prompt: runtimePrompt, whiteboard, integrations, cwd, signal: abort.signal,
+          attachments: round ? [] : attached, readableFolders,
           checkpoint: value => store.checkpoint(session.id, value)})) {
           abort.signal.throwIfAborted();
           if (toolsets.pending && event.type === 'item' && ['commentary', 'answer'].includes(event.kind)) continue;
@@ -170,22 +187,29 @@ export async function createService(store, adapters, readBoard = async () => und
   async function startTurn(session, input) {
     const existing = await store.get(turns, input.id);
     if (existing) {
-      if (existing.sessionId !== session.id || existing.prompt !== input.prompt) throw new Error('Request ID already used.');
-      return existing;
+      const [saved] = await store.withAttachments([existing]);
+      if (existing.sessionId !== session.id || existing.prompt !== input.prompt
+        || (saved.attachments || []).map(file => file.id).join() !== input.attachments.map(file => file.id).join()) throw new Error('Request ID already used.');
+      return saved;
     }
+    if (!input.prompt && !input.attachments.length) throw new Error('Enter a message or attach a file.');
+    if (new Set(input.attachments.map(file => file.id)).size !== input.attachments.length) throw new Error('Duplicate attachment.');
     if (session.activeTurn || running.has(session.id)) throw new Error('Wait for this turn or stop it first.');
+    const files = [];
+    for (const file of input.attachments) files.push({...file, size: await store.claimAttachment(file)});
     const turn = {id: input.id, sessionId: session.id, number: session.turnCount + 1, prompt: input.prompt,
       final: '', status: 'running', error: '', startedAt: Date.now(), endedAt: 0, toolCount: 0, finalItemId: ''};
     await store.transact(async tx => {
       await tx.insert(turns, turn);
+      if (files.length) await tx.insert(turnAttachments, {id: turn.id, sessionId: session.id, files});
       await tx.update(sessions, [session.id], {turnCount: turn.number, activeTurn: turn.id});
-      await publish(tx, session.id, {type: 'turn', turn});
+      await publish(tx, session.id, {type: 'turn', turn: files.length ? {...turn, attachments: files} : turn});
     });
     const abort = new AbortController();
     const entry = {abort, done: null}; running.set(session.id, entry);
     entry.done = execute(session, turn, abort).catch(error => {console.error('Agent persistence failure:', error.message);});
     notifications.emit(session.id);
-    return turn;
+    return files.length ? {...turn, attachments: files} : turn;
   }
   return {
     notifications, adapters, connectors,
@@ -240,15 +264,17 @@ export async function createService(store, adapters, readBoard = async () => und
           if (!folders.includes(resolved)) folders.push(resolved);
         }
         if (input.provider === 'open' && !input.model) throw new Error('Enter the open model name.');
+        if (!input.prompt && !input.attachments.length) throw new Error('Enter a message or attach a file.');
+        const titlePrompt = input.prompt || input.attachments.map(file => file.name).join(', ');
         session = {id: input.sessionId, hostId: 'local', provider: input.provider, model: input.model, folders,
-          title: fallbackTitle(input.prompt), createdAt: Date.now(), cursor: 0, turnCount: 0, activeTurn: '', resumeId: ''};
+          title: fallbackTitle(titlePrompt), createdAt: Date.now(), cursor: 0, turnCount: 0, activeTurn: '', resumeId: ''};
         await store.transact(async tx => {
           await tx.insert(sessions, session);
           await tx.insert(sessionApprovals, {id: session.id, reviewer: input.approvalsReviewer});
           if (connectors) await connectors.saveGrants(session.id, input.connectionIds, tx);
           if (input.whiteboard) await tx.insert(sessionBoards, {id: session.id, ...input.whiteboard});
         });
-        retitle(session.id, input.prompt, session.title);
+        retitle(session.id, titlePrompt, session.title);
       }
       await startTurn(session, input);
       return store.get(sessions, session.id);

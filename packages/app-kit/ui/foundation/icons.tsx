@@ -1,5 +1,5 @@
 import type {JSX} from 'solid-js';
-export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'book' | 'more' | 'warning' | 'reload' | 'new-tab' | 'hierarchy' | 'board-add' | 'import' | 'highlight' | 'menu' | 'history' | 'download' | 'puzzle' | 'pin' | 'back' | 'calendar' | 'star' | 'user' | 'image' | 'filter' | 'note' | 'inbox' | 'terminal' | 'minimize' | 'float' | 'subtab';
+export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'book' | 'more' | 'warning' | 'reload' | 'new-tab' | 'hierarchy' | 'board-add' | 'import' | 'highlight' | 'menu' | 'history' | 'download' | 'puzzle' | 'pin' | 'back' | 'calendar' | 'star' | 'user' | 'image' | 'filter' | 'note' | 'inbox' | 'terminal' | 'minimize' | 'float' | 'subtab' | 'paperclip' | 'file';
 const paths: Record<IconName, () => JSX.Element> = {
   back: () => <path d="m15 5-7 7 7 7"/>,
   minimize: () => <path d="M7 12h10"/>,
@@ -10,6 +10,8 @@ const paths: Record<IconName, () => JSX.Element> = {
   calendar: () => <><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4m8-4v4"/></>,
   star: () => <path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.8Z"/>,
   user: () => <><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></>,
+  paperclip: () => <path d="m20.5 11.5-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.4-8.4a3.5 3.5 0 0 1 5 5l-8.4 8.4a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/>,
+  file: () => <><path d="M6 3h8l5 5v13H6Z"/><path d="M14 3v5h5"/></>,
   image: () => <><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m3 17 5-4 4 3 3-2 6 5"/></>,
   filter: () => <path d="M4 6h16M7 12h10M10 18h4"/>,
   note: () => <><path d="M6 3h9l4 4v14H6Z"/><path d="M14 3v5h5M9 12h7m-7 4h5"/></>,

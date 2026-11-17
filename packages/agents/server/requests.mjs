@@ -4,7 +4,12 @@ import path from 'node:path';
 import {createModelSettings} from './model-settings.mjs';
 import {configuredSpelling} from './spelling-provider.mjs';
 import {createSpellingJobs} from './spelling.mjs';
-import {sessions, turns, work, sessionApprovals} from './store.mjs';
+import {sessions, turns, work, sessionApprovals, turnAttachments} from './store.mjs';
+import {attachmentThumbnail} from './image-preview.mjs';
+import {hydb} from '@438d/hydb';
+import {z} from 'zod';
+
+const uploadInput = z.object({id: z.uuid(), offset: z.number().int().nonnegative(), data: z.string().max(400000).regex(/^[A-Za-z0-9+/]*=*$/)}).strict();
 import {discoverProviders} from './providers.mjs';
 
 // Host-neutral request contract. Local transport is a private browser-owned pipe;
@@ -38,6 +43,10 @@ export function createRequests(store, service, epubLibrary, modelSettings = crea
         .map(e => e.name).sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
       return {path: folder, parent: path.dirname(folder), home: homedir(), children: matches.slice(0, 200), total: matches.length};
     }
+    if (url.pathname === '/attachments/upload' && body !== undefined) {
+      const {id, offset, data} = uploadInput.parse(body);
+      return store.stageAttachment(id, offset, data);
+    }
     if (url.pathname === '/activity' && body === undefined) return {active: await store.activeSessions(), completed: await store.completedSessions()};
     if (url.pathname === '/sessions') return body === undefined ? await Promise.all((await store.listSessions()).map(publicSession)) : publicSession(await service.create(body));
     if (parts[0] !== 'sessions' || !parts[1]) throw new Error('Unknown agent request.');
@@ -58,6 +67,13 @@ export function createRequests(store, service, epubLibrary, modelSettings = crea
       const turn = await store.get(turns, parts[3]);
       if (!turn || turn.sessionId !== session.id) throw new Error('Turn not found.');
       return store.listWork(turn.id, number('after'));
+    }
+    if (parts[2] === 'attachments' && parts[3] && body === undefined) {
+      const rows = await store.database.fetch(hydb.query(turnAttachments).where(r => r.sessionId.eq(session.id)).many());
+      const file = rows.flatMap(row => row.files).find(file => file.id === parts[3]);
+      if (!file) throw new Error('Attachment not found.');
+      if (parts[4] === 'thumbnail' && parts.length === 5) return attachmentThumbnail(store.attachmentPath(file));
+      if (parts.length === 4) return store.readAttachment(file, number('offset'));
     }
     if (parts[2] === 'payload' && body === undefined) {
       const item = await store.get(work, parts[3]);

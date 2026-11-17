@@ -1959,3 +1959,30 @@ test('floating windows resize from any edge, keeping the opposite sides fixed', 
   assert.deepEqual(resizeFrom(start, 'n', 0, -500, viewport), {x: 300, y: 0, width: 500, height: 600}, 'the top edge stops at the viewport');
   assert.deepEqual(resizeFrom(start, 'e', 900, 0, viewport), {x: 300, y: 200, width: 900, height: 400}, 'the right edge stops at the viewport');
 });
+
+
+test('custom tab names survive stale title updates, clearing and reopening', async () => {
+  const {storage} = persistence();
+  const repository = await openRepository(storage), other = await openRepository(storage);
+  const home = workspace('Names');
+  await repository.client.dispatch('putWorkspace', home);
+  const parent = {id: crypto.randomUUID(), workspaceId: home.id, title: 'Page title', url: 'https://example.com', position: '1', temporary: 0};
+  const child = {...parent, id: crypto.randomUUID(), parentTabId: parent.id, position: '2', temporary: 1};
+  await repository.client.dispatch('putTabs', [parent, child]);
+  for (const tab of [parent, child]) {
+    await repository.client.dispatch('setTabName', {id: tab.id, name: '  My name  '});
+    await other.client.dispatch('putTabs', [{...tab, title: 'Updated page title'}]);
+  }
+  await repository.refresh();
+  assert.ok(repository.snapshot().tabs.every(tab => tab.customName === 'My name' && tab.title === 'Updated page title'));
+  const stale = repository.snapshot().tabs;
+  await repository.client.dispatch('setTabName', {id: child.id, name: '   '});
+  await other.client.dispatch('putTabs', stale);
+  await repository.refresh();
+  assert.equal(repository.snapshot().tabs.find(tab => tab.id === child.id)?.customName, undefined);
+  await repository.close(); await other.close();
+  const reopened = await openRepository(storage);
+  assert.equal(reopened.snapshot().tabs.find(tab => tab.id === parent.id)?.customName, 'My name');
+  assert.equal(reopened.snapshot().tabs.find(tab => tab.id === child.id)?.title, 'Updated page title');
+  await reopened.close();
+});

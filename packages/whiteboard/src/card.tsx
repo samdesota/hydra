@@ -11,7 +11,7 @@ import type {AppRenderer, BrowserRenderer, ConversationRenderer} from './editor'
 import type {Rect} from './selection';
 import {pointerDrag} from './pointer-drag';
 import type {JSX} from 'solid-js';
-import {Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, useContext} from 'solid-js';
+import {Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, useContext} from 'solid-js';
 import type {MarkdownControls} from './markdown-insert';
 import type {ImageDrag} from './markdown-image-view';
 import {RichMarkdown} from './rich-markdown';
@@ -30,8 +30,11 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
   let article!: HTMLElement;
   let previousActive = {browser: false, conversation: false};
   let wasFullscreen = false;
-  createEffect(() => {
-    if (props.fullscreen) {
+  // Track only `fullscreen`: card updates (e.g. a pane saving its URL) must not re-run this.
+  // A re-run would stack a fresh overlay popover above the already-open card, dimming it and
+  // blocking input.
+  createEffect(on(() => !!props.fullscreen, fullscreen => {
+    if (fullscreen) {
       previousActive = untrack(() => ({browser: browserActive(), conversation: conversationActive()}));
       wasFullscreen = true;
       const board = article.closest<HTMLElement>('.wb')!;
@@ -66,7 +69,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
       article.querySelector<HTMLButtonElement>('[aria-label="Fullscreen pane"]')?.focus({preventScroll: true});
       wasFullscreen = false;
     }
-  });
+  }));
   const links = useContext(WhiteboardLinkContext);
   const previewLink = (event: MessageEvent) => {
     const frame = article.querySelector('iframe');

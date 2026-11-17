@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {until} from './cdp.mjs';
 
-export async function checkFullscreen({cdp, shell, root, selector, screenshot}) {
+export async function checkFullscreen({cdp, shell, root, selector, screenshot, whileFullscreen}) {
   const evaluate = code => cdp.evaluate(shell, code);
   const card = `${root}.querySelector(${JSON.stringify(selector)})`;
   const state = () => evaluate(`(() => {const c=${card}, r=c.getBoundingClientRect();return {geometry:c.getAttribute('style'),transform:${root}.querySelector('.wb-world').style.transform,rect:{x:r.x,y:r.y,width:r.width,height:r.height}};})()`);
@@ -13,7 +13,16 @@ export async function checkFullscreen({cdp, shell, root, selector, screenshot}) 
   assert.equal(await evaluate(`(() => {const c=${card}, r=c.getBoundingClientRect(), button=c.querySelector('[aria-label="Close fullscreen"]'), close=button.getBoundingClientRect(), overlay=${root}.querySelector('.wb-fullscreen-overlay'), b=${root}.querySelector('.wb').getBoundingClientRect(), o=overlay.getBoundingClientRect();return button.textContent==='Close' && close.top>=r.top && close.right<=r.right && (() => {const icon=button.querySelector('svg').getBoundingClientRect(), text=button.querySelector('span').getBoundingClientRect();return Math.abs(icon.y+icon.height/2-text.y-text.height/2)<1;})() && Math.abs(o.x-b.x)<1 && Math.abs(o.width-b.width)<1 && overlay.matches(':popover-open');})()`), true);
   assert.equal(await evaluate(`(() => {const title=${root}.querySelector('.shell-titlebar'), pane=${card}, overlay=${root}.querySelector('.wb-fullscreen-overlay');return getComputedStyle(title).getPropertyValue('-webkit-app-region')==='drag' && ${root}.elementFromPoint(160,20)===title && [pane,overlay].every(node=>getComputedStyle(node,'::backdrop').display==='none');})()`), true, 'Fullscreen leaves the traffic-light titlebar drag region exposed, with no viewport-sized backdrop boxes');
   await screenshot('pane-fullscreen');
-  const p = await evaluate(`(() => {const r=${card}.querySelector('[aria-label="Close fullscreen"]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+  if (whileFullscreen) {
+    // Card updates (e.g. a saved page URL) must not re-stack the dimming overlay above the pane.
+    await whileFullscreen();
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    assert.equal(await evaluate(`(() => {const c=${card}, r=c.getBoundingClientRect(), hit=${root}.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+      return ${root}.querySelectorAll('.wb-fullscreen-overlay').length===1 && c.contains(hit) && c.matches(':popover-open');})()`), true,
+      'Fullscreen pane stays above its single overlay after the card updates');
+    await screenshot('pane-fullscreen-updated');
+  }
+  const p =await evaluate(`(() => {const r=${card}.querySelector('[aria-label="Close fullscreen"]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
   for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type,button:'left',clickCount:1,...p}, shell);
   await until('fullscreen closed', () => evaluate(`!${card}.matches(':popover-open')`));
   assert.deepEqual(await state(), before);

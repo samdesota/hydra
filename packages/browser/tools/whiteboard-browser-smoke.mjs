@@ -101,9 +101,14 @@ async function key(key, code) {for (const type of ['keyDown', 'keyUp']) await cd
 try {
   await start();
   await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-  await click('.new-tab');
-  await until('launcher options', () => evaluate(`!!${element('#launcher-results [role=option]')}`));
-  await click('#launcher-results [role=option]');
+  // The sidebar control can render before the shell handles it; retry until the popup opens.
+  await until('new-tab popup ready', async () => {
+    if (await evaluate(`!!${element('.new-tab-popup')}?.open`)) return true;
+    await click('.new-tab');
+    await evaluate('new Promise(resolve => setTimeout(resolve, 250))');
+    return evaluate(`!!${element('.new-tab-popup')}?.open`);
+  });
+  await key('Enter', 13);
   await until('whiteboard', () => evaluate(`!!${element('.wb')}`));
   await check('create browser from board menu', async () => {
     const edge = await evaluate(`({x:innerWidth-8,y:innerHeight-45})`);
@@ -130,7 +135,13 @@ try {
   let page = await cdp.attach(pageTarget.targetId);
   await check('fullscreen and double-click centering', async () => {
     await cdp.evaluate(page, "document.querySelector('input').value = 'Keep through fullscreen'");
-    await checkFullscreen({cdp, shell, root, selector: '.wb-browser-card', screenshot});
+    await checkFullscreen({cdp, shell, root, selector: '.wb-browser-card', screenshot, whileFullscreen: async () => {
+      // Same-document navigations save the pane URL (a card update) without losing page state.
+      await cdp.evaluate(page, "location.hash = 'fullscreen'");
+      await until('saved fullscreen URL', async () => (await board()).cards[0].content === origin + '/first#fullscreen');
+      await cdp.evaluate(page, 'history.back()');
+      await until('restored URL', async () => (await board()).cards[0].content === origin + '/first');
+    }});
     assert.equal(await cdp.evaluate(page, "document.querySelector('input').value"), 'Keep through fullscreen');
     await cdp.evaluate(page, "document.querySelector('input').value = ''");
   });

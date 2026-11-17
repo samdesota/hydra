@@ -1,7 +1,9 @@
 import {createEffect, createMemo, createSignal, onCleanup} from 'solid-js';
 import {DEFAULT_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH} from './model';
 
-export function SidebarResizer(props: {host: HTMLElement; initialWidth?: number; save: (width: number) => void}) {
+// --hydra-sidebar-width is the sidebar's own width; --hydra-sidebar is the space
+// content leaves for it, which is zero while the sidebar is collapsed.
+export function SidebarResizer(props: {host: HTMLElement; initialWidth?: number; collapsed?: boolean; save: (width: number) => void}) {
   // Read the profile default once. Other windows' saves must not move this sidebar.
   const [preferredWidth, setPreferredWidth] = createSignal(props.initialWidth ?? DEFAULT_SIDEBAR_WIDTH);
   const [availableWidth, setAvailableWidth] = createSignal(props.host.clientWidth);
@@ -15,7 +17,8 @@ export function SidebarResizer(props: {host: HTMLElement; initialWidth?: number;
   let shield!: HTMLDivElement;
   let drag: {id: number; x: number; width: number; previous: number} | undefined;
 
-  createEffect(() => props.host.style.setProperty('--hydra-sidebar', `${width()}px`));
+  createEffect(() => props.host.style.setProperty('--hydra-sidebar-width', `${width()}px`));
+  createEffect(() => props.host.style.setProperty('--hydra-sidebar', props.collapsed ? '0px' : `${width()}px`));
   const observer = new ResizeObserver(() => setAvailableWidth(props.host.clientWidth));
   observer.observe(props.host);
 
@@ -39,6 +42,7 @@ export function SidebarResizer(props: {host: HTMLElement; initialWidth?: number;
     observer.disconnect();
     window.removeEventListener('blur', cancel);
     props.host.style.removeProperty('--hydra-sidebar');
+    props.host.style.removeProperty('--hydra-sidebar-width');
   });
 
   return <>

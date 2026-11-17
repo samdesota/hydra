@@ -6,13 +6,27 @@
    static WebUIBrowserWindow* FromBrowser(BrowserWindowInterface* browser);
 +
 +  // Opens the Hydra launcher without creating a native tab.
-+  void ShowNewTabPopup(bool subtab = false);
++  void ShowNewTabPopup();
    static const WebUIBrowserWindow* FromBrowser(
        const BrowserWindowInterface* browser);
  
 --- a/chrome/browser/ui/webui_browser/webui_browser_window.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window.cc
-@@ -740,8 +740,21 @@
+@@ -7,11 +7,13 @@
+ #include "ui/views/focus/focus_manager.h"
+ 
+ #include "base/check.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/feature_list.h"
+ #include "base/notimplemented.h"
+ #include "chrome/browser/app_mode/app_mode_utils.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/render_frame_host.h"
+ #include "ui/base/window_open_disposition.h"
+ #if BUILDFLAG(IS_MAC)
+ #include "chrome/browser/global_keyboard_shortcuts_mac.h"
+@@ -737,10 +739,22 @@
      return false;
    }
  
@@ -23,37 +37,18 @@
 +
    return chrome::ExecuteCommand(browser_.get(), command_id,
                                  accelerator.time_stamp());
-+}
-+
-+void WebUIBrowserWindow::ShowNewTabPopup(bool subtab) {
-+  web_view_->RequestFocus();
-+  web_view_->GetWebContents()->GetPrimaryMainFrame()->ExecuteJavaScript(
-+      subtab ? u"window.dispatchEvent(new Event('hydra-new-subtab'));"
-+             : u"window.dispatchEvent(new Event('hydra-new-tab'));",
-+      base::NullCallback());
  }
  
- bool WebUIBrowserWindow::CanHandleAccelerators() const {
-@@ -1087,5 +1100,19 @@
-   }
- #endif
-+  constexpr int kSubtabModifiers = blink::WebInputEvent::kMetaKey |
-+                                   blink::WebInputEvent::kAltKey;
-+  constexpr int kShortcutModifiers = kSubtabModifiers |
-+                                     blink::WebInputEvent::kControlKey |
-+                                     blink::WebInputEvent::kShiftKey;
-+  if (event.GetType() == blink::WebInputEvent::Type::kRawKeyDown &&
-+      event.windows_key_code == ui::VKEY_T &&
-+      (event.GetModifiers() & kShortcutModifiers) == kSubtabModifiers) {
-+    if (!(event.GetModifiers() & blink::WebInputEvent::kIsAutoRepeat)) {
-+      ShowNewTabPopup(true);
-+    }
-+    return content::KeyboardEventProcessingResult::HANDLED;
-+  }
++void WebUIBrowserWindow::ShowNewTabPopup() {
++  web_view_->RequestFocus();
++  web_view_->GetWebContents()->GetPrimaryMainFrame()->ExecuteJavaScript(
++      u"window.dispatchEvent(new Event('hydra-new-tab'));",
++      base::NullCallback());
++}
 +
-   if ((event.GetType() != blink::WebInputEvent::Type::kRawKeyDown) &&
-       (event.GetType() != blink::WebInputEvent::Type::kKeyUp)) {
-     return content::KeyboardEventProcessingResult::NOT_HANDLED;
+ bool WebUIBrowserWindow::CanHandleAccelerators() const {
+   return true;
+ }
 --- a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 @@ -147,6 +147,11 @@

@@ -25,7 +25,7 @@ const child = spawnBrowser([...displayArgs, `--user-data-dir=${profile}`, '--rem
   '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
   `--hydra-ui-dir=${path.join(repoRoot, '.local/ui-dev')}`,
   `--load-extension=${extension}`, `--disable-extensions-except=${extension}`,
-  '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--enable-logging=stderr', '--window-size=1200,850', 'about:blank'], {stdio: ['ignore', 'pipe', 'pipe']});
+  '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--enable-logging=stderr', '--hydra-debug-drag-regions', '--window-size=1200,850', 'about:blank'], {stdio: ['ignore', 'pipe', 'pipe']});
 let launchError; child.on('error', error => {launchError = error;});
 const exited = new Promise(resolve => child.once('close', resolve));
 child.stdout.pipe(browserLog, {end: false}); child.stderr.pipe(browserLog, {end: false});
@@ -40,6 +40,17 @@ async function screenshot(name) {
   const file = path.join(artifacts, name + '.png'); await writeFile(file, Buffer.from(data, 'base64')); console.log(file);
 }
 const evaluate = expression => cdp.evaluate(shell, expression);
+// Whether the window can be dragged at a point, from the latest region list the
+// browser received (--hydra-debug-drag-regions); later rectangles win.
+async function windowDraggableAt(x, y) {
+  const lines = (await readFile(path.join(artifacts, 'browser.log'), 'utf8')).split('\n').filter(line => line.includes('HYDRA_DRAG_REGIONS'));
+  assert.ok(lines.length, 'the browser logs its window-drag regions');
+  let draggable = false;
+  for (const [, mode, left, top, width, height] of lines.at(-1).matchAll(/(drag|no-drag):(-?\d+),(-?\d+) (\d+)x(\d+)/g)) {
+    if (x >= +left && x < +left + +width && y >= +top && y < +top + +height) draggable = mode === 'drag';
+  }
+  return draggable;
+}
 async function point(selector) {
   await until(`${selector} settles`, () => evaluate(`!!${element(selector)} && !${element(selector)}.getAnimations().length`));
   return evaluate(`(() => {const r = ${element(selector)}.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2};})()`);
@@ -85,7 +96,7 @@ try {
   await until('shell ready', () => evaluate("document.documentElement.dataset.hydraReady === 'true' && !!window.hydra"));
   await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]}, shell);
   let home, reading, docs, news, archive;
-  await check('header holds only search and menu; workspaces are pills along the bottom', async () => {
+  await check('header holds the toggle, search and menu; workspaces are pills along the bottom', async () => {
     await until('startup tab saved', () => evaluate('hydra.database.snapshot().tabs.length === 1'));
     home = await evaluate('hydra.workspaces.state().workspaceId');
     const layout = await evaluate(`(() => {
@@ -96,7 +107,7 @@ try {
         barBottom: bar.bottom, sidebarBottom: sidebar.bottom, selector: !!${element('.workspace-selector-trigger')}, tools: !!${element('.sidebar-tools')},
         add: getComputedStyle(${element('.workspace-add')}).opacity, current: ${element('.workspace-pill[aria-current="true"] .workspace-pill-name')}.getBoundingClientRect().width};
     })()`);
-    assert.deepEqual(layout.buttons, ['Filter tabs', 'Extensions & More'], 'the title bar row holds search and the menu');
+    assert.deepEqual(layout.buttons, ['Hide sidebar', 'Filter tabs', 'Extensions & More'], 'the title bar row holds the sidebar toggle, search and the menu');
     assert.equal(layout.headerTop, 0); assert.ok(Math.abs(layout.headerRight - layout.sidebarRight) < 2, 'header spans the sidebar column');
     assert.equal(layout.selector, false); assert.equal(layout.tools, false, 'no dropdown or bottom tools row');
     assert.ok(layout.sidebarBottom - layout.barBottom < 16, 'workspace pills sit at the bottom');
@@ -343,16 +354,122 @@ try {
     await away(); await screenshot('favorites-five');
     // Seven favorites wrap: six columns at most on a wide sidebar, five at the default width.
     await add(2);
-    await evaluate(`document.querySelector('webui-browser-app').style.setProperty('--hydra-sidebar', '300px')`);
+    await evaluate(`document.querySelector('webui-browser-app').style.setProperty('--hydra-sidebar-width', '300px')`);
     await expect(7, 6);
     await screenshot('favorites-wide');
-    await evaluate(`document.querySelector('webui-browser-app').style.removeProperty('--hydra-sidebar')`);
+    await evaluate(`document.querySelector('webui-browser-app').style.removeProperty('--hydra-sidebar-width')`);
     await expect(7, 5);
     // A thin sidebar drops columns, never below three, and tiles keep a minimum size.
-    await evaluate(`document.querySelector('webui-browser-app').style.setProperty('--hydra-sidebar', '200px')`);
+    await evaluate(`document.querySelector('webui-browser-app').style.setProperty('--hydra-sidebar-width', '200px')`);
     await until('narrow columns', async () => {const c = await columns(); return c.count < 6 && c.count >= 3 && c.tile >= 32;});
     await screenshot('favorites-narrow');
-    await evaluate(`document.querySelector('webui-browser-app').style.removeProperty('--hydra-sidebar')`);
+    await evaluate(`document.querySelector('webui-browser-app').style.removeProperty('--hydra-sidebar-width')`);
+  });
+  await check('shortcuts registered at runtime run from native events and shell keys', async () => {
+    // Headless DevTools key injection does not reliably pass through Chromium's
+    // keyboard pre-handler, so the native table is covered by the headed
+    // capture-shortcut check (workspace-smoke --headed); here, its event.
+    await evaluate(`window.__probe = [];
+      hydra.shortcuts.register({id: 'smoke-probe', keys: 'Meta+Shift+KeyJ', label: 'Probe', run: () => __probe.push('run')})`);
+    await evaluate(`window.dispatchEvent(new CustomEvent('hydra-shortcut', {detail: 'smoke-probe'}))`);
+    assert.deepEqual(await evaluate('__probe'), ['run']);
+    // Keys typed in the shell itself run it once, and a held key doesn't repeat it or type.
+    await click('.sidebar-search-trigger');
+    await until('search focused', () => evaluate(`${root}.activeElement?.matches('.sidebar-search input')`));
+    const key = {type: 'rawKeyDown', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: 12};
+    await cdp.send('Input.dispatchKeyEvent', key, shell);
+    await cdp.send('Input.dispatchKeyEvent', {...key, autoRepeat: true}, shell);
+    await cdp.send('Input.dispatchKeyEvent', {...key, type: 'keyUp'}, shell);
+    await until('probe ran from the key', () => evaluate('__probe.length === 2'));
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(await evaluate('__probe.length'), 2);
+    assert.equal(await evaluate(`${element('.sidebar-search input')}.value`), '', 'the field did not receive the key');
+    assert.equal(await evaluate("hydra.shortcuts.display('toggle-sidebar')"), '⌘B');
+    await click('.sidebar-search-clear');
+    await until('filter closed', () => evaluate(`!${element('.sidebar-search')}`));
+  });
+  await check('the sidebar collapses, peeks from the left edge, and slides away', async () => {
+    const state = () => evaluate(`(() => {
+      const host = document.querySelector('webui-browser-app'), panel = ${element('.sidebar-panel')}, nav = ${element('.pane-bars .navigation-bar')}.getBoundingClientRect();
+      const box = panel.getBoundingClientRect(), style = getComputedStyle(panel);
+      return {collapsed: host.hasAttribute('hydra-sidebar-collapsed'), offset: getComputedStyle(host).getPropertyValue('--hydra-sidebar').trim(),
+        main: ${element('#main')}.getBoundingClientRect().left, navLeft: Math.round(nav.left), backLeft: Math.round(${element('.pane-bars .navigation-bar button')}.getBoundingClientRect().left),
+        peeking: panel.classList.contains('peeking'), visible: style.visibility === 'visible' && box.right > 0, panelRight: Math.round(box.right),
+        sidebarRight: Math.round(${element('#hydra-sidebar')}.getBoundingClientRect().right),
+        toggles: ${root}.querySelectorAll('.sidebar-toggle').length};
+    })()`);
+    const toggle = await evaluate(`${element('.sidebar-header .sidebar-toggle')}.getBoundingClientRect().left`);
+    assert.ok(toggle >= 76 && toggle < 90, `the toggle sits right of the traffic lights (${toggle})`);
+    const expanded = await state();
+    assert.equal(expanded.backLeft - expanded.navLeft, 8, 'the address bar is inset like its right side');
+    assert.equal(expanded.collapsed, false); assert.ok(expanded.main > 200, JSON.stringify(expanded));
+    // Record the native traffic-light requests (headless windows have none to look at).
+    await evaluate(`window.__controls = []; const send = chrome.send.bind(chrome);
+      chrome.send = (name, args) => {if (name === 'hydraSetWindowControls') __controls.push(args[1]); return send(name, args);}`);
+    await click('.sidebar-header .sidebar-toggle');
+    await until('collapsed', async () => (await state()).collapsed);
+    await until('traffic lights hidden', () => evaluate('JSON.stringify(__controls) === "[false]"'));
+    let collapsed = await state();
+    assert.equal(collapsed.offset, '0px'); assert.equal(collapsed.main, 0, 'content takes the full width');
+    assert.equal(collapsed.navLeft, 0); assert.equal(collapsed.backLeft, 8, 'the address bar starts at the window edge, still inset');
+    assert.equal(collapsed.visible, false); assert.equal(collapsed.toggles, 1, 'only the sidebar header has a toggle');
+    const edge = await evaluate(`(() => {const r = ${element('.sidebar-edge')}.getBoundingClientRect(); return [r.left, r.top, r.width];})()`);
+    assert.deepEqual(edge, [0, 40, 12], 'a 12px hover strip runs down the left edge below the title bar');
+    await away(); await screenshot('sidebar-collapsed');
+    // Crossing the edge quickly (as when leaving the window) does not reveal it.
+    // (Both moves go out back to back; tests/sidebar-collapse.test.ts covers the exact timing.)
+    await Promise.all([mouse('mouseMoved', {x: 2, y: 300}), mouse('mouseMoved', {x: 700, y: 20})]);
+    await new Promise(resolve => setTimeout(resolve, 250));
+    assert.equal((await state()).peeking, false, 'a quick crossing does not peek');
+    // Resting at the edge slides it in over the content.
+    await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'no-preference'}]}, shell);
+    await mouse('mouseMoved', {x: 2, y: 300});
+    await until('peeking', async () => (await state()).peeking, 2000);
+    assert.ok(await evaluate(`${element('.sidebar-panel')}.getAnimations().length > 0`), 'the sidebar slides in');
+    await screenshot('sidebar-peeking-mid-slide');
+    await until('slid in', () => evaluate(`!${element('.sidebar-panel')}.getAnimations().length`));
+    const peeking = await state();
+    assert.equal(peeking.visible, true); assert.ok(Math.abs(peeking.panelRight - expanded.sidebarRight) < 3 && peeking.sidebarRight === expanded.sidebarRight, JSON.stringify(peeking));
+    assert.equal(peeking.main, 0, 'peeking overlays the content without resizing it');
+    // The window drags from the peeking header between its buttons and beside the traffic lights.
+    await until('peeking header drags the window', async () => await windowDraggableAt(130, 20) && await windowDraggableAt(40, 20) && !await windowDraggableAt(168, 20));
+    await mouse('mouseMoved', {x: 120, y: 300});
+    await new Promise(resolve => setTimeout(resolve, 500));
+    assert.equal((await state()).peeking, true, 'it stays while the pointer is over it');
+    await screenshot('sidebar-peeking');
+    // macOS takes the pointer over the header's window-drag area, which the shell
+    // sees as leaving; that keeps the sidebar until the pointer shows up elsewhere.
+    await evaluate(`${element('.sidebar-panel')}.dispatchEvent(new PointerEvent('pointerleave', {clientX: 130, clientY: 20}))`);
+    await new Promise(resolve => setTimeout(resolve, 600));
+    assert.equal((await state()).peeking, true, 'it stays while the pointer is over its drag area');
+    // Leaving hides it after a short delay.
+    await mouse('mouseMoved', {x: 700, y: 20});
+    assert.equal((await state()).peeking, true, 'not hidden immediately');
+    await until('slid away', async () => !(await state()).peeking, 2000);
+    assert.deepEqual(await evaluate('__controls'), [false, true, false], 'the traffic lights return while it peeks');
+    await until('hidden', async () => !(await state()).visible, 2000);
+    await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]}, shell);
+    // The toggle in the peeking sidebar pins it open.
+    await mouse('mouseMoved', {x: 2, y: 300});
+    await until('peeking again', async () => (await state()).peeking, 2000);
+    await click('.sidebar-header .sidebar-toggle');
+    await until('pinned', async () => !(await state()).collapsed);
+    assert.equal((await state()).main, expanded.main);
+    // ⌘B expands it again.
+    await click('.sidebar-header .sidebar-toggle');
+    await until('collapsed again', async () => (await state()).collapsed && !(await state()).peeking);
+    await cdp.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'b', code: 'KeyB', windowsVirtualKeyCode: 66, modifiers: 4}, shell);
+    await cdp.send('Input.dispatchKeyEvent', {type: 'keyUp', key: 'b', code: 'KeyB', windowsVirtualKeyCode: 66, modifiers: 4}, shell);
+    await until('expanded by shortcut', async () => !(await state()).collapsed);
+    await until('traffic lights shown', () => evaluate('__controls.at(-1) === true'));
+    const restored = await state();
+    assert.equal(restored.offset, expanded.offset); assert.equal(restored.main, expanded.main); assert.equal(restored.visible, true);
+    // Pages reach the shortcut as a hydra-shortcut event from the native table.
+    await evaluate(`window.dispatchEvent(new CustomEvent('hydra-shortcut', {detail: 'toggle-sidebar'}))`);
+    await until('collapsed by native event', async () => (await state()).collapsed);
+    await evaluate(`window.dispatchEvent(new CustomEvent('hydra-shortcut', {detail: 'toggle-sidebar'}))`);
+    await until('expanded again', async () => !(await state()).collapsed);
+    await away(); await screenshot('sidebar-expanded');
   });
   await check('two-finger swipes crossfade between workspaces with the fingers', async () => {
     await evaluate(`hydra.workspaces.updateWorkspace(${JSON.stringify(reading)}, {name: 'Reading', emoji: '', hue: 30})`);
@@ -371,11 +488,12 @@ try {
     // 250 → 30 goes the short way around, through 360.
     assert.ok(halfway.hue > 250 || halfway.hue < 30, `the hue blends the short way: ${halfway.hue}`);
     assert.ok(halfway.home > 0 && halfway.reading > 0, 'both pills are partly open');
-    await screenshot('swipe-halfway');
-    // Going back follows the fingers back.
+    // Going back follows the fingers back. A headless screenshot can outlast the
+    // gesture's 140 ms settle delay, so it waits until this part is checked.
     for (let i = 0; i < 3; i++) await wheel(-20);
     const back = await sample();
     assert.ok(back.preview < halfway.preview && back.home > halfway.home && back.reading < halfway.reading, JSON.stringify(back));
+    await screenshot('swipe-partway');
     // Releasing short of the threshold springs back to the current workspace.
     await until('cancelled', async () => (await sample()).preview === null);
     assert.equal(await evaluate('hydra.workspaces.state().workspaceId'), home);

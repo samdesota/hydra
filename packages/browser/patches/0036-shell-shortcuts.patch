@@ -1,0 +1,42 @@
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -68,6 +68,8 @@
+     "hydra/launcher_handler.cc",
+     "hydra/shell_recovery.cc",
+     "hydra/shell_recovery.h",
++    "hydra/shortcut_registry.cc",
++    "hydra/shortcut_registry.h",
+     "bookmark_bar_page_handler.cc",
+     "bookmark_bar_page_handler.h",
+     "hydra/app_preview_host.cc",
+@@ -180,6 +182,7 @@
+     "//ui/gfx/codec",
+     "//components/viz/common",
+     "//ui/content_accelerators",
++    "//ui/events:dom_keycode_converter",
+     "//ui/views",
+     "//ui/views/controls/webview",
+     "//ui/webui/tracked_element",
+--- a/chrome/browser/ui/webui_browser/webui_browser_window.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_window.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
+ 
++#include "chrome/browser/ui/webui_browser/hydra/shortcut_registry.h"
++
+ #include "ui/views/focus/focus_manager.h"
+ 
+ #include "base/check.h"
+@@ -1063,6 +1065,11 @@
+                u"{detail:false}));",
+         base::NullCallback());
+   }
++  // Shortcuts the shell registers at runtime, from pages, apps and the shell.
++  if (hydra::HandleShellShortcut(web_view_->GetWebContents(), event,
++                                 [this] { web_view_->RequestFocus(); })) {
++    return content::KeyboardEventProcessingResult::HANDLED;
++  }
+   if ((event.GetType() != blink::WebInputEvent::Type::kRawKeyDown) &&
+       (event.GetType() != blink::WebInputEvent::Type::kKeyUp)) {
+     return content::KeyboardEventProcessingResult::NOT_HANDLED;

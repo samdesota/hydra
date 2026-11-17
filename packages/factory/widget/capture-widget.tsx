@@ -18,18 +18,10 @@ export function CaptureWidget(props: {endpoint?: string; context?: () => string}
     opener = (dialog.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement | null;
     if (image()) show(); else void capture();
   }
+  // The host registers the Hyper+T shortcut and dispatches this event.
   onMount(() => {
-    const key = (event: KeyboardEvent) => {
-      if (event.code !== 'KeyT' || !event.ctrlKey || !event.altKey || !event.shiftKey || !event.metaKey) return;
-      event.preventDefault(); event.stopPropagation();
-      if (!event.repeat) activate();
-    };
-    window.addEventListener('keydown', key, true);
     window.addEventListener('factory-capture', activate);
-    onCleanup(() => {
-      window.removeEventListener('keydown', key, true);
-      window.removeEventListener('factory-capture', activate);
-    });
+    onCleanup(() => window.removeEventListener('factory-capture', activate));
   });
   async function request(route: string, body?: unknown) {
     const config = await fetch(endpoint() + '/api/config');

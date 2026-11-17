@@ -1,0 +1,24 @@
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -70,6 +70,8 @@
+     "hydra/shell_recovery.h",
+     "hydra/shortcut_registry.cc",
+     "hydra/shortcut_registry.h",
++    "hydra/window_controls.cc",
++    "hydra/window_controls.h",
+     "bookmark_bar_page_handler.cc",
+     "bookmark_bar_page_handler.h",
+     "hydra/app_preview_host.cc",
+@@ -96,7 +98,11 @@
+   ]
+ 
+   if (is_mac) {
+-    sources += [ "webui_browser_window_mac.mm", "hydra/external_link_chooser_mac.mm" ]
++    sources += [
++      "webui_browser_window_mac.mm",
++      "hydra/external_link_chooser_mac.mm",
++      "hydra/window_controls_mac.mm",
++    ]
+   }
+ 
+   deps = [

@@ -15,9 +15,14 @@ export async function checkAccounts({cdp, shell, evaluate, click, screenshot}) {
         if(result) {queueMicrotask(()=>cr.webUIResponse(args[0],true,JSON.stringify({result})));return;}
       } return original.apply(this,arguments);
     };`);
-  await until('account control', () => evaluate("return !!root.querySelector('.accounts-control > button');"));
-  await screenshot('integrations-trigger');
-  await click('.accounts-control > button');
+  // Integrations open from the composer's More options menu.
+  const openIntegrations = async () => {
+    await click('.composer-bar [aria-label="More options"]');
+    await until('more menu', () => evaluate("return !!root.querySelector('.more-menu-panel:popover-open');"));
+    await click('.more-menu-panel:popover-open [role=menuitem]');
+  };
+  await until('more options control', () => evaluate("return !!root.querySelector('.composer-bar [aria-label=\"More options\"]');"));
+  await openIntegrations();
   assert.equal(await evaluate("return root.querySelector('.accounts-control dialog').matches(':modal');"), true);
   await until('client configuration', () => evaluate("return !!root.querySelector('[aria-label=\"Google OAuth client file\"]');"));
   assert.match(await evaluate("return root.querySelector('.accounts-panel').textContent;"), /Sending and changing mail are unavailable/);
@@ -33,19 +38,19 @@ export async function checkAccounts({cdp, shell, evaluate, click, screenshot}) {
   await until('connected accounts', () => evaluate("return root.querySelectorAll('.account-row').length === 2;"));
   assert.equal(await evaluate("return root.querySelectorAll('.account-row input:checked').length;"), 0);
   await click('[aria-label="Use sam@example.com"]');
-  await until('selected account', () => evaluate("return root.querySelector('.accounts-control > button').textContent.includes('Integrations1');"));
+  await until('selected account', () => evaluate("return root.querySelector('[aria-label=\"Use sam@example.com\"]').checked;"));
   await screenshot('accounts-selected');
   await cdp.send('Emulation.setDeviceMetricsOverride', {width: 520, height: 850, deviceScaleFactor: 1, mobile: false}, shell);
   assert.equal(await evaluate("const e=root.querySelector('.accounts-panel');return e.scrollWidth<=e.clientWidth;"), true);
   await screenshot('accounts-narrow');
   await cdp.send('Emulation.clearDeviceMetricsOverride', {}, shell);
   await click('.account-row button');
-  await until('disconnected', () => evaluate("return root.querySelectorAll('.account-row').length===1 && root.querySelector('.accounts-control > button').textContent==='Integrations';"));
+  await until('disconnected', () => evaluate("return root.querySelectorAll('.account-row').length===1 && !root.querySelector('.account-row input:checked');"));
   await screenshot('accounts-disconnected');
   await click('.accounts-control [aria-label="Close dialog"]');
   await until('modal closed', () => evaluate("return !root.querySelector('.accounts-control dialog').open && !root.querySelector('.accounts-panel');"));
-  assert.equal(await evaluate("return root.activeElement === root.querySelector('.integrations-trigger');"), true);
-  await click('.integrations-trigger');
+  await openIntegrations();
+  await until('integrations reopened', () => evaluate("return root.querySelector('.accounts-control dialog').open;"));
   await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27}, shell);
   await cdp.send('Input.dispatchKeyEvent', {type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27}, shell);
   await until('modal dismissed by Escape', () => evaluate("return !root.querySelector('.accounts-control dialog').open;"));

@@ -6,12 +6,9 @@ dialog.new-tab-popup {
 }
 .new-tab-popup::backdrop { background: #10131b66; backdrop-filter: blur(3px); }
 .new-tab-popup .launcher-close { position: absolute; top: 8px; right: 10px; }
-.new-tab-popup .launcher-composer { padding: 0 10px 10px; }
-.new-tab-popup .launcher-composer textarea { display: block; resize: none; width: 100%; background: transparent; border: 0; outline: 0; padding: 16px 40px 8px 10px; font-size: 17px; line-height: 1.5; }
+.new-tab-popup .launcher-composer { padding: 0 10px 10px; border-radius: 16px 16px 0 0; }
+.new-tab-popup .launcher-composer textarea { display: block; resize: none; width: 100%; background: transparent; border: 0; outline: 0; padding: 16px 40px 8px 10px; font-size: 17px; line-height: 1.5; min-height: calc(2lh + 24px); }
 .new-tab-popup .launcher-composer textarea::placeholder { color: var(--ds-text-muted); }
-.new-tab-popup .launcher-options { display: flex; align-items: center; gap: 6px; }
-.new-tab-popup .launcher-options > .ds-menu-select .ds-menu-select-trigger { max-width: 250px; }
-.new-tab-popup .launcher-send { display: grid; place-items: center; padding: 8px; border-radius: 9px; }
 .new-tab-popup .launcher-results { border-top: 1px solid var(--ds-border); padding: 6px; max-height: min(360px, 42vh); overflow-y: auto; }
 .new-tab-popup .launcher-result { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 9px; cursor: pointer; }
 .new-tab-popup .launcher-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 18px; min-width: 18px; }

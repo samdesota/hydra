@@ -5,6 +5,8 @@ export function MenuSelect(props: {
   label: string; value?: string; values?: string[]; options: SelectOption[];
   onChange: (value: string) => void; placeholder?: string; caption?: string; icon?: IconName; leading?: JSX.Element;
   iconOnly?: boolean; hideCaret?: boolean; align?: 'start' | 'end'; disabled?: boolean; searchPlaceholder?: string;
+  /** False for short menus: the search field stays focusable for keyboard handling but is not shown. */
+  searchable?: boolean;
   action?: {label: string; icon?: IconName; onSelect: () => void};
 }) {
   const id = createUniqueId();
@@ -51,7 +53,7 @@ export function MenuSelect(props: {
       {props.leading}<Show when={props.icon}><Icon name={props.icon!} size={14}/></Show><Show when={!props.iconOnly}><span>{caption()}</span><Show when={!props.hideCaret}><Icon name="chevron" class="ds-select-chevron" size={12}/></Show></Show>
     </button>
     <div ref={panel} popover="auto" class="ds-menu-select-panel" style={position()} onToggle={event => {setOpen(event.newState === 'open');}}>
-      <div class="ds-menu-select-search"><Icon name="search" size={14}/><input ref={search} role="combobox" aria-label={`Search ${props.label.toLowerCase()}`} aria-autocomplete="list" aria-expanded={open()} aria-controls={`${id}-list`} aria-activedescendant={options()[active()] ? `${id}-option-${active()}` : undefined}
+      <div class="ds-menu-select-search" classList={{'is-hidden': props.searchable === false}}><Icon name="search" size={14}/><input ref={search} role="combobox" aria-label={`Search ${props.label.toLowerCase()}`} aria-autocomplete="list" aria-expanded={open()} aria-controls={`${id}-list`} aria-activedescendant={options()[active()] ? `${id}-option-${active()}` : undefined}
         value={query()} placeholder={props.searchPlaceholder || 'Search…'} onInput={event => {setQuery(event.currentTarget.value); setActive(0);}} onKeyDown={keys}/></div>
       <div class="ds-menu-select-options" role="listbox" id={`${id}-list`} aria-label={props.label} aria-multiselectable={props.values ? true : undefined}>
         <For each={options()}>{(option, index) => <>

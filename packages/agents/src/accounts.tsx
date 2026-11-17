@@ -6,14 +6,7 @@ import {ConversationLink} from './conversation-link';
 
 type Account = {id: string; email: string; state: string};
 type Snapshot = {configured: boolean; connecting: boolean; authorizationUrl?: string; error: string; accounts: Account[]};
-export function Accounts(props: {selected: string[]; change: (ids: string[]) => void | Promise<void>}) {
-  const [open, setOpen] = createSignal(false);
-  return <div class="accounts-control">
-    <button class="integrations-trigger" type="button" aria-haspopup="dialog" aria-expanded={open()} onClick={() => setOpen(true)}><Icon name="grid" size={15}/>Integrations<Show when={props.selected.length}><span class="integration-count">{props.selected.length}</span></Show></button>
-    <AccountsDialog open={open()} onClose={() => setOpen(false)} selected={props.selected} change={props.change}/>
-  </div>;
-}
-// The integrations dialog on its own, for controls that open it from a menu.
+// The integrations dialog, opened from the composer's More options menu.
 export function AccountsDialog(props: {open: boolean; onClose: () => void; selected: string[]; change: (ids: string[]) => void | Promise<void>}) {
   const open = () => props.open;
   const [state, setState] = createSignal<Snapshot>();

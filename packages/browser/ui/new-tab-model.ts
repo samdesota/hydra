@@ -27,10 +27,15 @@ export function launcherResults(input: string, suggestions: Suggestion[], integr
   const query = input.trim(), url = address(query);
   const result: LauncherResult[] = [];
   if (url) result.push({id: 'url', kind: 'url', title: query, detail: 'Open website', url});
-  const agent: LauncherResult = {id: 'agent', kind: 'agent', title: query ? `Ask agent: ${query}` : 'New agent', detail: 'Start an agent session'};
-  if (query && agentIntent(query)) result.push(agent);
-  if (!query || 'new whiteboard'.includes(query.toLowerCase())) result.push({id: 'whiteboard', kind: 'whiteboard', title: 'New whiteboard', detail: 'Create a blank canvas'});
   const lower = query.toLowerCase();
+  // "New agent" is a command like "New whiteboard": typing it opens a blank agent
+  // rather than asking an agent the words "new agent".
+  const newAgent: LauncherResult = {id: 'new-agent', kind: 'agent', title: 'New agent', detail: 'Start an agent session'};
+  const namesNewAgent = !!query && 'new agent'.includes(lower);
+  const ask: LauncherResult | undefined = query && !namesNewAgent ? {id: 'agent', kind: 'agent', title: `Ask agent: ${query}`, detail: 'Start an agent session'} : undefined;
+  if (ask && agentIntent(query)) result.push(ask);
+  if (!query || 'new whiteboard'.includes(lower)) result.push({id: 'whiteboard', kind: 'whiteboard', title: 'New whiteboard', detail: 'Create a blank canvas'});
+  if (namesNewAgent) result.push(newAgent);
   if (!query || 'apps manage installed apps'.includes(lower)) result.push({id: 'apps', kind: 'apps', title: 'Apps', detail: 'Manage installed apps'});
   for (const app of apps) if (!query || app.manifest.name.toLowerCase().includes(lower))
     result.push({id: `app:${app.id}`, kind: 'app', title: app.manifest.name, detail: `App · ${app.manifest.version}`, url: appUrl(app.id)});
@@ -44,6 +49,7 @@ export function launcherResults(input: string, suggestions: Suggestion[], integr
   // The action belongs to the current input, not to a debounced suggestion response.
   // Resolve its provider URL on activation so a pending edit never opens an old query.
   if (query) result.push({id: 'search', kind: 'search', title: `${searchLabel}: ${query}`, detail: 'Search the web'});
-  if (!agentIntent(query)) result.push(agent);
+  if (ask && !agentIntent(query)) result.push(ask);
+  if (!query) result.push(newAgent);
   return result;
 }

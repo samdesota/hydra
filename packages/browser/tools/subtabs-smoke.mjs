@@ -385,7 +385,7 @@ try {
     await until('placement menu', () => evaluate(`!!${root}.querySelector('.launcher-placement-menu:popover-open')`));
   };
   assert.equal(await placementLabel(), 'Open as a new tab');
-  assert.equal(await evaluate(`!!${popup}.querySelector('[aria-label="Add folder"]')`), true, 'folder + remains separate');
+  assert.equal(await evaluate(`!!${popup}.querySelector('[aria-label="Add files or folders"]')`), true, 'folder + remains separate');
   assert.equal(await evaluate(`!!${popup}.querySelector('.launcher-footer .ds-menu-select')`), false, 'the footer no longer has a parent picker');
   await until('chooser search settled', () => evaluate(`!${popup}.querySelector('.launcher-footer').textContent.includes('Searching')`));
   await screenshot('no-parent');

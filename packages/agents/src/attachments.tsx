@@ -129,14 +129,6 @@ export function attachmentEvents(attachments: ComposerAttachments, disabled: () 
   };
 }
 
-export function AttachButton(props: {attachments: ComposerAttachments; disabled?: boolean}) {
-  let input!: HTMLInputElement;
-  return <>
-    <input ref={input} type="file" multiple hidden aria-hidden="true" tabIndex={-1} onChange={event => {props.attachments.add([...event.currentTarget.files || []]); event.currentTarget.value = '';}}/>
-    <button type="button" class="attach-button" aria-label="Attach images or files" title="Attach images or files" disabled={props.disabled} onClick={() => input.click()}><Icon name="paperclip" size={16}/></button>
-  </>;
-}
-
 function FileCard(props: {name: string; mimeType: string; size: number}) {
   return <span class="attachment-file"><span class="attachment-file-icon"><Icon name="file" size={18}/><small>{extension(props.name)}</small></span>
     <span class="attachment-file-text"><span class="attachment-name">{props.name}</span><small>{formatSize(props.size)}</small></span></span>;

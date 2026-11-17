@@ -600,3 +600,9 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .new-tab-popup .launcher-placement { position: absolute; top: 12px; right: 48px; width: 30px; height: 28px; }
 .new-tab-popup .launcher-composer textarea { padding-right: 80px; }
 .launcher-placement-menu { width: 260px; max-height: min(70vh, 520px); overflow: auto; }
+
+.tab-name-input { flex: 1; min-width: 0; width: 0; margin: 2px 4px; padding: 4px 5px; border: 1px solid var(--ds-accent); border-radius: 4px; background: var(--ds-surface); color: var(--ds-text); font: inherit; outline: none; user-select: text; }
+.tab-name-input::placeholder { color: var(--ds-text-muted); }
+.subtab:has(> .tab-name-input) { width: 220px; }
+.subtab:has(> .tab-name-input) .subtab-split-overlay { display: none; }
+.tab-row:has(> .tab-name-input) > .subtab-toggle { display: none; }

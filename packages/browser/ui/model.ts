@@ -15,6 +15,7 @@ export const workspaces = hydb.table('workspaces', {
 export const tabs = hydb.table('tabs', {
   id: id().primaryKey(), workspaceId: id().notNull().references(() => workspaces.id),
   url: text().notNull(), title: text().notNull(), position: text().notNull(),
+  customName: text(),
   parentTabId: text(),
   // Missing pane means the original single pane; panePosition leaves sidebar order independent.
   pane: integer(), panePosition: text(),
@@ -34,7 +35,7 @@ export const schema = hydb.schema({workspaces, tabs, preferences, folders, folde
 export const workspaceQuery = hydb.query(workspaces).orderBy(row => row.position.asc()).many();
 export const tabsQuery = hydb.query(tabs).orderBy(row => row.position.asc()).many();
 const legacyWorkspaceRow = z.object({id: z.uuid(), name: z.string().trim().min(1).max(100), position: z.string()});
-export const tabRow = z.object({id: z.uuid(), workspaceId: z.uuid(), url: z.string(), title: z.string(), position: z.string(), parentTabId: z.uuid().nullable().optional(), pane: z.number().int().nonnegative().nullable().optional(), panePosition: z.string().nullable().optional(), temporary: z.number().int().min(0).max(1).nullable().optional()});
+export const tabRow = z.object({id: z.uuid(), workspaceId: z.uuid(), url: z.string(), title: z.string(), customName: z.string().trim().min(1).max(100).nullable().optional(), position: z.string(), parentTabId: z.uuid().nullable().optional(), pane: z.number().int().nonnegative().nullable().optional(), panePosition: z.string().nullable().optional(), temporary: z.number().int().min(0).max(1).nullable().optional()});
 export const isTemporary = (tab: Pick<SavedTab, 'temporary'>) => tab.temporary === 1;
 export const appearanceInput = z.object({
   emoji: z.string().max(64).refine(isWorkspaceEmoji, 'Choose a single emoji or the default icon'),
@@ -104,6 +105,7 @@ const inputs = {
   setSidebarWidth: sidebarWidthInput,
   putWorkspace: workspaceRow,
   ensureWorkspace: workspaceRow,
+  setTabName: z.object({id: z.uuid(), name: z.string().trim().max(100)}),
   putTabs: z.array(tabRow),
   promoteSubtab: z.object({id: z.uuid(), parentId: z.uuid()}),
   reorderTab: z.object({workspaceId: z.uuid(), id: z.uuid(), beforeId: z.uuid().nullable()}),
@@ -219,6 +221,10 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
     if (await transaction.get(workspaces, [key])) await transaction.update(workspaces, [key], values);
     else await transaction.insert(workspaces, row);
   }}),
+  setTabName: factory.define({input: inputs.setTabName, async server({transaction}, {id, name}) {
+    if (!await transaction.get(tabs, [id])) throw new Error("Tab no longer exists");
+    await transaction.update(tabs, [id], {customName: name || null});
+  }}),
   putTabs: factory.define({input: inputs.putTabs, async server({transaction}, rows) {
     for (const row of rows) {
       if (!await transaction.get(workspaces, [row.workspaceId])) throw new Error("Workspace does not exist");
@@ -239,9 +245,10 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
       if ((row.parentTabId || (existing && existing.workspaceId !== row.workspaceId)) && await transaction.get(folderTabs, [row.id])) await transaction.delete(folderTabs, [row.id]);
       // Favorites belong to one workspace; a favorite tab moved elsewhere joins that list instead.
       if (existing && existing.workspaceId !== row.workspaceId && await transaction.get(favorites, [row.id])) await transaction.delete(favorites, [row.id]);
-      const {id: key, ...values} = {...row, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null, pane: row.pane ?? null, panePosition: row.panePosition ?? null};
+      // Page-title updates may arrive from a stale window; only setTabName changes the alias.
+      const {id: key, ...values} = {...row, customName: (existing ? existing.customName : row.customName) ?? null, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null, pane: row.pane ?? null, panePosition: row.panePosition ?? null};
       if (await transaction.get(tabs, [key])) await transaction.update(tabs, [key], values);
-      else await transaction.insert(tabs, {...row, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null, pane: row.pane ?? null, panePosition: row.panePosition ?? null});
+      else await transaction.insert(tabs, {...row, customName: (existing ? existing.customName : row.customName) ?? null, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null, pane: row.pane ?? null, panePosition: row.panePosition ?? null});
     }
   }}),
   placeTab: factory.define({input: inputs.placeTab, async server({transaction}, input) {
@@ -351,6 +358,7 @@ export const clientCommands = hyapp.commandRegistry({
   placeTab: clientFactory.define({contract: createCommandContract({input: inputs.placeTab})}),
   promoteSubtab: clientFactory.define({contract: createCommandContract({input: inputs.promoteSubtab})}),
   reorderTab: clientFactory.define({contract: createCommandContract({input: inputs.reorderTab})}),
+  setTabName: clientFactory.define({contract: createCommandContract({input: inputs.setTabName})}),
   putTabs: clientFactory.define({contract: createCommandContract({input: inputs.putTabs})}),
   updateWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.updateWorkspace})}),
   renameWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.renameWorkspace})}),

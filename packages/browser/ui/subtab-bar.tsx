@@ -1,3 +1,4 @@
+import {TabName} from './tab-name';
 import {For, createEffect, createMemo, createSignal, onCleanup, type JSX} from 'solid-js';
 import {SplitTabButton} from './split-tab-button';
 import type {ItemDrag} from './item-drag';
@@ -6,6 +7,7 @@ import {Icon, IconButton} from './design-system';
 
 export function SubtabBar(props: {
   drag: ItemDrag;
+  realTitle: (tab: SavedTab) => string; rename: (tab: SavedTab, name: string) => Promise<void>; report: (error: unknown) => void;
   pane?: number; parentId?: string; focused?: boolean; split: (id: string, direction: 'left' | 'right') => void;
   tabs: SavedTab[]; selectedId: string; title: (tab: SavedTab) => string; renderIcon: (tab: SavedTab) => JSX.Element;
   select: (id: string) => void; close: (id: string) => void; create: () => void;
@@ -35,7 +37,7 @@ export function SubtabBar(props: {
         const endHover = () => {clearTimeout(hoverTimer); setHoverIntent(false);};
         onCleanup(() => clearTimeout(hoverTimer));
         return <div onPointerEnter={() => {clearTimeout(hoverTimer); hoverTimer = setTimeout(() => setHoverIntent(true), 180);}} onPointerLeave={endHover} class="subtab" data-subtab-id={tab().id} data-drag-id={tab().id} data-drag-surface="bar" onContextMenu={event=>{event.preventDefault();drag.openKeyboard(tab().id);}} onPointerDown={event => drag.start(event, tab().id)} classList={{'actions-hover': hoverIntent(), active: props.selectedId === tab().id, 'subtab-home': !tab().parentTabId, 'item-drag-source': drag.moving().includes(tab().id)}}>
-        <button type="button" role="tab" aria-keyshortcuts="Alt+Shift+M" aria-selected={props.selectedId === tab().id} tabindex={props.selectedId === tab().id ? 0 : -1}
+        <TabName name={props.title(tab())} realTitle={props.realTitle(tab())} save={name => props.rename(tab(), name)} report={props.report}>{edit => <button type="button" role="tab" aria-keyshortcuts="Alt+Shift+M" aria-selected={props.selectedId === tab().id} tabindex={props.selectedId === tab().id ? 0 : -1}
           title={tab().parentTabId ? props.title(tab()) : `${props.title(tab())} (Home tab)`} onClick={event => {if (event.detail > 0) event.currentTarget.blur(); if (!drag.suppress()) props.select(tab().id);}} onKeyDown={event => {
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
             event.preventDefault();
@@ -44,7 +46,7 @@ export function SubtabBar(props: {
             props.select(props.tabs[next].id);
             const list = event.currentTarget.closest('[role="tablist"]');
             (list?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next])?.focus();
-          }}><span class="subtab-icon" aria-hidden="true">{props.renderIcon(tab())}</span><span class="subtab-title">{props.title(tab())}</span></button>
+          }}><span class="subtab-icon" aria-hidden="true">{props.renderIcon(tab())}</span><span class="subtab-title" onDblClick={event => {event.preventDefault(); if (!drag.suppress()) edit();}}>{props.title(tab())}</span></button>}</TabName>
         <SplitTabButton title={props.title(tab())} disabled={props.tabs.length < 2} split={direction => props.split(tab().id, direction)}/>
         {tab().parentTabId ? <button type="button" class="subtab-close" aria-label={`Close ${props.title(tab())}`} title={`Close ${props.title(tab())}`} onClick={() => props.close(tab().id)}><Icon name="close" size={10}/></button> : <span class="subtab-close-slot" aria-hidden="true"/>}
       </div>;}}</For>

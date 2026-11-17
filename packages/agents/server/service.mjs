@@ -37,13 +37,13 @@ export async function createService(store, adapters, readBoard = async () => und
   function retitle(sessionId, prompt, fallback) {
     if (!titles) return;
     const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 30000);
-    const entry = {abort, done: (async () => {
+    const entry = {sessionId, cancelled: false, abort, done: (async () => {
       try {
         const title = await titles(prompt, abort.signal);
         if (closing || !title || title === fallback) return;
         const changed = await store.transact(async tx => {
           const current = await tx.get(sessions, [sessionId]);
-          if (!current || current.title !== fallback) return false;
+          if (entry.cancelled || !current || current.title !== fallback) return false;
           await tx.update(sessions, [sessionId], {title});
           await publish(tx, sessionId, {type: 'session', title});
           return true;
@@ -189,6 +189,19 @@ export async function createService(store, adapters, readBoard = async () => und
   }
   return {
     notifications, adapters, connectors,
+    rename: (id, value) => serial(async () => {
+      if (closing) throw new Error('Agent host is stopping.');
+      const {title} = z.object({title: z.string().trim().min(1).max(100)}).strict().parse(value);
+      await store.transact(async tx => {
+        if (!await tx.get(sessions, [id])) throw new Error('Session not found.');
+        await tx.update(sessions, [id], {title});
+        await publish(tx, id, {type: 'session', title});
+        // Also protect an explicit choice identical to the first-line fallback.
+        for (const entry of titling) if (entry.sessionId === id) {entry.cancelled = true; entry.abort.abort();}
+      });
+      notifications.emit(id);
+      return {title};
+    }),
     duplicate: (copies, commit) => serial(async () => {
       if (closing) throw new Error('Agent host is stopping.');
       return duplicateConversations({store, adapters, readBoard, running}, copies, commit);

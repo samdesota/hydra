@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp, rm} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {openStore, sessions} from '../server/store.mjs';
+import {createRequests} from '../server/requests.mjs';
 import {createService} from '../server/service.mjs';
 import {configuredTitles, fallbackTitle, parseTitle, suggestTitle, titlePrompt} from '../server/titles.mjs';
 
@@ -53,4 +54,34 @@ test('a new session starts with its first line, then takes the generated title o
   assert.deepEqual(events.filter(event => event.data.type === 'session').map(event => event.data.title), ['Launch page review']);
   assert.equal((await store.get(sessions, failing.sessionId)).title, 'This will fail');
   assert.equal(calls, 2, 'Only the first prompt of each session is titled');
+});
+
+
+test('explicit session names persist and beat pending generated titles, even when equal to the fallback', async t => {
+  const directory = await mkdtemp('/tmp/hydra-agent-rename-');
+  let store = await openStore(directory), release;
+  const gate = new Promise(resolve => {release = resolve;});
+  const service = await createService(store, {codex: {capabilities: {}, async *run() {yield {type: 'final', text: 'Done', itemId: ''};}}}, undefined, undefined, undefined, undefined, [], async () => {await gate; return 'Generated title';});
+  t.after(async () => {release(); await service.close(); await store.close(); await rm(directory, {recursive: true, force: true});});
+  const request = createRequests(store, service);
+  const ids = [];
+  for (const title of ['Chosen name', 'First prompt']) {
+    const sessionId = randomUUID(); ids.push(sessionId);
+    await service.create({sessionId, id: randomUUID(), provider: 'codex', model: '', folders: [], prompt: 'First prompt'});
+    await request({path: `/sessions/${sessionId}/title`, body: {title}});
+    await assert.rejects(request({path: `/sessions/${sessionId}/title`, body: {title: '  '}}));
+  }
+  const control = randomUUID();
+  await service.create({sessionId: control, id: randomUUID(), provider: 'codex', model: '', folders: [], prompt: 'Untouched prompt'});
+  release();
+  for (let n = 0; n < 200 && (await store.get(sessions, control)).title !== 'Generated title'; n++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal((await store.get(sessions, control)).title, 'Generated title');
+  await service.close();
+  for (const [index, id] of ids.entries()) {
+    const title = index ? 'First prompt' : 'Chosen name';
+    assert.equal((await store.get(sessions, id)).title, title);
+    assert.deepEqual((await store.listEvents(id, 0)).filter(row => row.data.type === 'session').map(row => row.data.title), [title]);
+  }
+  await store.close(); store = await openStore(directory);
+  assert.equal((await store.get(sessions, ids[0])).title, 'Chosen name');
 });

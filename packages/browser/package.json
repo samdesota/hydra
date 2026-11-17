@@ -50,6 +50,7 @@
     "test:whiteboard-conversations": "node tools/whiteboard-conversations.mjs",
     "test:whiteboard-migration": "node tools/whiteboard-migration.mjs",
     "test:new-tab": "node tools/new-tab-smoke.mjs",
+    "test:tab-names": "node tools/tab-names-smoke.mjs",
     "test:subtabs": "node tools/subtabs-smoke.mjs",
     "test:split-panes": "node tools/split-panes-smoke.mjs",
     "test:agent-panes": "node tools/agent-panes-smoke.mjs",

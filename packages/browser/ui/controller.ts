@@ -397,6 +397,10 @@ export async function createController(
         emit();
       });
     },
+    setTabName: (id: string, name: string) => queued(async () => {
+      await repository.client.dispatch('setTabName', {id, name});
+      emit();
+    }),
     renameTab: (id: string, title: string) => queued(async () => {
       const row = repository.snapshot().tabs.find(tab => tab.id === id);
       if (row && row.title !== title) await repository.client.dispatch('putTabs', [{...row, title}]);

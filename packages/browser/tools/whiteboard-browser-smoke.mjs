@@ -304,6 +304,8 @@ try {
     const scroll = await cdp.evaluate(page, 'scrollY');
     await emit(160, pair);
     assert.equal(await evaluate(`!!${element('.wb-command-shield')}`), true);
+    // Movement past the intent threshold confirms the contact; later movement pans.
+    await emit(170, pair.map(t => ({...t,y:10})));
     await emit(180, pair.map(t => ({...t,y:20})), await point('.wb-browser-surface'));
     assert.notEqual((await viewportState()).transform, before.transform);
     await wheel();

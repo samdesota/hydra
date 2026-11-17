@@ -348,7 +348,12 @@ try {
     const before = await viewportState();
     await emit(0, pair);
     assert.equal(await cdp.evaluate(shell, `!!${element('.wb-command-shield')}`), true);
-    await emit(20, pair.map(t => ({...t,x:t.x+20,y:15})), {anchor: await point('.wb-card')});
+    await emit(10, pair.map(t => ({...t,x:t.x+4})));
+    assert.deepEqual(await viewportState(), before, 'unconfirmed contact drift never moves the board');
+    // AppKit's recognized scroll confirms intent.
+    await cdp.evaluate(shell, `${element('.wb-viewport')}.dispatchEvent(new WheelEvent('wheel', {bubbles:true,cancelable:true,deltaY:5}))`);
+    assert.deepEqual(await viewportState(), before);
+    await emit(20, pair.map(t => ({...t,x:t.x+24,y:15})), {anchor: await point('.wb-card')});
     const panned = await viewportState();
     assert.equal(panned.zoom, before.zoom);
     assert.notEqual(panned.transform, before.transform);
@@ -369,12 +374,43 @@ try {
     assert.deepEqual(await viewportState(), panned, 'blur aborts navigation');
     await emit(450, []);
     await emit(500, pair);
-    await emit(520, [{id:'a',x:0,y:20},{id:'b',x:150,y:20}]);
+    await emit(510, pair.map(t => ({...t,y:-10})));
+    await emit(520, [{id:'a',x:0,y:10},{id:'b',x:150,y:10}]);
     assert.equal((await viewportState()).zoom, '130%', 'background gesture also zooms');
     await screenshot('background-pan-zoom');
     await emit(700, []);
     await cdp.evaluate(shell, "window.dispatchEvent(new Event('blur'))");
     await click('[aria-label="Reset view"]');
+  });
+  await check('three-finger mode ignores two-finger scrolling and moves with three fingers', async () => {
+    await click('[aria-label="Reset view"]');
+    const anchor = await cdp.evaluate(shell, `(() => {const r = ${element('.wb-viewport')}.getBoundingClientRect(); return {x:r.right-30,y:r.bottom-30};})()`);
+    const mode = value => cdp.evaluate(shell, `localStorage.setItem('hydra.whiteboard.trackpadFingers', '${value}'); window.dispatchEvent(new StorageEvent('storage', {key:'hydra.whiteboard.trackpadFingers', storageArea: localStorage}))`);
+    const emit = (timestamp, touches) => cdp.evaluate(shell,
+      `window.dispatchEvent(new CustomEvent('hydra-trackpad', {detail:${JSON.stringify({anchor,touches,timestamp,command:false,cancelled:false})}})); new Promise(requestAnimationFrame)`);
+    const wheel = () => cdp.evaluate(shell, `${element('.wb-viewport')}.dispatchEvent(new WheelEvent('wheel', {bubbles:true,cancelable:true,clientX:${anchor.x},clientY:${anchor.y},deltaY:40}))`);
+    const shift = (touches, x, y = 0) => touches.map(t => ({...t,x:t.x+x,y:t.y+y}));
+    await mode(3);
+    try {
+      const before = await viewportState();
+      const pair = [{id:'a',x:0,y:0},{id:'b',x:100,y:0}];
+      await emit(0, pair); await wheel(); await emit(20, shift(pair, 40)); await wheel();
+      assert.deepEqual(await viewportState(), before, 'two fingers never move the board');
+      assert.equal(await cdp.evaluate(shell, `!!${element('.wb-command-shield')}`), false);
+      await emit(40, []);
+      const trio = [{id:'a',x:0,y:0},{id:'b',x:100,y:0},{id:'c',x:50,y:60}];
+      await emit(100, trio); await emit(110, shift(trio, 5)); await emit(120, shift(trio, 25, 10));
+      const panned = await viewportState();
+      assert.equal(panned.zoom, before.zoom);
+      assert.notEqual(panned.transform, before.transform, 'three fingers pan');
+      await emit(130, [{id:'a',x:-45,y:-20},{id:'b',x:195,y:-20},{id:'c',x:75,y:124}]);
+      assert.notEqual((await viewportState()).zoom, before.zoom, 'three fingers zoom');
+      await emit(300, []);
+    } finally {
+      await mode(2);
+      await cdp.evaluate(shell, "window.dispatchEvent(new Event('blur'))");
+      await click('[aria-label="Reset view"]');
+    }
   });
   await check('background gesture wheel fallback keeps ownership across cards', async () => {
     await click('[aria-label="Reset view"]');

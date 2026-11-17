@@ -110,3 +110,53 @@ test('coast distance is independent of the frame rate', () => {
   assert.ok(Math.abs(fine.x - coarse.x) < 1e-9 && Math.abs(fine.y - coarse.y) < 1e-9);
   assert.ok(Math.abs(fine.x - 2 * coastTime * (1 - Math.exp(-960 / coastTime))) < 1e-9);
 });
+
+const background = (x: number, y: number, span: number, timestamp?: number): TrackpadFrame => ({...frame(x, y, span), confirmed: false, timestamp});
+
+test('background contacts wait for intent and then start without a jump', () => {
+  const gesture = trackpadGesture(), view = defaultViewport();
+  assert.deepEqual(gesture.update(background(0, 0, 100), view), view);
+  assert.equal(gesture.confirmed, false);
+  assert.deepEqual(gesture.update(background(5, 3, 104), view), view, 'small drift and brushes do not move the board');
+  assert.deepEqual(gesture.update(background(12, 0, 100), view), view, 'crossing the threshold rebases instead of jumping');
+  assert.equal(gesture.confirmed, true);
+  assert.deepEqual(gesture.update(background(22, 0, 100), view), {zoom: 1, pan: {x: 65, y: 0}});
+});
+
+test('a recognized native scroll confirms from the latest contact geometry', () => {
+  const gesture = trackpadGesture(), view = defaultViewport();
+  gesture.update(background(0, 0, 100), view);
+  gesture.update(background(4, 0, 100), view);
+  assert.equal(gesture.wheel(), true, 'native events are consumed while contacts are tracked');
+  assert.equal(gesture.confirmed, true);
+  assert.deepEqual(gesture.update(background(6, 0, 100), view), {zoom: 1, pan: {x: 13, y: 0}});
+});
+
+test('unconfirmed contacts never fling', () => {
+  const gesture = trackpadGesture(), view = defaultViewport();
+  gesture.update(background(0, 0, 100, 0), view);
+  gesture.update(background(4, 0, 100, 10), view);
+  assert.equal(gesture.fling(15), undefined);
+});
+
+const trio = (x: number, y: number, span: number, moving = ['a', 'b', 'c']): TrackpadFrame => ({command: true, confirmed: false, cancelled: false, fingers: 3,
+  anchor: {x: 200, y: 150}, touches: [{id: 'a', x: -span / 2, y: 0}, {id: 'b', x: span / 2, y: 0}, {id: 'c', x: 0, y: span / 2}]
+    .map(touch => moving.includes(touch.id) ? {...touch, x: touch.x + x, y: touch.y + y} : touch)});
+
+test('three-finger gestures pan and zoom from the centroid and spread', () => {
+  const gesture = trackpadGesture(), view = defaultViewport();
+  assert.equal(gesture.update({...frame(0, 0, 100), confirmed: false, fingers: 3}, view), undefined, 'two contacts are not a three-finger gesture');
+  gesture.update(trio(0, 0, 100), view);
+  gesture.update(trio(4, 0, 100), view);
+  assert.equal(gesture.confirmed, true);
+  assert.deepEqual(gesture.update(trio(14, 0, 100), view), {zoom: 1, pan: {x: 65, y: 0}});
+  const zoomed = gesture.update(trio(4, 0, 200), view)!;
+  assert.ok(Math.abs(zoomed.zoom - 2 / 1.15) < 1e-10);
+});
+
+test('a stationary finger keeps a three-finger contact unconfirmed', () => {
+  const gesture = trackpadGesture(), view = defaultViewport();
+  gesture.update(trio(0, 0, 100), view);
+  assert.deepEqual(gesture.update(trio(30, 0, 100, ['a', 'b']), view), view);
+  assert.equal(gesture.confirmed, false);
+});

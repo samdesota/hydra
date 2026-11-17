@@ -24,6 +24,7 @@ import {foldersQuery, folderTabsQuery} from './folder-model';
 import {boardIdFromUrl, boardUrl} from '../../whiteboard/src/model';
 import {WhiteboardBrowser} from './whiteboard-browser';
 import {WhiteboardEditor} from '../../whiteboard/src/editor';
+import {setTrackpadFingers, trackpadFingers} from '../../whiteboard/src/trackpad-mode';
 import {openRepository as openWhiteboards} from '../../whiteboard/src/repository';
 import {openBrowserPersistence as openWhiteboardPersistence} from '../../whiteboard/src/persistence';
 import {AgentView} from '../../agents/src/main';
@@ -650,7 +651,15 @@ async function start() {
           } : undefined}/></Show>
       <Dialog id="hydra-settings" open={settingsOpen()} title="Settings"
         onClose={() => {setSettingsOpen(false); /* Settings opens from the menu, which is closed by now. */ queueMicrotask(() => mount.querySelector<HTMLButtonElement>('.sidebar-menu-trigger')?.focus());}}>
-        <Show when={settingsOpen()}><SettingsPanel>
+        <Show when={settingsOpen()}><SettingsPanel input={
+        <section class="settings-appearance" aria-labelledby="settings-trackpad-heading">
+          <h3 id="settings-trackpad-heading">Whiteboard trackpad</h3>
+          <p class="settings-description">Choose how many fingers move whiteboards. With three fingers, two-finger scrolling never moves the board. Set macOS three-finger gestures to four fingers so they don’t interrupt.</p>
+          <div class="appearance-controls">
+            <Segmented label="Whiteboard trackpad gesture" value={String(trackpadFingers())} onChange={value => setTrackpadFingers(value === '3' ? 3 : 2)}
+              options={[{value: '2', label: 'Two fingers'}, {value: '3', label: 'Three fingers'}]}/>
+          </div>
+        </section>}>
         <section class="settings-appearance" aria-labelledby="settings-appearance-heading">
           <h3 id="settings-appearance-heading">Theme</h3>
           <p class="settings-description">Choose how Hydra looks.</p>

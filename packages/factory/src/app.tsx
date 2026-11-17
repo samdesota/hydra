@@ -7,6 +7,7 @@ import {TaskEditor} from './editor';
 import {TerminalPool, type TerminalTarget} from './terminal-pool';
 import {CaptureWidget} from '../widget/capture-widget';
 import {Icon} from './icons';
+import {notificationPermission, useAgentNotifications} from './notifications';
 
 export function App(props: {connection: Connection}) {
   const runRows = createGatewayQuery(props.connection.client, runQuery);
@@ -56,6 +57,8 @@ export function App(props: {connection: Connection}) {
     const next = () => {localStorage.removeItem('factory.selectedTask'); setEditor(undefined); setSelectedTaskId(undefined); setArchived(archive); setSearch(''); setStatusFilter('all');};
     if (requestLeave) requestLeave(next); else next();
   }
+  const notifications = notificationPermission();
+  useAgentNotifications({sessions: sessionRows.data, runs: runRows.data, reviews: reviewRows.data, tasks: query.data, open: task => {setArchived(task.archived); open({task});}});
   function chooseView(value: string) {setView(value); localStorage.setItem('factory.view', value);}
   async function move(id: string, status: Status) {
     const task = tasks().find(task => task.id === id); if (!task || task.status === status || busy()) return;
@@ -74,7 +77,7 @@ export function App(props: {connection: Connection}) {
   return <div ref={shell} class="app-shell" classList={{'has-task-panel': !!editor(), resizing: resizing()}} style={{'--panel-width': `${panelWidth()}%`}}>
     <TerminalPool connection={props.connection} sessions={sessionRows.data()} runs={runRows.data() || []} reviews={reviewRows.data() || []} target={terminalTarget()}/>
     <CaptureWidget endpoint={location.origin} context={() => 'Factory task board'}/>
-    <main><header class="topbar"><h1>{archived() ? 'Archive' : 'All tasks'}<span>{tasks().filter(t => t.archived === archived()).length}</span></h1><div class="topbar-actions"><button class="text-button archive-navigation" onClick={() => navigate(!archived())}><Icon name={archived() ? 'board' : 'archive'}/>{archived() ? 'All tasks' : 'Archive'}</button><button class="button primary new-task" onClick={() => open({})}><Icon name="plus"/>New task</button></div></header>
+    <main><header class="topbar"><h1>{archived() ? 'Archive' : 'All tasks'}<span>{tasks().filter(t => t.archived === archived()).length}</span></h1><div class="topbar-actions"><Show when={notifications.permission() === 'default'}><button class="text-button enable-notifications" title="Notify when an agent finishes while Factory is in the background" onClick={() => void notifications.request()}><Icon name="bell"/>Enable notifications</button></Show><button class="text-button archive-navigation" onClick={() => navigate(!archived())}><Icon name={archived() ? 'board' : 'archive'}/>{archived() ? 'All tasks' : 'Archive'}</button><button class="button primary new-task" onClick={() => open({})}><Icon name="plus"/>New task</button></div></header>
       <div class="toolbar"><div class="view-switch" role="group" aria-label="Task view"><button aria-pressed={view() === 'board'} onClick={() => chooseView('board')}><Icon name="board"/>Board</button><button aria-pressed={view() === 'list'} onClick={() => chooseView('list')}><Icon name="list"/>List</button></div><span class="toolbar-divider"/><label class="search"><Icon name="search"/><input ref={searchInput} aria-label="Search tasks" placeholder="Search tasks…" value={search()} onInput={e => setSearch(e.currentTarget.value)}/><kbd>/</kbd></label><div class="filters"><Icon name="filter"/><select aria-label="Filter status" value={statusFilter()} onChange={e => setStatusFilter(e.currentTarget.value)}><option value="all">Status</option><For each={statuses}>{s => <option value={s}>{statusNames[s]}</option>}</For></select><Show when={filtered()}><button class="text-button" onClick={() => {setSearch(''); setStatusFilter('all');}}>Clear</button></Show></div></div>
       <Show when={error() || query.error()}><div class="error-banner" role="alert">{error() || 'Connection interrupted. Your saved tasks are safe.'}<button class="button" onClick={() => location.reload()}>Reconnect</button></div></Show>
       <Show when={!query.loading()} fallback={<div class="loading">Loading your workspace…</div>}><Show when={view() === 'board'} fallback={<TaskList reviews={reviewRows.data() || []} sessions={sessionRows.data() || []} selectedId={selectedTaskId()} tasks={visible()} open={task => open({task})}/>}><Board reviews={reviewRows.data() || []} sessions={sessionRows.data() || []} selectedId={selectedTaskId()} tasks={visible()} archived={archived()} filtered={filtered()} open={task => open({task})} create={status => open({status})} move={(id, status) => void move(id, status)} busy={busy()}/></Show></Show>

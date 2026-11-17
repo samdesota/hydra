@@ -14,6 +14,7 @@ import {formatBytes, MAX_FILE_BYTES, MAX_PDF_BYTES, type FileRangeReader, type F
 import {isPdf} from './pdf-position';
 import {pointerDrag} from './pointer-drag';
 import {nativeTrackpad} from './trackpad';
+import {trackpadFingers} from './trackpad-mode';
 import {commandShield} from './command-shield';
 import {For, Show, batch, createEffect, createMemo, createSignal, onCleanup, type Accessor, type JSX} from 'solid-js';
 import {BoardCard, type CardPatch} from './card';
@@ -248,7 +249,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
     const target = root.elementsFromPoint(point.x, point.y).find(element => !element.closest('.wb-command-shield'));
     return !!target && viewport.contains(target) && !target.closest('.wb-card,.wb-toolbar,button,input,textarea,select,[contenteditable],[role="menu"]');
   };
-  const ownsTrackpad = nativeTrackpad(() => viewport, () => !expandedAsset() && !fullscreen(), () => ({pan: pan(), zoom: zoom()}), applyViewport, setGestureActive, backgroundGesture);
+  const ownsTrackpad = nativeTrackpad(() => viewport, () => !expandedAsset() && !fullscreen(), () => ({pan: pan(), zoom: zoom()}), applyViewport, setGestureActive, backgroundGesture, trackpadFingers);
   function zoomTo(next: number, x = viewport.clientWidth / 2, y = viewport.clientHeight / 2) {
     applyViewport(transformViewport({pan: pan(), zoom: zoom()}, next / zoom(), {x, y}));
   }

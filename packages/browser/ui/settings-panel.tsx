@@ -3,8 +3,8 @@ import {api} from '../../agents/src/client';
 import {AppsModelSettings, ModelConnections, type ModelSettingsValue} from '../../agents/src/model-settings';
 import {SpellingSettings} from '../../agents/src/spelling-settings';
 import {ModulesSettings} from './modules-settings';
-const tabs = ['Appearance', 'Models', 'Formatting', 'Modules'] as const;
-export function SettingsPanel(props: {children: JSX.Element}) {
+const tabs = ['Appearance', 'Input', 'Models', 'Formatting', 'Modules'] as const;
+export function SettingsPanel(props: {children: JSX.Element; input: JSX.Element}) {
   const [tab, setTab] = createSignal<string>('Appearance');
   const [settings, setSettings] = createSignal<ModelSettingsValue>();
   const [busy, setBusy] = createSignal(false);
@@ -34,8 +34,9 @@ export function SettingsPanel(props: {children: JSX.Element}) {
       }}>{name}</button>}</For></div>
     <div class="settings-content" role="tabpanel" id={`settings-content-${tab()}`} aria-labelledby={`settings-tab-${tab()}`} tabIndex={0}>
       <Show when={tab() === 'Appearance'}>{props.children}</Show>
+      <Show when={tab() === 'Input'}>{props.input}</Show>
       <Show when={tab() === 'Modules'}><ModulesSettings/></Show>
-      <Show when={tab() !== 'Appearance' && tab() !== 'Modules'}>
+      <Show when={tab() !== 'Appearance' && tab() !== 'Input' && tab() !== 'Modules'}>
         <Show when={settings()}>{value => <>
           <Show when={tab() === 'Models'}><ModelConnections connections={value().connections} busy={busy()} update={body => update('/model-settings/connection', body)}/>
             <AppsModelSettings settings={value()} busy={busy()} select={body => void update('/apps-model-settings', body)}/></Show>

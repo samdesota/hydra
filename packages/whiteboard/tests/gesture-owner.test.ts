@@ -29,3 +29,12 @@ test('cancellation blocks reacquisition until release', () => {
   assert.equal(owner.update(2, false, () => true), true);
   assert.equal(owner.update(2, true, () => true), false);
 });
+
+test('three-finger mode activates only with exactly three contacts', () => {
+  const owner = gestureOwner();
+  assert.equal(owner.update(2, false, () => true, 3), false, 'two fingers never own the board');
+  assert.equal(owner.update(3, false, () => false, 3), true, 'ownership was decided at first contact');
+  assert.equal(owner.update(4, false, () => true, 3), false);
+  owner.update(0, false, () => true, 3);
+  assert.equal(owner.update(3, false, () => false, 3), false, 'card-start contacts stay with content');
+});

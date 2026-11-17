@@ -73,8 +73,8 @@ try {
     await capture('appearance');
     const point = await cdp.evaluate(shell, `(() => {const r=${root}.querySelector('#settings-tab-Appearance').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
     for (const type of ['mouseMoved','mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...point},shell);
-    for (const type of ['keyDown','keyUp']) await cdp.send('Input.dispatchKeyEvent',{type,key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39},shell);
-    assert.equal(await cdp.evaluate(shell, `${root}.querySelector('[role=tab][aria-selected=true]').textContent`), 'Models');
+    for (let step = 0; step < 2; step++) for (const type of ['keyDown','keyUp']) await cdp.send('Input.dispatchKeyEvent',{type,key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39},shell);
+    assert.equal(await cdp.evaluate(shell, `${root}.querySelector('[role=tab][aria-selected=true]').textContent`), 'Models', 'Appearance → Input → Models');
   });
   await check('models owns shared connections and keeps keys hidden', async () => {
     await until('connections loaded', () => cdp.evaluate(shell, `${root}.querySelectorAll('.model-connection').length === 3`));

@@ -41,6 +41,17 @@ export async function fixtureServer() {
     if (request.method.startsWith('thread/')) {threadId = request.params.threadId || threadId; result = {thread: {id: threadId}};}
     if (request.method === 'turn/start') {
       const turnId = `turn-${++counter}`; result = {turn: {id: turnId}};
+      if (process.env.HYDRA_AGENT_ATTACHMENT_TEST) {
+        // Record exactly what Codex received, then answer immediately.
+        const {appendFile} = await import('node:fs/promises');
+        await appendFile(process.env.HYDRA_AGENT_FIXTURE + '/attachment-inputs.jsonl', JSON.stringify(request.params.input) + '\n');
+        const images = request.params.input.filter(input => input.type === 'localImage').length;
+        emit({id: request.id, result});
+        emit({method: 'item/completed', params: {threadId, turnId, item: {id: `answer-${counter}`, type: 'agentMessage', phase: 'final_answer',
+          text: images ? `I can see ${images === 1 ? 'the photo' : `${images} photos`}. The heather grey tee has a boxy, cropped fit, so it pairs well with high-rise trousers or a longer overshirt.` : 'Thanks, I have the files.'}}});
+        emit({method: 'turn/completed', params: {threadId, turn: {id: turnId, status: 'completed'}}});
+        continue;
+      }
       if (process.env.HYDRA_AGENT_APPROVAL_TEST) {
         awaiting = turnId;
         emit({id: request.id, result});

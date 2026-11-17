@@ -6,6 +6,7 @@ import type {Turn, Work} from './types';
 import {Markdown} from './markdown';
 import {AgentResponse} from './response';
 import {Chevron} from './chevron';
+import {TurnAttachments} from './attachments';
 import {activitySummary, callLabel, callTargets, diffStat, stepTitle, thoughtBody, timeline, toolState, type Call, type Step} from './tool-activity';
 
 function DiffStat(props: {added: number; removed: number}) {
@@ -109,7 +110,8 @@ export function TurnView(props: {turn: Turn; sessionId: string; work: Work[]; lo
   const entries = createMemo(() => timeline(props.work.filter(item => item.itemId !== props.turn.finalItemId && item.kind !== 'answer' && item.kind !== 'approval')));
   const seconds = () => Math.max(1, Math.round(((props.turn.endedAt || Date.now()) - props.turn.startedAt) / 1000));
   return <article class="turn" data-turn-id={props.turn.id}>
-    <div class="user-message">{props.turn.prompt}</div>
+    <Show when={props.turn.attachments?.length}><TurnAttachments sessionId={props.sessionId} files={props.turn.attachments!}/></Show>
+    <Show when={props.turn.prompt}><div class="user-message">{props.turn.prompt}</div></Show>
     <button type="button" class="work-heading" aria-expanded={expanded()} onClick={() => setExpanded(!expanded())}>
       <Chevron/><span class="activity-text" classList={{'is-active': running() && !waiting()}}>{running() ? (waiting() ? 'Waiting for your decision' : 'Working') : `Worked for ${seconds()}s`}</span>
       <Show when={props.turn.toolCount}><small class="work-meta">{props.turn.toolCount} {props.turn.toolCount === 1 ? 'tool' : 'tools'}</small></Show>

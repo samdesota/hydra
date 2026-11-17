@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {rm} from 'node:fs/promises';
 import path from 'node:path';
 import {hydb} from '@438d/hydb';
-import {sessions, turns, work, events, sessionBoards, sessionApprovals, sessionConnections} from './store.mjs';
+import {sessions, turns, work, events, sessionBoards, sessionApprovals, sessionConnections, turnAttachments} from './store.mjs';
 
 // Provider history and Hydra's presentation history must both be independent.
 // The service serializes this with sends so the source cannot change mid-copy.
@@ -36,6 +36,8 @@ export async function duplicateConversations({store, adapters, readBoard, runnin
       const copyTurn = turn => ({...turn, id: turnIds.get(turn.id), sessionId: id});
       const copyWork = item => ({...item, id: `${turnIds.get(item.turnId)}-${Buffer.from(item.itemId).toString('base64url')}`, sessionId: id, turnId: turnIds.get(item.turnId)});
       for (const turn of sourceTurns) rows.push([turns, copyTurn(turn)]);
+      // Attachment files are immutable too; the copy references the same bytes.
+      for (const row of await all(turnAttachments, session.id)) rows.push([turnAttachments, {...row, id: turnIds.get(row.id), sessionId: id}]);
       // Payloads are immutable blobs; only their references are shared.
       for (const item of await all(work, session.id)) rows.push([work, copyWork(item)]);
       for (const event of await all(events, session.id)) rows.push([events, {...event, id: `${id}-${event.sequence}`, sessionId: id,

@@ -16,6 +16,9 @@ function readerRuntime() {
   type Mark = {id: string; href: string; start: number; end: number; text: string; color: string; note: string; location: Location};
   const colors = ['yellow', 'green', 'blue', 'pink', 'purple'];
   let marks: Mark[] = [], highlighting = false, activeId = '', lastColor = 'yellow', pendingHighlight = '';
+  // Dragging a highlight hands it to the host as a whiteboard card. Native
+  // drag-and-drop cannot leave this sandboxed frame, so pointer phases are relayed.
+  let dragging = false, cardDrag: {id: string; pointer: number; x: number; y: number; started: boolean} | undefined, dragEnded = false;
   let popover: HTMLElement | undefined, noteTimer: ReturnType<typeof setTimeout> | undefined;
   const ranges = new Map<string, Range>();
   const text = (path: string) => {if (!files[path]) throw new Error('Missing EPUB resource: ' + path); return new TextDecoder().decode(files[path]);};
@@ -145,7 +148,11 @@ function readerRuntime() {
       clearTimeout(noteTimer); noteTimer = undefined;
       marks = marks.filter(item => item.id !== id); send('epub-highlight-delete', id); closePopover(); paint();
     });
-    row.append(...swatches, remove);
+    if (dragging) {
+      const handle = document.createElement('button'); handle.type = 'button'; handle.className = 'hl-drag';
+      handle.setAttribute('aria-label', 'Drag onto a whiteboard'); handle.title = 'Drag onto a whiteboard'; handle.textContent = '⠿';
+      row.append(...swatches, handle, remove);
+    } else row.append(...swatches, remove);
     const note = document.createElement('textarea'); note.className = 'hl-note'; note.placeholder = 'Add a note…'; note.maxLength = 4000; note.rows = 1; note.value = mark.note;
     note.setAttribute('aria-label', 'Highlight note');
     const grow = () => {note.style.height = 'auto'; note.style.height = Math.min(160, note.scrollHeight + 2) + 'px'; place();};
@@ -306,7 +313,36 @@ function readerRuntime() {
     wheelDelta += Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
     if (!wheelActive && Math.abs(wheelDelta) >= 40) {wheelActive = true; step(wheelDelta > 0 ? 1 : -1);}
   }, {passive: false});
+  addEventListener('pointerdown', event => {
+    if (!dragging || event.button !== 0 || !event.isPrimary || restoring) return;
+    const target = event.target instanceof Element ? event.target : undefined;
+    const id = target?.closest('.hl-drag') ? activeId : target?.closest('.hl-popover') ? '' : markAt(event.clientX, event.clientY);
+    if (!id) return;
+    // Pressing a highlight drags it instead of starting a text selection.
+    event.preventDefault();
+    cardDrag = {id, pointer: event.pointerId, x: event.clientX, y: event.clientY, started: false};
+    document.documentElement.setPointerCapture(event.pointerId);
+  }, true);
+  addEventListener('pointermove', event => {
+    if (!cardDrag || event.pointerId !== cardDrag.pointer) return;
+    // Released outside this frame: the host already finished the drag.
+    if (event.buttons === 0) {cardDrag = undefined; return;}
+    if (!cardDrag.started) {
+      if (Math.hypot(event.clientX - cardDrag.x, event.clientY - cardDrag.y) < 6) return;
+      cardDrag.started = true; closePopover();
+      send('epub-card-drag', {phase: 'start', id: cardDrag.id, x: event.clientX, y: event.clientY});
+    } else send('epub-card-drag', {phase: 'move', id: cardDrag.id, x: event.clientX, y: event.clientY});
+  }, true);
+  const endCardDrag = (event: PointerEvent, phase: 'end' | 'cancel') => {
+    if (!cardDrag || event.pointerId !== cardDrag.pointer) return;
+    if (cardDrag.started) {send('epub-card-drag', {phase, id: cardDrag.id, x: event.clientX, y: event.clientY}); dragEnded = true;}
+    cardDrag = undefined;
+  };
+  addEventListener('pointerup', event => endCardDrag(event, 'end'), true);
+  addEventListener('pointercancel', event => endCardDrag(event, 'cancel'), true);
   addEventListener('pointerup', event => {
+    // A finished drag is not a click on the highlight.
+    if (dragEnded) {dragEnded = false; return;}
     if (!highlighting || event.button !== 0 || restoring || (event.target instanceof Element && event.target.closest('.hl-popover'))) return;
     // The selection settles after pointerup; a plain click reopens a highlight.
     setTimeout(() => {
@@ -347,7 +383,7 @@ function readerRuntime() {
         document.documentElement.style.setProperty('--hue', String(Number.isFinite(hue) && hue >= 0 && hue <= 359 ? hue : 250));
       }
       if (event.data?.type === 'epub-load' && !files) {
-        files = event.data.files; previewJumps = event.data.previewJumps === true; highlighting = event.data.highlights === true;
+        files = event.data.files; previewJumps = event.data.previewJumps === true; highlighting = event.data.highlights === true; dragging = highlighting && event.data.drag === true;
         document.documentElement.dataset.embedded = event.data.embedded === true ? 'true' : 'false';
         const container = xml('META-INF/container.xml'), opf = elements(container, 'rootfile')[0]?.getAttribute('full-path');
         if (!opf) throw new Error('EPUB package is missing.');
@@ -423,6 +459,7 @@ html[data-theme=dark] ::highlight(hl-yellow){background-color:oklch(.7 .13 95/.4
 ::highlight(hl-active){text-decoration:underline 2px;text-decoration-color:var(--muted);text-underline-offset:4px}
 .hl-popover{position:fixed;z-index:10;box-sizing:border-box;width:248px;display:flex;flex-direction:column;gap:8px;padding:9px;border:1px solid var(--rule);border-radius:10px;background:var(--page);color:var(--ink);box-shadow:0 8px 28px #0003;font:13px/1.4 system-ui}.hl-row{display:flex;align-items:center;gap:6px}
 .hl-swatch{width:24px;height:24px;border-radius:50%;border:1px solid #0002;padding:0;cursor:pointer}.hl-swatch[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:2px}.hl-swatch[data-color=yellow]{background:oklch(.89 .15 95)}.hl-swatch[data-color=green]{background:oklch(.84 .14 145)}.hl-swatch[data-color=blue]{background:oklch(.8 .1 235)}.hl-swatch[data-color=pink]{background:oklch(.82 .11 0)}.hl-swatch[data-color=purple]{background:oklch(.78 .1 300)}
+.hl-drag{margin-left:auto;width:26px;height:26px;border:0;border-radius:6px;background:transparent;color:var(--muted);font:16px/1 system-ui;cursor:grab;touch-action:none}.hl-drag:hover{background:color-mix(in oklch,var(--ink) 8%,transparent);color:var(--ink)}.hl-drag+.hl-remove{margin-left:0}
 .hl-remove{margin-left:auto;width:26px;height:26px;border:0;border-radius:6px;background:transparent;color:var(--muted);font:20px/1 system-ui;cursor:pointer}.hl-remove:hover{background:color-mix(in oklch,var(--ink) 8%,transparent);color:var(--ink)}
 .hl-note{box-sizing:border-box;width:100%;resize:none;min-height:32px;padding:6px 8px;border:1px solid var(--rule);border-radius:6px;background:transparent;color:var(--ink);font:inherit;outline:none}.hl-note:focus{border-color:var(--muted)}
 </style><script>(${readerRuntime.toString()})()</script>`;

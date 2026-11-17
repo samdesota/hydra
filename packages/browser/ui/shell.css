@@ -606,3 +606,17 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .subtab:has(> .tab-name-input) { width: 220px; }
 .subtab:has(> .tab-name-input) .subtab-split-overlay { display: none; }
 .tab-row:has(> .tab-name-input) > .subtab-toggle { display: none; }
+/* A card being dragged onto a whiteboard (integrations/src/card-drag.ts). */
+.card-drag-ghost { position: fixed; z-index: 2147483000; top: 0; left: 0; width: 240px; padding: 10px 12px; pointer-events: none; color: var(--ds-text); background: var(--ds-surface-raised); border: 1px solid var(--ds-border); border-radius: 10px; box-shadow: var(--ds-shadow-lg); font-size: 12px; opacity: .92; transform-origin: 0 0; }
+.card-drag-ghost[data-over] { border-color: var(--ds-accent); }
+.card-drag-ghost strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.card-drag-ghost p { display: -webkit-box; margin: 6px 0 0; overflow: hidden; color: var(--ds-text-secondary); font-family: var(--epub-serif, Georgia, serif); font-size: 13px; line-height: 1.4; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
+/* The shell's whiteboard chooser (ui/whiteboard-picker.tsx). */
+.whiteboard-picker:popover-open { display: flex; }
+.whiteboard-picker .ds-menu-select-option { width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
+.whiteboard-picker .ds-menu-select-option:focus-visible { outline: none; }
+.whiteboard-picker-heading { padding: 10px 13px 4px; color: var(--ds-text-secondary); font-size: 11px; }
+.whiteboard-picker-icon { display: inline-grid; place-items: center; flex-shrink: 0; width: 18px; height: 18px; color: var(--ds-text-secondary); }
+.whiteboard-picker-icon .whiteboard-emoji { font-size: 14px; line-height: 1; }
+.whiteboard-picker-open { flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--ds-accent); }
+.whiteboard-picker-divider { height: 1px; margin: 4px 6px; background: var(--ds-border); }

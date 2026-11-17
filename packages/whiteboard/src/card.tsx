@@ -1,4 +1,5 @@
 import type {IntegrationCardFrame, IntegrationCardRenderer} from '../../integrations/src/ui';
+import type {PlacedCard} from '../../integrations/src/card-drag';
 import {CardFrame} from './card-frame';
 import {MindmapGraphic} from './mindmap-graphic';
 import {layoutMindmap, parseMindmap} from './mindmap';
@@ -25,7 +26,8 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
   onMarkdownReady?: (controls: MarkdownControls | undefined) => void;
   selected?: boolean; onSelect?: (extend: boolean) => void;
   onMove?: (event: PointerEvent, origin: {x: number; y: number}) => void; onBounds?: (rect: Rect) => void;
-  onPatch?: (patch: CardPatch) => Promise<void>; onDelete?: () => void; onExpand?: () => void; report?: (error: unknown) => void}) {
+  onPatch?: (patch: CardPatch) => Promise<void>; onDelete?: () => void; onExpand?: () => void; report?: (error: unknown) => void;
+  onPlace?: (card: PlacedCard) => void}) {
   const [appName, setAppName] = createSignal('');
   let article!: HTMLElement;
   let previousActive = {browser: false, conversation: false};
@@ -95,7 +97,10 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
   const [draft, setDraft] = createSignal('');
   const [saving, setSaving] = createSignal(false);
   const [geometry, setGeometry] = createSignal<CardPatch>();
+  // Content-sized integration cards (IntegrationCardFrameProps.fitContent).
+  const [fitted, setFitted] = createSignal<number>();
   const IntegrationFrame: IntegrationCardFrame = frameProps => <CardFrame {...frameProps} readonly={props.readonly} fullscreen={props.fullscreen}
+    onContentHeight={height => setFitted(height + (article ? article.offsetHeight - article.clientHeight : 0))}
     onFullscreen={props.onFullscreen} onExitFullscreen={props.onExitFullscreen} onDelete={props.onDelete}/>;
   let cancelDrag: (() => void) | undefined;
   onCleanup(() => cancelDrag?.());
@@ -112,6 +117,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
   const displaySize = createMemo(() => {
     const current = card();
     if (current.kind === 'mindmap') return layoutMindmap(parseMindmap(current.content));
+    if (current.kind === 'integration' && fitted() && !props.fullscreen) return {width: current.width, height: fitted()!};
     if (props.card.kind !== 'image' || editing()) return {width: current.width, height: current.height};
     const width = Math.min(current.width, current.height * imageRatio());
     return {width, height: width / imageRatio()};
@@ -233,7 +239,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
     <Show when={props.card.kind === 'app'}><span class="wb-conversation-label" title={appName()}>{props.appIcon?.(props.card.content)}{appName() || 'App'}</span></Show>
     <div class="wb-card-content">
       <Show when={props.card.kind === 'integration'}><div class="wb-integration-content">
-        <Show when={props.integration} fallback={<p>Open this board in Hydra to view this integration.</p>}>{untrack(() => props.integration?.({card: () => props.card, readonly: props.readonly, save: content => props.onPatch?.({content}) || Promise.resolve(), Frame: IntegrationFrame}))}</Show>
+        <Show when={props.integration} fallback={<p>Open this board in Hydra to view this integration.</p>}>{untrack(() => props.integration?.({card: () => props.card, readonly: props.readonly, save: content => props.onPatch?.({content}) || Promise.resolve(), place: props.onPlace && (async card => props.onPlace!(card)), Frame: IntegrationFrame}))}</Show>
       </div></Show>
       <Show when={props.card.kind === 'app'}><Show when={!props.readonly && props.app} fallback={<div class="wb-conversation-placeholder">Open this app card in its Hydra profile.</div>}><div class="wb-app-content">{untrack(() => props.app?.({cardId: props.card.id, get url() {return props.card.content;}, onName: setAppName, onNavigate: content => {if (content !== props.card.content) void props.onPatch?.({content}).catch(props.report);}}))}</div></Show></Show>
       <Show when={props.card.kind === 'browser'}>

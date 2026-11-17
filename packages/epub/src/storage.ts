@@ -46,6 +46,13 @@ export async function listHighlights(bookId?: string): Promise<Highlight[]> {
     request.onsuccess = () => resolve((request.result as Highlight[]).sort((a, b) => a.created - b.created)); request.onerror = () => reject(request.error);
   });
 }
+export async function getHighlight(id: string): Promise<Highlight | undefined> {
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction('highlights').objectStore('highlights').get(id);
+    request.onsuccess = () => resolve(request.result as Highlight | undefined); request.onerror = () => reject(request.error);
+  });
+}
 async function writeHighlight(change: (store: IDBObjectStore) => void) {
   const db = await open();
   await new Promise<void>((resolve, reject) => {

@@ -14,6 +14,8 @@
 .wb-file { display: none; }
 .wb-viewport { flex: 1; min-height: 0; position: relative; overflow: hidden; overscroll-behavior: none; touch-action: none; background-image: radial-gradient(var(--wb-border) var(--wb-dot-radius, 1px), transparent var(--wb-dot-radius, 1px)); background-size: 22px 22px; cursor: default; }
 .wb-viewport:active { cursor: default; }
+/* An integration card being dragged over this board (integrations/src/card-drag.ts). */
+.wb-viewport[data-card-drop=over] { box-shadow: inset 0 0 0 2px var(--ds-accent, #7659e8); background-color: color-mix(in oklch, var(--ds-accent, #7659e8) 5%, var(--wb-bg)); }
 .wb-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .wb-welcome { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; text-align: center; padding: 40px; }
 .wb-welcome > span { color: var(--ds-accent, #7659e8); font-size: 10px; letter-spacing: 2px; }
@@ -125,6 +127,12 @@
 .wb-card-frame-default button[aria-label="Close fullscreen"] { width: auto; padding: 0 6px; }
 .wb-card-frame-body { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .wb-card-frame-toolbar { transition: none; } }
+/* Compact frames float their card actions over the content (integrations/src/ui.ts). */
+.wb-card-frame-compact > .wb-card-frame-toolbar { position: absolute; z-index: 2; top: 4px; right: 4px; height: 24px; padding: 0; border-radius: 6px; background: var(--wb-surface); }
+.wb-card-frame-compact .wb-card-frame-default button { width: 24px; height: 24px; }
+.wb-card-frame-fit { height: auto; }
+.wb-card-frame-fit > .wb-card-frame-body { flex: none; overflow: visible; }
+.wb-integration-card:has(.wb-card-frame-fit) > .wb-card-content { overflow: hidden; }
 
 .wb-selected { outline: 2px solid var(--ds-accent, #7659e8); outline-offset: 3px; }
 .wb-marquee { position: absolute; pointer-events: none; border: 1px solid var(--ds-accent, #7659e8); background: color-mix(in srgb, var(--ds-accent, #7659e8) 12%, transparent); z-index: 3; }

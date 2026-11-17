@@ -2,12 +2,13 @@ import {For, Show, createResource, createSignal, onCleanup, onMount} from 'solid
 import {Icon} from '../../browser/ui/design-system/icons';
 import {inspectBook} from './frame';
 import {HighlightsSection} from './highlights';
+import type {IntegrationHost} from '../../integrations/src/ui';
 import {bookUrl, highlightsUrl, libraryUrl} from './model';
 import {listBooks, saveBook} from './storage';
 
 type AgentImport = {id: string; name: string; size: number};
 type AgentChunk = {data: string; next: number; size: number};
-export function Library(props: {section: 'books' | 'highlights'; open: (url: string, title: string) => void; replace?: (url: string, title: string) => void; agentRequest?: <T>(path: string, body?: unknown) => Promise<T>}) {
+export function Library(props: {section: 'books' | 'highlights'; open: (url: string, title: string) => void; host?: IntegrationHost; replace?: (url: string, title: string) => void; agentRequest?: <T>(path: string, body?: unknown) => Promise<T>}) {
   const [books, {refetch}] = createResource(listBooks), [busy, setBusy] = createSignal(false), [error, setError] = createSignal('');
   const [dragging, setDragging] = createSignal(false);
   let dragDepth = 0, syncing = false;
@@ -60,7 +61,7 @@ export function Library(props: {section: 'books' | 'highlights'; open: (url: str
       <button role="tab" aria-selected={props.section === 'highlights'} onClick={() => props.replace?.(highlightsUrl, 'Highlights')}>Highlights</button>
     </nav>
     <Show when={error() || books.error}><p role="alert">{error() || String(books.error)}</p></Show>
-    <Show when={props.section === 'highlights'}><HighlightsSection open={props.open}/></Show>
+    <Show when={props.section === 'highlights'}><HighlightsSection open={props.open} host={props.host}/></Show>
     <Show when={props.section === 'books' && !books.loading} fallback={<Show when={props.section === 'books'}><p>Loading library…</p></Show>}>
       <div class="epub-shelf"><For each={books()} fallback={<div class="epub-library-empty"><span>▤</span><h2>Your next chapter starts here</h2><p>Import a DRM-free, reflowable EPUB to start reading.<br/>Your reading position is saved automatically.</p></div>}>{book =>
         <button class="epub-book" onClick={() => props.open(bookUrl(book.id), book.metadata.title)}>

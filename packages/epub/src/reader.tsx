@@ -1,19 +1,19 @@
 import {For, Show, createEffect, createResource, createSignal, createUniqueId, onCleanup, onMount} from 'solid-js';
 import {Icon, type IconName} from '../../browser/ui/design-system/icons';
-import type {IntegrationCardFrame} from '../../integrations/src/ui';
+import type {IntegrationCardFrame, IntegrationHost} from '../../integrations/src/ui';
 import {BookFrame} from './frame';
-import {HighlightList, jumpRequest, setJumpRequest} from './highlights';
-import {isLibraryUrl, libraryUrl, type Highlight, type HighlightDraft, type Location, type Passage} from './model';
-import {deleteHighlight, getBook, listHighlights, saveHighlight, saveProgress} from './storage';
+import {HighlightList, highlightCardItem, jumpRequest, setJumpRequest} from './highlights';
+import {isLibraryUrl, libraryUrl, passageCardSize, passageContent, type Highlight, type HighlightDraft, type Location} from './model';
+import {deleteHighlight, getBook, listHighlights, onHighlightsChanged, saveHighlight, saveProgress} from './storage';
 
-function Tool(props: {label: string; icon: IconName; onClick: () => void; disabled?: boolean; expanded?: boolean; reverse?: boolean}) {
+function Tool(props: {label: string; icon: IconName; onClick: () => void; disabled?: boolean; expanded?: boolean; reverse?: boolean; ref?: (element: HTMLButtonElement) => void}) {
   const id = createUniqueId();
-  return <span class="epub-tool"><button aria-label={props.label} aria-describedby={id} aria-expanded={props.expanded} disabled={props.disabled} onClick={props.onClick}>
+  return <span class="epub-tool"><button ref={element => props.ref?.(element)} aria-label={props.label} aria-describedby={id} aria-expanded={props.expanded} disabled={props.disabled} onClick={props.onClick}>
     <Icon name={props.icon} size={18} class={props.reverse ? 'epub-reverse' : ''}/>
   </button><span role="tooltip" id={id}>{props.label}</span></span>;
 }
 export function Reader(props: {bookId: string; initial?: Location; embedded?: boolean; onLocation?: (location: Location) => Promise<unknown>; open?: (url: string, title: string, matches?: (tabUrl: string) => boolean) => void;
-  boards?: () => {id: string; title: string}[]; place?: (passage: Passage, boardId: string) => Promise<void>; Frame?: IntegrationCardFrame}) {
+  host?: IntegrationHost; Frame?: IntegrationCardFrame}) {
   const [book] = createResource(() => props.bookId, getBook);
   const [toc, setToc] = createSignal(false), [placing, setPlacing] = createSignal(false), [error, setError] = createSignal('');
   const [location, setLocation] = createSignal<Location>(), [placed, setPlaced] = createSignal(false), [hot, setHot] = createSignal(false);
@@ -21,7 +21,10 @@ export function Reader(props: {bookId: string; initial?: Location; embedded?: bo
   const [intro, setIntro] = createSignal(true);
   const [panel, setPanel] = createSignal(false), [highlights, setHighlights] = createSignal<Highlight[]>([]), [ready, setReady] = createSignal(false);
   // Whiteboard passages stay read-only views; highlighting belongs to the reader tab.
-  onMount(() => {if (!props.embedded) listHighlights(props.bookId).then(setHighlights, cause => setError('Highlights could not be loaded: ' + String(cause)));});
+  const loadHighlights = () => listHighlights(props.bookId).then(setHighlights, cause => setError('Highlights could not be loaded: ' + String(cause)));
+  // Notes can also be edited from whiteboard highlight cards.
+  onMount(() => {if (!props.embedded) {void loadHighlights(); onCleanup(onHighlightsChanged(() => void loadHighlights()));}});
+  let placeButton: HTMLButtonElement | undefined;
   const keepHighlight = (value: Highlight) => {
     setHighlights(list => list.some(item => item.id === value.id) ? list.map(item => item.id === value.id ? value : item) : [...list, value]);
     void saveHighlight(value).catch(cause => setError('Highlight could not be saved: ' + String(cause)));
@@ -74,7 +77,7 @@ export function Reader(props: {bookId: string; initial?: Location; embedded?: bo
     if (intro() && introTimer === undefined) introTimer = setTimeout(() => setIntro(false), 2500);
     setLocation(value); setReady(true); if (returning) {returning = false; setReturnTo(undefined);}};
   async function place(boardId: string) {
-    try {await props.place?.({bookId: props.bookId, location: location()!}, boardId); setPlacing(false); setPlaced(true);}
+    try {await props.host?.placeCard(boardId, {content: passageContent({bookId: props.bookId, location: location()!}), ...passageCardSize}); setPlaced(true);}
     catch (cause) {setError(String(cause));}
   }
   const onKeyDown = (event: KeyboardEvent) => {
@@ -90,13 +93,14 @@ export function Reader(props: {bookId: string; initial?: Location; embedded?: bo
     <Show when={!book.error} fallback={<p role="alert">{String(book.error)}</p>}><Show when={book()} keyed fallback={<p>Opening book…</p>}>{value => {
       const title = () => <div class="epub-reader-title"><strong>{value.metadata.title}</strong><span>{value.metadata.toc.find(item => item.href.split('#')[0] === location()?.href)?.label || 'Book'}</span></div>;
       const contents = () => <>
-        <Show when={placing()}><div class="epub-placement"><span>Place passage on</span><For each={props.boards?.()}>{board => <button onClick={() => void place(board.id)}>{board.title}</button>}</For><button onClick={() => void place('')}>+ New whiteboard</button></div></Show>
+        <Show when={placing() && props.host && placeButton}>{(() => {const Picker = props.host!.BoardPicker; return <Picker label="Place passage on" anchor={placeButton!} onPick={id => void place(id)} onClose={() => setPlacing(false)}/>;})()}</Show>
         <Show when={error()}><p role="alert">{error()}</p></Show>
         <div class="epub-reading-area"><Show when={toc()}><aside class="epub-toc" aria-label="Table of contents"><h2>Contents</h2><For each={value.metadata.toc}>{item => <button onClick={() => navigate(item.href)}>{item.label}</button>}</For></aside></Show>
           <Show when={panel()}><aside class="epub-hl-pane" aria-label="Highlights"><header><h2>Highlights</h2><button aria-label="Close highlights" onClick={() => setPanel(false)}><Icon name="close" size={16}/></button></header>
-            <HighlightList highlights={highlights()} books={new Map([[value.id, value.metadata]])} scope="book" open={item => send({type: 'epub-go', location: item.location, highlight: item.id, preview: true})} save={keepHighlight} remove={removeHighlight}/>
+            <HighlightList host={props.host} report={cause => setError(String(cause))} highlights={highlights()} books={new Map([[value.id, value.metadata]])} scope="book" open={item => send({type: 'epub-go', location: item.location, highlight: item.id, preview: true})} save={keepHighlight} remove={removeHighlight}/>
           </aside></Show>
-          <BookFrame book={value} highlights={props.embedded ? undefined : highlights} saveHighlight={draftHighlight} deleteHighlight={removeHighlight} initial={props.initial || (props.embedded ? undefined : value.progress)} previewJumps={!props.embedded} embedded={props.embedded} explore={explore} readingPointer={at => {if (!props.embedded && at > topPointerAt) setHot(false);}}
+          <BookFrame book={value} cardDrag={props.embedded ? undefined : props.host?.cardDrag}
+            dragHighlight={id => {const item = highlights().find(entry => entry.id === id); return item && highlightCardItem(item, value.metadata.title);}} highlights={props.embedded ? undefined : highlights} saveHighlight={draftHighlight} deleteHighlight={removeHighlight} initial={props.initial || (props.embedded ? undefined : value.progress)} previewJumps={!props.embedded} embedded={props.embedded} explore={explore} readingPointer={at => {if (!props.embedded && at > topPointerAt) setHot(false);}}
             location={persist} displayed={displayed} controls={value => {send = value;}} error={setError}/>
         </div>
         <Show when={returnTo()}><div class="epub-resume" role="status"><span>Your reading place is saved</span><button disabled={saving()} onClick={resume}>Return to last location</button><button disabled={saving()} onClick={() => void continueHere()}>{saving() ? 'Saving…' : 'Continue reading here'}</button></div></Show>
@@ -116,7 +120,7 @@ export function Reader(props: {bookId: string; initial?: Location; embedded?: bo
           <Tool label="Highlights" icon="highlight" expanded={panel()} onClick={() => {setPanel(!panel()); setPlacing(false);}}/>
           <Tool label="Previous page" icon="chevron" reverse onClick={() => send({type: 'epub-step', direction: -1})}/>
           <Tool label="Next page" icon="chevron" onClick={() => send({type: 'epub-step', direction: 1})}/>
-          <Show when={props.place}><Tool label={placed() ? 'Placed on whiteboard' : 'Place on whiteboard'} icon={placed() ? 'check' : 'board-add'} disabled={!location()} expanded={placing()} onClick={() => {setPlacing(!placing()); setToc(false); setPanel(false);}}/></Show>
+          <Show when={props.host}><Tool ref={element => {placeButton = element;}} label={placed() ? 'Placed on whiteboard' : 'Place on whiteboard'} icon={placed() ? 'check' : 'board-add'} disabled={!location()} expanded={placing()} onClick={() => {setPlacing(!placing()); setToc(false); setPanel(false);}}/></Show>
         </header></div>
         {contents()}
       </>;

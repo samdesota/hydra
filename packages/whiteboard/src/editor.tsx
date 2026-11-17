@@ -1,5 +1,6 @@
 import {boardClipboardType, copyCards, readBoardClipboard, type BoardClipboard} from './clipboard';
 import type {IntegrationCardRenderer} from '../../integrations/src/ui';
+import type {CardDrag, PlacedCard} from '../../integrations/src/card-drag';
 import type {SpellingCheck, SpellingTarget} from './spelling';
 import {newMindmap} from './mindmap';
 import type {TableContext} from './markdown-table';
@@ -16,7 +17,7 @@ import {pointerDrag} from './pointer-drag';
 import {nativeTrackpad} from './trackpad';
 import {trackpadFingers} from './trackpad-mode';
 import {commandShield} from './command-shield';
-import {For, Show, batch, createEffect, createMemo, createSignal, onCleanup, type Accessor, type JSX} from 'solid-js';
+import {For, Show, batch, createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor, type JSX} from 'solid-js';
 import {BoardCard, type CardPatch} from './card';
 import {sampleCode, serializeBoard, type Asset, type Board, type Card} from './model';
 import type {Repository} from './repository';
@@ -33,6 +34,8 @@ type Placement = {x: number; y: number; width?: number; height?: number};
 export type CardContribution = {id: string; title: string; card: () => {kind: 'app'; content: string; width: number; height: number}};
 export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; resolveFile?: FileResolver; readFileRange?: FileRangeReader; fileUrl?: FileUrlResolver; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; chooseApp?: () => void; previewSource?: (code: string) => string;
   contributions?: () => CardContribution[]; onContribution?: (item: CardContribution, position: {x: number; y: number}) => void;
+  // Integration cards dragged from anywhere in the host, dropped at a board position.
+  cardDrag?: CardDrag; onPlaceCard?: (card: PlacedCard, position: {x: number; y: number}) => void;
   initialViewport?: Viewport; onViewportChange?: (viewport: Viewport) => void;
   onPasteSelection?: (value: BoardClipboard, position: {x: number; y: number}) => Promise<string[]>;
   onChange?: (change: Change) => Promise<void>;
@@ -242,6 +245,15 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   let dropEditor: MarkdownControls | undefined;
   const [menuPosition, setMenuPosition] = createSignal({x: 0, y: 0});
   const worldPoint = (event: MouseEvent) => {const r = viewport.getBoundingClientRect(); return {x: (event.clientX - r.left - pan().x) / zoom(), y: (event.clientY - r.top - pan().y) / zoom()};};
+  // The dropped card is centred under the pointer.
+  onMount(() => {
+    if (!props.cardDrag || props.readonly) return;
+    onCleanup(props.cardDrag.register({element: viewport, drop: (card, point) => {
+      if (fullscreen()) return;
+      const at = worldPoint(point as MouseEvent);
+      props.onPlaceCard?.(card, {x: Math.round(at.x - card.width / 2), y: Math.round(at.y - 24)});
+    }}));
+  });
   const center = () => ({x: (viewport.clientWidth / 2 - pan().x) / zoom() - 170, y: (viewport.clientHeight / 2 - pan().y) / zoom() - 140});
   const applyViewport = (view: Viewport) => batch(() => {setPan(view.pan); setZoom(view.zoom);});
   const backgroundGesture = (point: {x: number; y: number}) => {
@@ -413,7 +425,11 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
           }}
           onMove={(event, origin) => moveCards(event, selectedIds().includes(id) ? selectedIds() : [id], origin)}
           onBounds={rect => setBounds(previous => {const old = previous[id]; return old && old.x === rect.x && old.y === rect.y && old.width === rect.width && old.height === rect.height ? previous : {...previous, [id]: rect};})} board={props.board} resolveFile={props.resolveFile} zoom={zoom()} readonly={props.readonly} conversation={props.conversation} browser={props.browser} integration={props.integration} app={props.app} appIcon={props.appIcon} manageApp={props.manageApp} previewSource={props.previewSource}
-          onExpand={() => {imageTrigger = viewport.querySelector(`[data-card-id="${id}"] [aria-label="Expand image"]`); setExpanded(id);}} onPatch={patch => props.onPatch!(id, patch)} onDelete={() => props.onChange ? removeSelection(id) : props.onDelete?.(id)} report={props.report}/>}</For>
+          onExpand={() => {imageTrigger = viewport.querySelector(`[data-card-id="${id}"] [aria-label="Expand image"]`); setExpanded(id);}} onPatch={patch => props.onPatch!(id, patch)} onDelete={() => props.onChange ? removeSelection(id) : props.onDelete?.(id)} report={props.report}
+          onPlace={props.onPlaceCard && !props.readonly ? card => {
+            const source = props.board.cards.find(item => item.id === id); if (!source) return;
+            props.onPlaceCard!(card, {x: source.x + source.width + 40, y: source.y});
+          } : undefined}/>}</For>
         <Show when={extractedImage()}>{card => <div class="wb-placement" style={{left: `${card().x}px`, top: `${card().y}px`, width: `${card().width}px`, height: `${card().height}px`}}><FileImage asset={props.board.assets.find(asset => asset.id === card().assetId)} resolveFile={props.resolveFile} alt={card().content}/></div>}</Show>
         <Show when={marquee()}>{rect => <div class="wb-marquee" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
         <Show when={placement()}>{rect => <div class="wb-placement" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
@@ -447,7 +463,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   </section></WhiteboardLinks>;
 }
 
-export function WhiteboardEditor(props: {id: string; repository: Repository; checkSpelling?: SpellingCheck; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; chooseApp?: () => void; previewSource?: (code: string) => string; openLink?: (url: string) => void; contributions?: () => CardContribution[]}) {
+export function WhiteboardEditor(props: {id: string; repository: Repository; checkSpelling?: SpellingCheck; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; chooseApp?: () => void; previewSource?: (code: string) => string; openLink?: (url: string) => void; contributions?: () => CardContribution[]; cardDrag?: CardDrag}) {
   const [revision, setRevision] = createSignal(0);
   const [pending, setPending] = createSignal(0);
   const [error, setError] = createSignal('');
@@ -486,7 +502,8 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; che
     } catch (cause) { report(cause); }
   }
   return <><Show when={board()} fallback={<div class="wb-missing">{storageError() || 'This whiteboard could not be found.'}<Show when={storageError()}><button onClick={() => {void props.repository.refresh().catch(report);}}>Retry storage connection</button></Show></div>}>{value =>
-    <Whiteboard chooseApp={props.chooseApp} contributions={props.contributions} onContribution={(item, position) => {void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), ...item.card(), ...position}}).catch(() => {});}} checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} readFileRange={(assetId, offset, length) => props.repository.readFileRange(props.id, assetId, offset, length)} fileUrl={props.repository.native ? assetId => props.repository.fileUrl(props.id, assetId) : undefined} conversation={props.conversation} browser={props.browser} integration={props.integration} app={props.app} appIcon={props.appIcon} manageApp={props.manageApp} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} uploadImage={upload} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
+    <Whiteboard chooseApp={props.chooseApp} contributions={props.contributions} cardDrag={props.cardDrag}
+      onPlaceCard={(card, position) => {void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), kind: 'integration', content: card.content, width: card.width, height: card.height, ...position}}).catch(() => {});}} onContribution={(item, position) => {void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), ...item.card(), ...position}}).catch(() => {});}} checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} readFileRange={(assetId, offset, length) => props.repository.readFileRange(props.id, assetId, offset, length)} fileUrl={props.repository.native ? assetId => props.repository.fileUrl(props.id, assetId) : undefined} conversation={props.conversation} browser={props.browser} integration={props.integration} app={props.app} appIcon={props.appIcon} manageApp={props.manageApp} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} uploadImage={upload} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
       onPasteSelection={async (value, position) => {
         setError(''); setPending(count => count + 1);
         try {return await props.repository.pasteSelection(props.id, value, position);}

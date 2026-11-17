@@ -7,7 +7,9 @@ import {createTabAttention} from './tab-attention';
 import {createAgentActivity} from './agent-activity';
 import {createIntegrationViews} from './integrations';
 import {matchIntegrationTab} from '../../integrations/src/bundled';
-import {passageContent} from '../../epub/src/model';
+import {createCardDrag, type PlacedCard} from '../../integrations/src/card-drag';
+import type {IntegrationHost} from '../../integrations/src/ui';
+import {WhiteboardPicker} from './whiteboard-picker';
 import {AppFrame, type AppEvents, type AppFrameControl} from '../../app-kit/src/frame';
 import {appIdFromUrl, appUrl, parseAppUrl} from '../../app-kit/src/tabs';
 import {contributionRouteFor} from '../../app-kit/src/protocol';
@@ -352,6 +354,23 @@ async function start() {
       const url = tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '';
       return matchIntegrationTab(url) ? url : '';
     };
+    // Whiteboard services shared by every integration (integrations/src/ui.ts).
+    const cardDrag = createCardDrag({layer: () => mount});
+    const boardChoices = () => {
+      boardRevision();
+      const state = repository.snapshot(), open = new Set(state.tabs.filter(tab => tab.workspaceId === selection().workspaceId).map(tab => boardIdFromUrl(tab.url)));
+      return whiteboards.snapshot().map(board => ({id: board.id, title: board.title, open: open.has(board.id)}));
+    };
+    async function placeCard(boardId: string, card: PlacedCard) {
+      const id = boardId || crypto.randomUUID();
+      if (!boardId) await whiteboards.change({type: 'create', id});
+      const existing = whiteboards.get(id)?.cards || [];
+      await whiteboards.change({type: 'putCard', id, card: {id: crypto.randomUUID(), kind: 'integration', content: card.content, width: card.width, height: card.height,
+        x: existing.length ? Math.max(...existing.map(card => card.x + card.width)) + 40 : 60, y: 60}});
+      if (!repository.snapshot().tabs.some(tab => tab.url === boardUrl(id))) await controller.createTab(boardUrl(id), whiteboards.title(id) || 'Whiteboard', null, {permanent: !boardId});
+    }
+    const integrationHost: IntegrationHost = {cardDrag, boards: boardChoices, placeCard,
+      BoardPicker: props => <WhiteboardPicker {...props} boards={boardChoices()}/>};
     const makeIntegrationViews = (source: () => string, replace?: (url: string, title: string) => unknown) => createIntegrationViews({
       agentRequest: agentApi,
       replace: (url, title) => act(() => replace ? replace(url, title) : controller.replaceInternalUrl(source(), url, title)),
@@ -359,17 +378,9 @@ async function start() {
         const existing = repository.snapshot().tabs.find(tab => matches(tab.url));
         if (existing) await controller.selectTab(existing.id); else await controller.createTab(url, title, source());
       }),
-      boards: () => {boardRevision(); return whiteboards.snapshot().map(board => ({id: board.id, title: board.title}));},
-      place: async (passage, boardId) => {
-        const id = boardId || crypto.randomUUID();
-        if (!boardId) await whiteboards.change({type: 'create', id});
-        const existing = whiteboards.get(id)?.cards || [];
-        await whiteboards.change({type: 'putCard', id, card: {id: crypto.randomUUID(), kind: 'integration', content: passageContent(passage),
-          x: existing.length ? Math.max(...existing.map(card => card.x + card.width)) + 40 : 60, y: 60, width: 640, height: 640}});
-        if (!repository.snapshot().tabs.some(tab => tab.url === boardUrl(id))) await controller.createTab(boardUrl(id), whiteboards.title(id) || 'Whiteboard', null, {permanent: !boardId});
-      },
+      host: integrationHost,
       agent: id => <div class="agent-host"><AgentView openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={id} open={id => act(() => openAgent(id))} title={title => act(async () => {await Promise.all(repository.snapshot().tabs.filter(tab => agentIdFromUrl(tab.url) === id).map(tab => controller.renameTab(tab.id, title)));})}/></div>,
-      whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor contributions={cardContributions} manageApp={manageApp} appIcon={url => <TabIcon url={url}/>} chooseApp={() => {setManageAppId(''); setAppsOpen(true);}} app={props => keptApp(appCardKey(props.cardId, props.url), {id: appIdFromUrl(props.url)!, get route() {return parseAppUrl(props.url)?.route;}, onName: props.onName,
+      whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor cardDrag={cardDrag} contributions={cardContributions} manageApp={manageApp} appIcon={url => <TabIcon url={url}/>} chooseApp={() => {setManageAppId(''); setAppsOpen(true);}} app={props => keptApp(appCardKey(props.cardId, props.url), {id: appIdFromUrl(props.url)!, get route() {return parseAppUrl(props.url)?.route;}, onName: props.onName,
         onRoute: route => props.onNavigate(appUrl(appIdFromUrl(props.url)!, route)), openLink: url => act(() => controller.createTab(url, 'New tab', source()))})} checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
         ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <AgentView openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={card.sessionId!} whiteboard={{boardId, cardId: card.id}} beforeSend={() => whiteboards.flush()} open={id => act(() => openAgent(id))} title={title => {if (whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>,
     });

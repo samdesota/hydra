@@ -124,10 +124,11 @@ try {
   await start();
   await cdp.send('Runtime.enable', {}, shell);
   await check('launcher opens library and imports a compressed EPUB', async () => {
-    await click('.new-tab');
+    // The first input right after startup can be dropped headlessly; retry until the launcher opens.
+    await until('new tab launcher', async () => {if (!await cdp.evaluate(shell, `!!${element('.new-tab-popup')}`)) await click('.new-tab'); return cdp.evaluate(shell, `!!${element('.new-tab-popup')}`);});
     await until('library launcher', () => cdp.evaluate(shell, `Array.from(${root}.querySelectorAll('.launcher-result')).some(b=>b.textContent.includes('Library'))`));
     await until('launcher settled', () => cdp.evaluate(shell, `!${root}.textContent.includes('Loading models…') && ${element('.launcher-results')}.getAttribute('aria-busy') === 'false'`));
-    await click('#launcher-option-1');
+    await click('#' + await cdp.evaluate(shell, `Array.from(${root}.querySelectorAll('.launcher-result')).find(b=>b.textContent.includes('Library')).id`));
     await until('library', () => cdp.evaluate(shell, `!!${element('.epub-library')}`));
     await screenshot('library-empty');
     const libraryPoint = await point('.epub-library');
@@ -266,7 +267,9 @@ try {
   });
   await check('whiteboard navigation is isolated from main progress', async () => {
     await click('[aria-label="Place on whiteboard"]');
-    await click('.epub-placement button:last-child');
+    await until('whiteboard picker', () => cdp.evaluate(shell, `${element('.whiteboard-picker')}?.matches(':popover-open')`));
+    await screenshot('reader-whiteboard-picker');
+    await click('.whiteboard-picker [role=menuitem]:not([data-board-id])');
     await until('whiteboard reader', () => cdp.evaluate(shell, `!!${element('.wb-integration-content iframe')}`)); await readerReady();
     boardId = (await board()).id;
     assert.equal(JSON.parse((await board()).cards[0].content).data.location.href, 'EPUB/chapter1.xhtml');
@@ -334,8 +337,8 @@ try {
     await readerReady();
     assert.equal(await cdp.evaluate(shell, `${element('.epub-reader-title > span')}.textContent`), 'A map of small things');
     assert.deepEqual((await books())[0].progress, mainPosition);
-    const target = (await cdp.send('Target.getTargets')).targetInfos.find(t=>t.url.startsWith('chrome-untrusted://hydra-whiteboard-preview'));
-    const frame = await cdp.attach(target.targetId);
+    // The board's passage card is also a reader frame; target the tab's own reader.
+    const frame = await readerFrame();
     await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'End', code:'End', windowsVirtualKeyCode:35}, frame);
     await cdp.send('Input.dispatchKeyEvent', {type:'keyUp', key:'End', code:'End', windowsVirtualKeyCode:35}, frame);
     await until('reading up to the link saved', async () => (await books())[0].progress.element > mainPosition.element);
@@ -464,6 +467,97 @@ try {
     await readerReady();
     frame = await readerFrame();
     await until('reopened book paints highlights', () => cdp.evaluate(frame, `CSS.highlights.has('hl-blue') && CSS.highlights.has('hl-pink')`));
+  });
+  await check('highlights become whiteboard cards by drag, button and book links', async () => {
+    const tabs = () => cdp.evaluate(shell, 'hydra.database.snapshot().tabs');
+    const readerTab = (await tabs()).find(tab => tab.url === `hydra-books://${bookId}`);
+    // A board without a tab, then the open board shown beside the book.
+    const archiveId = await cdp.evaluate(shell, `(async()=>{const id=crypto.randomUUID();for (const input of [{type:'create',id},{type:'rename',id,title:'Archive'}]) await hydra.whiteboards.client.dispatch('change',input);return id;})()`);
+    const notesId = await cdp.evaluate(shell, `(async()=>{const id=crypto.randomUUID();for (const input of [{type:'create',id},{type:'rename',id,title:'CTBD Notes'},{type:'setEmoji',id,emoji:'🏃'}]) await hydra.whiteboards.client.dispatch('change',input);return id;})()`);
+    await cdp.evaluate(shell, `hydra.workspaces.openInPane('hydra-whiteboard://${notesId}', 'CTBD Notes', ${JSON.stringify(readerTab.id)}, 'right')`);
+    await until('book beside whiteboard', () => cdp.evaluate(shell, `!!${element('.whiteboard-host .wb-viewport')} && !!${element('.epub-reading-area iframe')}`));
+    await readerReady();
+    const notes = () => cdp.evaluate(shell, `hydra.whiteboards.snapshot().find(board => board.id === ${JSON.stringify(notesId)})`);
+    const cardData = card => JSON.parse(card.content);
+    let frame = await readerFrame();
+    await until('first page with highlight', async () => {
+      for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', {type, key:'Home', code:'Home', windowsVirtualKeyCode:36}, frame);
+      await cdp.evaluate(frame, `new Promise(r => setTimeout(() => r(true), 150))`);
+      return cdp.evaluate(frame, `document.body.dataset.page === "1" && [...(CSS.highlights.get('hl-blue') || [])].some(range => range.getClientRects().length)`);
+    });
+    const [blue, pink] = await storedHighlights();
+    const boardPoint = async (dx = 0, dy = 0) => {const p = await point('.whiteboard-host .wb-viewport'); return {x: p.x + dx, y: p.y + dy};};
+    // Real pointer input from the shell: pressing a highlight in the sandboxed page drags it out.
+    const frameRect = await cdp.evaluate(shell, `(() => {const r=${element('.epub-reading-area iframe')}.getBoundingClientRect(); return {x:r.x,y:r.y};})()`);
+    const mark = await cdp.evaluate(frame, `(() => {const r=[...CSS.highlights.get('hl-blue')][0].getClientRects()[0]; return {x:r.x+Math.min(30,r.width/2),y:r.y+r.height/2};})()`);
+    const from = {x: frameRect.x + mark.x, y: frameRect.y + mark.y}, to = await boardPoint(-60, -120);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...from}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mousePressed', button:'left', buttons:1, clickCount:1, ...from}, shell);
+    for (const step of [0.05, 0.3, 0.6, 0.9, 1]) await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', button:'left', buttons:1, x: from.x + (to.x - from.x) * step, y: from.y + (to.y - from.y) * step}, shell);
+    await until('drop target highlighted', () => cdp.evaluate(shell, `${element('.whiteboard-host .wb-viewport')}.dataset.cardDrop === 'over' && !!${element('.card-drag-ghost')}`));
+    await screenshot('highlight-drag-from-book');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased', button:'left', clickCount:1, ...to}, shell);
+    await until('highlight card dropped', async () => (await notes()).cards.length === 1);
+    let card = (await notes()).cards[0];
+    assert.equal(card.kind, 'integration');
+    assert.deepEqual(cardData(card), {integrationId: 'hydra.epub', kind: 'highlight', version: 1, data: {bookId, highlightId: blue.id, text: blue.text, color: blue.color, location: blue.location}});
+    const dropped = await until('dropped card rendered', () => cdp.evaluate(shell, `(() => {const r=${root}.querySelector('[data-card-id="${card.id}"]')?.getBoundingClientRect(); return r && {x:r.x+r.width/2, top:r.y};})()`));
+    assert.ok(Math.abs(dropped.x - to.x) < 4 && dropped.top < to.y, 'the card is centred under the drop point');
+    assert.equal(await cdp.evaluate(frame, `!document.querySelector('.hl-popover')`), true, 'a drag does not open the highlight popover');
+    await until('highlight card shows text and note', () => cdp.evaluate(shell, `${element('.epub-hl-card blockquote p')}?.textContent === ${JSON.stringify(blue.text)} && ${element('.epub-hl-card .epub-hl-note')}.value === ${JSON.stringify(blue.note)}`));
+    // Compact: no fullscreen action, and the card is exactly as tall as its quote and note.
+    const fit = await until('card fits its content', () => cdp.evaluate(shell, `(() => {const card=${root}.querySelector('[data-card-id="${card.id}"]'), frame=card.querySelector('.wb-card-frame'); return Math.abs(card.clientHeight - frame.offsetHeight) <= 1 && {card: card.offsetHeight, fullscreen: !!card.querySelector('[aria-label="Fullscreen pane"]')};})()`));
+    assert.equal(fit.fullscreen, false); assert.ok(fit.card < 200, `compact card height ${fit.card}`);
+    await screenshot('highlight-card');
+    // The note is the highlight's own note: editing it on the board updates the book.
+    await fill('.epub-hl-card .epub-hl-note', 'Edited on the board');
+    await until('card note saved to the highlight', async () => (await storedHighlights())[0].note === 'Edited on the board');
+    // Drag an entry from the in-book highlights pane.
+    await click('[aria-label="Highlights"]');
+    await until('in-book pane', () => cdp.evaluate(shell, `${root}.querySelectorAll('.epub-hl-pane .epub-hl').length === 2`));
+    await until('pane reflects the board note', () => cdp.evaluate(shell, `[...${root}.querySelectorAll('.epub-hl-pane .epub-hl-note')].some(note => note.value === 'Edited on the board')`));
+    const entry = await cdp.evaluate(shell, `(() => {const n=[...${root}.querySelectorAll('.epub-hl-pane .epub-hl')].find(n => n.querySelector('.epub-hl-quote').textContent === ${JSON.stringify(pink.text)}).querySelector('.epub-hl-quote'); const r=n.getBoundingClientRect(); return {x:r.x+20,y:r.y+r.height/2};})()`);
+    const target = await boardPoint(-60, 160);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...entry}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mousePressed', button:'left', buttons:1, clickCount:1, ...entry}, shell);
+    for (const step of [0.05, 0.4, 0.8, 1]) await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', button:'left', buttons:1, x: entry.x + (target.x - entry.x) * step, y: entry.y + (target.y - entry.y) * step}, shell);
+    await screenshot('highlight-drag-from-pane');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased', button:'left', clickCount:1, ...target}, shell);
+    await until('pane highlight dropped', async () => (await notes()).cards.length === 2);
+    assert.equal(cardData((await notes()).cards[1]).data.highlightId, pink.id);
+    // "Add to whiteboard" lists open whiteboards first, each with its icon.
+    await click('.epub-hl-pane .epub-hl .epub-hl-board');
+    await until('add to whiteboard picker', () => cdp.evaluate(shell, `${element('.whiteboard-picker')}?.matches(':popover-open')`));
+    const rows = await cdp.evaluate(shell, `[...${root}.querySelectorAll('.whiteboard-picker [role=menuitem]')].map(row => ({id: row.dataset.boardId || '', title: row.textContent.trim(), open: !!row.querySelector('.whiteboard-picker-open'), emoji: row.querySelector('.whiteboard-emoji')?.textContent || '', icon: !!row.querySelector('.whiteboard-picker-icon svg, .whiteboard-picker-icon .whiteboard-emoji')}))`);
+    assert.deepEqual(rows.map(row => row.open), [true, true, false, false], 'open whiteboards come first, then the rest, then New whiteboard');
+    assert.ok(rows.every(row => row.icon), 'every row has an icon');
+    assert.equal(rows.find(row => row.id === notesId).emoji, '🏃');
+    assert.equal(rows[2].id, archiveId); assert.equal(rows[3].title, 'New whiteboard');
+    await screenshot('highlight-add-to-whiteboard-picker');
+    await click(`.whiteboard-picker [data-board-id="${notesId}"]`);
+    await until('button placed a card', async () => (await notes()).cards.length === 3);
+    await click('[aria-label="Close highlights"]');
+    // Both book-link options open the book at the highlight.
+    await click('.epub-hl-card .epub-hl-card-link');
+    await until('book link menu', () => cdp.evaluate(shell, `${element('.epub-hl-card-menu')}?.matches(':popover-open')`));
+    await screenshot('highlight-card-book-menu');
+    await click('.epub-hl-card-menu [role=menuitem]:first-child');
+    await until('opened as a passage card', async () => (await notes()).cards.some(card => !cardData(card).kind && cardData(card).data.location?.href === blue.location.href));
+    const passage = (await notes()).cards.find(card => !cardData(card).kind);
+    assert.deepEqual(cardData(passage).data, {bookId, location: blue.location});
+    await chapter(2);
+    await until('reader moved away', () => cdp.evaluate(shell, `${element('.epub-reader:not(.epub-embedded) .epub-reader-title > span')}.textContent === 'Returning home'`));
+    await click('.epub-hl-card .epub-hl-card-link');
+    await until('book link menu again', () => cdp.evaluate(shell, `${element('.epub-hl-card-menu')}?.matches(':popover-open')`));
+    await click('.epub-hl-card-menu [role=menuitem]:last-child');
+    await until('reader jumped to the highlight', () => cdp.evaluate(shell, `${element('.epub-reader:not(.epub-embedded) .epub-reader-title > span')}.textContent === 'The quiet shore'`));
+    frame = await readerFrame();
+    await until('highlight visible after jump', () => cdp.evaluate(frame, `[...(CSS.highlights.get('hl-blue') || [])].some(range => [...range.getClientRects()].some(r => r.right > 0 && r.left < innerWidth))`));
+    await screenshot('highlight-card-open-tab');
+    // Leave the note as the restart check expects it.
+    await cdp.evaluate(shell, `hydra.workspaces.selectTab(${JSON.stringify(readerTab.id)})`);
+    await fill('.epub-hl-card .epub-hl-note', blue.note);
+    await until('note restored', async () => (await storedHighlights())[0].note === blue.note);
   });
   await check('highlights survive restart and can be cleared', async () => {
     await stop(); await start();

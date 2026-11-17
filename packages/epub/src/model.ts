@@ -32,6 +32,18 @@ export type Highlight = z.infer<typeof highlightSchema>;
 export type Metadata = {title: string; author: string; cover?: string; toc: {label: string; href: string}[]; spine: string[]};
 export type Book = {id: string; metadata: Metadata; file: Blob; added: number; progress?: Location};
 export const passageContent = (passage: Passage) => JSON.stringify({integrationId: epubManifest.id, version: 1, data: passageSchema.parse(passage)});
+export const passageCardSize = {width: 640, height: 640};
+// A highlight card keeps a copy of the quoted text so it stays readable if the
+// book or highlight is removed; the note is always read from the highlight.
+export const highlightCardSchema = z.object({
+  bookId: z.string().regex(/^[a-f0-9]{64}$/), highlightId: highlightDraftSchema.shape.id,
+  text: highlightDraftSchema.shape.text, color: z.enum(highlightColors), location: locationSchema,
+}).strict();
+export type HighlightCard = z.infer<typeof highlightCardSchema>;
+// Height is a fallback: the card sizes itself to its quote and note.
+export const highlightCardSize = {width: 340, height: 160};
+export const highlightCardContent = (highlight: Highlight) => JSON.stringify({integrationId: epubManifest.id, kind: 'highlight', version: 1,
+  data: highlightCardSchema.parse({bookId: highlight.bookId, highlightId: highlight.id, text: highlight.text, color: highlight.color, location: highlight.location})});
 export function chapterLabel(metadata: Metadata | undefined, href: string) {
   const base = href.split('#')[0];
   const entry = metadata?.toc.find(item => item.href.split('#')[0] === base);

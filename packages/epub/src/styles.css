@@ -104,3 +104,29 @@
 .wb-integration-content { height: 100%; overflow: hidden; }
 .wb-integration-card .wb-card-content { flex: 1; min-height: 0; overflow: hidden; padding: 0; }
 .wb-integration-card { display: flex; flex-direction: column; }
+/* A highlight placed on a whiteboard (highlight-card.tsx): the quote, then its note. */
+.epub-hl-card { --hl-yellow: oklch(.86 .15 95); --hl-green: oklch(.8 .14 145); --hl-blue: oklch(.75 .11 235); --hl-pink: oklch(.76 .13 0); --hl-purple: oklch(.72 .12 300); --hl-bar: var(--hl-yellow); --hl-border: var(--wb-border, var(--ds-border));
+  display: flex; flex-direction: column; gap: 6px; padding: 8px; color: var(--wb-text, var(--ds-text)); }
+.epub-hl-card[data-color="green"] { --hl-bar: var(--hl-green); } .epub-hl-card[data-color="blue"] { --hl-bar: var(--hl-blue); }
+.epub-hl-card[data-color="pink"] { --hl-bar: var(--hl-pink); } .epub-hl-card[data-color="purple"] { --hl-bar: var(--hl-purple); }
+.epub-hl-card blockquote { margin: 0; padding: 8px 10px 6px 12px; border-left: 3px solid var(--hl-bar); border-radius: 3px 8px 8px 3px; background: color-mix(in oklch, var(--hl-bar) 12%, transparent); cursor: grab; }
+.epub-hl-card blockquote p { margin: 0; font: 15px/1.5 Georgia, serif; overflow-wrap: anywhere; white-space: pre-wrap; }
+.wb .epub-hl-card .epub-hl-card-link { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; margin: 4px 0 0 -6px; padding: 2px 6px; border-radius: 5px; color: var(--wb-muted, var(--ds-text-muted)); font-size: 11px; cursor: pointer; }
+.wb .epub-hl-card .epub-hl-card-link:hover { color: var(--wb-text, var(--ds-text)); }
+.epub-hl-card-link > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.epub-hl-card-link svg { flex-shrink: 0; }
+.epub-hl-card-caret { transform: rotate(90deg); opacity: .7; }
+.epub-hl-card .epub-hl-note { width: 100%; margin: 0; }
+.epub-hl-card .epub-hl-note:hover, .epub-hl-card .epub-hl-note:focus { border-color: var(--hl-border); }
+.epub-hl-card-missing { margin: 0; padding: 0 4px; color: var(--wb-muted, var(--ds-text-muted)); font-size: 12px; }
+.epub-hl-card-menu { position: fixed; inset: auto; margin: 0; padding: 4px; min-width: 180px; color: var(--ds-text); background: var(--ds-surface-raised); border: 1px solid var(--ds-border); border-radius: 9px; box-shadow: var(--ds-shadow-lg); font-size: 12px; }
+.epub-hl-card-menu:popover-open { display: flex; flex-direction: column; }
+.epub-hl-card-menu button { display: flex; align-items: center; gap: 8px; padding: 8px 9px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.epub-hl-card-menu button:hover, .epub-hl-card-menu button:focus-visible { background: var(--ds-accent-soft); color: var(--ds-accent-text); outline: none; }
+/* Highlights list: dragging and "Add to whiteboard". */
+.epub-hl[data-draggable] { cursor: grab; touch-action: none; }
+.epub-hl-actions { display: flex; align-items: center; gap: 2px; }
+.epub-hl-list .epub-hl-board { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 5px; background: none; color: var(--hl-muted); cursor: pointer; opacity: 0; }
+.epub-hl:hover .epub-hl-board, .epub-hl-board:focus-visible, .epub-hl-board[aria-expanded="true"] { opacity: 1; }
+.epub-hl-list .epub-hl-board:hover, .epub-hl-list .epub-hl-remove:hover { background: color-mix(in oklch, currentColor 8%, transparent); color: inherit; }
+@media(hover:none) { .epub-hl-board { opacity: 1; } }

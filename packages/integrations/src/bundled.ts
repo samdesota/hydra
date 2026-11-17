@@ -1,12 +1,13 @@
-import {createIntegrationRegistry, defineIntegration, parseIntegrationCard, type IntegrationLauncherProvider, type IntegrationManifest} from './registry.ts';
-import {epubManifest, bookRoute, bookUrl, highlightsUrl, libraryUrl, passageSchema} from '../../epub/src/model.ts';
+import {createIntegrationRegistry, defineIntegration, integrationCardKind, parseIntegrationCard, type IntegrationCardDefinition, type IntegrationLauncherProvider, type IntegrationManifest} from './registry.ts';
+import {epubManifest, bookRoute, bookUrl, highlightCardSchema, highlightCardSize, highlightsUrl, libraryUrl, passageCardSize, passageSchema} from '../../epub/src/model.ts';
 import {listBooks} from '../../epub/src/storage.ts';
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 export type BundledIntegration = {
   manifest: IntegrationManifest;
   tab?: {match: (url: string) => string | undefined};
   launcher?: IntegrationLauncherProvider;
-  card?: {version: number; validate: (data: unknown) => unknown};
+  // Card kinds this integration places on whiteboards, keyed by kind.
+  cards?: Record<string, IntegrationCardDefinition>;
 };
 export const bundledIntegrations = createIntegrationRegistry<BundledIntegration>([
   {manifest: defineIntegration({id: 'hydra.whiteboard', version: '1.0.0', apiVersion: 1, name: 'Whiteboard', capabilities: ['Canvas tabs']}),
@@ -26,15 +27,23 @@ export const bundledIntegrations = createIntegrationRegistry<BundledIntegration>
       detail: book.metadata.author ? `${book.metadata.author} · EPUB book` : 'EPUB book',
     }))];
   }},
-    card: {version: 1, validate: (data: unknown) => passageSchema.parse(data)}},
+    cards: {
+      default: {version: 1, validate: (data: unknown) => passageSchema.parse(data), ...passageCardSize},
+      highlight: {version: 1, validate: (data: unknown) => highlightCardSchema.parse(data), ...highlightCardSize},
+    }},
 ]);
 export function matchIntegrationTab(url: string) {
   for (const integration of bundledIntegrations.all()) {const route = integration.tab?.match(url); if (route) return {integration, route};}
 }
+/** The registered definition for a card's integration and kind, if this build supports it. */
+export function integrationCardDefinition(value: {integrationId: string; kind?: string}) {
+  const cards = bundledIntegrations.get(value.integrationId)?.cards ?? {}, kind = integrationCardKind(value);
+  return Object.hasOwn(cards, kind) ? cards[kind] : undefined;
+}
 export function validateIntegrationCard(content: string) {
-  const value = parseIntegrationCard(content), integration = bundledIntegrations.get(value.integrationId);
-  // Preserve unavailable/future integrations for a readable fallback, without
-  // executing their content or discarding persisted cards on another version.
-  if (integration?.card && integration.card.version === value.version) integration.card.validate(value.data);
+  const value = parseIntegrationCard(content), definition = integrationCardDefinition(value);
+  // Preserve unavailable/future integrations and kinds for a readable fallback,
+  // without executing their content or discarding persisted cards on another version.
+  if (definition && definition.version === value.version) definition.validate(value.data);
   return value;
 }

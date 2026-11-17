@@ -55,8 +55,20 @@ export function integrationToolContext(contexts: ToolContext[]): ToolContext {
     return owner.call(name, input);
   }};
 }
+// One integration can own several kinds of card (for example a book passage
+// and a book highlight). Cards saved before kinds existed use `defaultCardKind`.
+export const cardKindSchema = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
+export const defaultCardKind = 'default';
 export const integrationCardSchema = z.object({
-  integrationId: manifestSchema.shape.id, version: z.number().int().positive(), data: z.record(z.string(), z.unknown()),
+  integrationId: manifestSchema.shape.id, kind: cardKindSchema.optional(), version: z.number().int().positive(), data: z.record(z.string(), z.unknown()),
 }).strict();
 export type IntegrationCard = z.infer<typeof integrationCardSchema>;
 export function parseIntegrationCard(content: string) {return integrationCardSchema.parse(JSON.parse(content));}
+export const integrationCardKind = (card: {kind?: string}) => card.kind ?? defaultCardKind;
+/** Serializes card content; the default kind is omitted so older builds can still read it. */
+export function integrationCardContent(card: IntegrationCard) {
+  const {kind, ...rest} = integrationCardSchema.parse(card);
+  return JSON.stringify(kind && kind !== defaultCardKind ? {integrationId: rest.integrationId, kind, version: rest.version, data: rest.data} : rest);
+}
+// A card kind's contract: its payload version, validation and default size.
+export type IntegrationCardDefinition = {version: number; validate: (data: unknown) => unknown; width: number; height: number};

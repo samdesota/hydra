@@ -642,7 +642,7 @@ async function start() {
         const views = makeIntegrationViews(() => tabId);
         const internal = () => row() && (matchIntegrationTab(row()!.url) || appIdFromUrl(row()!.url));
         const index = () => visibleIds().indexOf(tabId);
-        return <Show when={internal()}><div class="pane-internal" style={{left: `calc(var(--hydra-sidebar) + (100% - var(--hydra-sidebar)) * ${paneOffsets(contentFractions())[index()] ?? 0})`, width: `calc((100% - var(--hydra-sidebar)) * ${contentFractions()[index()] ?? 0})`}}
+        return <Show when={internal()}><div class="pane-internal" classList={{'pane-follows': index() > 0}} style={{left: `calc(var(--hydra-sidebar) + (100% - var(--hydra-sidebar)) * ${paneOffsets(contentFractions())[index()] ?? 0})`, width: `calc((100% - var(--hydra-sidebar)) * ${contentFractions()[index()] ?? 0})`}}
           ref={element => element.addEventListener('pointerdown', () => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}, true)} onFocusIn={() => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}}>
           <Show when={row() && matchIntegrationTab(row()!.url) && row()!.url} keyed>{url => <div classList={{"integration-host": !boardIdFromUrl(url) && !agentIdFromUrl(url)}}>{views.tab(url)}</div>}</Show>
           <Show when={appTab(tabId)?.id} keyed>{id => <div class="app-host"><Show when={browserControl.get(tabId)}>{control => <div class="app-agent-control"><AgentControlPill control={control()} stop={() => act(() => browserControl.release(tabId))}/></div>}</Show><div class="app-view">{keptApp(appTabKey(tabId, id), appTabProps(tabId, id))}</div></div>}</Show>

@@ -38,7 +38,7 @@ export function createLayout(api: HydraApi, region: ContentRegionElement) {
           visibility: 'visible', position: 'absolute', top: '0', bottom: '0',
           left: `${left * 100}%`, width: `${(widths[index] ?? 0) * 100}%`,
           height: '100%', boxSizing: 'border-box',
-          borderLeft: index > 0 ? '1px solid var(--ds-border-strong)' : 'none',
+          borderLeft: index > 0 ? '1px solid var(--ds-border)' : 'none',
         });
       } else {
         view.removeAttribute('style');

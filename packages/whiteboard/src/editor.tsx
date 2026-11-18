@@ -9,6 +9,7 @@ import type {MarkdownControls} from './markdown-insert';
 import {dropMemberships, groupBounds, intersects, selectionRect, type Rect} from './selection';
 import type {Change} from './schema';
 import {GroupDeleteDialog, CardMenu} from './group-controls';
+import {GroupOverview, OVERVIEW_ZOOM} from './group-overview';
 import {WhiteboardLinks} from './link-menu';
 import {FileImage} from './file-image';
 import {formatBytes, MAX_FILE_BYTES, MAX_PDF_BYTES, type FileRangeReader, type FileResolver, type FileUrlResolver} from './files';
@@ -19,7 +20,7 @@ import {trackpadFingers} from './trackpad-mode';
 import {commandShield} from './command-shield';
 import {For, Show, batch, createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor, type JSX} from 'solid-js';
 import {BoardCard, type CardPatch} from './card';
-import {sampleCode, serializeBoard, type Asset, type Board, type Card} from './model';
+import {sampleCode, serializeBoard, type Asset, type Board, type Card, type Group} from './model';
 import type {Repository} from './repository';
 import {defaultViewport, fitViewport, transformViewport, viewportStore, type Viewport} from './viewport';
 
@@ -233,6 +234,8 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   const [zoom, setZoom] = createSignal(initialViewport.zoom);
   const [pan, setPan] = createSignal(initialViewport.pan);
   const saveViewport = () => props.onViewportChange?.({pan: pan(), zoom: zoom()});
+  const overview = () => zoom() < OVERVIEW_ZOOM && !fullscreen();
+  const groupRect = (group: Group) => groupBounds(group.cardIds.flatMap(id => {const card = props.board.cards.find(card => card.id === id); return card ? [bounds()[id] || displayedCard(card)] : [];}));
   createEffect(saveViewport);
   let cancelPan: (() => void) | undefined;
   onCleanup(() => {cancelPan?.(); saveViewport();});
@@ -335,7 +338,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   }
   return <WhiteboardLinks openTab={props.openLink} place={!props.readonly && props.browser ? (url, point) => {
     setMenuPosition(worldPoint({clientX: point.x, clientY: point.y} as MouseEvent)); beginPlacement('browser', url);
-  } : undefined}><section class="wb" on:copy={copySelection} on:paste={pasteSelection} onKeyDown={shortcuts} aria-label="Whiteboard" data-save-state={props.status}>
+  } : undefined}><section class="wb" classList={{'wb-overview': overview()}} on:copy={copySelection} on:paste={pasteSelection} onKeyDown={shortcuts} aria-label="Whiteboard" data-save-state={props.status}>
     <header class="wb-toolbar" inert={!!expandedAsset() || !!fullscreen()}>
       <div class="wb-identity">
         <Show when={!props.readonly && props.icon} fallback={<Show when={props.board.emoji}><span class="wb-emoji">{props.board.emoji}</span></Show>}>{render => render()({value: () => props.board.emoji || '', onChange: emoji => {void change({type: 'setEmoji', id: props.board.id, emoji});}})}</Show>
@@ -403,7 +406,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       <Show when={placing()}><div class="wb-placement-hint" role="status">Drag to size your {placing() === 'browser' ? 'web pane' : 'conversation'} · Enter for default size · Escape to cancel</div></Show>
       <div class="wb-world" style={{transform: `translate(${pan().x}px, ${pan().y}px) scale(${zoom()})`}}>
         <For each={props.board.groups || []}>{group => {
-          const rect = () => groupBounds(group.cardIds.flatMap(id => {const card = props.board.cards.find(card => card.id === id); return card ? [bounds()[id] || displayedCard(card)] : [];}));
+          const rect = () => groupRect(group);
           return <div class="wb-group" classList={{'wb-group-selected': selectedGroup() === group.id && selectedGroups().includes(group), 'wb-group-drop-target': dropGroups().includes(group.id)}} data-group-id={group.id} style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}
             onDblClick={event => {if (!(event.target as HTMLElement).closest('input,button')) {event.stopPropagation(); centerCard(rect());}}}
             on:pointerdown={event => groupDragStart(event, group.cardIds, group.id)}>
@@ -434,6 +437,8 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
         <Show when={marquee()}>{rect => <div class="wb-marquee" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
         <Show when={placement()}>{rect => <div class="wb-placement" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
       </div>
+      <Show when={props.board.groups?.length}><GroupOverview active={overview()} groups={() => props.board.groups || []} rect={groupRect} pan={pan} zoom={zoom} selected={selectedGroup()}
+        onPointerDown={(event, group) => groupDragStart(event, group.cardIds, group.id)} onDblClick={group => centerCard(groupRect(group))}/></Show>
       <Show when={gestureActive()}><div class="wb-command-shield" aria-hidden="true"
         on:pointerdown={event => {event.preventDefault(); event.stopPropagation();}}/></Show>
     </div>

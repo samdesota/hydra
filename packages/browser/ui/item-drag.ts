@@ -4,6 +4,12 @@ import {planMove, moveDescription, type MoveIntent, type MoveState} from './move
 
 type Box = {left:number; top:number; right:number; bottom:number; width:number; height:number};
 type Slot = {id:string; surface:'sidebar'|'bar'|'favorites'|'extensions'; box:Box; element:HTMLElement};
+// Sidebar indentation per nesting level. Dragging the row's left edge this far right of a tab or
+// folder offers nesting inside it, matching where a child would sit.
+export const INDENT=12;
+const NEST_INDENT=INDENT;
+// A ghost edge left of halfway back to the container's edge leaves it.
+const OUTDENT=INDENT/2;
 const inside=(b:Box,x:number,y:number)=>x>=b.left && x<=b.right && y>=b.top && y<=b.bottom;
 const structure=(state:MoveState)=>JSON.stringify([state.tabs.map(t=>[t.id,t.workspaceId,t.parentTabId,t.position,t.pane,t.panePosition,t.temporary===1]),state.folders.map(f=>[f.id,f.workspaceId,f.position]),state.folderTabs,(state.favorites||[]).map(f=>[f.id,f.position])]);
 export type ItemDrag = ReturnType<typeof createItemDrag>;
@@ -18,7 +24,7 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
   const [keyboardError,setKeyboardError]=createSignal('');
   let ids:string[]=[], slots:Slot[]=[], divider:Box|undefined, base:MoveState|undefined, signature='', target:MoveIntent|undefined;
   let paneTargets: {box:Box; parentId:string; pane:number; slots:Slot[]}[] = [];
-  let pointer:{id:number;x:number;y:number;startX:number;startY:number;offsetX:number;offsetY:number;source:HTMLElement}|undefined;
+  let pointer:{id:number;x:number;y:number;startX:number;startY:number;offsetX:number;offsetY:number;height:number;startLeft:number;source:HTMLElement}|undefined;
   let layer:HTMLDivElement|undefined, ghost:HTMLDivElement|undefined, hint:HTMLDivElement|undefined;
   let marked:HTMLElement|undefined, frame=0, suppress=false, hoverId='', hoverSince=0, lastTarget='', focusId='';
   let initialExpanded=new Set<string>(), initialWorkspace='';
@@ -92,7 +98,7 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
     if(event.button!==0 || !event.isPrimary || pending() || active() || event.metaKey || event.ctrlKey || event.shiftKey || (event.target as Element).closest('input,textarea,.tab-close,.subtab-close,.subtab-split,.folder-close,.subtab-toggle'))return;
     begin(selected.includes(id)?selected:[id],id);
     const source=event.currentTarget as HTMLElement,r=source.getBoundingClientRect();
-    pointer={id:event.pointerId,x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,offsetX:event.clientX-r.left,offsetY:event.clientY-r.top,source};
+    pointer={id:event.pointerId,x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,offsetX:event.clientX-r.left,offsetY:event.clientY-r.top,height:r.height,startLeft:source.dataset.dragSurface==='sidebar'?r.left:-Infinity,source};
   }
   function lift(){
     if(!pointer||!base)return;
@@ -158,19 +164,35 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
     }
     const sidebar=slots.filter(row=>row.surface==='sidebar');
     const hit=sidebar.find(row=>inside(row.box,x,y)) || (sidebar.length && y<=sidebar.at(-1)!.box.bottom ? sidebar.reduce((nearest,row)=>Math.abs(y-(row.box.top+row.box.height/2))<Math.abs(y-(nearest.box.top+nearest.box.height/2))?row:nearest) : undefined);
+    const isFolder=(id:string)=>base!.folders.some(f=>f.id===id),isParent=(id:string)=>base!.tabs.some(t=>t.id===id&&!t.parentTabId);
+    // Dropping a child back on its own parent promotes it; that stays tied to the pointer.
+    if(hit&&isParent(hit.id)&&ids.length===1&&base.tabs.find(tab=>tab.id===ids[0])?.parentTabId===hit.id&&y>hit.box.top+hit.box.height*.25&&y<hit.box.bottom-hit.box.height*.25)
+      return{intent:{kind:'promote',id:ids[0],parentId:hit.id},slot:hit,center:true};
+    // Nesting inside a tab or folder needs a deliberate rightward drag: the row's edge must sit at
+    // the target's child indent and one indent right of where a sidebar drag started, so dragging
+    // straight down (even from an already-nested row) reorders. Once indented, any overlap with a
+    // container's middle half targets it; when the row spans two containers, the larger overlap wins.
+    const ghostTop=pointer.y-pointer.offsetY,ghostBottom=ghostTop+pointer.height,ghostLeft=pointer.x-pointer.offsetX;
+    const nest=sidebar.filter(row=>!ids.includes(row.id)&&(isFolder(row.id)||isParent(row.id))&&ghostLeft>=Math.max(row.box.left,pointer!.startLeft)+NEST_INDENT)
+      .map(row=>({row,overlap:Math.min(ghostBottom,row.box.bottom-row.box.height*.25)-Math.max(ghostTop,row.box.top+row.box.height*.25)}))
+      .filter(entry=>entry.overlap>0).sort((a,b)=>b.overlap-a.overlap)[0]?.row;
+    // Over one of the container's visible children, the exact insertion point below wins.
+    if(nest&&!(hit&&tree.ancestors(hit.id).includes(nest.id)))return{intent:move(nest.id,null),slot:nest,center:true};
     if(!hit)return{intent:move(null,null,workspace,!divider||y>divider.bottom)};
-    const row=tree.byId.get(hit.id);if(!row)return;
-    const isFolder=base.folders.some(f=>f.id===row.id),isParent=base.tabs.some(t=>t.id===row.id&&!t.parentTabId);
-    if((isFolder||isParent)&&y>hit.box.top+hit.box.height*.25&&y<hit.box.bottom-hit.box.height*.25){
-      if(isParent&&ids.length===1&&base.tabs.find(tab=>tab.id===ids[0])?.parentTabId===hit.id){return{intent:{kind:'promote',id:ids[0],parentId:hit.id},slot:hit,center:true};}
-      return{intent:move(hit.id,null),slot:hit,center:true};
-    }
-    // Indentation distinguishes inserting after a container from inserting in it.
+    if(!tree.byId.has(hit.id))return;
+    // Below a container's last child, dragging left (ghost edge back toward the container's
+    // edge) inserts after the container instead of at the end of it.
+    const after=y>=hit.box.top+hit.box.height/2;
     let container=tree.parent(hit.id),anchor=hit.id;
-    while(container){const ancestor=sidebar.find(row=>row.id===container);if(!ancestor||x>=ancestor.box.left+16)break;anchor=container;container=tree.parent(container);}
-    const siblings=tree.children(workspace,container).filter(row=>!ids.includes(row.id));
-    const index=siblings.findIndex(row=>row.id===anchor),after=y>=hit.box.top+hit.box.height/2;
-    const before=after?siblings[index+1]?.id:anchor;
+    // The dragged row may itself be the last child under the pointer, so it counts here.
+    while(container&&after&&tree.children(workspace,container).filter(row=>row.id===anchor||!ids.includes(row.id)).at(-1)?.id===anchor){
+      const ancestor=sidebar.find(row=>row.id===container);
+      if(!ancestor||ghostLeft>=ancestor.box.left+OUTDENT)break;
+      anchor=container;container=tree.parent(container);
+    }
+    // Resolve against the full sibling list so hovering the dragged row's own slot keeps its place.
+    const all=tree.children(workspace,container),index=all.findIndex(row=>row.id===anchor);
+    const before=all.slice(after?index+1:index).find(row=>!ids.includes(row.id))?.id;
     const section=container?undefined:hit.element.dataset.section==='temporary';
     return{intent:move(container,before||null,workspace,section),slot:hit,after};
   }

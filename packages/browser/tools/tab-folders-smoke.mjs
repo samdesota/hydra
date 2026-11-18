@@ -78,10 +78,13 @@ async function key(key, code, modifiers = 0) {
 }
 const folderRow = id => `[data-folder-id="${id}"]`;
 const snapshot = () => cdp.evaluate(shell, 'hydra.database.snapshot()');
-async function dragTo(source, destination) {
+// Dropping inside a folder needs a rightward drag (`shift` px); straight drags reorder.
+const NEST = 40;
+async function dragTo(source, destination, shift = 0) {
   const p = await point(source);
   await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, ...p}, shell);
   const end = await point(destination);
+  end.x += shift;
   await move(end); await release(end);
 }
 try {
@@ -176,7 +179,15 @@ try {
     await screenshot('open-and-closed-folders');
     await modifiedClick(row(ids[0]) + ' .tab-select', 4);
     await modifiedClick(row(ids[1]) + ' .tab-select', 4);
-    await dragTo(row(ids[0]) + ' .tab-select', folderRow(empty));
+    // A straight drag onto the folder does not offer to drop inside it.
+    const straight = await point(row(ids[0]) + ' .tab-select');
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, ...straight}, shell);
+    await move({x: straight.x, y: straight.y + 9});
+    await move({x: straight.x, y: (await point(folderRow(empty))).y});
+    assert.equal(await cdp.evaluate(shell, `!!${element('[data-item-drop]')}`), false, 'straight drag does not target the folder');
+    await screenshot('folder-straight-drag');
+    await key('Escape', 'Escape'); await release(straight);
+    await dragTo(row(ids[0]) + ' .tab-select', folderRow(empty), NEST);
     await until('batch moved', async () => (await snapshot()).folderTabs.filter(row => row.folderId === empty).length === 2);
     await click(folderRow(empty) + ' .folder-toggle');
     await key('Escape', 'Escape');
@@ -185,6 +196,27 @@ try {
     await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, ...p}, shell);
     await move(end); await release(end);
     await until('tab moved out', async () => !(await snapshot()).folderTabs.some(row => row.id === ids[0]));
+    // The folder's last child: straight down stays inside, dragging left drops after the folder.
+    async function dragLastChild(dx, name) {
+      const from = await point(row(ids[1]) + ' .tab-select');
+      const box = await cdp.evaluate(shell, `(() => {const r = ${element(row(ids[1]))}.getBoundingClientRect(); return {bottom:r.bottom,height:r.height};})()`);
+      await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, ...from}, shell);
+      const end = {x: from.x + dx, y: box.bottom - box.height / 4};
+      await move({x: from.x, y: from.y + 9}); await move(end);
+      await screenshot(name); await release(end);
+    }
+    await dragLastChild(0, 'folder-last-child-straight');
+    assert.equal((await snapshot()).folderTabs.find(row => row.id === ids[1])?.folderId, empty, 'straight drag keeps the last child inside');
+    await dragLastChild(-12, 'folder-last-child-outdent');
+    await until('last child outdented', async () => !(await snapshot()).folderTabs.some(row => row.id === ids[1]));
+    {
+      const state = await snapshot();
+      const roots = [...state.folders.filter(f => !state.folderTabs.some(t => t.id === f.id)), ...state.tabs.filter(t => !t.parentTabId && !state.folderTabs.some(r => r.id === t.id))].sort((a, b) => a.position - b.position);
+      const at = roots.findIndex(r => r.id === empty);
+      assert.equal(roots[at + 1]?.id, ids[1], 'outdented tab lands right after its folder');
+    }
+    await cdp.evaluate(shell, `hydra.workspaces.moveSidebarItems({ids:[${JSON.stringify(ids[1])}], workspaceId:${JSON.stringify(home)}, folderId:${JSON.stringify(empty)}, beforeId:null})`);
+    await until('last child restored', async () => (await snapshot()).folderTabs.some(row => row.id === ids[1] && row.folderId === empty));
     assert.equal((await snapshot()).tabs.length, 5);
     await screenshot('folders-after-moves');
   });
@@ -291,18 +323,18 @@ try {
   await check('folders drag into other folders, reject cycles, and move back to root', async () => {
     deep = await cdp.evaluate(shell, 'hydra.workspaces.createFolder([])');
     await cdp.evaluate(shell, `hydra.workspaces.updateFolder(${JSON.stringify(deep)}, {name:'Sources'})`);
-    await dragTo(folderRow(deep) + ' .folder-toggle', folderRow(inner) + ' .folder-name');
+    await dragTo(folderRow(deep) + ' .folder-toggle', folderRow(inner) + ' .folder-name', NEST);
     await until('folder nested', async () => (await snapshot()).folderTabs.find(row => row.id === deep)?.folderId === inner);
     await screenshot('three-folder-levels');
     const before = (await snapshot()).folderTabs;
-    await dragTo(folderRow(outer) + ' .folder-name', folderRow(deep) + ' .folder-name');
+    await dragTo(folderRow(outer) + ' .folder-name', folderRow(deep) + ' .folder-name', NEST);
     assert.deepEqual((await snapshot()).folderTabs, before, 'ancestor cannot enter descendant');
     const p = await point(folderRow(deep) + ' .folder-name');
     const end = await cdp.evaluate(shell, `(() => {const r = ${element('.tab-list')}.getBoundingClientRect(); return {x:r.left+80,y:r.bottom-15};})()`);
     await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, ...p}, shell);
     await move(end); await release(end);
     await until('folder unnested', async () => !(await snapshot()).folderTabs.some(row => row.id === deep));
-    await dragTo(folderRow(deep) + ' .folder-name', folderRow(inner) + ' .folder-name');
+    await dragTo(folderRow(deep) + ' .folder-name', folderRow(inner) + ' .folder-name', NEST);
     await click(folderRow(outer) + ' .folder-toggle');
     await until('descendants hidden', () => cdp.evaluate(shell, `!${element(folderRow(inner))} && !${element(folderRow(deep))}`));
     await click(folderRow(outer) + ' .folder-toggle');

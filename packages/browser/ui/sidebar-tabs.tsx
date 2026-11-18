@@ -4,7 +4,7 @@ import {isTemporary, type SavedTab, type Workspace} from './model';
 import {MoveToMenu} from './move-to-menu';
 import type {Folder, FolderTab} from './folder-model';
 import {FolderName} from './folder-name';
-import type {ItemDrag} from './item-drag';
+import {INDENT, type ItemDrag} from './item-drag';
 type Section = 'permanent' | 'temporary';
 type SidebarItem = {id:string;folderId:string|null;kind:'tab'|'folder';depth:number;section:Section};
 import {Button, Dialog, Icon, IconButton} from './design-system';
@@ -162,7 +162,7 @@ export function SidebarTabs(props: {
     return <div class={initial.kind === 'tab' ? 'tab-row' : 'folder-row'} data-item-id={id} data-section={item().section} data-drag-id={id} data-drag-surface="sidebar" aria-keyshortcuts="Alt+Shift+M" data-container-id={item().folderId || ""}
       data-tab-id={initial.kind === 'tab' ? id : undefined} data-folder-id={initial.kind === 'folder' ? id : undefined}
       classList={{'item-drag-source': drag.moving().includes(id), 'has-subtabs': props.tabs.some(tab => tab.parentTabId === id), 'subtab-row': !!tabById().get(id)?.parentTabId, selected: props.selectedId === id || props.tabs.some(tab => tab.id === props.selectedId && tab.parentTabId === id), 'multi-selected': selected().length > 1 && selected().includes(id), 'folder-child': !!item().folderId}}
-      style={{'margin-left': `${item().depth * 12}px`}}
+      style={{'margin-left': `${item().depth * INDENT}px`}}
       onPointerDown={event => drag.start(event,id,selection())}>
       <Show when={props.tabs.some(tab => tab.parentTabId === id)}>
         <button type="button" class="subtab-toggle" aria-label={`${expandedTabs().has(id) ? 'Collapse' : 'Expand'} subtabs`} aria-expanded={expandedTabs().has(id)} onClick={event => {event.stopPropagation(); drag.setOpen(id,!expandedTabs().has(id)); if(event.detail > 0) event.currentTarget.blur();}}><Icon name="chevron" size={14}/></button>

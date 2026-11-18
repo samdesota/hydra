@@ -8,7 +8,7 @@ import {ComposerAttachmentList, attachmentEvents, composerAttachments} from '../
 import {readApprovalPreference, writeApprovalPreference} from '../../agents/src/approval-preference';
 import type {ApprovalModeValue} from '../../agents/src/approval-mode';
 import type {Session} from '../../agents/src/types';
-import {defaultModel, fetchProviders, readCachedProviders} from '../../agents/src/providers';
+import {fetchAgentModelPreference, fetchProviders, preferredModel, readCachedProviders, type AgentModelPreference} from '../../agents/src/providers';
 import type {ParentTabChoice} from './parent-tab-control';
 import {MenuSelect} from './design-system/menu-select';
 import {Icon, IconButton} from './design-system';
@@ -42,7 +42,8 @@ export function NewTabPopup(props: {
   const [suggestions, setSuggestions] = createSignal<Suggestion[]>([]), [integrationResults, setIntegrationResults] = createSignal<IntegrationLauncherResult[]>([]), [active, setActive] = createSignal('');
   // Cached models show at once and are replaced when discovery finishes.
   const cachedProviders = readCachedProviders();
-  const [providers, setProviders] = createSignal(cachedProviders), [model, setModel] = createSignal(defaultModel(cachedProviders));
+  const [providers, setProviders] = createSignal(cachedProviders), [model, setModel] = createSignal(preferredModel(cachedProviders));
+  const [modelPreference, setModelPreference] = createSignal<AgentModelPreference | null>(null);
   const [folders, setFolders] = createSignal<string[]>([]), [recent, setRecent] = createSignal<Session[]>([]);
   const [browse, setBrowse] = createSignal(false), [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal(''), [searchError, setSearchError] = createSignal('');
@@ -52,11 +53,13 @@ export function NewTabPopup(props: {
   const attachments = composerAttachments(message => setError(message));
   const drop = attachmentEvents(attachments, busy);
   let dialog!: HTMLDialogElement, input!: HTMLTextAreaElement;
-  let generation = 0, disposed = false, foldersTouched = false;
+  let generation = 0, disposed = false, foldersTouched = false, modelTouched = false;
   let requestId = crypto.randomUUID(), previousAttempt = '', createdSession: Session | undefined;
   const sessionId = crypto.randomUUID();
   const choices = () => providers().flatMap(p => p.models.map(m => ({...m, provider: p.id, key: JSON.stringify([p.id, m.id])})));
   const selectedModel = () => choices().find(m => m.key === model());
+  // Follow the saved preference until the user picks a model here.
+  const applyPreferredModel = () => {if (!modelTouched || !selectedModel()) setModel(preferredModel(providers(), modelPreference()));};
   const mention = () => folderMention(query(), caret());
   const recentFolders = () => [...new Set(recent().flatMap(s => s.folders))].filter(f => !folders().includes(f));
   const matchingFolders = () => recentFolders().filter(f => f.toLowerCase().includes(mention()?.query.toLowerCase() || ''));
@@ -83,11 +86,12 @@ export function NewTabPopup(props: {
   });
   async function load() {
     setLoading(true); setError('');
+    void fetchAgentModelPreference().then(value => {if (!disposed) {setModelPreference(value); applyPreferredModel();}}, () => {});
     const [providerResult, sessionResult] = await Promise.allSettled([fetchProviders(), api<Session[]>('/sessions')]);
     if (disposed) return;
     if (providerResult.status === 'fulfilled') {
       setProviders(providerResult.value);
-      if (!selectedModel()) setModel(choices().find(m => m.default)?.key || choices()[0]?.key || '');
+      applyPreferredModel();
     } else setError(String(providerResult.reason));
     if (sessionResult.status === 'fulfilled') {
       setRecent(sessionResult.value);
@@ -191,7 +195,7 @@ export function NewTabPopup(props: {
         onInput={event => {setQuery(event.currentTarget.value); setCaret(event.currentTarget.selectionStart);}}
         onClick={() => setCaret(input.selectionStart)} onKeyUp={() => setCaret(input.selectionStart)} onKeyDown={key}/>
       <ComposerBar integrations={{count: connectionIds().length, open: () => setIntegrations(true)}}
-        model={<MenuSelect label="Model" value={model()} disabled={(loading() && !providers().length) || busy()} placeholder={loading() ? 'Loading models…' : 'No models connected'} options={providers().flatMap(p => p.models.map(m => ({value: JSON.stringify([p.id, m.id]), label: m.name, group: p.name})))} onChange={setModel} action={{label: 'Refresh models', icon: 'reload', onSelect: () => void load()}}/>}
+        model={<MenuSelect label="Model" value={model()} disabled={(loading() && !providers().length) || busy()} placeholder={loading() ? 'Loading models…' : 'No models connected'} options={providers().flatMap(p => p.models.map(m => ({value: JSON.stringify([p.id, m.id]), label: m.name, group: p.name})))} onChange={value => {modelTouched = true; setModel(value);}} action={{label: 'Refresh models', icon: 'reload', onSelect: () => void load()}}/>}
         approval={['codex', 'anthropic'].includes(selectedModel()?.provider || '') ? {value: approvalMode(), disabled: busy(), onChange: value => {setApprovalMode(value); writeApprovalPreference(value);}} : undefined}
         context={<FolderControls folders={folders()} recent={recent().flatMap(session => session.folders)} attachments={attachments} disabled={busy()} onChange={value => {foldersTouched = true; setFolders(value);}}/>}/>
       <div class="accounts-control"><AccountsDialog open={integrations()} onClose={() => setIntegrations(false)} selected={connectionIds()} change={setConnectionIds}/></div>

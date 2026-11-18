@@ -195,6 +195,23 @@ test('the model changes between turns and reaches the adapter', async t => {
   await assert.rejects(service.configureModel(request.sessionId, {model: 'third'}), /Wait/);
   service.cancel(request.sessionId); await settled(store, next.id);
 });
+test('last used agent model is the model of the last started agent, not later changes', async t => {
+  const {store, service, input} = await fixture(t, async function* () {yield {type: 'final', text: 'Done'};});
+  const api = createRequests(store, service);
+  assert.deepEqual((await api({path: '/model-settings'})).agents, {default: null, last: null});
+  const first = {...input(), model: 'first'};
+  await api({path: '/sessions', body: first}); await settled(store, first.id);
+  assert.deepEqual((await api({path: '/model-settings'})).agents.last, {provider: 'codex', model: 'first'});
+  await api({path: `/sessions/${first.sessionId}/model`, body: {model: 'second'}});
+  await api({path: `/sessions/${first.sessionId}/turns`, body: {id: randomUUID(), prompt: 'Again'}});
+  assert.deepEqual((await api({path: '/model-settings'})).agents.last, {provider: 'codex', model: 'first'});
+  const pinned = await api({path: '/agent-model-settings', body: {default: {provider: 'codex', model: 'pinned'}}});
+  assert.deepEqual(pinned.agents.default, {provider: 'codex', model: 'pinned'});
+  const next = {...input(), model: 'third'};
+  await api({path: '/sessions', body: next}); await settled(store, next.id);
+  assert.deepEqual((await api({path: '/model-settings'})).agents, {default: {provider: 'codex', model: 'pinned'}, last: {provider: 'codex', model: 'third'}});
+  assert.equal((await api({path: '/agent-model-settings', body: {default: null}})).agents.default, null);
+});
 test('automatic review history persists terminal outcomes and aborts unfinished reviews on stop', async t => {
   const ready = Promise.withResolvers();
   const {store, service, input} = await fixture(t, async function* ({signal}) {

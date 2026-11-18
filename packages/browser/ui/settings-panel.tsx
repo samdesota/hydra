@@ -1,6 +1,6 @@
 import {For, Show, createSignal, onMount, type JSX} from 'solid-js';
 import {api} from '../../agents/src/client';
-import {AppsModelSettings, ModelConnections, type ModelSettingsValue} from '../../agents/src/model-settings';
+import {AgentModelSettings, AppsModelSettings, ModelConnections, type ModelSettingsValue} from '../../agents/src/model-settings';
 import {SpellingSettings} from '../../agents/src/spelling-settings';
 import {ModulesSettings} from './modules-settings';
 const tabs = ['Appearance', 'Input', 'Models', 'Formatting', 'Modules'] as const;
@@ -39,6 +39,7 @@ export function SettingsPanel(props: {children: JSX.Element; input: JSX.Element}
       <Show when={tab() !== 'Appearance' && tab() !== 'Input' && tab() !== 'Modules'}>
         <Show when={settings()}>{value => <>
           <Show when={tab() === 'Models'}><ModelConnections connections={value().connections} busy={busy()} update={body => update('/model-settings/connection', body)}/>
+            <AgentModelSettings settings={value()} busy={busy()} select={body => void update('/agent-model-settings', body)}/>
             <AppsModelSettings settings={value()} busy={busy()} select={body => void update('/apps-model-settings', body)}/></Show>
           <Show when={tab() === 'Formatting'}><SpellingSettings settings={value()} busy={busy()} select={body => void update('/spelling-settings', body)} models={() => chooseTab('Models')}/></Show>
         </>}</Show>

@@ -1,11 +1,34 @@
-import {For, Show, createSignal} from 'solid-js';
+import {For, Show, createSignal, onMount} from 'solid-js';
 import {Button, Field, Input} from '../../browser/ui/design-system';
 import {MenuSelect} from '../../browser/ui/design-system/menu-select';
+import {fetchProviders, modelKey, readCachedProviders, type AgentModel, type AgentModelPreference} from './providers';
 export type ModelConnection = {provider: string; name: string; connected: boolean; models: {id: string; name: string}[]};
-export type ModelSettingsValue = {spelling: {provider: string; model: string}; apps: {provider: string; model: string}; connections: ModelConnection[]};
+export type ModelSettingsValue = {spelling: {provider: string; model: string}; apps: {provider: string; model: string}; agents: AgentModelPreference; connections: ModelConnection[]};
 // Options for a model picker: every model of every connected provider.
 export function modelOptions(connections: ModelConnection[]) {
   return connections.filter(connection => connection.connected).flatMap(connection => connection.models.map(model => ({value: JSON.stringify([connection.provider, model.id]), label: model.name, description: model.id === model.name ? undefined : model.id, group: connection.name})));
+}
+// The model new agents start with: the last started agent's model, or a manual choice.
+export function AgentModelSettings(props: {settings: ModelSettingsValue; busy: boolean; select(value: {default: AgentModel | null}): void}) {
+  const [providers, setProviders] = createSignal(readCachedProviders());
+  onMount(() => void fetchProviders().then(setProviders, () => {}));
+  const chosen = () => props.settings.agents.default;
+  const options = () => {
+    const models = providers().flatMap(provider => provider.models.map(model => ({value: modelKey(provider.id, model.id), label: model.name, group: provider.name})));
+    // Keep a manual choice visible even if its provider is not connected right now.
+    const current = chosen();
+    if (current && !models.some(option => option.value === modelKey(current.provider, current.model))) models.unshift({value: modelKey(current.provider, current.model), label: current.model, group: 'Unavailable'});
+    return [{value: 'last', label: 'Last used', description: 'The model of the most recently started agent'}, ...models];
+  };
+  return <section aria-label="Agent model" class="apps-model-settings">
+    <h3>Agents</h3><p class="settings-description">Choose the model new agents start with.</p>
+    <div class="formatting-model-row"><div><strong>Default new agent model</strong><p class="settings-note">Last used follows the most recently started agent. You can still pick another model before sending.</p></div>
+      <MenuSelect label="Default new agent model" disabled={props.busy} value={chosen() ? modelKey(chosen()!.provider, chosen()!.model) : 'last'}
+        options={options()}
+        onChange={value => {if (value === 'last') {props.select({default: null}); return;} const [provider, model] = JSON.parse(value); props.select({default: {provider, model}});}}
+        searchPlaceholder="Search models…"/>
+    </div>
+  </section>;
 }
 // The model AppKit apps get when they request "default".
 export function AppsModelSettings(props: {settings: ModelSettingsValue; busy: boolean; select(value: {provider: string; model: string}): void}) {

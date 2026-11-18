@@ -1,7 +1,7 @@
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.cc b/chrome/browser/ui/webui_browser/webui_browser_window.cc
 --- a/chrome/browser/ui/webui_browser/webui_browser_window.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window.cc
-@@ -930,13 +930,14 @@
+@@ -931,13 +931,14 @@ void WebUIBrowserWindow::DisableTabStripEditingForTesting() {
  }
  
  bool WebUIBrowserWindow::IsToolbarVisible() const {
@@ -20,19 +20,3 @@ diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.cc b/chrome/br
  }
  
  bool WebUIBrowserWindow::IsLocationBarVisible() const {
-diff --git a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc
---- a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc
-+++ b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc
-@@ -249,7 +249,11 @@
- bool WebUIToolbarExtensionsContainer::ShowToolbarActionPopupForAPICall(
-     const std::string& action_id,
-     ShowPopupCallback callback) {
--  NOTIMPLEMENTED();
-+  auto* action = GetActionForId(action_id);
-+  if (!action || popped_out_action_ || !GetWidget()->IsActive()) {
-+    return false;
-+  }
-+  action->TriggerPopupForAPI(std::move(callback));
-   return true;
- }
- 

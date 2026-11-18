@@ -33,7 +33,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_message_handler.h"
-#include "ui/base/window_open_disposition.h"
+#include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/widget/widget.h"
@@ -170,7 +170,7 @@ class Chooser final : public base::SupportsUserData::Data {
     }
     NavigateParams params(browser, request.url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
     if (request.untrusted_launch) params.initiator_origin = url::Origin();
-    params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
+    params.disposition = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
     params.web_app_navigation_data.emplace();
     params.web_app_navigation_data->SetNavigationCapturingForceOff(true);
     Navigate(&params);

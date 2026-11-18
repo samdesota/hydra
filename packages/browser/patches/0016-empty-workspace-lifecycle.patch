@@ -1,6 +1,53 @@
+diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
+--- a/chrome/browser/sessions/session_restore.cc
++++ b/chrome/browser/sessions/session_restore.cc
+@@ -588,9 +588,10 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+       browser = waap::CreateBrowserWindowAndRecordCreationSource(
+           BrowserWindowCreateParams(profile_, false),
+           waap::NewWindowCreationSource::kSessionRestoreFallback);
+-      if (startup_tabs_.empty() ||
+-          (startup_tabs_.size() == 1 && whats_new::IsEnabled() &&
+-           startup_tabs_[0].url == whats_new::GetWebUIStartupURL())) {
++      if (!base::FeatureList::IsEnabled(features::kWebium) &&
++          (startup_tabs_.empty() ||
++           (startup_tabs_.size() == 1 && whats_new::IsEnabled() &&
++            startup_tabs_[0].url == whats_new::GetWebUIStartupURL()))) {
+         // No tab browsers were created and no URLs were supplied on the command
+         // line, or only the What's New page is specified at startup and may or
+         // may not add a tab. Open the new tab page.
+diff --git a/chrome/browser/sessions/session_service.cc b/chrome/browser/sessions/session_service.cc
+--- a/chrome/browser/sessions/session_service.cc
++++ b/chrome/browser/sessions/session_service.cc
+@@ -16,6 +16,7 @@
+ #include "base/command_line.h"
+ #include "base/debug/alias.h"
+ #include "base/debug/dump_without_crashing.h"
++#include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/values.h"
+@@ -53,6 +54,7 @@
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
+ #include "chrome/browser/web_applications/web_app_helpers.h"
++#include "chrome/common/chrome_features.h"
+ #include "chrome/common/chrome_switches.h"
+ #include "components/saved_tab_groups/public/tab_group_sync_service.h"
+ #include "components/sessions/content/content_serialized_navigation_builder.h"
+@@ -411,7 +413,8 @@ void SessionService::TabClosed(SessionID window_id, SessionID tab_id) {
+     // If an individual tab is being closed or a secondary window is being
+     // closed, just mark the tab as closed now.
+     ScheduleCommand(sessions::CreateTabClosedCommand(tab_id));
+-    if (!window_closing_ids_.contains(window_id) && IsOnlyOneTabLeft()) {
++    if (!base::FeatureList::IsEnabled(features::kWebium) &&
++        !window_closing_ids_.contains(window_id) && IsOnlyOneTabLeft()) {
+       // This is the last tab in the last tabbed browser.
+       has_open_trackable_browsers_ = false;
+     }
+diff --git a/chrome/browser/ui/browser.cc b/chrome/browser/ui/browser.cc
 --- a/chrome/browser/ui/browser.cc
 +++ b/chrome/browser/ui/browser.cc
-@@ -622,6 +622,14 @@
+@@ -621,6 +621,14 @@ void Browser::TabStripEmpty() {
      return;
    }
  
@@ -15,9 +62,10 @@
    // Note: even though the tab strip is empty, the call to Close() may not
    // result in closing this Browser. This can happen in the case of closing
    // the last Browser with ongoing downloads.
+diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
 --- a/chrome/browser/ui/startup/startup_browser_creator.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator.cc
-@@ -958,6 +958,13 @@
+@@ -1020,6 +1020,13 @@ SessionStartupPref StartupBrowserCreator::GetSessionStartupPref(
      pref.type = SessionStartupPref::DEFAULT;
    }
  
@@ -31,34 +79,27 @@
    // The switches::kRestoreLastSession command line switch is used to restore
    // sessions after a browser self restart (e.g. after a Chrome upgrade).
    // However, new profiles can be created from a browser process that has this
+diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 --- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
-@@ -14,6 +14,7 @@
- 
- #include "base/auto_reset.h"
- #include "base/command_line.h"
-+#include "base/feature_list.h"
- #include "base/functional/bind.h"
- #include "base/supports_user_data.h"
- #include "base/version.h"
-@@ -57,6 +58,7 @@
+@@ -60,6 +60,7 @@
  #include "chrome/browser/ui/ui_features.h"
- #include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
+ #include "chrome/browser/ui/waap/window_creation.h"
  #include "chrome/browser/ui/webui/whats_new/whats_new_util.h"
 +#include "chrome/common/chrome_features.h"
  #include "chrome/common/chrome_switches.h"
  #include "chrome/common/chrome_version.h"
  #include "chrome/common/pref_names.h"
-@@ -299,7 +301,7 @@
-     chrome::startup::IsProcessStartup process_startup,
-     const StartupTabs& tabs,
+@@ -309,7 +310,7 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
      TabOverWrite is_active_tab_overwrite) {
+   // TODO(crbug.com/577331562): CHECK-exclusion: Convert to a CHECK once we are
+   // confident it won't be triggered.
 -  DCHECK(!tabs.empty());
 +  DCHECK(!tabs.empty() || base::FeatureList::IsEnabled(features::kWebium));
  
    // If we don't yet have a profile, try to use the one we're given from
    // |browser|. While we may not end up actually using |browser| (since it
-@@ -461,7 +463,9 @@
+@@ -474,7 +475,9 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
        !process_headless_commands) {
      // TODO(sky): this is a work around for 110909. Figure out why it's needed.
      if (!browser->GetTabStripModel()->count()) {
@@ -69,7 +110,7 @@
      } else {
        browser->GetTabStripModel()->ActivateTabAt(0);
      }
-@@ -633,6 +637,9 @@
+@@ -652,6 +655,9 @@ StartupBrowserCreatorImpl::DetermineStartupTabs(
        return {std::move(tabs), launch_result};
      }
  
@@ -79,7 +120,7 @@
      return {StartupTabs({StartupTab(chrome::ChromeUINewTabURLAsGURL())}),
              launch_result};
    }
-@@ -701,7 +708,8 @@
+@@ -720,7 +726,8 @@ StartupBrowserCreatorImpl::DetermineStartupTabs(
      // Potentially add the New Tab Page.
      // Note that URLs from preferences are explicitly meant to override showing
      // the NTP.
@@ -89,7 +130,7 @@
        AppendTabs(provider.GetNewTabPageTabs(*command_line_, profile_), &tabs);
      }
    }
-@@ -767,12 +775,11 @@
+@@ -800,12 +807,11 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::RestoreOrCreateBrowser(
    base::AutoReset<bool> synchronous_launch_resetter(
        &StartupBrowserCreator::in_synchronous_profile_launch_, true);
  
@@ -105,50 +146,7 @@
             ? StartupTabs({StartupTab(chrome::ChromeUINewTabURLAsGURL())})
             : tabs),
        (behavior == BrowserOpenBehavior::USE_EXISTING_AND_OVERWRITE_ACTIVE_TAB
---- a/chrome/browser/sessions/session_restore.cc
-+++ b/chrome/browser/sessions/session_restore.cc
-@@ -554,9 +554,10 @@
-         manager->SetWindowCreationInfo(
-             waap::NewWindowCreationSource::kBrowserInitiated, now);
-       }
--      if (startup_tabs_.empty() ||
--          (startup_tabs_.size() == 1 && whats_new::IsEnabled() &&
--           startup_tabs_[0].url == whats_new::GetWebUIStartupURL())) {
-+      if (!base::FeatureList::IsEnabled(features::kWebium) &&
-+          (startup_tabs_.empty() ||
-+           (startup_tabs_.size() == 1 && whats_new::IsEnabled() &&
-+            startup_tabs_[0].url == whats_new::GetWebUIStartupURL()))) {
-         // No tab browsers were created and no URLs were supplied on the command
-         // line, or only the What's New page is specified at startup and may or
-         // may not add a tab. Open the new tab page.
---- a/chrome/browser/sessions/session_service.cc
-+++ b/chrome/browser/sessions/session_service.cc
-@@ -15,6 +15,7 @@
- #include "base/command_line.h"
- #include "base/debug/alias.h"
- #include "base/debug/dump_without_crashing.h"
-+#include "base/feature_list.h"
- #include "base/functional/bind.h"
- #include "base/metrics/histogram_functions.h"
- #include "base/values.h"
-@@ -52,6 +53,7 @@
- #include "chrome/browser/ui/ui_features.h"
- #include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
- #include "chrome/browser/web_applications/web_app_helpers.h"
-+#include "chrome/common/chrome_features.h"
- #include "chrome/common/chrome_switches.h"
- #include "components/saved_tab_groups/public/tab_group_sync_service.h"
- #include "components/sessions/content/content_serialized_navigation_builder.h"
-@@ -409,7 +411,8 @@
-     // If an individual tab is being closed or a secondary window is being
-     // closed, just mark the tab as closed now.
-     ScheduleCommand(sessions::CreateTabClosedCommand(tab_id));
--    if (!window_closing_ids_.contains(window_id) && IsOnlyOneTabLeft()) {
-+    if (!base::FeatureList::IsEnabled(features::kWebium) &&
-+        !window_closing_ids_.contains(window_id) && IsOnlyOneTabLeft()) {
-       // This is the last tab in the last tabbed browser.
-       has_open_trackable_browsers_ = false;
-     }
+diff --git a/chrome/browser/ui/unload_controller.cc b/chrome/browser/ui/unload_controller.cc
 --- a/chrome/browser/ui/unload_controller.cc
 +++ b/chrome/browser/ui/unload_controller.cc
 @@ -6,6 +6,7 @@
@@ -159,7 +157,7 @@
  #include "base/functional/bind.h"
  #include "base/location.h"
  #include "base/task/single_thread_task_runner.h"
-@@ -638,6 +639,13 @@
+@@ -689,6 +690,13 @@ void UnloadController::TabStripEmpty() {
    // Set state_ here, so that extensions, etc, do not attempt to add tabs to the
    // browser before it closes.
    if (state_ == State::kIdle) {

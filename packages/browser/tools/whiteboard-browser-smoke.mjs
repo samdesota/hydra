@@ -5,7 +5,7 @@ import {mkdir, mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {CDP, until} from './cdp.mjs';
 import {repoRoot} from './paths.mjs';
-import {displayArgs, spawnBrowser} from './test-browser.mjs';
+import {displayArgs, headless, spawnBrowser} from './test-browser.mjs';
 import './ui.mjs';
 import {createServer} from 'node:http';
 const logRoot = path.join(repoRoot, '.logs');
@@ -30,7 +30,9 @@ async function start() {
   await rm(path.join(profile, 'DevToolsActivePort'), {force: true});
   child = spawnBrowser([...displayArgs, `--user-data-dir=${profile}`, '--remote-debugging-port=0',
     '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
-    '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
+    // Headless windows never take focus; Chromium denies fullscreen to unfocused views.
+    '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2' +
+      (headless ? ',SuppressFullscreenFromUnfocusedView' : ''),
     `--hydra-ui-dir=${path.join(repoRoot, '.local/ui-dev')}`, '--restore-last-session',
     '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--enable-logging=stderr', '--window-size=1440,950', ...(launches++ === 0 ? ['about:blank'] : [])], {stdio: ['ignore', 'pipe', 'pipe']});
   let launchError;

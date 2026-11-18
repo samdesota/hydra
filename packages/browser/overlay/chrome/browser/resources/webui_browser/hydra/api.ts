@@ -9,15 +9,24 @@ export function diagnostic(event: string, detail: Record<string, unknown> = {}) 
   console.info('[hydra] ' + JSON.stringify({event, time: performance.now(), ...detail}));
 }
 
+// Tabs are plain data for the shell, DevTools and storage. Chromium's int64
+// TimeTicks arrives as a BigInt, which none of them serialize, and Hydra does
+// not use it.
+export type HydraTab = Omit<Tab, 'lastActive'>;
+function plain(tab: Tab): HydraTab {
+  const {lastActive: _lastActive, ...data} = tab;
+  return data;
+}
+
 export async function connect(app: WebuiBrowserAppElement) {
   const service = TabStripService.getRemote();
-  const tabs = new Map<string, Tab>();
+  const tabs = new Map<string, HydraTab>();
   const embedded = new Map<string, HTMLElement>();
   const guests = new Map<string, GuestHandlerRemote>();
   const changes = new EventTarget();
   const region = app.$.contentRegion;
   const emit = () => changes.dispatchEvent(new Event('change'));
-  const remember = (tab: Tab) => tabs.set(tab.id, {...tab});
+  const remember = (tab: Tab) => tabs.set(tab.id, plain(tab));
   const walk = (node: Container) => {
     if (node.data.tab) remember(node.data.tab);
     for (const child of node.children || []) walk(child);
@@ -120,7 +129,7 @@ export async function connect(app: WebuiBrowserAppElement) {
       async create(url = 'chrome://newtab/') {
         const tab = await service.createTabAt(null, url);
         diagnostic('tab-created', {id: tab.id});
-        return {...tab};
+        return plain(tab);
       },
       async activate(id: string) {
         requireTab(id);

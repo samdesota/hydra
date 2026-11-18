@@ -22,7 +22,13 @@ export function createExtensionHost(app: HTMLElement & {shadowRoot: ShadowRoot})
   const [ready, setReady] = createSignal(false);
   const known = new Map<string, HTMLElement>();
   const bar = () => app.shadowRoot.querySelector<HTMLElement>('#extensionsBar');
-  const idOf = (element: HTMLElement) => String((element as unknown as {extensionId?: string}).extensionId || '');
+  // Chromium 160 identifies each button by an ExtensionActionId union; only
+  // `extensionId` actions are extensions (not the request-access button).
+  // Older builds set `extensionId` directly on the element.
+  const idOf = (element: HTMLElement) => {
+    const button = element as unknown as {actionId?: {extensionId?: string | null}; extensionId?: string};
+    return String(button.actionId?.extensionId || button.extensionId || '');
+  };
   function refresh() {
     const host = bar();
     if (host && (host.hasAttribute('initialized') || !('initialized' in host))) setReady(true);

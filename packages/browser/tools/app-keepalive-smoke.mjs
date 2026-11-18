@@ -58,7 +58,9 @@ const parked = `${root}.querySelector('.kept-views-parking')`;
 // The app document runs in its own chrome-untrusted frame target; drive it there.
 // A re-shown out-of-process frame paints a few frames after it is laid out.
 // An unsaved draft in the starter app's note title: lost if the app reloads.
-const draft = (session, text) => cdp.evaluate(session, `(() => {const input = document.querySelector('input:not([type=search])'); input.focus(); document.execCommand('insertText', false, ${JSON.stringify(text)}); return input.value;})()`);
+// Typing implies a user gesture; Chromium ignores focus() from a cross-origin
+// frame without one (BlockingFocusWithoutUserActivation).
+const draft = (session, text) => cdp.evaluate(session, `(() => {const input = document.querySelector('input:not([type=search])'); input.focus(); document.execCommand('insertText', false, ${JSON.stringify(text)}); return input.value;})()`, true);
 const draftValue = session => cdp.evaluate(session, `document.querySelector('input:not([type=search])').value`);
 const painted = session => cdp.evaluate(session, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 100))))');
 async function appTargets() {

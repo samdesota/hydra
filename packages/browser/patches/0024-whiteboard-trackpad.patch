@@ -1,19 +1,20 @@
+diff --git a/chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.mm b/chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.mm
 --- a/chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.mm
 +++ b/chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.mm
-@@ -5,6 +5,12 @@
- #import "chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.h"
+@@ -6,6 +6,12 @@
  
  #include <cmath>
-+
+ 
 +#include "base/functional/callback_helpers.h"
 +#include "base/json/json_writer.h"
 +#include "base/strings/utf_string_conversions.h"
 +#include "base/values.h"
 +#include "content/public/browser/surface_embed_connector.h"
- 
++
  #include "base/strings/sys_string_conversions.h"
  #include "chrome/browser/actor/ui/actor_overlay_ui.h"
-@@ -134,22 +140,86 @@
+ #include "chrome/browser/glic/host/guest_util.h"
+@@ -136,22 +142,86 @@ - (BOOL)handleEvent:(NSEvent*)event {
  
  // NSWindow events.
  
@@ -100,38 +101,41 @@
    [_historySwiper touchesEndedWithEvent:event];
  }
  
---- a/content/public/browser/surface_embed_connector.h
-+++ b/content/public/browser/surface_embed_connector.h
-@@ -84,6 +84,9 @@
-
-   virtual ~SurfaceEmbedConnector() = default;
-
-+  // The actual embedding WebContents; valid for the lifetime of the connector.
-+  virtual WebContents* GetParentWebContents() const = 0;
+diff --git a/content/browser/surface_embed/surface_embed_connector_impl.cc b/content/browser/surface_embed/surface_embed_connector_impl.cc
+--- a/content/browser/surface_embed/surface_embed_connector_impl.cc
++++ b/content/browser/surface_embed/surface_embed_connector_impl.cc
+@@ -295,6 +295,10 @@ void SurfaceEmbedConnectorImpl::UpdateRenderThrottlingStatus(
+   }
+ }
+ 
++WebContents* SurfaceEmbedConnectorImpl::GetParentWebContents() const {
++  return parent_web_contents();
++}
 +
-   virtual Delegate* GetDelegate() = 0;
-
-   // Called when the visibility of the parent frame changes.
+ // static
+ WebContentsImpl* SurfaceEmbedConnectorImpl::GetParentWebContents(
+     WebContentsImpl* web_contents) {
+diff --git a/content/browser/surface_embed/surface_embed_connector_impl.h b/content/browser/surface_embed/surface_embed_connector_impl.h
 --- a/content/browser/surface_embed/surface_embed_connector_impl.h
 +++ b/content/browser/surface_embed/surface_embed_connector_impl.h
-@@ -74,6 +74,7 @@
-   TextInputManager* GetTextInputManager();
-
+@@ -76,6 +76,7 @@ class CONTENT_EXPORT SurfaceEmbedConnectorImpl
+   WebContentsImpl* parent_web_contents() const;
+ 
    // SurfaceEmbedConnector:
 +  WebContents* GetParentWebContents() const override;
    SurfaceEmbedConnector::Delegate* GetDelegate() override;
    void OnSynchronizeVisualProperties(
        const blink::FrameVisualProperties& visual_properties) override;
---- a/content/browser/surface_embed/surface_embed_connector_impl.cc
-+++ b/content/browser/surface_embed/surface_embed_connector_impl.cc
-@@ -258,6 +258,10 @@
-       view_->UpdateRenderThrottlingStatus();
-     }
-   }
-+}
+diff --git a/content/public/browser/surface_embed_connector.h b/content/public/browser/surface_embed_connector.h
+--- a/content/public/browser/surface_embed_connector.h
++++ b/content/public/browser/surface_embed_connector.h
+@@ -95,6 +95,9 @@ class CONTENT_EXPORT SurfaceEmbedConnector {
+ 
+   virtual ~SurfaceEmbedConnector() = default;
+ 
++  // The actual embedding WebContents; valid for the lifetime of the connector.
++  virtual WebContents* GetParentWebContents() const = 0;
 +
-+WebContents* SurfaceEmbedConnectorImpl::GetParentWebContents() const {
-+  return parent_web_contents();
- }
-
- // static
+   virtual Delegate* GetDelegate() = 0;
+ 
+   // Called when the visibility of the parent frame changes.

@@ -12,7 +12,11 @@ from stage_timing import stage
 ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = ROOT.parents[1]
 LOCAL = REPO_ROOT / ".local"
+# .local/chromium links to a checkout outside the repository. Chromium's
+# TypeScript build resolves packages through every ancestor node_modules, so a
+# checkout inside the repository would compile against Hydra's npm packages.
 CHECKOUT = LOCAL / "chromium"
+CHROMIUM_HOME = Path(os.environ.get("HYDRA_CHROMIUM_DIR") or Path.home() / ".hydra" / "chromium")
 SRC = CHECKOUT / "src"
 DEPOT = LOCAL / "depot_tools"
 OUT = SRC / "out" / "Hydra"
@@ -83,6 +87,21 @@ def _run(command, *, cwd, label, env):
 
 def git_output(*args, cwd=SRC):
     return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+
+
+def ancestor_node_modules(path):
+    return [parent / "node_modules" for parent in Path(path).parents
+            if (parent / "node_modules").is_dir()]
+
+
+def require_external_checkout():
+    if not CHECKOUT.is_symlink():
+        raise RuntimeError("Chromium is checked out inside the repository; "
+                           "run `python3 tools/hydra.py relocate` first")
+    leaks = ancestor_node_modules(CHECKOUT.resolve())
+    if leaks:
+        raise RuntimeError(f"Chromium checkout {CHECKOUT.resolve()} is below {leaks[0]}; "
+                           "its TypeScript build would resolve those packages")
 
 
 def require_revision():

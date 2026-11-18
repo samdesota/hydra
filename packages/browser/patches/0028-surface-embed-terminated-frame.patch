@@ -1,31 +1,15 @@
---- a/content/browser/web_contents/web_contents_impl.cc
-+++ b/content/browser/web_contents/web_contents_impl.cc
-@@ -3691,6 +3691,14 @@
-   // `view_` change, including speculative render frame host and the ones in
-   // prerender and BFCache.
-   for (auto* rfh : GetOutermostMainFramesForViewChange()) {
-+    // Navigation must replace terminated frames. Reattaching a surface must
-+    // not revive their RenderView or create a widget view for the old frame.
-+    // Normal renderer shutdown also sets this flag, but IsCrashed() is false.
-+    // Reviving the view would leave it live while its RFH needs replacement,
-+    // reaching GetReplacementFrameToken without a main-frame proxy on navigation.
-+    if (rfh->must_be_replaced_for_crash()) {
-+      continue;
-+    }
-     auto* render_manager = rfh->frame_tree_node()->render_manager();
-     RenderViewHostImpl* rvh = rfh->render_view_host();
-     render_manager->InitRenderView(rfh->GetSiteInstance()->group(), rvh,
+diff --git a/content/browser/surface_embed/surface_embed_connector_impl_browsertest.cc b/content/browser/surface_embed/surface_embed_connector_impl_browsertest.cc
 --- a/content/browser/surface_embed/surface_embed_connector_impl_browsertest.cc
 +++ b/content/browser/surface_embed/surface_embed_connector_impl_browsertest.cc
-@@ -18,6 +18,7 @@
+@@ -20,6 +20,7 @@
  #include "content/browser/renderer_host/render_frame_host_impl.h"
  #include "content/browser/renderer_host/render_widget_host_view_child_frame.h"
  #include "content/browser/web_contents/web_contents_impl.h"
 +#include "content/public/browser/render_process_host.h"
  #include "content/public/browser/visibility.h"
  #include "content/public/browser/web_contents.h"
- #include "content/public/test/browser_test.h"
-@@ -1602,4 +1603,62 @@
+ #include "content/public/browser/web_contents_observer.h"
+@@ -2109,4 +2110,62 @@ IN_PROC_BROWSER_TEST_F(SurfaceEmbedConnectorImplBrowserTest,
    EXPECT_EQ(CachedParentAXTreeID(new_child_rfh), ui::AXTreeIDUnknown());
  }
  
@@ -88,3 +72,21 @@
 +}
 +
  }  // namespace content
+diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -3727,6 +3727,14 @@ void WebContentsImpl::SetSurfaceEmbedConnector(
+   // `view_` change, including speculative render frame host and the ones in
+   // prerender and BFCache.
+   for (auto* rfh : GetOutermostMainFramesForViewChange()) {
++    // Navigation must replace terminated frames. Reattaching a surface must
++    // not revive their RenderView or create a widget view for the old frame.
++    // Normal renderer shutdown also sets this flag, but IsCrashed() is false.
++    // Reviving the view would leave it live while its RFH needs replacement,
++    // reaching GetReplacementFrameToken without a main-frame proxy on navigation.
++    if (rfh->must_be_replaced_for_crash()) {
++      continue;
++    }
+     auto* render_manager = rfh->frame_tree_node()->render_manager();
+     RenderViewHostImpl* rvh = rfh->render_view_host();
+     render_manager->InitRenderView(rfh->GetSiteInstance()->group(), rvh,

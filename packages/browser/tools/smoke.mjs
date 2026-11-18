@@ -45,14 +45,18 @@ const server = http.createServer((request, response) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const extension = path.join(root, 'tests/extension');
+const disabledFeatures = [
+  ...(development ? ['WebUIInProcessResourceLoading', 'WebUIInProcessResourceLoadingV2'] : []),
+  // Chromium denies fullscreen to an unfocused view. A headless window never
+  // takes focus, so tab fullscreen would always be refused there.
+  ...(headless ? ['SuppressFullscreenFromUnfocusedView'] : []),
+];
 const child = spawnBrowser([
   ...displayArgs,
   `--user-data-dir=${profile}`, '--remote-debugging-port=0',
   '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
-  ...(development ? [
-    '--disable-features=WebUIInProcessResourceLoading,WebUIInProcessResourceLoadingV2',
-    `--hydra-ui-dir=${uiResources}`,
-  ] : []),
+  ...(disabledFeatures.length ? ['--disable-features=' + disabledFeatures.join(',')] : []),
+  ...(development ? [`--hydra-ui-dir=${uiResources}`] : []),
   `--load-extension=${extension}`, `--disable-extensions-except=${extension}`,
   '--enable-logging=stderr', '--no-first-run', '--no-default-browser-check',
   // Match Chromium's test launcher: isolated tests must not wait on a
@@ -215,8 +219,9 @@ try {
   });
 
   await check('HTML menu renders and receives input above a web surface', async () => {
+    let point;
     for (const selector of ['[aria-label="New workspace"]']) {
-      const point = await cdp.evaluate(shell, `(() => {
+      point = await cdp.evaluate(shell, `(() => {
         const button = document.querySelector('webui-browser-app').shadowRoot.querySelector(${JSON.stringify(selector)});
         const r = button.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2};
       })()`);

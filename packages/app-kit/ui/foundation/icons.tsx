@@ -1,5 +1,5 @@
 import type {JSX} from 'solid-js';
-export type IconName = 'edit' | 'trash' | 'plus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'book' | 'more' | 'warning' | 'reload' | 'new-tab' | 'hierarchy' | 'board-add' | 'import' | 'highlight' | 'menu' | 'history' | 'download' | 'puzzle' | 'pin' | 'back' | 'calendar' | 'star' | 'user' | 'image' | 'filter' | 'note' | 'inbox' | 'terminal' | 'minimize' | 'float' | 'sidebar' | 'subtab' | 'paperclip' | 'file';
+export type IconName = 'edit' | 'trash' | 'plus' | 'minus' | 'close' | 'search' | 'sun' | 'moon' | 'monitor' | 'arrow' | 'check' | 'chevron' | 'settings' | 'grid' | 'sliders' | 'type' | 'layers' | 'bell' | 'copy' | 'external' | 'folder' | 'folder-open' | 'folder-plus' | 'globe' | 'book' | 'more' | 'warning' | 'reload' | 'new-tab' | 'hierarchy' | 'board-add' | 'import' | 'highlight' | 'menu' | 'history' | 'download' | 'puzzle' | 'pin' | 'back' | 'calendar' | 'star' | 'user' | 'image' | 'filter' | 'note' | 'inbox' | 'terminal' | 'minimize' | 'float' | 'sidebar' | 'subtab' | 'paperclip' | 'file';
 const paths: Record<IconName, () => JSX.Element> = {
   back: () => <path d="m15 5-7 7 7 7"/>,
   minimize: () => <path d="M7 12h10"/>,
@@ -32,7 +32,7 @@ const paths: Record<IconName, () => JSX.Element> = {
   reload: () => <><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5M20 12l-3-5"/></>,
   edit: () => <><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14Z"/></>,
   trash: () => <><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></>,
-  plus: () => <path d="M12 5v14M5 12h14"/>, close: () => <path d="m6 6 12 12M18 6 6 18"/>,
+  plus: () => <path d="M12 5v14M5 12h14"/>, close: () => <path d="m6 6 12 12M18 6 6 18"/>, minus: () => <path d="M5 12h14"/>,
   search: () => <><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></>,
   sun: () => <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></>,
   moon: () => <path d="M20.4 14.7A8.5 8.5 0 0 1 9.3 3.6a8.5 8.5 0 1 0 11.1 11.1Z"/>,
@@ -40,6 +40,8 @@ const paths: Record<IconName, () => JSX.Element> = {
   arrow: () => <path d="M4 12h16m-6-6 6 6-6 6"/>, check: () => <path d="m5 12 4 4L19 6"/>,
   chevron: () => <path d="m8 5 7 7-7 7"/>, settings: () => <><path d="m9 3-1 3-3 1-2 3 2 2-1 3 2 3 3-1 2 3h3l1-3 3-1 2-3-2-2 1-3-2-3-3 1-2-3Z"/><circle cx="11.5" cy="11.5" r="3"/></>,
   grid: () => <><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></>,
+  // A letter A in a rounded square: text appearance.
+  type: () => <><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="m8 16.5 4-9 4 9M9.4 13.4h5.2"/></>,
   sliders: () => <><path d="M4 7h16M4 17h16"/><rect x="7" y="4" width="4" height="6" rx="1"/><rect x="14" y="14" width="4" height="6" rx="1"/></>,
   layers: () => <><path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></>,
   bell: () => <><path d="M5 16h14l-2-3V9a5 5 0 0 0-10 0v4Zm5 4h4"/></>,

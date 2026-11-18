@@ -50,7 +50,8 @@ import {storedFaviconUrl, tabFaviconUrl} from './tab-icon-spec';
 import {FloatingLayer} from './floating-windows';
 import {clampFloating, floatingOnScreen, floatingSnapshotRow, floatingWindowsQuery, nextFloatingZ, type FloatingPatch, type FloatingWindow} from './floating-model';
 import {openBrowserPersistence, openRepository} from './repository';
-import {tabsQuery, workspaceQuery, type Workspace, type SavedTab} from './model';
+import {preferencesQuery, tabsQuery, workspaceQuery, type Workspace, type SavedTab} from './model';
+import {defaultReaderAppearance, readerAppearanceSchema, type ReaderAppearance} from '../../epub/src/model';
 import {CaptureWidget} from '../../factory/widget/capture-widget';
 declare const __FACTORY_DEV__: boolean;
 import {WhiteboardIconPicker} from './whiteboard-icon-picker';
@@ -377,8 +378,18 @@ async function start() {
     }
     const integrationHost: IntegrationHost = {cardDrag, boards: boardChoices, placeCard,
       BoardPicker: props => <WhiteboardPicker {...props} boards={boardChoices()}/>};
+    // Book reader contrast, font and size live in the profile's HyDB preferences row.
+    const preferenceRows = createGatewayQuery(repository.client, preferencesQuery);
+    const readerAppearance = createMemo((): ReaderAppearance => {
+      const row = preferenceRows.data()?.find(item => item.id === 'profile');
+      // Each unset or invalid field falls back to its own default.
+      const pick = <K extends keyof ReaderAppearance>(key: K, value: unknown) => {
+        const parsed = readerAppearanceSchema.shape[key].safeParse(value); return (parsed.success ? parsed.data : defaultReaderAppearance[key]) as ReaderAppearance[K];
+      };
+      return {contrast: pick('contrast', row?.readerContrast), font: pick('font', row?.readerFont), size: pick('size', row?.readerFontSize)};
+    }, defaultReaderAppearance, {equals: (a, b) => a.contrast === b.contrast && a.font === b.font && a.size === b.size});
     const makeIntegrationViews = (source: () => string, replace?: (url: string, title: string) => unknown) => createIntegrationViews({
-      agentRequest: agentApi,
+      agentRequest: agentApi, readerAppearance, setReaderAppearance: value => act(() => repository.client.dispatch('setReaderAppearance', value)),
       replace: (url, title) => act(() => replace ? replace(url, title) : controller.replaceInternalUrl(source(), url, title)),
       open: (url, title, matches = (tabUrl: string) => tabUrl === url) => act(async () => {
         const existing = repository.snapshot().tabs.find(tab => matches(tab.url));

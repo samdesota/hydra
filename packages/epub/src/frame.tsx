@@ -2,7 +2,7 @@ import {createEffect, createResource, Show, onCleanup, onMount} from 'solid-js';
 import {readArchive} from './archive';
 import {readerSource} from './runtime';
 import {frameCardDrag, isFrameDragMessage, type CardDrag, type CardDragItem} from '../../integrations/src/card-drag';
-import {highlightDraftSchema, locationSchema, type Book, type Highlight, type HighlightDraft, type Location, type Metadata} from './model';
+import {highlightDraftSchema, locationSchema, readerFonts, readerInkTone, type ReaderAppearance, type Book, type Highlight, type HighlightDraft, type Location, type Metadata} from './model';
 
 export async function inspectBook(file: File): Promise<Book> {
   const files = await readArchive(file);
@@ -23,6 +23,8 @@ export async function inspectBook(file: File): Promise<Book> {
   return {id, metadata, file, added: Date.now()};
 }
 export function BookFrame(props: {book: Book; initial?: Location; previewJumps?: boolean; embedded?: boolean; explore?: (value: Location) => void; readingPointer?: (at: number) => void; location: (value: Location) => void; displayed: (value: Location) => void; controls: (send: (message: object) => void) => void; error: (value: string) => void;
+  // Text contrast, font and size; omitted (whiteboard passages) keeps the defaults.
+  appearance?: () => ReaderAppearance;
   highlights?: () => Highlight[]; saveHighlight?: (value: HighlightDraft) => void; deleteHighlight?: (id: string) => void;
   // Highlights dragged out of the page become whiteboard cards.
   cardDrag?: CardDrag; dragHighlight?: (id: string) => CardDragItem | undefined}) {
@@ -40,8 +42,12 @@ export function BookFrame(props: {book: Book; initial?: Location; previewJumps?:
       const root = frame.getRootNode(), host = root instanceof ShadowRoot ? root.host as HTMLElement : undefined;
       const theme = host?.dataset.theme || document.documentElement.dataset.theme || 'light';
       const hue = Number.parseFloat(getComputedStyle(frame).getPropertyValue('--ds-hue'));
-      frame.contentWindow?.postMessage({type: 'epub-theme', value: theme === 'dark' ? 'dark' : 'light', hue: Number.isFinite(hue) ? hue : 250}, '*');
+      const mode = theme === 'dark' ? 'dark' : 'light', appearance = props.appearance?.();
+      const tone = appearance && readerInkTone(mode, appearance.contrast);
+      frame.contentWindow?.postMessage({type: 'epub-theme', value: mode, hue: Number.isFinite(hue) ? hue : 250,
+        inkL: tone?.l, inkC: tone?.c, font: appearance ? readerFonts[appearance.font].stack : '', size: appearance?.size}, '*');
     };
+    createEffect(() => {props.appearance?.(); if (frame) sendTheme();});
     const receive = (event: MessageEvent) => {
       if (event.source !== frame?.contentWindow) return;
       if (event.data?.type === 'epub-ready') {sendTheme(); frame.contentWindow!.postMessage({type: 'epub-load', files: archive, location: props.initial, previewJumps: props.previewJumps, embedded: props.embedded, highlights: !!props.highlights, drag: !!props.cardDrag}, '*'); loaded = true; sendHighlights();}

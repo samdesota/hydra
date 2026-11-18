@@ -264,6 +264,25 @@ try {
   await until('tab unparented', () => evaluate(`hydra.database.snapshot().tabs.find(t=>t.id===${JSON.stringify(extra.id)}).parentTabId===null`));
   assert.equal(await evaluate(`hydra.database.snapshot().folderTabs.some(t=>t.id===${JSON.stringify(extra.id)})`), false);
   await screenshot('sidebar-unparented');
+  // Within the sidebar, dragging straight onto a tab reorders; nesting needs a rightward drag.
+  async function sidebarOnto(id, targetId, shift, name) {
+    await settled();
+    const points = await evaluate(`(() => {const a=${root}.querySelector('[data-tab-id="${id}"]').getBoundingClientRect(),b=${root}.querySelector('[data-tab-id="${targetId}"]').getBoundingClientRect();return {from:{x:a.left+35,y:a.top+a.height/2},to:{x:a.left+35+${shift},y:b.top+b.height/2}}})()`);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',clickCount:1,...points.from}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',button:'left',buttons:1,x:points.from.x,y:points.from.y+9}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',button:'left',buttons:1,...points.to}, shell);
+    const marked = await evaluate(`${root}.querySelector('[data-item-drop]')?.dataset.dragId||null`);
+    await screenshot(name);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',clickCount:1,...points.to}, shell);
+    await until('sidebar drop settled',()=>evaluate(`!${root}.querySelector('.item-drag-layer')`));
+    return marked;
+  }
+  assert.equal(await sidebarOnto(extra.id, otherParent, 0, 'sidebar-straight-onto-tab'), null, 'straight drag does not offer nesting');
+  assert.equal(await evaluate(`hydra.database.snapshot().tabs.find(t=>t.id===${JSON.stringify(extra.id)}).parentTabId`), null, 'straight drag reorders instead of nesting');
+  assert.equal(await sidebarOnto(extra.id, otherParent, 40, 'sidebar-indented-onto-tab'), otherParent, 'rightward drag offers nesting');
+  await until('rightward drag nests', () => evaluate(`hydra.database.snapshot().tabs.find(t=>t.id===${JSON.stringify(extra.id)}).parentTabId===${JSON.stringify(otherParent)}`));
+  await evaluate(`hydra.workspaces.placeTab({id:${JSON.stringify(extra.id)},parentTabId:null,folderId:null,beforeId:null})`);
+  await until('tab back at root', () => evaluate(`hydra.database.snapshot().tabs.find(t=>t.id===${JSON.stringify(extra.id)}).parentTabId===null`));
   // Bring that top-level sidebar tab back into the visible horizontal group.
   await evaluate(`hydra.workspaces.selectTab(${JSON.stringify(board.id)})`);
   await until('destination group visible', () => evaluate(`!!${root}.querySelector('.subtab-home')`));

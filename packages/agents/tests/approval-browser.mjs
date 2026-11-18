@@ -30,11 +30,6 @@ export async function checkApprovals({cdp, shell, evaluate, click, screenshot}) 
   await until('denied final', () => evaluate('return root.querySelector(".final-response")?.textContent.includes("Declined");'));
   await until('composer restored', () => evaluate('return !!root.querySelector(".conversation .composer");'));
   await screenshot('approval-denied');
-  await click('.work-heading');
-  await click('.approval-history summary');
-  await until('saved decision', () => evaluate('return root.querySelector(".approval-request input[value=Deny]")?.checked;'));
-  await screenshot('approval-decision-history');
-  await click('.work-heading');
   const send = async text => {await click('[aria-label="Message agent"]'); await cdp.send('Input.insertText', {text}, shell); await click('.composer .primary'); await until('next approval', ready);};
   // Drafts survive unmounting and failed sends.
   const draft = 'Try the edit again';

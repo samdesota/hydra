@@ -54,6 +54,7 @@ export function createRequests(store, service, epubLibrary, modelSettings = crea
     if (!session) throw new Error('Session not found.');
     if (parts.length === 2 && body === undefined) return {session: await publicSession(session), turns: await store.listTurns(session.id, number('before') || undefined)};
     if (parts[2] === 'title' && parts.length === 3 && body !== undefined) return service.rename(session.id, body);
+    if (parts[2] === 'model' && parts.length === 3 && body !== undefined) return service.configureModel(session.id, body);
     if (parts[2] === 'approval-mode' && parts.length === 3 && body !== undefined) return service.configureApprovals(session.id, body);
     if (parts[2] === 'accounts' && service.connectors) {
       if (body === undefined) return service.connectors.getGrants(session.id);

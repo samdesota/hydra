@@ -146,7 +146,7 @@ export function NewTabPopup(props: {
       else if (row.kind === 'agent' && !message) await props.agent(sessionId);
       else if (row.kind === 'agent') {
         const choice = selectedModel()!;
-        const values = {approvalsReviewer: choice.provider === 'codex' ? approvalMode() : 'user', provider: choice.provider, model: choice.id, folders: folders(), connectionIds: connectionIds(), prompt, attachments: attachments.payload()};
+        const values = {approvalsReviewer: ['codex', 'anthropic'].includes(choice.provider) ? approvalMode() : 'user', provider: choice.provider, model: choice.id, folders: folders(), connectionIds: connectionIds(), prompt, attachments: attachments.payload()};
         const signature = JSON.stringify(values);
         if (previousAttempt && previousAttempt !== signature) {requestId = crypto.randomUUID(); createdSession = undefined;}
         previousAttempt = signature;
@@ -192,7 +192,7 @@ export function NewTabPopup(props: {
         onClick={() => setCaret(input.selectionStart)} onKeyUp={() => setCaret(input.selectionStart)} onKeyDown={key}/>
       <ComposerBar integrations={{count: connectionIds().length, open: () => setIntegrations(true)}}
         model={<MenuSelect label="Model" value={model()} disabled={(loading() && !providers().length) || busy()} placeholder={loading() ? 'Loading models…' : 'No models connected'} options={providers().flatMap(p => p.models.map(m => ({value: JSON.stringify([p.id, m.id]), label: m.name, group: p.name})))} onChange={setModel} action={{label: 'Refresh models', icon: 'reload', onSelect: () => void load()}}/>}
-        approval={selectedModel()?.provider === 'codex' ? {value: approvalMode(), disabled: busy(), onChange: value => {setApprovalMode(value); writeApprovalPreference(value);}} : undefined}
+        approval={['codex', 'anthropic'].includes(selectedModel()?.provider || '') ? {value: approvalMode(), disabled: busy(), onChange: value => {setApprovalMode(value); writeApprovalPreference(value);}} : undefined}
         context={<FolderControls folders={folders()} recent={recent().flatMap(session => session.folders)} attachments={attachments} disabled={busy()} onChange={value => {foldersTouched = true; setFolders(value);}}/>}/>
       <div class="accounts-control"><AccountsDialog open={integrations()} onClose={() => setIntegrations(false)} selected={connectionIds()} change={setConnectionIds}/></div>
     </div>

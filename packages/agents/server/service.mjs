@@ -16,6 +16,9 @@ import {fallbackTitle} from './titles.mjs';
 // Images go to the model as image input; every attachment is also readable as a local file.
 import {imageTypes} from '../adapters/attachments.mjs';
 
+// Codex uses its separate reviewer; Claude uses Claude Code's auto permission mode.
+const autoReviewProviders = ['codex', 'anthropic'];
+const modelInput = z.object({model: z.string().trim().min(1).max(200)}).strict();
 const reviewerInput = z.object({approvalsReviewer: z.enum(['user', 'auto_review'])}).strict();
 const attachmentInput = z.object({id: z.uuid(), name: z.string().trim().min(1).max(300), mimeType: z.string().max(200).regex(/^[\w.+-]+\/[\w.+-]+$/).or(z.literal('')),
   // Informational; the stored size is measured from the uploaded file.
@@ -26,6 +29,17 @@ export function attachmentNote(files) {
   if (!files.length) return '';
   return '\n\nThe user attached these files to this message. They are saved locally; read them from these paths with your file tools.'
     + files.map(file => `\n- ${JSON.stringify(file.name)} (${file.mimeType || 'unknown type'}, ${formatSize(file.size)}${imageTypes.includes(file.mimeType) ? ', also included as an image' : ''}): ${file.path}`).join('');
+}
+// Hydra's own system prompt, appended to each provider's native one.
+export const hydraSystemPrompt = 'You are running inside Hydra, a browser and workspace for agents. Use your native tools first. For research, use your own web search and web fetch tools. '
+  + 'Use the browser toolset (tab control) only when the user asks you to open, look at, or act in a browser or app tab, never for general research.';
+// Claude Code reads CLAUDE.md, not AGENTS.md. When a folder has only AGENTS.md,
+// give Claude its contents the way Codex would load them.
+export async function agentsFallback(folder) {
+  const read = name => readFile(path.join(folder, name), 'utf8').catch(error => {if (['ENOENT', 'ENOTDIR', 'EISDIR'].includes(error.code)) return null; throw error;});
+  if (await read('CLAUDE.md') !== null || await read(path.join('.claude', 'CLAUDE.md')) !== null) return '';
+  const text = await read('AGENTS.md');
+  return text ? `\n\nInstructions from ${path.join(folder, 'AGENTS.md')}:\n${text.slice(0, 32000)}` : '';
 }
 const sessionInput = promptInput.extend({sessionId: z.uuid(), provider: z.enum(['codex', 'anthropic', 'open']),
   approvalsReviewer: z.enum(['user', 'auto_review']).default('user'), model: z.string().trim().max(200), connectionIds: z.array(z.uuid()).max(16).default([]), folders: z.array(z.string().min(1).max(4096)).max(16), whiteboard: z.object({boardId: z.uuid(), cardId: z.uuid()}).strict().optional()});
@@ -109,14 +123,12 @@ export async function createService(store, adapters, readBoard = async () => und
       // workspace instructions apply, even when a dev profile is under a repo.
       const attached = ((await store.get(turnAttachments, turn.id))?.files || []).map(file => ({...file, path: store.attachmentPath(file)}));
       const readableFolders = await Promise.all([...new Set(await store.attachmentDirectories(session.id))].map(folder => realpath(folder).catch(() => folder)));
-      const userPrompt = turn.prompt + attachmentNote(attached);
-      let prompt = userPrompt;
-      if (runtimeSession.managedWorkspace) {
-        const instructions = await readFile(path.join(workspace, 'AGENTS.md'), 'utf8').catch(error => {if (error.code === 'ENOENT') return ''; throw error;});
-        prompt = 'This is a managed Hydra workspace. Instructions from ancestor repositories do not apply. '
-          + (whiteboard ? '' : appBuildingGuidance + '\n')
-          + (instructions ? `Workspace AGENTS.md instructions:\n${instructions.slice(0, 32000)}\n\n` : '') + userPrompt;
-      }
+      let prompt = turn.prompt + attachmentNote(attached);
+      // Hydra's guidance is a system prompt, separate from the user's message.
+      // Folder instruction files (AGENTS.md, CLAUDE.md) load natively.
+      const hydraSystem = hydraSystemPrompt + (runtimeSession.managedWorkspace
+        ? '\nThis conversation has no project folder; it runs in a managed Hydra workspace. Instructions from ancestor repositories do not apply.' + (whiteboard ? '' : '\n' + appBuildingGuidance)
+        : session.provider === 'anthropic' ? await agentsFallback(cwd) : '');
       // Integrations may describe live state the agent should start from, e.g. its tab layout.
       const briefings = (await Promise.all(contexts.map(context => context.briefing?.()))).filter(Boolean);
       if (briefings.length) prompt += '\n\n' + briefings.join('\n\n');
@@ -131,9 +143,9 @@ export async function createService(store, adapters, readBoard = async () => und
         if (integrations && session.provider === 'anthropic') {connectorBridge = await openWhiteboardMcp(integrations); integrations.mcp = connectorBridge.config;}
         let handoff = false;
         const appInstructions = await Promise.all(appFolders.map(folder => readFile(path.join(folder, 'AGENTS.md'), 'utf8').then(text => `Instructions for ${folder}:\n${text.slice(0, 32000)}`, error => {if (error.code === 'ENOENT') return ''; throw error;})));
-        const runtimePrompt = prompt + (appInstructions.some(Boolean) ? '\n' + appInstructions.filter(Boolean).join('\n') : '') + (toolsets.overview ? '\n\n' + toolsets.overview : '');
+        const system = hydraSystem + (appInstructions.some(Boolean) ? '\n\n' + appInstructions.filter(Boolean).join('\n') : '') + (toolsets.overview ? '\n\n' + toolsets.overview : '');
         // Images are part of the original message only; resumed rounds already have them in history.
-        for await (const event of adapter.run({session: runtimeSession, prompt: runtimePrompt, whiteboard, integrations, cwd, signal: abort.signal,
+        for await (const event of adapter.run({session: runtimeSession, prompt, system, whiteboard, integrations, cwd, signal: abort.signal,
           attachments: round ? [] : attached, readableFolders,
           checkpoint: value => store.checkpoint(session.id, value)})) {
           abort.signal.throwIfAborted();
@@ -234,17 +246,27 @@ export async function createService(store, adapters, readBoard = async () => und
       if (closing) throw new Error('Agent host is stopping.');
       const {approvalsReviewer} = reviewerInput.parse(value);
       const session = await store.get(sessions, id);
-      if (!session || session.provider !== 'codex') throw new Error('Automatic review is available for Codex sessions only.');
+      if (!session || !autoReviewProviders.includes(session.provider)) throw new Error('Automatic review is available for Codex and Claude sessions only.');
       if (session.activeTurn || running.has(id)) throw new Error('Wait for this turn or stop it first.');
       const existing = await store.get(sessionApprovals, id);
       await store.transact(tx => existing ? tx.update(sessionApprovals, [id], {reviewer: approvalsReviewer}) : tx.insert(sessionApprovals, {id, reviewer: approvalsReviewer}));
       return {approvalsReviewer};
     }),
+    // The model can change between turns; the provider is fixed for a session.
+    configureModel: (id, value) => serial(async () => {
+      if (closing) throw new Error('Agent host is stopping.');
+      const {model} = modelInput.parse(value);
+      const session = await store.get(sessions, id);
+      if (!session) throw new Error('Session not found.');
+      if (session.activeTurn || running.has(id)) throw new Error('Wait for this turn or stop it first.');
+      await store.transact(tx => tx.update(sessions, [id], {model}));
+      return {model};
+    }),
     approve: (sessionId, key, value) => serial(() => approvals.answer(sessionId, key, value)),
     create: value => serial(async () => {
       if (closing) throw new Error('Agent host is stopping.');
       const input = sessionInput.parse(value);
-      if (input.provider !== 'codex' && input.approvalsReviewer !== 'user') throw new Error('Automatic review is available for Codex sessions only.');
+      if (!autoReviewProviders.includes(input.provider) && input.approvalsReviewer !== 'user') throw new Error('Automatic review is available for Codex and Claude sessions only.');
       if (input.connectionIds.length && !connectors) throw new Error('Account connections unavailable.');
       if (connectors) await connectors.validateIds(input.connectionIds);
       if (!adapters[input.provider]) throw new Error('Provider unavailable.');

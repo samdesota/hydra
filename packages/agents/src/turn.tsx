@@ -1,5 +1,4 @@
 import {AutoReview} from './auto-review';
-import {Approval} from './approval';
 import {For, Show, createEffect, createSignal, createMemo, untrack} from 'solid-js';
 import {api} from './client';
 import type {Turn, Work} from './types';
@@ -90,10 +89,8 @@ function StepView(props: {step: Step; sessionId: string; running: boolean; live:
 }
 export function TurnView(props: {turn: Turn; sessionId: string; work: Work[]; load: () => Promise<void>; more: boolean; error: string}) {
   const [expanded, setExpanded] = createSignal(['running', 'cancelled'].includes(props.turn.status));
-  const [historyOpen, setHistoryOpen] = createSignal(false);
   const running = () => props.turn.status === 'running';
   const streamingAnswer = () => !props.turn.final ? [...props.work].reverse().find(item => item.kind === 'answer')?.text || '' : '';
-  const decisions = () => props.work.filter(item => item.kind === 'approval' && (item.status !== 'pending' || !running()));
   const waiting = () => props.work.some(item => item.kind === 'approval' && item.status === 'pending') && running();
   let previous = props.turn.status;
   createEffect(() => {
@@ -105,8 +102,14 @@ export function TurnView(props: {turn: Turn; sessionId: string; work: Work[]; lo
   });
   createEffect(() => {if (expanded()) void untrack(() => props.load());});
   // The work folds away once the answer starts streaming; it can be reopened.
+  // Answers are provisional until the turn ends: when a tool call follows,
+  // the text becomes commentary again and the work reopens.
   let answered = false;
-  createEffect(() => {if (streamingAnswer() && !answered) {answered = true; setExpanded(false);}});
+  createEffect(() => {
+    const answering = !!streamingAnswer();
+    if (answering && !answered) {answered = true; setExpanded(false);}
+    else if (!answering && answered && untrack(running)) {answered = false; setExpanded(true);}
+  });
   const entries = createMemo(() => timeline(props.work.filter(item => item.itemId !== props.turn.finalItemId && item.kind !== 'answer' && item.kind !== 'approval')));
   const seconds = () => Math.max(1, Math.round(((props.turn.endedAt || Date.now()) - props.turn.startedAt) / 1000));
   return <article class="turn" data-turn-id={props.turn.id}>
@@ -127,9 +130,6 @@ export function TurnView(props: {turn: Turn; sessionId: string; work: Work[]; lo
             : <Show when={value.item.kind === 'auto-review'} fallback={<div class="agent-commentary"><Markdown text={value.item.text}/></div>}><AutoReview item={value.item} sessionId={props.sessionId}/></Show>;
         }}</Show>;
       }}</For>
-      <Show when={decisions().length}><details class="approval-history" onToggle={event => setHistoryOpen(event.currentTarget.open)}>
-        <summary>Past decisions ({decisions().length})</summary><Show when={historyOpen()}><For each={decisions()}>{item => <Approval item={item} sessionId={props.sessionId} active={false}/>}</For></Show>
-      </details></Show>
       <Show when={!props.work.length && !props.error && !running()}><p class="muted work-empty">No additional work recorded.</p></Show>
       <Show when={props.error}><p role="alert">{props.error}</p><button type="button" onClick={props.load}>Retry loading work</button></Show>
       <Show when={props.more}><button type="button" class="subtle" onClick={props.load}>Load more work</button></Show>

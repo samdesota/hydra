@@ -109,10 +109,10 @@ test('all adapters supply board context and mutation tools with no filesystem fo
   };}).run(input));
   assert.equal(config.config['mcp_servers.hydra_whiteboard.command'], '/node'); assert.match(codexPrompt, /Launch ideas/);
   await Array.fromAsync(anthropicAdapter(options => {claude = options; return (async function* () {yield {type: 'result', subtype: 'success', result: 'Done'};})();}).run(input));
-  assert.equal(claude.options.mcpServers.hydra_whiteboard.command, '/node'); assert.deepEqual(claude.options.tools, []);
+  assert.equal(claude.options.mcpServers.hydra_whiteboard.command, '/node'); assert.deepEqual(claude.options.tools, {type: 'preset', preset: 'claude_code'});
   assert.equal((await claude.options.canUseTool('mcp__hydra_whiteboard__read_whiteboard', {})).behavior, 'allow');
   assert.equal((await claude.options.canUseTool('mcp__hydra_whiteboard__create_whiteboard_card', {})).behavior, 'allow');
-  assert.equal((await claude.options.canUseTool('Bash', {})).behavior, 'deny');
+  assert.equal((await claude.options.canUseTool('mcp__hydra_whiteboard__unknown_tool', {})).behavior, 'deny');
   let count = 0;
   await Array.fromAsync(openAdapter('http://fixture', async (_url, options) => {
     const body = JSON.parse(options.body); assert.equal(body.tools.length, 12);

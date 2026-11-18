@@ -10,6 +10,6 @@ function Shield(props: {value: ApprovalModeValue}) {
 export function ApprovalMode(props: {value: ApprovalModeValue; disabled?: boolean; compact?: boolean; onChange: (value: ApprovalModeValue) => void}) {
   return <MenuSelect label="Approval mode" value={props.value} disabled={props.disabled} align={props.compact ? 'start' : 'end'} iconOnly={props.compact}
     leading={props.compact ? <><Shield value={props.value}/><span class="visually-hidden">{labels[props.value]}</span></> : undefined}
-    options={[{value: 'user', label: labels.user, description: 'Ask before commands and edits that need approval'}, {value: 'auto_review', label: labels.auto_review, description: 'A reviewer agent decides; you see each decision'}]}
+    options={[{value: 'user', label: labels.user, description: 'Ask before commands and edits that need approval'}, {value: 'auto_review', label: labels.auto_review, description: 'A reviewer model approves or denies requests for you'}]}
     onChange={value => props.onChange(value as ApprovalModeValue)}/>;
 }

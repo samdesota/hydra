@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp, rm} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {openStore, sessions, turns} from '../server/store.mjs';
-import {createService} from '../server/service.mjs';
+import {createService, agentsFallback} from '../server/service.mjs';
 import {createRequests} from '../server/requests.mjs';
 
 async function fixture(t, run) {
@@ -178,6 +178,23 @@ test('approval mode persists, reaches the adapter and changes only between turns
   await assert.rejects(service.configureApprovals(request.sessionId, {approvalsReviewer: 'auto_review'}), /Wait/);
   service.cancel(request.sessionId); await settled(store, next.id);
 });
+test('the model changes between turns and reaches the adapter', async t => {
+  const seen = [], ready = Promise.withResolvers();
+  const {store, service, input} = await fixture(t, async function* ({session, signal}) {
+    seen.push(session.model);
+    if (seen.length === 2) {ready.resolve(); await new Promise(resolve => signal.addEventListener('abort', resolve, {once: true})); signal.throwIfAborted();}
+    yield {type: 'final', text: 'Done'};
+  });
+  const request = {...input(), model: 'first'}, api = createRequests(store, service);
+  await service.create(request); await settled(store, request.id);
+  await api({path: `/sessions/${request.sessionId}/model`, body: {model: 'second'}});
+  assert.equal((await api({path: `/sessions/${request.sessionId}`})).session.model, 'second');
+  await assert.rejects(service.configureModel(request.sessionId, {model: ''}));
+  const next = {id: randomUUID(), prompt: 'Again'}; await service.send(request.sessionId, next); await ready.promise;
+  assert.deepEqual(seen, ['first', 'second']);
+  await assert.rejects(service.configureModel(request.sessionId, {model: 'third'}), /Wait/);
+  service.cancel(request.sessionId); await settled(store, next.id);
+});
 test('automatic review history persists terminal outcomes and aborts unfinished reviews on stop', async t => {
   const ready = Promise.withResolvers();
   const {store, service, input} = await fixture(t, async function* ({signal}) {
@@ -195,7 +212,7 @@ test('automatic review history persists terminal outcomes and aborts unfinished 
   assert.equal(JSON.parse(Buffer.from(payload.base64, 'base64')).review.rationale, 'Saved policy rationale');
 });
 
-test('default profile workspaces only load their own explicit AGENTS.md', async t => {
+test('Hydra guidance is a system prompt and managed workspaces read no AGENTS.md', async t => {
   const seen = [];
   const {store, service, input} = await fixture(t, async function* (context) {seen.push(context); yield {type: 'final', text: 'Done'};});
   const {writeFile} = await import('node:fs/promises');
@@ -203,15 +220,27 @@ test('default profile workspaces only load their own explicit AGENTS.md', async 
   await writeFile(join(store.directory, 'AGENTS.md'), 'WRONG: run the Hydra browser test binary');
   const first = input(); await service.create(first); await settled(store, first.id);
   assert.equal(seen[0].session.managedWorkspace, true);
-  assert.ok(!seen[0].prompt.includes('WRONG'));
-  await writeFile(join(seen[0].cwd, 'AGENTS.md'), 'Use the deliberate workspace instructions');
+  assert.equal(seen[0].prompt, 'Hello');
+  assert.match(seen[0].system, /inside Hydra[\s\S]*web search[\s\S]*managed Hydra workspace/);
+  await writeFile(join(seen[0].cwd, 'AGENTS.md'), 'Workspace file is not Hydra guidance');
   const next = {id: randomUUID(), prompt: 'Continue'};
   await service.send(first.sessionId, next); await settled(store, next.id);
-  assert.match(seen[1].prompt, /deliberate workspace instructions/);
+  assert.ok(![seen[1].prompt, seen[1].system].some(text => text.includes('Workspace file')));
   const attached = {...input(), folders: [store.directory]};
   await service.create(attached); await settled(store, attached.id);
   assert.equal(seen[2].session.managedWorkspace, false);
   assert.equal(seen[2].prompt, 'Hello');
+  assert.ok(!seen[2].system.includes('WRONG') && !seen[2].system.includes('managed Hydra workspace'), 'Codex loads AGENTS.md natively');
+});
+
+test('Claude gets a folder\'s AGENTS.md only when it has no CLAUDE.md', async t => {
+  const {mkdtemp, writeFile, mkdir, rm} = await import('node:fs/promises');
+  const folder = await mkdtemp('/tmp/hydra-agents-fallback-'); t.after(() => rm(folder, {recursive: true, force: true}));
+  assert.equal(await agentsFallback(folder), '');
+  await writeFile(folder + '/AGENTS.md', 'Use tabs');
+  assert.match(await agentsFallback(folder), /AGENTS\.md:\nUse tabs$/);
+  await mkdir(folder + '/.claude'); await writeFile(folder + '/.claude/CLAUDE.md', 'Native');
+  assert.equal(await agentsFallback(folder), '');
 });
 
 test('activity includes older active sessions and clears after completion, cancellation and failure', async t => {

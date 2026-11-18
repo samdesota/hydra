@@ -73,11 +73,11 @@ test('without a Hydra window, tools fail and the briefing is skipped', async () 
 
 test('turns in a tab start with the current layout', async t => {
   const directory = await mkdtemp('/tmp/hydra-tab-layout-'), store = await openStore(directory);
-  let service, seen;
+  let service, seen, system;
   t.after(async () => {await service?.close(); await store.close(); await rm(directory, {recursive: true, force: true});});
   const shell = fakeShell(async () => ({conversationTabId: 'self', panes: [{index: 0, tabs: [{id: 'self', conversation: true}]}], fingerprint: 'f'}));
-  const adapter = {capabilities: {}, async *run({prompt, integrations}) {
-    seen = prompt;
+  const adapter = {capabilities: {}, async *run({prompt, system: value, integrations}) {
+    seen = prompt; system = value;
     assert.ok(integrations.tools.some(tool => tool.name === 'open_in_pane'));
     yield {type: 'final', text: 'done'};
   }};
@@ -86,5 +86,6 @@ test('turns in a tab start with the current layout', async t => {
   await service.create(input);
   for (let n = 0; n < 200 && (await store.get(turns, input.id)).status === 'running'; n++) await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal((await store.get(turns, input.id)).status, 'completed');
-  assert.match(seen, /^This is a managed Hydra workspace[\s\S]*Open example\.com\n\nSplit panes:[\s\S]*"conversationTabId":"self"/);
+  assert.match(seen, /^Open example\.com\n\nSplit panes:[\s\S]*"conversationTabId":"self"/);
+  assert.match(system, /managed Hydra workspace/);
 });

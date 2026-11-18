@@ -1,6 +1,6 @@
 # Automatic approvals
 
-Codex conversations offer **Ask me** and **Automatic review** at setup and between turns. New
+Codex and Claude conversations offer **Ask me** and **Automatic review** at setup and between turns. New
 conversations remember your last selection in this browser profile; before any
 selection, they default to Ask me. Existing conversations keep their saved mode. Hydra uses Codex's native
 separate reviewer through `approvalsReviewer: 'auto_review'`. It keeps
@@ -15,6 +15,15 @@ disabled `guardian_approval` feature use manual review with a visible notice.
 Managed restrictions remain authoritative; startup errors are surfaced rather
 than retried with weaker settings. Changing mode recreates the pooled process
 and resumes the conversation with the new reviewer.
+
+## Claude
+
+For Claude, Automatic review runs Claude Code's native `auto` permission mode
+instead of `acceptEdits`. Its classifier approves or denies each tool call; when
+it cannot decide, Claude asks through `canUseTool` and Hydra shows the normal
+approval. Classifier denials (`permission_denied` messages) appear in the
+conversation as notes. Auto mode depends on the model and account; where it is
+unavailable, Claude Code's own behavior applies.
 
 ## Decisions
 

@@ -140,4 +140,12 @@ test('managed workspaces disable ancestor project instructions, attached project
   const second = await pool.acquire(ctx); await second.release();
   assert.equal(configs.length, 2);
   assert.equal(Object.hasOwn(configs[1], 'project_doc_max_bytes'), false);
+  assert.ok(configs.every(config => !Object.hasOwn(config, 'web_search')), 'native web search setting applies');
+});
+test('Hydra system prompt is sent as developer instructions and a change starts a fresh thread', async t => {
+  const f = runtime(), adapter = codexAdapter(f.connect); t.after(() => adapter.close());
+  const ctx = {...input(), system: 'HYDRA ONE'}; await run(adapter, ctx);
+  ctx.session.resumeId = 'thread'; ctx.system = 'HYDRA TWO'; await run(adapter, ctx);
+  const starts = f.clients.flatMap(client => client.calls).filter(call => call.method.startsWith('thread/'));
+  assert.deepEqual(starts.map(call => [call.method, call.params.developerInstructions]), [['thread/start', 'HYDRA ONE'], ['thread/resume', 'HYDRA TWO']]);
 });

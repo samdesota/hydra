@@ -34,26 +34,31 @@ try {
   const shellTarget = await until('shell', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type !== 'tab' && t.url.startsWith('chrome://webui-browser')));
   const shell = await cdp.attach(shellTarget.targetId);
   await until('shell ready', () => cdp.evaluate(shell, "document.documentElement.dataset.hydraReady === 'true'"));
-  async function promptCount() {
-    const {histograms} = await cdp.send('Browser.getHistograms', {query: 'Permissions.Prompt.Shown'});
-    return histograms.find(h => h.name === 'Permissions.Prompt.Shown')?.count || 0;
+  // Recorded when a native prompt bubble view is built. Chromium also counts
+  // Permissions.Prompt.Shown for a location-bar chip, which Hydra cannot draw.
+  async function bubbleCount() {
+    const {histograms} = await cdp.send('Browser.getHistograms', {query: 'Permissions.Prompt.'});
+    return histograms.filter(h => h.name.endsWith('.ShownInActiveBrowser')).reduce((sum, h) => sum + h.count, 0);
   }
-  for (const [name, request] of [
-    ['notifications', "Notification.requestPermission().then(value=>window.result=value)"],
-    ['camera', "navigator.mediaDevices.getUserMedia({video:true}).then(stream=>{stream.getTracks().forEach(track=>track.stop());window.result='granted'},()=>window.result='denied')"],
-  ]) {
-    const before = await promptCount();
+  const requests = {
+    notifications: "Notification.requestPermission().then(value=>window.result=value)",
+    camera: "navigator.mediaDevices.getUserMedia({video:true}).then(stream=>{stream.getTracks().forEach(track=>track.stop());window.result='granted'},()=>window.result='denied')",
+  };
+  // Without a gesture Chromium uses a bubble; with one (e.g. a button click,
+  // as most sites do) it prefers the location-bar chip, which patch 0039
+  // redirects to a bubble in Hydra windows.
+  for (const [kind, gesture] of [['notifications', false], ['notifications', true], ['camera', false], ['camera', true]]) {
+    const name = `${kind}-${gesture ? 'gesture' : 'no-gesture'}`;
+    const before = await bubbleCount();
     const url = origin + '/' + name;
     const tab = await cdp.evaluate(shell, `hydra.tabs.create(${JSON.stringify(url)})`);
     const target = await until('test page', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === url));
     const page = await cdp.attach(target.targetId);
-    await cdp.evaluate(page, `window.result='pending'; ${request}; true`);
-    // No user gesture: exercise the bubble fallback, not the toolbar chip.
-    // This histogram is recorded after the native prompt is created.
-    await until(name + ' native prompt shown', async () => {
+    await cdp.evaluate(page, `window.result='pending'; ${requests[kind]}; true`, gesture);
+    await until(name + ' native prompt bubble shown', async () => {
       const result = await cdp.evaluate(page, 'window.result');
       if (result !== 'pending') throw new Error('Request resolved without a prompt: ' + result);
-      return (await promptCount()) > before;
+      return (await bubbleCount()) > before;
     });
     assert.equal(await cdp.evaluate(page, 'window.result'), 'pending');
     assert.equal(await cdp.evaluate(shell, '21*2'), 42);

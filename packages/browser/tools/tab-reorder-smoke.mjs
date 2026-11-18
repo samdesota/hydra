@@ -99,7 +99,7 @@ try {
     await until('native title', () => cdp.evaluate(shell, `hydra.workspaces.state().native.some(tab => tab.id === ${JSON.stringify(web.id)} && tab.title === 'Voicenotes')`));
     agent = await cdp.evaluate(shell, `(async () => {
       const id = crypto.randomUUID();
-      const tab = {id, workspaceId: hydra.workspaces.state().workspaceId, url: 'hydra-agent://' + crypto.randomUUID(), title: 'Trip Integration', position: '0000000000008192'};
+      const tab = {id, workspaceId: hydra.workspaces.state().workspaceId, url: 'chrome://hydra-agent/' + crypto.randomUUID(), title: 'Trip Integration', position: '0000000000008192'};
       await hydra.database.client.dispatch('putTabs', [tab]); return tab;
     })()`);
     await click('.new-tab');
@@ -202,7 +202,7 @@ try {
   await check('long lists scroll during drag and reduced motion skips animations', async () => {
     await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]}, shell);
     const extras = await cdp.evaluate(shell, `(async () => {
-      const tabs = Array.from({length: 24}, (_, i) => ({id: crypto.randomUUID(), workspaceId: ${JSON.stringify(home)}, url: 'hydra-agent://' + crypto.randomUUID(), title: 'Project ' + (i + 1), position: String((i + 20) * 1024).padStart(16, '0')}));
+      const tabs = Array.from({length: 24}, (_, i) => ({id: crypto.randomUUID(), workspaceId: ${JSON.stringify(home)}, url: 'chrome://hydra-agent/' + crypto.randomUUID(), title: 'Project ' + (i + 1), position: String((i + 20) * 1024).padStart(16, '0')}));
       await hydra.database.client.dispatch('putTabs', tabs); return tabs.map(tab => tab.id);
     })()`);
     await until('long list', async () => (await domOrder()).length === 27);

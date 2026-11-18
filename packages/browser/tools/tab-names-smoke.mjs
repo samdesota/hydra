@@ -153,9 +153,11 @@ try {
   const agent = (route, body) => evaluate(`import('chrome://resources/js/cr.js').then(({sendWithPromise})=>sendWithPromise('hydraAgentRequest',JSON.stringify({path:${JSON.stringify(route)},body:${JSON.stringify(body)}}))).then(JSON.parse)`);
   const created = await agent('/sessions', {sessionId,id:crypto.randomUUID(),provider:'codex',model:'fixture',folders:[],prompt:'Review launch ideas'});
   assert.ok(!created.error, created.error);
-  const conversation = await evaluate(`hydra.workspaces.createTab('hydra-agent://${sessionId}', 'Conversation')`);
+  const conversation = await evaluate(`hydra.workspaces.createTab('chrome://hydra-agent/${sessionId}', 'Conversation')`);
   await rename(label(conversation.id), 'Launch review');
   await until('underlying conversation renamed', async () => (await agent('/sessions/'+sessionId)).result?.session.title === 'Launch review');
+  // The conversation page (chrome://hydra-agent) follows the new title, and the tab follows the page.
+  await until('conversation page retitled', () => evaluate(`hydra.workspaces.state().native.find(t => t.id === ${JSON.stringify(conversation.id)})?.title === 'Launch review'`));
   await screenshot('conversation-renamed');
   await cdp.send('Page.reload', {}, shell);
   await until('reload ready', () => evaluate(`document.documentElement.dataset.hydraReady==='true' && !!${label(tab.id)}`));

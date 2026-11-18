@@ -20,7 +20,7 @@ class EverydayAppTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.repo = Path(self.temp.name).resolve()
         (self.repo / '.local/ui-dev').mkdir(parents=True)
-        for name in ('shell.js', 'shell.css', 'api.js', 'layout.js'):
+        for name in ('shell.js', 'shell.css', 'api.js', 'layout.js', 'agent.js', 'agent.css'):
             (self.repo / '.local/ui-dev' / name).write_text('version one')
         (self.repo / '.local/profile').mkdir()
         (self.repo / '.local/profile/History').write_text('keep history')
@@ -136,7 +136,8 @@ class LauncherTest(unittest.TestCase):
         build = self.repo / '.local/everyday/builds' / name
         executable = build / '.local/chromium/src/out/Hydra/Hydra.app/Contents/MacOS/Hydra'
         for path in (executable, build / 'ready.json', build / 'ui/shell.js', build / 'ui/shell.css',
-                     build / 'ui/api.js', build / 'ui/layout.js', build / 'agents/worker.mjs', build / 'agents/node'):
+                     build / 'ui/api.js', build / 'ui/layout.js', build / 'ui/agent.js', build / 'ui/agent.css',
+                     build / 'agents/worker.mjs', build / 'agents/node'):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(name)
         atomic_json(self.repo / '.local/everyday/current.json', {'generation': name})

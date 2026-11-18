@@ -146,7 +146,7 @@ export function FloatingLayer(props: FloatingLayerProps) {
             // As on whiteboard browser cards, dragging the idle address moves the window.
             else if (props.compact?.(row()) && target.closest('input[data-card-drag-input="true"]')) begin(event, row(), 'move', target.closest<HTMLElement>('input')!);
             else raise(row());
-          }} onFocusIn={() => raise(row())}>
+          }} on:focusin={() => raise(row())}>
           <header class="floating-titlebar" onPointerDown={event => {if (!(event.target as Element).closest('button')) begin(event, row(), 'move');}}
             onDblClick={event => {if (!(event.target as Element).closest('button')) props.patch(id, {minimized: 1});}}>
             <span class="floating-grip" aria-hidden="true"/>

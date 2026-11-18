@@ -26,7 +26,7 @@ Keep each patch limited to one purpose. Implement Hydra behavior in `overlay/` w
 | 0023 | Notify the shell when Command is pressed/released so its existing input shield can capture canvas gestures. |
 | 0024 | Forward raw trackpad geometry and timing (including embedded panes) to the trusted shell for Command or two-finger double-tap navigation. |
 | 0030 | Expose extension action context menus to the WebUI as data (`GetContextMenu` / `ExecuteContextMenuCommand`) so the shell draws them in its own menus; the menu serializer (`hydra_menu_model`) works for any `ui::MenuModel`. |
-| 0026 | Expose existing spelling markers for DOM ranges and textarea points only to the trusted Hydra shell, enabling reusable spelling menus without checking correct words. |
+| 0026 | Expose existing spelling markers for DOM ranges and textarea points only to the trusted Hydra shell and agent pages (`chrome://hydra-agent`), enabling reusable spelling menus without checking correct words. |
 | 0031 | Brand the app as Hydra: bundle `Hydra.app`, executable, bundle ID `dev.hydra.Hydra`, macOS app menu (About/Hide/Quit), and helper names. The Keychain "Chromium Safe Storage" item name is unaffected, so existing profiles keep their cookies. |
 | 0033 | Build Hydra’s hidden app preview renderer and give windowless shell pages its bridge (agent worker requests and surface capture limited to the preview host’s own WebContents). |
 | 0034 | Tell the WebUI extensions bar when the full action list has arrived (`ActionsInitialized`, reflected as the bar's `initialized` attribute), so the shell can tell loading from no extensions. Upstream now resends the list when the active tab changes. |
@@ -34,6 +34,7 @@ Keep each patch limited to one purpose. Implement Hydra behavior in `overlay/` w
 | 0037 | Build `hydra/window_controls`, which lets the shell show or hide (and fade) the macOS traffic lights with `hydraSetWindowControls`; the collapsed sidebar hides them. |
 | 0038 | With `--hydra-debug-drag-regions`, log each window-drag region list the shell sends (`HYDRA_DRAG_REGIONS`, in combination order; later rectangles win). This is what macOS window dragging hit-tests against; the sidebar smoke test asserts on it. |
 | 0039 | Show permission requests as bubbles in WebUI browser windows. Requests made from a click otherwise use the location-bar chip, which only the upstream WebUI toolbar draws; Hydra's shell replaces that toolbar, so the request stayed pending with no prompt. Quiet-UI requests that may only appear as a chip are dropped there, as in fullscreen. `npm run test:permissions -- --headed` covers both gesture paths. |
+| 0040 | Register `chrome://hydra-agent`, the native page that shows one agent conversation per tab, floating window or whiteboard card (`hydra/agent_page.cc`), and package its resources. It runs in its own renderer, apart from the shell, and reaches only the conversation routes of the agent worker. |
 
 Patch 0003 addresses a specific upstream gap: built-in panels wrap a named WebView, whereas extension panels are WebViews themselves. Patch 0005 preserves upstream's explicit visibility handling for tabs that have not attached a surface yet.
 

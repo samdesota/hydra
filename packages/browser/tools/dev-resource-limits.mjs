@@ -4,7 +4,7 @@ import path from 'node:path';
 // Keep in sync with hydra/dev_resources.cc in the native overlay.
 export const maxDevResourceBytes = 16 * 1024 * 1024;
 export async function validateDevResources(directory) {
-  for (const name of ['api.js', 'layout.js', 'shell.js', 'shell.css']) {
+  for (const name of ['api.js', 'layout.js', 'shell.js', 'shell.css', 'agent.js', 'agent.css']) {
     const file = path.join(directory, name);
     const info = await stat(file);
     if (!info.isFile() || info.size > maxDevResourceBytes) {

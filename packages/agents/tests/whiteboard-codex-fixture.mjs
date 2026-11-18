@@ -22,7 +22,8 @@ const request = (method, params) => new Promise(resolve => {const id = ++sequenc
 const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
 try {
   await request('initialize', {protocolVersion: '2024-11-05'});
-  assert.equal((await request('tools/list')).tools.length, 10);
+  const tools = (await request('tools/list')).tools.map(tool => tool.name);
+  for (const name of ['read_whiteboard', 'read_whiteboard_card', 'view_whiteboard_image', 'create_whiteboard_card', 'update_whiteboard_card', 'delete_whiteboard_card']) assert.ok(tools.includes(name), name);
   const index = JSON.parse((await request('tools/call', {name: 'read_whiteboard', arguments: {}})).content[0].text);
   const note = index.cards.find(card => card.kind === 'markdown');
   const result = await request('tools/call', {name: 'read_whiteboard_card', arguments: {id: note.id}});

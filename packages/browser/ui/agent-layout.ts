@@ -105,6 +105,12 @@ export type LayoutCommand =
   | {type: 'navigate'; sessionId: string; tabId: string; url: string}
   | {type: 'close'; sessionId: string; expected: string; tabId: string};
 
+/** Requests from conversation pages (ui/agent-page.tsx), relayed by agents/server/agent-page.mjs. */
+export type PageCommand =
+  | {type: 'pageOpen'; sessionId: string; id: string}
+  | {type: 'pageFlush'; sessionId: string};
+export const isPageCommand = (command: {type: string}): command is PageCommand => command.type === 'pageOpen' || command.type === 'pageFlush';
+
 interface Controller {
   state(): {workspaceId: string};
   selectionFor(id: string): string;
@@ -164,7 +170,7 @@ export function agentLayoutCommands(controller: Controller, tabs: () => SavedTab
 
 /** Pull queued agent commands whenever the worker announces some. */
 export function startAgentLayoutHost(request: <T>(path: string, body?: unknown) => Promise<T>, subscribe: (receive: (event: any) => void) => () => void,
-  run: (command: LayoutCommand) => Promise<unknown>) {
+  run: (command: LayoutCommand | PageCommand) => Promise<unknown>) {
   let draining = false, again = false;
   async function drain() {
     if (draining) {again = true; return;}
@@ -172,7 +178,7 @@ export function startAgentLayoutHost(request: <T>(path: string, body?: unknown) 
     try {
       do {
         again = false;
-        const commands = await request<{id: string; command: LayoutCommand}[]>('/layout-host/next', {});
+        const commands = await request<{id: string; command: LayoutCommand | PageCommand}[]>('/layout-host/next', {});
         for (const {id, command} of commands) {
           try {await request('/layout-host/result', {id, result: await run(command)});}
           catch (error) {await request('/layout-host/result', {id, error: error instanceof Error ? error.message : String(error)}).catch(() => {});}

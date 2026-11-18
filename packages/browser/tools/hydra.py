@@ -120,6 +120,8 @@ def _build(targets):
     patches.refresh_generated([
         "chrome/browser/resources/webui_browser/hydra/shell.ts",
         "chrome/browser/resources/webui_browser/hydra/shell.css",
+        "chrome/browser/resources/webui_browser/hydra/agent.ts",
+        "chrome/browser/resources/webui_browser/hydra/agent.css",
     ])
     if not all(target.startswith("chrome/browser/resources/") for target in targets):
         # Upstream splits Blink generation for remote workers; each local

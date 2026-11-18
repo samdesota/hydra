@@ -121,7 +121,7 @@ def install(repository, allow_large=False):
             execute(['node', repository / 'packages/browser/tools/ui.mjs'], repository,
                     build / '.logs/ui.log')
             clone_tree(repository / '.local/ui-dev', build / 'ui')
-            for name in ('shell.js', 'shell.css', 'api.js', 'layout.js'):
+            for name in ('shell.js', 'shell.css', 'api.js', 'layout.js', 'agent.js', 'agent.css'):
                 if (build / 'ui' / name).stat().st_size > 16 * 1024 * 1024:
                     raise RuntimeError(f'Everyday UI resource exceeds the native loader limit: {name}')
             execute(['node', repository / 'packages/agents/tools/build.mjs', '--package', build / 'agents'],

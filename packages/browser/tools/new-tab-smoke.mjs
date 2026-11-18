@@ -124,7 +124,9 @@ try {
   await screenshot('agent');
   await key('Enter');
   await key('Enter');
-  await until('agent created', () => evaluate(`!${popup} && !!${root}.querySelector('.agent-host')`));
+  await until('agent created', () => evaluate(`!${popup} && hydra.database.snapshot().tabs.find(t => t.id === hydra.workspaces.state().selectedId)?.url.startsWith('chrome://hydra-agent/')`));
+  // The conversation is a native page; let it open and take focus before the launcher does.
+  await until('conversation page live', () => evaluate(`hydra.workspaces.state().native.some(t => t.id === hydra.workspaces.state().selectedId && t.title === 'Build a small example')`));
   const sessions = JSON.parse(await evaluate(`import('chrome://resources/js/cr.js').then(({sendWithPromise}) => sendWithPromise('hydraAgentRequest', JSON.stringify({path:'/sessions'})))`)).result;
   assert.equal(sessions.length, 2, 'double Enter starts only one session');
   assert.deepEqual(sessions[0].folders, []);

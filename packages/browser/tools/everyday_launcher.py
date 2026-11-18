@@ -39,7 +39,7 @@ def installed(repository):
     build = directory / 'builds' / name
     if not (build / 'ready.json').is_file() or not executable(build).is_file():
         raise RuntimeError('Everyday app installation is incomplete. Run npm run browser:update.')
-    for name in ('ui/shell.js', 'ui/shell.css', 'ui/api.js', 'ui/layout.js',
+    for name in ('ui/shell.js', 'ui/shell.css', 'ui/api.js', 'ui/layout.js', 'ui/agent.js', 'ui/agent.css',
                  'agents/worker.mjs', 'agents/node'):
         if not (build / name).is_file():
             raise RuntimeError(f'Everyday app is missing {name}. Run npm run browser:update.')

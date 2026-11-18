@@ -22,6 +22,8 @@ namespace hydra {
 // are limited by the development CSP.
 void ConfigureDevResources(content::WebUIDataSource* source);
 void ConfigureDevRequests(content::WebUI* web_ui);
+// Development loading for the agent page (agent_page.cc): only its own bundle.
+void ConfigureAgentPageDevResources(content::WebUIDataSource* source);
 // Returns a chrome-untrusted://hydra-files URL that reads byte ranges of one
 // stored whiteboard file (`?offset=&length=`, at most 4 MiB per request).
 std::string IssueBoardFileUrl(const base::FilePath& path, int64_t size);

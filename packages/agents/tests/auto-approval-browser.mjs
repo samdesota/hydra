@@ -9,7 +9,7 @@ export async function checkAutoApprovals({cdp, shell, evaluate, click, screensho
   await until('mode options', () => evaluate('return !!root.querySelector(".ds-menu-select-panel:popover-open");'));
   await screenshot('automatic-review-mode');
   await evaluate('const options=[...root.querySelectorAll(".ds-menu-select-panel:popover-open [role=option]")]; options.find(e=>e.textContent.includes("Automatic review")).click();');
-  await cdp.evaluate(shell, 'hydra.workspaces.createTab("hydra-agent://" + crypto.randomUUID(), "Agent session")');
+  await cdp.evaluate(shell, 'hydra.workspaces.createTab("chrome://hydra-agent/" + crypto.randomUUID(), "Agent session")');
   await until('new session remembers automatic review', () => evaluate(`return !!root.querySelector('[aria-label="First prompt"]') && root.querySelector(${JSON.stringify(mode)})?.textContent.includes('Automatic review');`));
   await screenshot('automatic-review-preference-remembered');
   await click('[aria-label="First prompt"]');
@@ -49,7 +49,7 @@ export async function checkAutoApprovals({cdp, shell, evaluate, click, screensho
   await evaluate('const options=[...root.querySelectorAll(".ds-menu-select-panel:popover-open [role=option]")]; options.find(e=>e.textContent.includes("Ask me")).click();');
   await until('manual mode', () => evaluate(`return root.querySelector(${JSON.stringify(mode)})?.textContent.includes('Ask me');`));
   await screenshot('automatic-review-switch-to-manual');
-  await cdp.evaluate(shell, 'hydra.workspaces.createTab("hydra-agent://" + crypto.randomUUID(), "Agent session")');
+  await cdp.evaluate(shell, 'hydra.workspaces.createTab("chrome://hydra-agent/" + crypto.randomUUID(), "Agent session")');
   await until('new session remembers manual review', () => evaluate(`return !!root.querySelector('[aria-label="First prompt"]') && root.querySelector(${JSON.stringify(mode)})?.textContent.includes('Ask me');`));
   await screenshot('manual-review-preference-remembered');
   console.log('PASS: automatic review mode, pending state, outcomes, rationale persistence, narrow view and manual mode switch');

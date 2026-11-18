@@ -1,6 +1,6 @@
 import {TabName} from './tab-name';
 import {stackId, stackPanes, visibleInPane} from './panes';
-import {agentLayoutCommands, startAgentLayoutHost} from './agent-layout';
+import {agentLayoutCommands, isPageCommand, startAgentLayoutHost, type PageCommand} from './agent-layout';
 import {agentBrowserCommands, createBrowserControlState, createPermissionQueue, isBrowserCommand, shellToken, type AppTabs} from './agent-browser';
 import {AgentControlIcon, AgentControlPill, AgentPermissionDialog} from './agent-browser-ui';
 import {createTabAttention} from './tab-attention';
@@ -30,8 +30,7 @@ import {WhiteboardEditor} from '../../whiteboard/src/editor';
 import {setTrackpadFingers, trackpadFingers} from '../../whiteboard/src/trackpad-mode';
 import {openRepository as openWhiteboards} from '../../whiteboard/src/repository';
 import {openBrowserPersistence as openWhiteboardPersistence} from '../../whiteboard/src/persistence';
-import {AgentView} from '../../agents/src/main';
-import {agentIdFromUrl, agentTabUrl} from '../../agents/src/tabs';
+import {AGENT_PAGE_TITLE, agentIdFromUrl, agentPageTitle, agentTabUrl, migrateAgentUrl} from '../../agents/src/tabs';
 import {api as agentApi, configureAgentTransport, browserAgentTransport} from '../../agents/src/client';
 import {For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount, type Accessor} from 'solid-js';
 import {render} from 'solid-js/web';
@@ -137,6 +136,16 @@ async function start() {
   whiteboards.subscribe(() => setBoardRevision(value => value + 1));
   const [error, setError] = createSignal('');
   const report = (cause: unknown) => { setError(String(cause)); diagnostic('workspace-error', {message: String(cause)}); };
+  // Earlier builds drew conversations inside the shell under hydra-agent://.
+  // They are native pages now (ui/agent-page.tsx); rewrite saved addresses
+  // before the controller opens native tabs for them.
+  const legacyAgentTabs = repository.snapshot().tabs.flatMap(tab => {const url = migrateAgentUrl(tab.url); return url ? [{...tab, url}] : [];});
+  if (legacyAgentTabs.length) await repository.client.dispatch('putTabs', legacyAgentTabs);
+  for (const row of repository.snapshot().floatingWindows) {
+    const url = migrateAgentUrl(row.url);
+    if (url) await repository.client.dispatch('patchFloatingWindow', {id: row.id, patch: {url}});
+  }
+  // Browser and conversation cards (and floating windows) own embedded native tabs.
   // Retain ownership after deletion until native closure has completed, so a
   // delayed close/beforeunload cannot promote a card into a sidebar tab.
   // Floating windows that show web pages own embedded tabs the same way (ui/floating-windows.tsx).
@@ -163,12 +172,31 @@ async function start() {
   let appTabs: AppTabs | undefined;
   const appTabsUnavailable = () => Promise.reject(new Error('Hydra is still starting. Try again in a moment.'));
   shellToken();
+  async function openAgent(id: string, parentTabId: string | null = null, inSourcePane = false) {
+    const existing = repository.snapshot().tabs.find(tab => agentIdFromUrl(tab.url) === id);
+    if (existing) await controller.selectTab(existing.id);
+    else await controller.createTab(agentTabUrl(id), AGENT_PAGE_TITLE, parentTabId, {inSourcePane});
+  }
+  // Conversation pages run in their own renderer; the worker relays what they
+  // need from a window (agents/server/agent-page.mjs).
+  async function pageCommands(command: PageCommand) {
+    if (command.type === 'pageFlush') {await whiteboards.flush(); return null;}
+    // Open another conversation beside the one that asked: its tab, the tab
+    // its floating window is pinned to, or the board tab holding its card.
+    const state = repository.snapshot(), from = command.sessionId;
+    const tab = state.tabs.find(row => agentIdFromUrl(row.url) === from);
+    const pinned = state.floatingWindows.find(row => agentIdFromUrl(row.url) === from)?.pinnedTabId;
+    const board = !tab && !pinned ? whiteboards.snapshot().find(row => row.cards.some(card => card.sessionId === from)) : undefined;
+    const boardTab = board && state.tabs.find(row => boardIdFromUrl(row.url) === board.id);
+    await openAgent(command.id, tab?.id ?? pinned ?? boardTab?.id ?? null);
+    return null;
+  }
   if (agentWorker) {
     const floatingRows = () => repository.snapshot().floatingWindows;
     const layoutCommands = agentLayoutCommands(controller, () => repository.snapshot().tabs, floatingRows);
     const browserCommands = agentBrowserCommands(controller, () => repository.snapshot().tabs, () => repository.snapshot().workspaces, browserPermissions.ask,
       {control: tabId => appTabs ? appTabs.control(tabId) : appTabsUnavailable(), navigate: (tabId, route) => appTabs ? appTabs.navigate(tabId, route) : appTabsUnavailable()}, floatingRows);
-    startAgentLayoutHost((path, body) => agentTransport.request(path, body), appEvents, command => isBrowserCommand(command) ? browserCommands(command) : layoutCommands(command));
+    startAgentLayoutHost((path, body) => agentTransport.request(path, body), appEvents, command => isPageCommand(command) ? pageCommands(command) : isBrowserCommand(command) ? browserCommands(command) : layoutCommands(command));
   }
   // One shortcut table per window, mirrored into the native one (patch 0036).
   const shortcuts = createShortcutRegistry({target: window, native: list => sendWithPromise('hydraSetShortcuts', list)
@@ -303,11 +331,6 @@ async function start() {
     };
     onCleanup(() => {appTabs = undefined;});
     const selectedAgent = () => agentIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
-    async function openAgent(id: string, parentTabId: string | null = null, inSourcePane = false) {
-      const existing = repository.snapshot().tabs.find(tab => agentIdFromUrl(tab.url) === id);
-      if (existing) await controller.selectTab(existing.id);
-      else await controller.createTab(agentTabUrl(id), 'Agent session', parentTabId, {inSourcePane});
-    }
     const [settingsOpen, setSettingsOpen] = createSignal(false);
     const [newTabOpen, setNewTabOpen] = createSignal(false);
     const [newTabParent, setNewTabParent] = createSignal<string | null>(null);
@@ -333,7 +356,8 @@ async function start() {
     };
     const creationInSourcePane = () => newTabInSourcePane() && creationSource() === newTabSource();
     const boardTitle = (url: string) => { if (appIdFromUrl(url)) return installedApp(url)?.manifest.name; boardRevision(); const id = boardIdFromUrl(url); return id ? whiteboards.title(id) : undefined; };
-    const realTabTitle = (tab: SavedTab) => boardTitle(tab.url) || tab.title || 'New tab';
+    // A conversation page reports its address as its title until it loads.
+    const realTabTitle = (tab: SavedTab) => boardTitle(tab.url) || (agentIdFromUrl(tab.url) ? agentPageTitle(tab.title, tab.url) || AGENT_PAGE_TITLE : tab.title) || 'New tab';
     const displayTabTitle = (tab: SavedTab) => tab.customName || realTabTitle(tab);
     async function saveTabName(tab: SavedTab, name: string) {
       const board = boardIdFromUrl(tab.url), app = appIdFromUrl(tab.url), session = agentIdFromUrl(tab.url);
@@ -396,10 +420,11 @@ async function start() {
         if (existing) await controller.selectTab(existing.id); else await controller.createTab(url, title, source());
       }),
       host: integrationHost,
-      agent: id => <div class="agent-host"><AgentView openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={id} open={id => act(() => openAgent(id))} title={title => act(async () => {await Promise.all(repository.snapshot().tabs.filter(tab => agentIdFromUrl(tab.url) === id).map(tab => controller.renameTab(tab.id, title)));})}/></div>,
       whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor cardDrag={cardDrag} contributions={cardContributions} manageApp={manageApp} appIcon={url => <TabIcon url={url}/>} chooseApp={() => {setManageAppId(''); setAppsOpen(true);}} app={props => keptApp(appCardKey(props.cardId, props.url), {id: appIdFromUrl(props.url)!, get route() {return parseAppUrl(props.url)?.route;}, onName: props.onName,
         onRoute: route => props.onNavigate(appUrl(appIdFromUrl(props.url)!, route)), openLink: url => act(() => controller.createTab(url, 'New tab', source()))})} checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
-        ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <AgentView openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={card.sessionId!} whiteboard={{boardId, cardId: card.id}} beforeSend={() => whiteboards.flush()} open={id => act(() => openAgent(id))} title={title => {if (whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>,
+        ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <WhiteboardBrowser bare card={() => ({id: card.id, content: agentTabUrl(card.sessionId!, {boardId, cardId: card.id})}) as never} active={() => true} onNavigate={() => {}}
+          onTitle={value => {const title = agentPageTitle(value, agentTabUrl(card.sessionId!)); if (title && whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}
+          search={searchAddresses} api={api.tabs} changes={api.changes} ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>,
     });
     const integrationViews = makeIntegrationViews(() => selection().selectedId);
     // Global shortcuts work from pages and apps too (ui/shortcuts.ts).
@@ -458,6 +483,12 @@ async function start() {
       currentId: () => selection().workspaceId, select: id => controller.selectWorkspace(id).catch(report), disabled: () => drag.active()});
     const theme = createTheme(app, () => swipe.hue() ?? current()?.hue ?? DEFAULT_HUE);
     createEffect(() => syncStartupTheme(theme.resolved(), current()?.hue ?? DEFAULT_HUE));
+    // Conversation pages have their own origin, so they follow the theme the
+    // window publishes through the agent worker (ui/agent-page.tsx).
+    createEffect(() => {
+      const value = {theme: theme.resolved(), hue: current()?.hue ?? DEFAULT_HUE};
+      if (agentWorker) void agentApi('/agent-page/theme', value).catch(() => {});
+    });
     const moveState = () => ({tabs:tabs.data() || [], folders:folders.data() || [], folderTabs:memberships.data() || [], workspaces:workspaces.data() || [], favorites:favoriteRows.data() || []});
     // Favoriting an extension also pins it in Chrome's toolbar model: Chromium only sends icons for pinned actions.
     const favoriteAware = async (intent: Parameters<typeof controller.moveItems>[0]) => {
@@ -577,12 +608,15 @@ async function start() {
       // Remount only when the kind of content changes; web pages navigate in place.
       const kind = () => {
         const url = win().url, app = appIdFromUrl(url);
-        return agentIdFromUrl(url) || matchIntegrationTab(url) ? `hydra:${url}` : app ? `app:${app}` : 'web';
+        const session = agentIdFromUrl(url);
+        return session ? `agent:${session}` : matchIntegrationTab(url) ? `hydra:${url}` : app ? `app:${app}` : 'web';
       };
       return <Show when={kind()} keyed>{key => {
         const url = win().url, session = agentIdFromUrl(url), app = appIdFromUrl(url);
-        if (session) return <div class="agent-host"><AgentView id={session} openLink={openLink} open={id => act(() => openAgent(id))}
-          title={title => {if (title && title !== win().title) patchFloating(win().id, {title});}}/></div>;
+        // Conversations are native pages (ui/agent-page.tsx), embedded like web pages without an address bar.
+        if (session) return <WhiteboardBrowser bare card={() => ({id: win().id, content: win().url}) as never} active={() => true} onNavigate={() => {}}
+          onTitle={value => {const title = agentPageTitle(value, win().url); if (title && title !== win().title) patchFloating(win().id, {title: title.slice(0, 500)});}}
+          search={searchAddresses} api={api.tabs} changes={api.changes} ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>;
         if (app) return <div class="app-host"><div class="app-view">{keptApp(appFloatingKey(win().id, app), {id: app, get route() {return parseAppUrl(win().url)?.route;},
           onRoute: route => {const next = appUrl(app, route); if (next !== win().url) patchFloating(win().id, {url: next});}, openLink})}</div></div>;
         if (key.startsWith('hydra:')) return <div classList={{'integration-host': !boardIdFromUrl(url)}}>{views.tab(url)}</div>;
@@ -644,7 +678,7 @@ async function start() {
         const index = () => visibleIds().indexOf(tabId);
         return <Show when={internal()}><div class="pane-internal" classList={{'pane-follows': index() > 0}} style={{left: `calc(var(--hydra-sidebar) + (100% - var(--hydra-sidebar)) * ${paneOffsets(contentFractions())[index()] ?? 0})`, width: `calc((100% - var(--hydra-sidebar)) * ${contentFractions()[index()] ?? 0})`}}
           ref={element => element.addEventListener('pointerdown', () => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}, true)} onFocusIn={() => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}}>
-          <Show when={row() && matchIntegrationTab(row()!.url) && row()!.url} keyed>{url => <div classList={{"integration-host": !boardIdFromUrl(url) && !agentIdFromUrl(url)}}>{views.tab(url)}</div>}</Show>
+          <Show when={row() && matchIntegrationTab(row()!.url) && row()!.url} keyed>{url => <div classList={{"integration-host": !boardIdFromUrl(url)}}>{views.tab(url)}</div>}</Show>
           <Show when={appTab(tabId)?.id} keyed>{id => <div class="app-host"><Show when={browserControl.get(tabId)}>{control => <div class="app-agent-control"><AgentControlPill control={control()} stop={() => act(() => browserControl.release(tabId))}/></div>}</Show><div class="app-view">{keptApp(appTabKey(tabId, id), appTabProps(tabId, id))}</div></div>}</Show>
         </div></Show>;
       }}</For>
@@ -719,7 +753,7 @@ async function start() {
         save={width => act(() => repository.client.dispatch('setSidebarWidth', width))}/>
       <Show when={newTabOpen()}><NewTabPopup placement={{value: launchPlacement(), target: tabTitle(launchTarget()), set: setLaunchPlacement}}
         currentParent={activeParent() ? {id: activeParent()!.id, title: displayTabTitle(activeParent()!), url: activeParent()!.url} : undefined}
-        chooseCurrentParent={() => {if (launchPlacement() !== 'tab') return; setNewTabInSourcePane(false); setNewTabParent(activeParent()?.id ?? null); setNewTabSource(selection().selectedId);}} parents={visibleTabs().filter(tab => !tab.parentTabId).map(tab => ({id: tab.id, title: displayTabTitle(tab), url: tab.url, faviconUrl: tabFaviconUrl(tab.url, liveTab(tab.id))}))} parent={newTabParent()} setParent={id => {setNewTabInSourcePane(false); setNewTabParent(id);}} close={() => setNewTabOpen(false)} navigate={(url, title) => launchPlacement() === 'tab' ? controller.createTab(url, title || 'New tab', creationSource(), {inSourcePane: creationInSourcePane()}) : createFloating(url, title || defaultTitle(url))} whiteboard={async () => {if (launchPlacement() === 'tab') return createWhiteboard(creationSource(), creationInSourcePane()); const id = crypto.randomUUID(); await whiteboards.change({type: 'create', id}); await createFloating(boardUrl(id), 'Whiteboard');}} apps={installedApps() || []} manageApps={() => {setManageAppId(''); setAppsOpen(true);}} agent={id => launchPlacement() === 'tab' ? openAgent(id, creationSource(), creationInSourcePane()) : createFloating(agentTabUrl(id), 'Agent session')}
+        chooseCurrentParent={() => {if (launchPlacement() !== 'tab') return; setNewTabInSourcePane(false); setNewTabParent(activeParent()?.id ?? null); setNewTabSource(selection().selectedId);}} parents={visibleTabs().filter(tab => !tab.parentTabId).map(tab => ({id: tab.id, title: displayTabTitle(tab), url: tab.url, faviconUrl: tabFaviconUrl(tab.url, liveTab(tab.id))}))} parent={newTabParent()} setParent={id => {setNewTabInSourcePane(false); setNewTabParent(id);}} close={() => setNewTabOpen(false)} navigate={(url, title) => launchPlacement() === 'tab' ? controller.createTab(url, title || 'New tab', creationSource(), {inSourcePane: creationInSourcePane()}) : createFloating(url, title || defaultTitle(url))} whiteboard={async () => {if (launchPlacement() === 'tab') return createWhiteboard(creationSource(), creationInSourcePane()); const id = crypto.randomUUID(); await whiteboards.change({type: 'create', id}); await createFloating(boardUrl(id), 'Whiteboard');}} apps={installedApps() || []} manageApps={() => {setManageAppId(''); setAppsOpen(true);}} agent={id => launchPlacement() === 'tab' ? openAgent(id, creationSource(), creationInSourcePane()) : createFloating(agentTabUrl(id), AGENT_PAGE_TITLE)}
         contributions={launcherContributions} search={searchAddresses}/></Show>
       <div class="empty-state" classList={{"has-whiteboard": !!selectedBoard(), "has-agent": !!selectedAgent(), "has-integration": !!selectedInternal(), "has-app": !!selectedApp()}}><div class="ds-empty"><h3>Nothing here yet</h3></div></div>
       <Show when={!editing() && !removing() && (error() || workspaces.error() || tabs.error())}><div class="error" role="alert">{error() || String(workspaces.error() || tabs.error())}</div></Show>

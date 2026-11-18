@@ -1,0 +1,17 @@
+/* chrome://hydra-agent: one conversation per native tab, floating window or
+   whiteboard card (ui/agent-page.tsx). Only the conversation's own styles. */
+@import './design-system/components.css';
+@import '../../agents/src/styles.css';
+
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--ds-pane); }
+body { color: var(--ds-text); font: 13px/1.5 var(--ds-font); }
+/* The conversation scrolls here; Conversation follows its closest .agent-host. */
+.agent-host { position: fixed; inset: 0; overflow: auto; background: var(--ds-pane); }
+/* Fill the page so the composer sits at the bottom of a short conversation. */
+.agent-host:not(.agent-page-embedded) > .agent-app { display: flex; flex-direction: column; }
+.agent-host:not(.agent-page-embedded) > .agent-app > .conversation,
+.agent-host:not(.agent-page-embedded) > .agent-app > .setup { flex: 1 0 auto; min-height: 0; box-sizing: border-box; }
+/* Whiteboard cards scroll their transcript inside a fixed-height view; the
+   card draws its own rounded frame. */
+.agent-host.agent-page-embedded { overflow: hidden; }
+.agent-page-embedded .agent-app.agent-embedded { border-radius: 0; }

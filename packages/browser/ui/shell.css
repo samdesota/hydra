@@ -36,6 +36,7 @@
   height: var(--hydra-topbar); display: flex; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--ds-border);
   pointer-events: auto; -webkit-app-region: no-drag;
 }
+.navigation-title { flex: 1; min-width: 0; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--ds-text); }
 .navigation-back .ds-icon { transform: rotate(180deg); }
 :host([hydra-empty]) .navigation-bar { display: none; }
 
@@ -135,6 +136,8 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .wb-browser-navigation { height: 38px; flex-shrink: 0; display: flex; align-items: center; gap: 2px; padding: 3px 60px 3px 12px; border-bottom: 1px solid var(--wb-border); }
 .wb .wb-browser-navigation button:not(.ds-icon-button) { padding: 2px 7px; font-size: 16px; }
 .wb-browser-surface { flex: 1; min-height: 0; position: relative; overflow: hidden; background: white; }
+/* Agent conversation pages (chrome://hydra-agent) paint their own pane color. */
+.wb-browser-bare .wb-browser-surface { background: var(--ds-pane); }
 .wb-browser-error { position: absolute; bottom: 8px; left: 8px; right: 8px; padding: 8px; background: var(--wb-surface); color: var(--ds-danger); z-index: 2; }
 
 /* Folder labels toggle on click and edit inline on double-click. */

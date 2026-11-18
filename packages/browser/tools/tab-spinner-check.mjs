@@ -6,11 +6,13 @@ import {until} from './cdp.mjs';
 export async function checkTabSpinner({cdp, shell, root, evaluate, click, mouse, point, screenshot, artifacts, sessionId}) {
   const el = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
   const count = () => evaluate(`${root}.querySelectorAll('.tab-working').length`);
+  // Empty sidebar space: moving onto a page (now including the conversation, a native page) leaves the shell's hover state alone.
+  const away = await evaluate(`(() => {const r=${root}.querySelector('.sidebar-panel').getBoundingClientRect();return {x:r.x+r.width/2,y:r.bottom-120};})()`);
   await until('whiteboard working indicator', async () => await count() === 1);
-  await evaluate(`hydra.workspaces.createTab('hydra-agent://${sessionId}', 'Agent conversation')`);
+  await evaluate(`hydra.workspaces.createTab('chrome://hydra-agent/${sessionId}', 'Agent conversation')`);
   await until('both tab indicators', async () => await count() === 2);
   await evaluate(`${root}.activeElement?.blur()`);
-  await mouse('mouseMoved', {x: 900, y: 50});
+  await mouse('mouseMoved', away);
   const row = '.tab-row:has(.tab-working)';
   const ring = `${row} .tab-working`;
   const label = `${row} .tab-select`;
@@ -27,13 +29,13 @@ export async function checkTabSpinner({cdp, shell, root, evaluate, click, mouse,
   assert.equal(await evaluate(`getComputedStyle(${el(`${row} .tab-close`)}).opacity`), '1');
   assert.ok((await bounds(ring)).x + 15 < (await bounds(`${row} .tab-close`)).x, 'Spinner clears close button');
   await screenshot('spinner-whiteboard-hover');
-  await mouse('mouseMoved', {x: 900, y: 50});
+  await mouse('mouseMoved', away);
   await until('return slide finishes', async () => Math.abs((await bounds(ring)).x - rest.x) < .1);
   const agentRow = '.tab-row.selected';
   await mouse('mouseMoved', await point(agentRow));
   await until('conversation close visible', () => evaluate(`getComputedStyle(${el(`${agentRow} .tab-close`)}).opacity === '1'`));
   await screenshot('spinner-conversation-hover');
-  await mouse('mouseMoved', {x: 900, y: 50});
+  await mouse('mouseMoved', away);
   await evaluate(`${el(`${agentRow} .tab-close`)}.focus()`);
   await until('keyboard focus reveals close', () => evaluate(`getComputedStyle(${el(`${agentRow} .tab-close`)}).opacity === '1'`));
   await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]}, shell);
@@ -58,10 +60,18 @@ export async function checkTabSpinner({cdp, shell, root, evaluate, click, mouse,
   await until('viewing conversation clears remaining dot', async () => await dots() === 0);
   await screenshot('all-completions-read');
   await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'no-preference'}]}, shell);
-  await click('.composer textarea');
-  await cdp.send('Input.insertText', {text: 'Check once more while I watch'}, shell);
-  await click('.composer button[type="submit"], .composer button.primary');
-  await until('second response', () => evaluate(`${root}.querySelectorAll('.final-response').length === 2`));
+  // The conversation is its own native page (chrome://hydra-agent).
+  const target = await until('conversation page', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === `chrome://hydra-agent/${sessionId}`));
+  const page = await cdp.attach(target.targetId);
+  const pageClick = async selector => {
+    const p = await cdp.evaluate(page, `(() => {const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, ...p}, page);
+  };
+  await until('composer', () => cdp.evaluate(page, "!!document.querySelector('.composer textarea')"));
+  await pageClick('.composer textarea');
+  await cdp.send('Input.insertText', {text: 'Check once more while I watch'}, page);
+  await pageClick('.composer button[type="submit"], .composer button.primary');
+  await until('second response', () => cdp.evaluate(page, "document.querySelectorAll('.final-response').length === 2"));
   await until('visible completion marks only background whiteboard', async () => await dots() === 1);
   assert.equal(await evaluate(`!!${el('.tab-row.selected .tab-unread')}`), false);
   await screenshot('visible-conversation-finished');

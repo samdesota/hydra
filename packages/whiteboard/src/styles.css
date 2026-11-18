@@ -114,7 +114,7 @@
 .wb-browser-card > .wb-card-content { overflow: hidden; }
 .wb-browser-content { height: 100%; cursor: auto; user-select: text; }
 /* Native surfaces cannot reveal an initially non-hit-testable corner on hover. */
-.wb-browser-card .wb-resize, .wb-card:has(iframe) .wb-resize { z-index: 2; pointer-events: auto; }
+.wb-browser-card .wb-resize, .wb-conversation-card .wb-resize, .wb-card:has(iframe) .wb-resize { z-index: 2; pointer-events: auto; }
 .wb-browser-card > .wb-card-top { height: 38px; pointer-events: none; }
 .wb-browser-drag { display: block; width: 12px; height: 38px; pointer-events: auto; cursor: grab; }
 .wb-browser-card .wb-card-controls { top: 7px; }

@@ -20,6 +20,7 @@ import {createModelClient} from './model-client.mjs';
 import {createConnectors} from './connectors/service.mjs';
 import {adapters} from '../adapters/index.mjs';
 import {createLayoutHost, createTabLayout} from './tab-layout.mjs';
+import {createAgentPage} from './agent-page.mjs';
 import {openAgentEpubLibrary} from '../../epub/server/library.mjs';
 
 // Only the browser owns stdin/stdout. There is no listening socket, port or daemon.
@@ -57,6 +58,11 @@ const layoutHost = createLayoutHost(event => {
   if (!appEvents) throw new Error('This browser needs the app subscription event bridge. Rebuild Hydra.');
   appEvents.write(JSON.stringify(event) + '\n');
 });
+// Conversation pages reach the shell through the worker (agent-page.mjs).
+const agentPage = createAgentPage(layoutHost, event => {
+  if (!appEvents) throw new Error('This browser needs the app subscription event bridge. Rebuild Hydra.');
+  appEvents.write(JSON.stringify(event) + '\n');
+});
 // Agents operate web tabs over Hydra's private DevTools socket, scoped per conversation.
 let cdp;
 const browserControl = await createBrowserControl({
@@ -87,7 +93,7 @@ input.on('line', line => {
     try {
       if (line.length > 512 * 1024) throw new Error('Request too large.');
       const message = JSON.parse(line);
-      const result = await (typeof message.path === 'string' && message.path.startsWith('/whiteboards/') ? boardRequest(message) : typeof message.path === 'string' && message.path.startsWith('/apps/') ? appRequest(message) : typeof message.path === 'string' && message.path.startsWith('/layout-host/') ? layoutHost.request(message) : typeof message.path === 'string' && message.path.startsWith('/browser-control/') ? browserControl.request(message) : typeof message.path === 'string' && (message.path === '/modules' || message.path.startsWith('/modules/')) ? modules.request(message.path, message.body) : request(message));
+      const result = await (typeof message.path === 'string' && message.path.startsWith('/whiteboards/') ? boardRequest(message) : typeof message.path === 'string' && message.path.startsWith('/apps/') ? appRequest(message) : typeof message.path === 'string' && message.path.startsWith('/layout-host/') ? layoutHost.request(message) : typeof message.path === 'string' && message.path.startsWith('/agent-page/') ? agentPage.request(message) : typeof message.path === 'string' && message.path.startsWith('/browser-control/') ? browserControl.request(message) : typeof message.path === 'string' && (message.path === '/modules' || message.path.startsWith('/modules/')) ? modules.request(message.path, message.body) : request(message));
       process.stdout.write(JSON.stringify({result}) + '\n');
     } catch (error) {process.stdout.write(JSON.stringify({error: error.message}) + '\n');}
   });

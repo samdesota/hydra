@@ -46,9 +46,16 @@ checks account UI states using fixtures in isolated headless Hydra. The opt-in
 macOS keychain and deletes it afterward. A real OAuth client/account is still
 needed for the final live Google consent and mailbox smoke test.
 
-Agent sessions are internal Hydra tabs (`hydra-agent://<id>` is a saved identity,
-not a navigable URL). Their Solid UI renders directly in the browser shell using
-the same pattern as whiteboards. There is no web page or address bar.
+Agent sessions are native pages, `chrome://hydra-agent/<id>`, served by their own
+WebUI host (`browser/overlay/.../hydra/agent_page.cc`, `browser/ui/agent-page.tsx`).
+Tabs, floating windows and whiteboard cards (`?board=&card=`) all embed the same
+page, which runs in its own renderer apart from the shell. Switching away keeps
+the document, so scroll position, drafts and loaded history survive. The page
+reaches only the conversation routes of the worker. Its origin is not the
+shell's, so it follows the window's theme and asks a window to open other
+conversations or save pending whiteboard edits through the worker
+(`server/agent-page.mjs`). Tabs saved by earlier builds as `hydra-agent://<id>`
+are rewritten on startup.
 
 ## Browser-owned execution
 

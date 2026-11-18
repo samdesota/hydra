@@ -60,9 +60,15 @@ async function mouse(point,button='left') {
 }
 try {
   await start();
-  await cdp.evaluate(shell, `(() => {
-    window.spellingRequests=0;window.agentSends=0;window.composerMode='first';
+  // Conversations are native pages (chrome://hydra-agent); mock their worker
+  // transport before the page's own scripts run.
+  const mock = mode => `(() => {
+    window.spellingRequests=0;window.agentSends=0;window.composerMode=${JSON.stringify(mode)};
+    // WebUI bindings may add chrome.send after this script starts.
+    const install=()=>{
+    if(!window.chrome?.send) {setTimeout(install,0);return;}
     const original=chrome.send;
+    window.mockInstalled=true;
     chrome.send=function(name,args) {
       if(name!=='hydraAgentRequest') return original.apply(this,arguments);
       const request=JSON.parse(args[1]);let result,error;
@@ -78,47 +84,60 @@ try {
       else return original.apply(this,arguments);
       setTimeout(()=>window.cr.webUIResponse(args[0],true,JSON.stringify(error?{error}:{result})),request.path.startsWith('/spelling/')?300:0);
     };
-  })()`);
+    };
+    install();
+  })()`;
   for(const mode of ['first','followup']) {
     await check(mode+' composer uses native markers, replaces precisely and supports undo',async()=>{
-      await cdp.evaluate(shell, `window.composerMode=${JSON.stringify(mode)};hydra.workspaces.createTab('hydra-agent://'+crypto.randomUUID())`);
+      const url='chrome://hydra-agent/'+crypto.randomUUID();
+      await cdp.evaluate(shell, `hydra.workspaces.createTab(${JSON.stringify(url)})`);
+      const target=await until('conversation page',async()=>(await cdp.send('Target.getTargets')).targetInfos.find(t=>t.type==='page'&&t.url===url));
+      const page=await cdp.attach(target.targetId);
+      await cdp.send('Page.enable',{},page);
+      await cdp.send('Page.addScriptToEvaluateOnNewDocument',{source:mock(mode)},page);
+      await cdp.send('Page.reload',{},page);
+      await cdp.send('Emulation.setFocusEmulationEnabled',{enabled:true},page);
+      const inPage=code=>cdp.evaluate(page,code);
+      const pageMouse=async(point,button='left')=>{for(const type of ['mouseMoved','mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent',{type,button,clickCount:1,...point},page);};
       const label=mode==='first'?'First prompt':'Message agent';
       const selector=`textarea[aria-label="${label}"]`;
-      await until('composer',()=>cdp.evaluate(shell,`!!${root}.querySelector(${JSON.stringify(selector)})`));
-      const point=await cdp.evaluate(shell,`(() => {const t=${root}.querySelector(${JSON.stringify(selector)}),r=t.getBoundingClientRect();return {x:r.x+30,y:r.y+25};})()`);
-      await mouse(point);
+      const field=`document.querySelector(${JSON.stringify(selector)})`;
+      await until('composer',()=>inPage(`window.composerMode===${JSON.stringify(mode)} && window.mockInstalled && !!${field}`));
+      const point=await inPage(`(() => {const r=${field}.getBoundingClientRect();return {x:r.x+30,y:r.y+25};})()`);
+      await pageMouse(point);
       const original='I could volenteer at the park.';
-      await cdp.send('Input.insertText',{text:original},shell);
-      const typo=await until('native textarea marker',()=>cdp.evaluate(shell,`(() => {
-        const t=${root}.querySelector(${JSON.stringify(selector)}),r=t.getBoundingClientRect();
-        for(let y=r.y+8;y<r.bottom;y+=5)for(let x=r.x+4;x<r.right;x+=4){const offsets=document.hydraTextAreaSpellingAtPoint(t,x,y);if(offsets.length)return {x,y,offsets};}
+      await cdp.send('Input.insertText',{text:original},page);
+      const typo=await until('native textarea marker',()=>inPage(`(() => {
+        const t=${field},r=t.getBoundingClientRect();
+        // Aim at the middle of the word: input coordinates are whole pixels.
+        for(let y=Math.round(r.y)+8;y<r.bottom;y+=5)for(let x=Math.round(r.x)+4;x<r.right;x+=4){const offsets=document.hydraTextAreaSpellingAtPoint(t,x,y);if(offsets.length){let end=x;while(document.hydraTextAreaSpellingAtPoint(t,end+2,y).length)end+=2;return {x:Math.round((x+end)/2),y,offsets};}}
       })()`));
       assert.deepEqual(typo.offsets,[8,17]);
-      const count=await cdp.evaluate(shell,'window.spellingRequests');
-      await mouse({x:typo.x,y:typo.y},'right');
-      await until('suggestions',()=>cdp.evaluate(shell,`${root}.querySelector('[aria-label="Text options"]')?.textContent.includes('volunteer')`));
-      assert.equal(await cdp.evaluate(shell,'window.spellingRequests'),count+1);
-      assert.equal(await cdp.evaluate(shell,`${root}.querySelector('[aria-label="Text options"]').textContent.includes('Select all')`),true);
+      const count=await inPage('window.spellingRequests');
+      await pageMouse({x:typo.x,y:typo.y},'right');
+      await until('suggestions',()=>inPage(`document.querySelector('[aria-label="Text options"]')?.textContent.includes('volunteer')`));
+      assert.equal(await inPage('window.spellingRequests'),count+1);
+      assert.equal(await inPage(`document.querySelector('[aria-label="Text options"]').textContent.includes('Select all')`),true);
       await capture(mode+'-suggestions');
-      await cdp.evaluate(shell,`[...${root}.querySelectorAll('[aria-label="Text options"] [role=menuitem]')].find(n=>n.textContent==='volunteer').click()`);
-      assert.equal(await cdp.evaluate(shell,`${root}.querySelector(${JSON.stringify(selector)}).value`),'I could volunteer at the park.');
-      assert.equal(await cdp.evaluate(shell,'window.agentSends'),0);
+      await inPage(`[...document.querySelectorAll('[aria-label="Text options"] [role=menuitem]')].find(n=>n.textContent==='volunteer').click()`);
+      assert.equal(await inPage(`${field}.value`),'I could volunteer at the park.');
+      assert.equal(await inPage('window.agentSends'),0);
       await capture(mode+'-applied');
-      for(const type of ['keyDown','keyUp'])await cdp.send('Input.dispatchKeyEvent',{type,key:'z',code:'KeyZ',modifiers:4,windowsVirtualKeyCode:90,...(type==='keyDown'?{commands:['undo']}:{})},shell);
-      await until('undo replacement',()=>cdp.evaluate(shell,`${root}.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(original)}`));
-      await cdp.evaluate(shell,`(() => {const t=${root}.querySelector(${JSON.stringify(selector)}),r=t.getBoundingClientRect();window.correctWordOffsets=document.hydraTextAreaSpellingAtPoint(t,r.x+20,r.y+20);})()`);
-      assert.deepEqual(await cdp.evaluate(shell,'window.correctWordOffsets'),[]);
-      await until('marker restored',()=>cdp.evaluate(shell,`document.hydraTextAreaSpellingAtPoint(${root}.querySelector(${JSON.stringify(selector)}),${typo.x},${typo.y}).length===2`));
-      await mouse({x:typo.x,y:typo.y},'right');
-      await until('menu reopened',()=>cdp.evaluate(shell,`!!${root}.querySelector('[aria-label="Text options"]')`));
-      await cdp.evaluate(shell,`[...${root}.querySelectorAll('[aria-label="Text options"] [role=menuitem]')].find(n=>n.textContent==='Select all').click()`);
-      assert.deepEqual(await cdp.evaluate(shell,`(() => {const t=${root}.querySelector(${JSON.stringify(selector)});return [t.selectionStart,t.selectionEnd];})()`),[0,original.length]);
-      await mouse({x:typo.x,y:typo.y},'right');
-      await until('stale suggestion',()=>cdp.evaluate(shell,`${root}.querySelector('[aria-label="Text options"]')?.textContent.includes('volunteer')`));
-      await cdp.evaluate(shell,`(() => {const t=${root}.querySelector(${JSON.stringify(selector)});t.value='New draft';t.dispatchEvent(new Event('input',{bubbles:true,composed:true}));})()`);
-      await cdp.evaluate(shell,`[...${root}.querySelectorAll('[aria-label="Text options"] [role=menuitem]')].find(n=>n.textContent==='volunteer').click()`);
-      assert.equal(await cdp.evaluate(shell,`${root}.querySelector(${JSON.stringify(selector)}).value`),'New draft');
-      assert.equal(await cdp.evaluate(shell,'window.agentSends'),0);
+      for(const type of ['keyDown','keyUp'])await cdp.send('Input.dispatchKeyEvent',{type,key:'z',code:'KeyZ',modifiers:4,windowsVirtualKeyCode:90,...(type==='keyDown'?{commands:['undo']}:{})},page);
+      await until('undo replacement',()=>inPage(`${field}.value===${JSON.stringify(original)}`));
+      await inPage(`(() => {const t=${field},r=t.getBoundingClientRect();window.correctWordOffsets=document.hydraTextAreaSpellingAtPoint(t,r.x+20,r.y+20);})()`);
+      assert.deepEqual(await inPage('window.correctWordOffsets'),[]);
+      await until('marker restored',()=>inPage(`document.hydraTextAreaSpellingAtPoint(${field},${typo.x},${typo.y}).length===2`));
+      await pageMouse({x:typo.x,y:typo.y},'right');
+      await until('menu reopened',()=>inPage(`!!document.querySelector('[aria-label="Text options"]')`));
+      await inPage(`[...document.querySelectorAll('[aria-label="Text options"] [role=menuitem]')].find(n=>n.textContent==='Select all').click()`);
+      assert.deepEqual(await inPage(`[${field}.selectionStart,${field}.selectionEnd]`),[0,original.length]);
+      await pageMouse({x:typo.x,y:typo.y},'right');
+      await until('stale suggestion',()=>inPage(`document.querySelector('[aria-label="Text options"]')?.textContent.includes('volunteer')`));
+      await inPage(`(() => {const t=${field};t.value='New draft';t.dispatchEvent(new Event('input',{bubbles:true,composed:true}));})()`);
+      await inPage(`[...document.querySelectorAll('[aria-label="Text options"] [role=menuitem]')].find(n=>n.textContent==='volunteer').click()`);
+      assert.equal(await inPage(`${field}.value`),'New draft');
+      assert.equal(await inPage('window.agentSends'),0);
     });
   }
 } finally {if(cdp&&shell){try{await capture('final-state');}catch{}}await stop();browserLog.end();events.end();console.log('Artifacts:',artifacts);}

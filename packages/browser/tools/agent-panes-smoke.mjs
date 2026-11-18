@@ -75,7 +75,7 @@ try {
   await until('ready', () => evaluate("document.documentElement.dataset.hydraReady === 'true'"));
   await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]}, shell);
   const sessionId = crypto.randomUUID(), turnId = crypto.randomUUID();
-  const tab = await evaluate(`hydra.workspaces.createTab('hydra-agent://${sessionId}', 'Agent session')`);
+  const tab = await evaluate(`hydra.workspaces.createTab('chrome://hydra-agent/${sessionId}', 'Agent session')`);
   const created = await agent('/sessions', {id: turnId, sessionId, provider: 'codex', model: 'fixture', folders: [], prompt: 'Open the launch checklist next to us'});
   assert.ok(!created.error, created.error);
   const opened = await until('agent opened a pane to the right', () => evaluate(`hydra.database.snapshot().tabs.find(t => t.url === ${JSON.stringify(fixtureUrl)})`), 30000);
@@ -90,13 +90,65 @@ try {
   assert.equal(await evaluate('hydra.workspaces.state().selectedId'), tab.id, 'the conversation keeps focus');
   await until('page loaded', () => evaluate(`hydra.workspaces.state().native.find(t => t.id === ${JSON.stringify(opened.id)})?.title === 'Launch checklist'`));
   await until('turn finished', async () => (await agent(`/sessions/${sessionId}`)).result.turns.at(-1)?.status === 'completed', 15000);
-  // The tab opened before its session existed; reload so the conversation shows its transcript.
+  // The conversation is a native page (chrome://hydra-agent), not shell DOM.
+  const pageUrl = `chrome://hydra-agent/${sessionId}`;
+  const pageTarget = await until('conversation page', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === pageUrl));
+  let page = await cdp.attach(pageTarget.targetId);
+  // The tab opened before its session existed; reload the shell so the split
+  // restores, and the page so it shows the transcript.
   await cdp.send('Page.reload', {}, shell);
-  await until('transcript and split restored', () => evaluate(`document.documentElement.dataset.hydraReady === 'true' && ${bars}.length === 2 && ${root}.querySelector('#hydra-shell').innerText.includes('Opened the launch checklist to the right.')`), 30000);
+  await until('split restored', () => evaluate(`document.documentElement.dataset.hydraReady === 'true' && ${bars}.length === 2`), 30000);
+  await cdp.send('Page.reload', {}, page);
+  await until('transcript shown', () => cdp.evaluate(page, "document.documentElement.dataset.hydraReady === 'true' && document.body.innerText.includes('Opened the launch checklist to the right.')"), 30000);
   assert.equal(await evaluate('hydra.workspaces.state().selectedId'), tab.id);
+  assert.equal(await evaluate(`!!${root}.querySelector('.agent-app')`), false, 'the shell no longer draws conversations');
+  const pageTitle = await cdp.evaluate(page, 'document.title');
+  await until('the bar shows the conversation title, not its address', () => evaluate(`${root}.querySelector('.navigation-bar').querySelector('.navigation-title')?.textContent === ${JSON.stringify(pageTitle)} && !${root}.querySelector('.navigation-bar').querySelector('.address-input')`));
+  await until('the sidebar row follows the page title', () => evaluate(`hydra.database.snapshot().tabs.find(t => t.id === ${JSON.stringify(tab.id)}).title === ${JSON.stringify(pageTitle)}`));
+
+  // Switching away and back keeps the page's document: its scroll position,
+  // unsent draft and in-memory state survive.
+  await cdp.evaluate(page, `(() => {
+    const spacer = document.createElement('div'); spacer.style.height = '3000px'; spacer.id = 'scroll-spacer';
+    document.querySelector('.transcript-content').prepend(spacer);
+    window.keptMarker = 'still here';
+  })()`);
+  // Let the conversation finish following its new height before the reader scrolls up.
+  await cdp.evaluate(page, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 100))))');
+  await until('scrolled', () => cdp.evaluate(page, "(document.querySelector('.agent-host').scrollTop = 1234, document.querySelector('.agent-host').scrollTop === 1234)"));
+  await cdp.evaluate(page, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  const paneWidth = await cdp.evaluate(page, 'innerWidth');
+  await cdp.evaluate(page, "document.querySelector('.composer textarea').focus()");
+  await cdp.send('Input.insertText', {text: 'Unsent draft'}, page);
+  const other = await evaluate(`hydra.database.snapshot().tabs.find(t => t.url === 'about:blank')?.id || hydra.workspaces.createTab('about:blank', 'Elsewhere').then(row => row.id)`);
+  await evaluate(`hydra.workspaces.selectStack(${JSON.stringify(other)})`);
+  await until('switched away', () => evaluate(`hydra.workspaces.state().selectedId === ${JSON.stringify(other)}`));
+  await evaluate('new Promise(resolve => setTimeout(resolve, 500))');
+  await evaluate(`hydra.workspaces.selectStack(${JSON.stringify(tab.id)})`);
+  await until('switched back', () => evaluate(`hydra.workspaces.state().selectedId === ${JSON.stringify(tab.id)}`));
+  await until('split restored with the conversation', async () => await evaluate(`${bars}.length === 2`) && await cdp.evaluate(page, `innerWidth === ${paneWidth}`));
+  const kept = await cdp.evaluate(page, "({marker: window.keptMarker, scroll: document.querySelector('.agent-host').scrollTop, draft: document.querySelector('.composer textarea').value})");
+  assert.deepEqual(kept, {marker: 'still here', scroll: 1234, draft: 'Unsent draft'}, 'the conversation page kept its document across tab switches');
+  await cdp.evaluate(page, "(document.getElementById('scroll-spacer').remove(), document.querySelector('.agent-host').scrollTop = 0)");
+
+  // The page has its own origin; it follows the window's theme and workspace hue through the worker.
+  const pageTheme = () => cdp.evaluate(page, "({theme: document.documentElement.dataset.theme, hue: document.documentElement.style.getPropertyValue('--ds-hue')})");
+  const startTheme = (await pageTheme()).theme, nextTheme = startTheme === 'dark' ? 'light' : 'dark';
+  await evaluate(`localStorage.setItem('hydra.design.theme', ${JSON.stringify(nextTheme)}); window.dispatchEvent(new StorageEvent('storage', {key: 'hydra.design.theme', storageArea: localStorage}))`);
+  await until('page follows theme', async () => (await pageTheme()).theme === nextTheme);
+  await evaluate("(() => {const w = hydra.database.snapshot().workspaces.find(w => w.id === hydra.workspaces.state().workspaceId); return hydra.workspaces.updateWorkspace(w.id, {name: w.name, emoji: w.emoji, hue: 315});})()");
+  await until('page follows workspace hue', async () => (await pageTheme()).hue === '315');
+  await screenshot('agent-page-theme-followed');
+
+  // Tabs saved by earlier builds (hydra-agent://, drawn by the shell) reopen as native pages.
+  const legacyId = crypto.randomUUID(), legacySession = crypto.randomUUID();
+  await evaluate(`hydra.database.client.dispatch('putTabs', [{id: '${legacyId}', workspaceId: hydra.workspaces.state().workspaceId, url: 'hydra-agent://${legacySession}', title: 'Earlier conversation', parentTabId: null, temporary: 1, position: '0000000000099999'}])`);
+  await cdp.send('Page.reload', {}, shell);
+  await until('legacy tab migrated', () => evaluate(`document.documentElement.dataset.hydraReady === 'true' && hydra.database.snapshot().tabs.find(t => t.id === '${legacyId}')?.url === 'chrome://hydra-agent/${legacySession}'`), 30000);
+  await until('split restored after migration', () => evaluate(`${bars}.length === 2`), 30000);
   await evaluate('new Promise(resolve => setTimeout(resolve, 800))');
   await screenshot('agent-opened-right-pane');
-  await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({status: 'passed', checks: ['turn briefing includes layout', 'read_tab_layout', 'open_in_pane defaults right', 'conversation keeps focus']}, null, 2));
+  await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({status: 'passed', checks: ['turn briefing includes layout', 'read_tab_layout', 'open_in_pane defaults right', 'conversation keeps focus', 'conversation is a native page', 'scroll, draft and document survive tab switches', 'saved hydra-agent:// tabs migrate', 'page follows theme and workspace hue']}, null, 2));
   console.log('PASS agent panes'); console.log('Artifacts:', artifacts);
 } catch (error) {
   console.error(error);

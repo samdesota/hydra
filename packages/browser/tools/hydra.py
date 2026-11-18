@@ -13,8 +13,9 @@ import signing
 from shared_build_state import build_lock
 from upstream import check_update
 
-from common import (CHECKOUT, DEPOT, LOCAL, LOGS, MANIFEST, OUT, ROOT, SRC,
-                    built_app, git_output, require_revision, run)
+from common import (CHECKOUT, CHROMIUM_HOME, DEPOT, LOCAL, LOGS, MANIFEST, OUT, ROOT, SRC,
+                    ancestor_node_modules, built_app, git_output,
+                    require_external_checkout, require_revision, run)
 
 
 def bootstrap():
@@ -35,7 +36,10 @@ def bootstrap():
             cwd=DEPOT, label="depot-fetch")
         run(["git", "checkout", "--detach", MANIFEST["depot_tools_revision"]],
             cwd=DEPOT, label="depot-pin")
-    CHECKOUT.mkdir(exist_ok=True)
+    if not CHECKOUT.exists() and not CHECKOUT.is_symlink():
+        CHROMIUM_HOME.mkdir(parents=True, exist_ok=True)
+        CHECKOUT.symlink_to(CHROMIUM_HOME, target_is_directory=True)
+    require_external_checkout()
     config = "solutions = " + repr([{
         "name": "src", "url": MANIFEST["repository"], "managed": False,
         "custom_deps": {}, "custom_vars": {},
@@ -49,9 +53,35 @@ def bootstrap():
         raise RuntimeError("depot_tools Python bootstrap did not finish")
 
 
+def relocate():
+    """Move an in-repository checkout to CHROMIUM_HOME and link it back."""
+    if CHECKOUT.is_symlink():
+        require_external_checkout()
+        print("Chromium checkout is already at", CHECKOUT.resolve())
+        return
+    if not CHECKOUT.is_dir():
+        raise RuntimeError("No Chromium checkout to relocate; run bootstrap")
+    target = CHROMIUM_HOME
+    if target.exists() or target.is_symlink():
+        raise RuntimeError(f"{target} already exists; refusing to overwrite it")
+    if " " in str(target) or ancestor_node_modules(target):
+        raise RuntimeError(f"{target} has a space or an ancestor node_modules; "
+                           "set HYDRA_CHROMIUM_DIR to another directory")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with build_lock(LOCAL):
+        try:
+            os.rename(CHECKOUT, target)
+        except OSError as error:
+            raise RuntimeError(f"Cannot move the checkout to {target} ({error.strerror}); "
+                               "choose a directory on the same volume") from error
+        CHECKOUT.symlink_to(target, target_is_directory=True)
+    print("Moved Chromium checkout to", target)
+
+
 def sync():
     if not (CHECKOUT / ".gclient").exists():
         raise RuntimeError("Run bootstrap first")
+    require_external_checkout()
     if SRC.exists() and (SRC / ".git").exists():
         if (LOCAL / "applied.json").exists():
             raise RuntimeError("Run unapply before syncing upstream")
@@ -63,6 +93,7 @@ def sync():
 
 
 def configure():
+    require_external_checkout()
     require_revision()
     OUT.mkdir(parents=True, exist_ok=True)
     desired = (ROOT / "config" / "args.gn").read_text()
@@ -83,6 +114,7 @@ def build(targets):
 
 
 def _build(targets):
+    require_external_checkout()
     require_revision()
     package_ui()
     patches.refresh_generated([
@@ -152,7 +184,7 @@ def doctor():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["doctor", "bootstrap", "sync",
-                                           "apply", "unapply", "check-update",
+                                           "apply", "unapply", "check-update", "relocate",
                                            "configure", "build", "ui", "run", "signing", "sign"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     options = parser.parse_args()

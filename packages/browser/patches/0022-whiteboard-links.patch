@@ -12,7 +12,7 @@
    TRACE_EVENT1("navigation", "chrome::Navigate", "disposition",
                 params->disposition);
    CHECK(params);
-+  if (params->disposition != WindowOpenDisposition::CURRENT_TAB &&
++  if (params->disposition != ui::mojom::WindowOpenDisposition::kCurrentTab &&
 +      hydra::OpenWhiteboardLink(params->source_contents, params->url,
 +                                params->transition, params->user_gesture))
 +    return {};

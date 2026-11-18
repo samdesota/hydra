@@ -1,7 +1,7 @@
 diff --git a/content/browser/surface_embed/surface_embed_connector_impl.cc b/content/browser/surface_embed/surface_embed_connector_impl.cc
 --- a/content/browser/surface_embed/surface_embed_connector_impl.cc
 +++ b/content/browser/surface_embed/surface_embed_connector_impl.cc
-@@ -726,7 +726,11 @@
+@@ -804,7 +804,11 @@ void SurfaceEmbedConnectorImpl::OnVisibilityChanged(
      return;
    }
  
@@ -14,20 +14,3 @@ diff --git a/content/browser/surface_embed/surface_embed_connector_impl.cc b/con
      current_child_frame_host()->VisibilityChanged(visibility_);
    }
  
-diff --git a/components/performance_manager/performance_manager_tab_helper.cc b/components/performance_manager/performance_manager_tab_helper.cc
---- a/components/performance_manager/performance_manager_tab_helper.cc
-+++ b/components/performance_manager/performance_manager_tab_helper.cc
-@@ -617,8 +617,11 @@
-   auto* page = helper->page_node_.get();
-   CHECK(page);
- 
--  CHECK(page->embedder_frame_node());
--  page->ClearEmbedderFrameNode();
-+  // Renderer-exit cleanup may already have removed the embedder frame before
-+  // the SurfaceEmbed Mojo connection reports its detachment.
-+  if (page->embedder_frame_node()) {
-+    page->ClearEmbedderFrameNode();
-+  }
- }
- 
- void PerformanceManagerTabHelper::WebContentsDestroyed() {

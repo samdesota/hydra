@@ -1,5 +1,32 @@
 # Hydra validation
 
+## FAC-159 Chromium 160.0.8168.0 update — November 17, 2026
+
+Upstream moved from `1fab7d27` to `6b1c45b8` (160.0.8168.0). The series was rebased in a scratch repository and every patch regenerated so it applies strictly (no fuzz); `check-update` passes. 35 patches remain:
+
+- Dropped 0029 (extension install window): upstream's `ExtensionsContainer::From` is null-safe and the WebUI container implements the IPH hook.
+- Trimmed 0007, 0009, 0018, 0031 and 0034 where upstream landed the same fix or removed the code.
+- Hand-ported 0010, 0016 and 0025 onto restructured upstream code. Ported 0017, 0022 and the external-link overlay to `ui::mojom::WindowOpenDisposition`.
+- The tab-strip `Tab` gained `last_active` (`TimeTicks`, an int64 BigInt in JS). DevTools and JSON cannot serialize it, so `api.ts` now drops it from Hydra's tab objects.
+- Chromium's TypeScript build resolved Hydra's root `node_modules` (`undici-types`) because the checkout sat inside the repository. The checkout now lives at `~/.hydra/chromium`, linked from `.local/chromium`; `hydra.py relocate` moves an existing one and builds refuse an in-repo checkout.
+- Chromium now refuses fullscreen to an unfocused view (`SuppressFullscreenFromUnfocusedView`). Embedded pages report the shell window's focus, which a headless window never has, so the headless smoke and whiteboard-browser harnesses disable that feature.
+
+Results:
+
+- Full native build succeeds (about 3.5 hours from a clean output), including packaging and signing. GN, all 95 Python tests, typecheck and the template tests pass.
+- All 19 smoke checks pass in development and packaged mode. Workspace: 21 pass, 1 expected skip, in both modes. A first development run hit a pill scrolled partly off-screen; the re-run passed.
+- FedCM, DevTools endpoint and external-link suites pass. Favicons pass (7/7) headless; screenshots inspected.
+- Whiteboard browser: 6 checks pass, then "unmodified pinch must not change the board" fails. It fails identically against the 157 binary, so it is not a regression.
+- Every other browser suite was then run headless on 160, and each failure was re-run against the 157 binary:
+  - Pass on 160: subtabs, split panes, tab lifecycle/reorder/names/folders/sections, sidebar divider, floating windows, agent panes/browser, epub, spelling settings, whiteboard emoji/files/pdf/selection/migration. tab-sections and whiteboard-selection each failed once and passed on re-run.
+  - Regressions found and fixed:
+    - **app-keepalive.** `BlockingFocusWithoutUserActivation` is now stable, so `focus()` in the cross-origin app iframe needs a user gesture. Only the test changed, to type with one; app frames were not granted focus.
+    - **sidebar-layout.** Upstream's `<webui-browser-extension>` replaced `extensionId` with an `actionId` union, so the shell listed no extensions in the menu or Favorites. `ui/extensions.ts` reads `actionId.extensionId`. The suite now passes 18 checks, then stops at the same workspace-hue assertion as 157.
+  - Fail identically on 157 (not regressions): permission (requires `--headed`), whiteboard, whiteboard tables/mindmap/markdown-images/conversations and spelling (test bundles cannot resolve `hydra:pdf-runtime`), navigation, address bar, startup, agent app, spelling composer, whiteboard clipboard.
+  - new-tab: 157 fails at the first launcher focus; 160 gets further and fails a later launcher-selection assertion. There is no passing baseline to compare against.
+- Headed runs (display awake): smoke 19/19 with Chromium's unfocused-fullscreen rule left on, favicons 7/7, sidebar layout 19/19, workspace 22/22 with no skips, permissions 2/2. The whiteboard-browser pinch check fails identically headed on 157.
+- Headed shell startup over three runs each: 157 at 750–800 ms, 160 at 829–857 ms (about 60 ms slower). Earlier headed timeouts came from a sleeping display: macOS marked the window occluded about 2 s after launch, which stalls `requestAnimationFrame`.
+
 ## FAC-94 navigation crash — November 11, 2026
 
 Patch 0028 prevents SurfaceEmbed attachment from recreating renderer or widget views for a main frame marked for replacement after renderer termination. Normal shutdown leaves `IsCrashed()` false, so the existing attachment guard does not cover it. Navigation now owns replacement of the terminated frame; Chromium's frame-token assertions remain intact.

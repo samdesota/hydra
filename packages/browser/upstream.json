@@ -1,6 +1,6 @@
 {
   "repository": "https://chromium.googlesource.com/chromium/src.git",
-  "revision": "1fab7d275c821b61fb946bff998127a766b2d035",
+  "revision": "6b1c45b81485cfebcf26efbf7d855b375295925a",
   "depot_tools_repository": "https://chromium.googlesource.com/chromium/tools/depot_tools.git",
   "depot_tools_revision": "8a5434051036b32412a2ecb10c213a72e3f3ccb9",
   "target_cpu": "arm64"

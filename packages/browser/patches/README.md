@@ -5,16 +5,16 @@ Keep each patch limited to one purpose. Implement Hydra behavior in `overlay/` w
 | Patch | Purpose |
 | --- | --- |
 | 0028 | Keep terminated main frames dead during SurfaceEmbed reattachment so navigation can replace them safely. |
-| 0026 | Forward shell file inputs to Chromium’s native file chooser (including EPUB imports). |
+| 0027 | Forward shell file inputs to Chromium’s native file chooser (including EPUB imports). |
 | 0001 | Register Hydra JS/CSS and select its shell entry point. |
 | 0002 | Register the development resource loader and call it during WebUI setup. |
 | 0003 | Support the WebView structure and action title of extension side panels. |
 | 0004 | Register bounded shell-renderer recovery without recreating tabs. |
 | 0005 | Let SurfaceEmbed control visibility of attached tabs, including inactive split panes. |
 | 0006 | Initialize extension side-panel services for WebUI windows and route registered keyboard commands through the existing FocusManager. |
-| 0007 | Report WebUI toolbar visibility and route extension popup API calls through Chromium's existing action model. |
+| 0007 | Report WebUI toolbar visibility. (Upstream now routes extension popup API calls itself.) |
 | 0008 | Start extension side-panel renderers when SurfaceEmbed hosts their detached views. |
-| 0009 | Avoid viewport notifications against a crashed parent renderer and tolerate its already-cleared performance-manager embedder relationship. |
+| 0009 | Avoid viewport notifications against a crashed parent renderer. (Upstream now tolerates the already-cleared performance-manager embedder relationship.) |
 | 0010 | Persist Hydra UUIDs in Chromium session metadata, expose a profile-scoped native bridge, and allow Solid’s static-template Trusted Types policy. |
 | 0014 | Route external macOS web links through a frameless workspace chooser, sharing the profile repository and reusing Hydra windows. |
 | 0015 | Anchor FedCM sign-in bubbles to the native shell when WebUI windows have no native tab WebView. |
@@ -26,11 +26,10 @@ Keep each patch limited to one purpose. Implement Hydra behavior in `overlay/` w
 | 0023 | Notify the shell when Command is pressed/released so its existing input shield can capture canvas gestures. |
 | 0024 | Forward raw trackpad geometry and timing (including embedded panes) to the trusted shell for Command or two-finger double-tap navigation. |
 | 0030 | Expose extension action context menus to the WebUI as data (`GetContextMenu` / `ExecuteContextMenuCommand`) so the shell draws them in its own menus; the menu serializer (`hydra_menu_model`) works for any `ui::MenuModel`. |
-| 0029 | Skip the post-install "pinned extension" hint in WebUI windows, which have no Views toolbar; upstream dereferenced a null `BrowserView` and crashed after installing an extension. |
 | 0026 | Expose existing spelling markers for DOM ranges and textarea points only to the trusted Hydra shell, enabling reusable spelling menus without checking correct words. |
 | 0031 | Brand the app as Hydra: bundle `Hydra.app`, executable, bundle ID `dev.hydra.Hydra`, macOS app menu (About/Hide/Quit), and helper names. The Keychain "Chromium Safe Storage" item name is unaffected, so existing profiles keep their cookies. |
 | 0033 | Build Hydra’s hidden app preview renderer and give windowless shell pages its bridge (agent worker requests and surface capture limited to the preview host’s own WebContents). |
-| 0034 | Tell the WebUI extensions bar when the full action list has arrived (`ActionsInitialized`, reflected as the bar's `initialized` attribute), and resend the list once a tab becomes active if startup skipped it, so the shell can tell loading from no extensions. |
+| 0034 | Tell the WebUI extensions bar when the full action list has arrived (`ActionsInitialized`, reflected as the bar's `initialized` attribute), so the shell can tell loading from no extensions. Upstream now resends the list when the active tab changes. |
 | 0036 | Consume keyboard shortcuts the shell registers at runtime (`hydraSetShortcuts`, `hydra/shortcut_registry.cc`) before pages, apps or the shell see them, and report each as a `hydra-shortcut` event. New or rebound shortcuts need no native rebuild; see `ui/shortcuts.ts`. |
 | 0037 | Build `hydra/window_controls`, which lets the shell show or hide (and fade) the macOS traffic lights with `hydraSetWindowControls`; the collapsed sidebar hides them. |
 | 0038 | With `--hydra-debug-drag-regions`, log each window-drag region list the shell sends (`HYDRA_DRAG_REGIONS`, in combination order; later rectangles win). This is what macOS window dragging hit-tests against; the sidebar smoke test asserts on it. |

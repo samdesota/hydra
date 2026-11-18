@@ -1,15 +1,37 @@
---- a/chrome/browser/ui/webui_browser/webui_browser_window.h
-+++ b/chrome/browser/ui/webui_browser/webui_browser_window.h
-@@ -60,6 +60,9 @@
-   // Returns the WebUIBrowserWindow for a BrowserWindowInterface. If browser
-   // does not use WebUIBrowserWindow, returns nullptr.
-   static WebUIBrowserWindow* FromBrowser(BrowserWindowInterface* browser);
-+
-+  // Opens the Hydra launcher without creating a native tab.
-+  void ShowNewTabPopup();
-   static const WebUIBrowserWindow* FromBrowser(
-       const BrowserWindowInterface* browser);
- 
+diff --git a/chrome/browser/ui/webui_browser/BUILD.gn b/chrome/browser/ui/webui_browser/BUILD.gn
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -64,6 +64,8 @@ source_set("impl") {
+     "hydra/external_link_chooser.cc",
+     "hydra/dev_resources.cc",
+     "hydra/dev_resources.h",
++    "hydra/launcher_handler.h",
++    "hydra/launcher_handler.cc",
+     "hydra/shell_recovery.cc",
+     "hydra/shell_recovery.h",
+     "bookmark_bar_page_handler.cc",
+@@ -102,6 +104,8 @@ source_set("impl") {
+     "//chrome/browser/contextual_search",
+     "//chrome/browser/devtools",
+     "//chrome/browser/extensions",
++    "//chrome/browser/history",
++    "//chrome/browser/search_engines",
+     "//chrome/browser/profiles",
+     "//chrome/browser/profiles/keep_alive",
+     "//chrome/browser/resources/webui_browser:resources",
+@@ -154,6 +158,11 @@ source_set("impl") {
+     "//components/favicon/content",
+     "//components/guest_contents/browser",
+     "//components/input",
++    "//components/bookmarks/browser",
++    "//components/history/core/browser",
++    "//components/keyed_service/core",
++    "//components/query_parser",
++    "//components/search_engines",
+     "//components/keep_alive_registry",
+     "//components/omnibox/browser:vector_icons",
+     "//components/sharing_message",
+diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.cc b/chrome/browser/ui/webui_browser/webui_browser_window.cc
 --- a/chrome/browser/ui/webui_browser/webui_browser_window.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window.cc
 @@ -7,11 +7,13 @@
@@ -23,10 +45,10 @@
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
  #include "content/public/browser/navigation_controller.h"
 +#include "content/public/browser/render_frame_host.h"
- #include "ui/base/window_open_disposition.h"
+ #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
  #if BUILDFLAG(IS_MAC)
  #include "chrome/browser/global_keyboard_shortcuts_mac.h"
-@@ -737,10 +739,22 @@
+@@ -736,10 +738,22 @@ bool WebUIBrowserWindow::AcceleratorPressed(
      return false;
    }
  
@@ -49,9 +71,23 @@
  bool WebUIBrowserWindow::CanHandleAccelerators() const {
    return true;
  }
+diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.h b/chrome/browser/ui/webui_browser/webui_browser_window.h
+--- a/chrome/browser/ui/webui_browser/webui_browser_window.h
++++ b/chrome/browser/ui/webui_browser/webui_browser_window.h
+@@ -61,6 +61,9 @@ class WebUIBrowserWindow : public BrowserWindow,
+   // Returns the WebUIBrowserWindow for a BrowserWindowInterface. If browser
+   // does not use WebUIBrowserWindow, returns nullptr.
+   static WebUIBrowserWindow* FromBrowser(BrowserWindowInterface* browser);
++
++  // Opens the Hydra launcher without creating a native tab.
++  void ShowNewTabPopup();
+   static const WebUIBrowserWindow* FromBrowser(
+       const BrowserWindowInterface* browser);
+ 
+diff --git a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 --- a/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window_mac.mm
-@@ -147,6 +147,11 @@
+@@ -148,6 +148,11 @@ bool ExecuteCommand(int32_t command,
        return false;
      }
  
@@ -63,35 +99,3 @@
      // Actually Execute the specific command with |browser_|.
      // This facilitates commands initiated from keyboard shortcuts.
      chrome::ExecuteCommandWithDisposition(browser_, command,
---- a/chrome/browser/ui/webui_browser/BUILD.gn
-+++ b/chrome/browser/ui/webui_browser/BUILD.gn
-@@ -64,6 +64,8 @@
-     "hydra/external_link_chooser.cc",
-     "hydra/dev_resources.cc",
-     "hydra/dev_resources.h",
-+    "hydra/launcher_handler.h",
-+    "hydra/launcher_handler.cc",
-     "hydra/shell_recovery.cc",
-     "hydra/shell_recovery.h",
-     "bookmark_bar_page_handler.cc",
-@@ -103,6 +105,8 @@
-     "//chrome/browser/contextual_search",
-     "//chrome/browser/devtools",
-     "//chrome/browser/extensions",
-+    "//chrome/browser/history",
-+    "//chrome/browser/search_engines",
-     "//chrome/browser/profiles",
-     "//chrome/browser/profiles/keep_alive",
-     "//chrome/browser/resources/webui_browser:resources",
-@@ -155,6 +159,11 @@
-     "//components/favicon/content",
-     "//components/guest_contents/browser",
-     "//components/input",
-+    "//components/bookmarks/browser",
-+    "//components/history/core/browser",
-+    "//components/keyed_service/core",
-+    "//components/query_parser",
-+    "//components/search_engines",
-     "//components/keep_alive_registry",
-     "//components/omnibox/browser:vector_icons",
-     "//components/sharing_message",

@@ -1,3 +1,4 @@
+diff --git a/chrome/browser/ui/navigator/browser_navigator.cc b/chrome/browser/ui/navigator/browser_navigator.cc
 --- a/chrome/browser/ui/navigator/browser_navigator.cc
 +++ b/chrome/browser/ui/navigator/browser_navigator.cc
 @@ -3,6 +3,7 @@
@@ -8,29 +9,31 @@
  #include "chrome/browser/ui/webui_browser/hydra/whiteboard_links.h"
  
  #include <algorithm>
-@@ -602,6 +603,13 @@
+@@ -682,6 +683,15 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
        hydra::OpenWhiteboardLink(params->source_contents, params->url,
                                  params->transition, params->user_gesture))
      return {};
 +  // Record only an explicit page source, before the active-tab fallback below.
 +  const std::string hydra_source_tab =
 +      params->source_contents &&
-+              (params->disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB ||
-+               params->disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB)
++              (params->disposition ==
++                   ui::mojom::WindowOpenDisposition::kNewForegroundTab ||
++               params->disposition ==
++                   ui::mojom::WindowOpenDisposition::kNewBackgroundTab)
 +          ? hydra::EnsureTabIdentity(params->source_contents)
 +          : std::string();
    BrowserWindowInterface* source_browser = params->browser;
    if (source_browser) {
      params->initiating_profile = source_browser->GetProfile();
-@@ -1020,6 +1028,11 @@
-       if (!group.has_value()) {
-         group = params->browser->GetTabStripModel()->GetFocusedGroup();
+@@ -1146,6 +1156,11 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
+           group = params->browser->GetTabStripModel()->GetFocusedGroup();
+         }
        }
-+    }
-+    if (!hydra_source_tab.empty() && params->source_contents &&
-+        params->source_contents->GetBrowserContext() ==
-+            contents_to_navigate_or_insert->GetBrowserContext()) {
-+      hydra::SetTabSource(contents_to_navigate_or_insert, hydra_source_tab);
-     }
-     // The navigation should insert a new tab into the target Browser.
-     params->browser->GetTabStripModel()->AddTab(
++      if (!hydra_source_tab.empty() && params->source_contents &&
++          params->source_contents->GetBrowserContext() ==
++              contents_to_navigate_or_insert->GetBrowserContext()) {
++        hydra::SetTabSource(contents_to_navigate_or_insert, hydra_source_tab);
++      }
+       // The navigation should insert a new tab into the target Browser.
+       params->browser->GetTabStripModel()->AddTab(
+           std::move(tab_to_insert), params->tabstrip_index, params->transition,

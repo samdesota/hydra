@@ -1,51 +1,7 @@
---- a/components/browser_apis/ui_controllers/toolbar/extensions_bar.mojom
-+++ b/components/browser_apis/ui_controllers/toolbar/extensions_bar.mojom
-@@ -10,6 +10,27 @@
- import "ui/base/mojom/menu_source_type.mojom";
- 
- 
-+// Hydra: a native menu as data, so the WebUI page can draw it in its own style.
-+enum MenuItemType {
-+  kCommand,
-+  kCheck,
-+  kRadio,
-+  kSeparator,
-+  kSubmenu,
-+  kTitle,
-+};
-+
-+struct MenuItem {
-+  int32 command_id;
-+  MenuItemType type;
-+  // May contain '&' mnemonic markers ("&&" for a literal ampersand).
-+  string label;
-+  bool enabled;
-+  bool checked;
-+  // Items of a kSubmenu entry.
-+  array<MenuItem> children;
-+};
-+
- // Used by the WebUI page to bootstrap bidirectional communication.
- // At most a single connection is expected to exist at a time, but it
- // may be broken and re-established (e.g. if the UI is reloaded via
-@@ -32,6 +53,14 @@
- 
-   // Asks the browser to flip show/hide status of extensions menu.
-   ToggleExtensionsMenuFromWebUI();
-+
-+  // Hydra: returns the context menu for the given action ID as data, so the
-+  // page can show it instead of the native menu. Empty if it has none.
-+  GetContextMenu(string id) => (array<MenuItem> items);
-+
-+  // Hydra: runs `command_id` from the action's context menu, as if it were
-+  // chosen from the native menu.
-+  ExecuteContextMenuCommand(string id, int32 command_id);
- };
- 
- // WebUI-side handler for requests from the browser.
+diff --git a/chrome/browser/ui/webui/webui_toolbar/BUILD.gn b/chrome/browser/ui/webui/webui_toolbar/BUILD.gn
 --- a/chrome/browser/ui/webui/webui_toolbar/BUILD.gn
 +++ b/chrome/browser/ui/webui/webui_toolbar/BUILD.gn
-@@ -41,6 +41,8 @@
+@@ -67,6 +67,8 @@ source_set("layout_css_helper") {
  source_set("impl") {
    sources = [
      "browser_controls_service.cc",
@@ -54,36 +10,22 @@
      "icon_table.cc",
      "toolbar_ui_service.cc",
      "webui_toolbar_drag_state.cc",
---- a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h
-+++ b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h
-@@ -120,6 +120,10 @@
-   void ShowContextMenu(ui::mojom::MenuSourceType source,
-                        const std::string& id) override;
-   void ToggleExtensionsMenuFromWebUI() override;
-+  void GetContextMenu(const std::string& id,
-+                      GetContextMenuCallback callback) override;
-+  void ExecuteContextMenuCommand(const std::string& id,
-+                                 int32_t command_id) override;
- 
-   // views::WidgetObserver:
-   void OnWidgetDestroying(views::Widget* widget) override;
+diff --git a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc
 --- a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc
 +++ b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc
-@@ -3,6 +3,8 @@
- // found in the LICENSE file.
+@@ -4,6 +4,8 @@
  
  #include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h"
-+
+ 
 +#include "chrome/browser/ui/webui/webui_toolbar/hydra_menu_model.h"
- 
- #include <optional>
- 
-@@ -558,6 +560,36 @@
- 
- void WebUIToolbarExtensionsContainer::ToggleExtensionsMenuFromWebUI() {
-   ToggleExtensionsMenu();
-+}
 +
+ #include <optional>
+ #include <utility>
+ 
+@@ -895,6 +897,36 @@ void WebUIToolbarExtensionsContainer::ToggleExtensionsMenuFromWebUI() {
+   ToggleExtensionsMenu();
+ }
+ 
 +void WebUIToolbarExtensionsContainer::GetContextMenu(
 +    const std::string& id,
 +    GetContextMenuCallback callback) {
@@ -112,6 +54,68 @@
 +  if (model) {
 +    hydra::ActivateMenuCommand(*model, command_id);
 +  }
- }
- 
++}
++
  void WebUIToolbarExtensionsContainer::MoveExtensionAction(
+     const std::string& extension_id,
+     int32_t target_index) {
+diff --git a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h
+--- a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h
++++ b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h
+@@ -171,6 +171,10 @@ class WebUIToolbarExtensionsContainer
+   void ShowContextMenu(ui::mojom::MenuSourceType source,
+                        extensions_bar::mojom::ExtensionActionIdPtr id) override;
+   void ToggleExtensionsMenuFromWebUI() override;
++  void GetContextMenu(const std::string& id,
++                      GetContextMenuCallback callback) override;
++  void ExecuteContextMenuCommand(const std::string& id,
++                                 int32_t command_id) override;
+ 
+   // views::WidgetObserver:
+   void OnWidgetDestroying(views::Widget* widget) override;
+diff --git a/components/browser_apis/ui_controllers/toolbar/extensions_bar.mojom b/components/browser_apis/ui_controllers/toolbar/extensions_bar.mojom
+--- a/components/browser_apis/ui_controllers/toolbar/extensions_bar.mojom
++++ b/components/browser_apis/ui_controllers/toolbar/extensions_bar.mojom
+@@ -10,6 +10,27 @@ import "components/browser_apis/ui_controllers/toolbar/icon_handle.mojom";
+ import "ui/base/mojom/menu_source_type.mojom";
+ 
+ 
++// Hydra: a native menu as data, so the WebUI page can draw it in its own style.
++enum MenuItemType {
++  kCommand,
++  kCheck,
++  kRadio,
++  kSeparator,
++  kSubmenu,
++  kTitle,
++};
++
++struct MenuItem {
++  int32 command_id;
++  MenuItemType type;
++  // May contain '&' mnemonic markers ("&&" for a literal ampersand).
++  string label;
++  bool enabled;
++  bool checked;
++  // Items of a kSubmenu entry.
++  array<MenuItem> children;
++};
++
+ // Used by the WebUI page to bootstrap bidirectional communication.
+ // At most a single connection is expected to exist at a time, but it
+ // may be broken and re-established (e.g. if the UI is reloaded via
+@@ -32,6 +53,14 @@ interface PageHandler {
+ 
+   // Asks the browser to flip show/hide status of extensions menu.
+   ToggleExtensionsMenuFromWebUI();
++
++  // Hydra: returns the context menu for the given action ID as data, so the
++  // page can show it instead of the native menu. Empty if it has none.
++  GetContextMenu(string id) => (array<MenuItem> items);
++
++  // Hydra: runs `command_id` from the action's context menu, as if it were
++  // chosen from the native menu.
++  ExecuteContextMenuCommand(string id, int32 command_id);
+ };
+ 
+ // WebUI-side handler for requests from the browser.

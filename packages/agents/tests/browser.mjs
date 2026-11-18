@@ -271,6 +271,8 @@ try {
   // Thinking leads its step in place; the calls it led to follow it.
   assert.deepEqual(await evaluate("return [...root.querySelectorAll('.step-heading')].map(e=>[e.querySelector('.step-title')?.textContent||'', e.querySelector('.step-summary').textContent]);"),
     [['I’ll check how turn summaries and tool details are loaded.', 'Searched the web, edited the board'], ['', 'Running a command']]);
+  // Thought titles use the interface's upright sans-serif, like the rest of the row.
+  assert.deepEqual(await evaluate("const title=getComputedStyle(root.querySelector('.step-title')), row=getComputedStyle(root.querySelector('.step-heading')); return [title.fontStyle, title.fontFamily===row.fontFamily];"), ['normal', true]);
   assert.equal(await evaluate("return root.querySelectorAll('.step-heading .activity-text.is-active').length;"), 1);
   assert.equal(await evaluate("return getComputedStyle(root.querySelector('.step-heading .activity-text.is-active')).animationName;"), 'tool-shimmer');
   assert.equal(await evaluate("return root.querySelectorAll('.work-summary, .thinking').length;"), 0);

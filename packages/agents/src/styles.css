@@ -360,7 +360,6 @@ kbd { font: inherit; font-size: 10px; border: 1px solid var(--ds-border); border
 :scope {
   --wash: color-mix(in oklch, var(--ds-text) 4.5%, transparent);
   --wash-strong: color-mix(in oklch, var(--ds-text) 8%, transparent);
-  --serif: "New York", "Iowan Old Style", ui-serif, Charter, Georgia, serif;
   --column: 720px; --edge: 24px; --inset: 12px;
 }
 /* The shell styles a global .error as a floating toast; errors here stay inline. */
@@ -386,7 +385,7 @@ kbd { font: inherit; font-size: 10px; border: 1px solid var(--ds-border); border
 
 /* Steps: the thought's title leads, a counted summary and targets follow. */
 .step-line { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
-.step-title { font: italic 14px/20px var(--serif); color: var(--ds-text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+.step-title { color: var(--ds-text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
 /* Chips give way first, then the summary; the title keeps its room longest. */
 .step-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 50 auto; }
 .step-targets { display: inline-flex; gap: 4px; min-width: 0; overflow: hidden; flex: 0 1000 auto; }

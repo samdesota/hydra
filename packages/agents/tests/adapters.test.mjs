@@ -14,10 +14,71 @@ test('Claude tool results retain original input and failures are not final respo
   let options;
   const adapter = anthropicAdapter(value => {options = value.options; return iterable(messages);});
   const result = await Array.fromAsync(adapter.run(context()));
-  assert.deepEqual(options.tools, []);
+  assert.deepEqual(options.tools, {type: 'preset', preset: 'claude_code'});
+  assert.deepEqual(options.systemPrompt, {type: 'preset', preset: 'claude_code'});
+  assert.deepEqual(options.disallowedTools, ['Edit', 'Write', 'NotebookEdit']);
   assert.deepEqual(result.find(e => e.payload?.result).payload, {input: {file_path: '/example'}, result: 'Contents'});
   messages[2] = {type: 'result', subtype: 'error_max_turns', errors: ['Limit']};
   await assert.rejects(Array.fromAsync(adapter.run(context())), /Limit/);
+});
+test('Claude permission prompts round-trip through Hydra approvals and questions', async () => {
+  let decisions;
+  const adapter = anthropicAdapter(({options}) => (async function* () {
+    const signal = new AbortController().signal;
+    const bash = options.canUseTool('Bash', {command: 'npm test'}, {signal, toolUseID: 'b'});
+    const ask = options.canUseTool('AskUserQuestion', {questions: [{question: 'Which?', header: 'Pick', multiSelect: false, options: [{label: 'A', description: 'a'}, {label: 'B', description: 'b'}]}]}, {signal, toolUseID: 'q'});
+    decisions = await Promise.all([bash, ask, options.canUseTool('mcp__hydra_whiteboard__x', {}, {signal, toolUseID: 'w'})]);
+    yield {type: 'result', subtype: 'success', result: 'Done'};
+  })());
+  const events = [];
+  for await (const event of adapter.run({...context(), system: 'HYDRA', session: {model: '', resumeId: '', folders: ['/tmp']}})) {
+    events.push(event);
+    if (event.type === 'approval') await event.respond(event.id === 'approval-b' ? {decision: 'Deny'} : {0: 'B'});
+  }
+  const approvals = events.filter(event => event.type === 'approval');
+  assert.deepEqual(approvals.map(a => a.id), ['approval-b', 'approval-q']);
+  assert.equal(approvals[0].payload.display.label, 'npm test');
+  assert.deepEqual(approvals[1].payload.questions[0].options.map(o => o.label), ['A', 'B']);
+  assert.equal(decisions[0].behavior, 'deny');
+  assert.deepEqual(decisions[1].updatedInput.answers, {'Which?': 'B'});
+  assert.equal(decisions[2].behavior, 'deny');
+  assert.equal(events.at(-1).type, 'final');
+});
+test('Claude loads project settings and the Hydra appended prompt only for project folders', async () => {
+  const seen = [];
+  const adapter = anthropicAdapter(({options}) => {seen.push(options); return iterable([{type: 'result', subtype: 'success', result: 'Done'}]);});
+  await Array.fromAsync(adapter.run({...context(), system: 'HYDRA', session: {model: '', resumeId: '', folders: ['/repo']}}));
+  await Array.fromAsync(adapter.run({...context(), session: {model: '', resumeId: '', folders: [], managedWorkspace: true}}));
+  assert.deepEqual(seen[0].settingSources, ['project', 'local']);
+  assert.deepEqual(seen[0].systemPrompt, {type: 'preset', preset: 'claude_code', append: 'HYDRA'});
+  assert.equal(seen[0].disallowedTools, undefined);
+  assert.deepEqual(seen[1].settingSources, []);
+  assert.equal(seen[0].permissionMode, 'acceptEdits');
+});
+test('Claude text is a provisional answer until a tool call follows it', async () => {
+  const stream = (index, block, text) => [
+    {type: 'stream_event', event: {type: 'content_block_start', index, content_block: block}},
+    ...(text ? [{type: 'stream_event', event: {type: 'content_block_delta', index, delta: {type: 'text_delta', text}}}] : []),
+    {type: 'stream_event', event: {type: 'content_block_stop', index}}];
+  const adapter = anthropicAdapter(() => iterable([
+    {type: 'stream_event', event: {type: 'message_start', message: {id: 'm1'}}},
+    ...stream(0, {type: 'text'}, 'Let me look.'), ...stream(1, {type: 'tool_use', id: 't', name: 'Read'}),
+    {type: 'stream_event', event: {type: 'message_start', message: {id: 'm2'}}},
+    ...stream(0, {type: 'text'}, 'All good.'),
+    {type: 'result', subtype: 'success', result: 'All good.'}]));
+  const events = (await Array.fromAsync(adapter.run(context()))).filter(e => e.type === 'item');
+  const first = events.filter(e => e.id === 'm1-0').map(e => e.kind);
+  assert.equal(first[0], 'answer'); assert.equal(first.at(-1), 'commentary');
+  assert.ok(events.filter(e => e.id === 'm2-0').every(e => e.kind === 'answer'));
+});
+test('Claude automatic review uses auto mode and reports classifier denials', async () => {
+  let options;
+  const adapter = anthropicAdapter(value => {options = value.options; return iterable([
+    {type: 'system', subtype: 'permission_denied', tool_name: 'Bash', tool_use_id: 't', decision_reason_type: 'classifier', decision_reason: 'Deletes files'},
+    {type: 'result', subtype: 'success', result: 'Done'}]);});
+  const events = await Array.fromAsync(adapter.run({...context(), session: {model: '', resumeId: '', folders: ['/repo'], approvalsReviewer: 'auto_review'}}));
+  assert.equal(options.permissionMode, 'auto');
+  assert.equal(events[0].text, 'Automatic review denied Bash: Deletes files');
 });
 test('open-model file tools reject no-folder, traversal and symlinks outside the workspace', async t => {
   const root = await realpath(await mkdtemp('/tmp/hydra-agent-files-')); t.after(() => rm(root, {recursive: true, force: true}));

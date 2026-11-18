@@ -121,8 +121,13 @@ test('agent message deltas stream and final-answer completion replaces the accum
   const output = await Array.fromAsync(f.adapter.run(context()));
   assert.deepEqual(output.filter(e=>e.kind==='answer').map(e=>e.text), ['', 'Hello ', 'Hello world', 'Hello world!']);
   assert.deepEqual(output.at(-1), {type:'final',text:'Hello world!',itemId:'a'});
-  const legacy = fixture([notification('item/agentMessage/delta', {itemId:'c',delta:'Working…'})]);
-  assert.equal((await Array.fromAsync(legacy.adapter.run(context())))[1].kind,'commentary');
+  // Messages without a phase are provisional answers until a tool call follows.
+  const legacy = fixture([notification('item/agentMessage/delta', {itemId:'c',delta:'Checking…'}),
+    notification('item/started', {item:{id:'t',type:'commandExecution',command:'ls',status:'inProgress'}}),
+    notification('item/agentMessage/delta', {itemId:'d',delta:'Done.'})]);
+  const events = (await Array.fromAsync(legacy.adapter.run(context()))).filter(e => e.type === 'item');
+  assert.deepEqual(events.filter(e => e.id === 'c').map(e => e.kind), ['answer', 'commentary']);
+  assert.deepEqual(events.filter(e => e.id === 'd').map(e => e.kind), ['answer']);
 });
 
 // Use the runtime's per-tool policy; never relax the session-wide policy.

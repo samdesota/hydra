@@ -115,7 +115,7 @@ test('providers receive attached images as image input and files as readable pat
     for await (const value of options.prompt) message = value;
     yield {type: 'result', subtype: 'success', result: 'Done'};
   })();}).run(input));
-  assert.deepEqual(claude.options.tools, ['Read', 'Glob', 'Grep']);
+  assert.deepEqual(claude.options.tools, {type: 'preset', preset: 'claude_code'});
   assert.deepEqual(claude.options.additionalDirectories, [folder]);
   assert.equal(message.message.content[0].text, 'What goes with this?');
   assert.equal(message.message.content[1].type, 'image'); assert.equal(message.message.content[1].source.media_type, 'image/png');

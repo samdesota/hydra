@@ -38,7 +38,7 @@ for (const provider of ['codex', 'anthropic', 'open']) test(`${provider}: loadin
   const directory = await mkdtemp('/tmp/hydra-toolsets-'); const store = await openStore(directory);
   let service, runs = 0;
   t.after(async () => {await service?.close(); await store.close(); await rm(directory, {recursive: true, force: true});});
-  const adapter = {capabilities: {}, async *run({session, integrations, prompt}) {
+  const adapter = {capabilities: {}, async *run({session, integrations, prompt, system}) {
     runs++;
     if (runs === 1) {
       assert.deepEqual(integrations.tools.map(t => t.name), ['load_toolset']);
@@ -49,7 +49,7 @@ for (const provider of ['codex', 'anthropic', 'open']) test(`${provider}: loadin
     } else {
       assert.equal(session.resumeId, 'preserved-session');
       assert.ok(integrations.tools.some(t => t.name === 'apps_create'));
-      assert.match(prompt, /FRAMEWORK_GUIDE_INCLUDED/);
+      assert.match(system, /FRAMEWORK_GUIDE_INCLUDED/); assert.doesNotMatch(prompt, /FRAMEWORK_GUIDE_INCLUDED/);
       if (runs === 2) assert.match(prompt, /Continue the original user task/);
       assert.deepEqual(await integrations.call('apps_create', {}), {created: true});
       yield {type: 'final', text: 'App installed'};

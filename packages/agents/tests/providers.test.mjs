@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {discoverProviders, codexModels} from '../server/providers.mjs';
+import {discoverProviders, codexModels, claudeModel} from '../server/providers.mjs';
 import {mkdtemp, writeFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -24,4 +24,10 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
 });`, {mode:0o755});
   process.env.HYDRA_CODEX_BIN=executable;
   assert.deepEqual(await codexModels(), [{id:'available',name:'Available',default:true}]);
+});
+
+test('Claude model aliases show the model version they resolve to', () => {
+  assert.deepEqual(claudeModel({value: 'opus', displayName: 'Opus', description: 'Opus 5.5 · Best for everyday, complex tasks'}), {id: 'opus', name: 'Opus 5.5'});
+  assert.deepEqual(claudeModel({value: 'default', displayName: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks'}), {id: 'default', name: 'Default (Opus 5.5)'});
+  assert.deepEqual(claudeModel({value: 'custom', displayName: 'Custom', description: 'Your model'}), {id: 'custom', name: 'Custom'});
 });

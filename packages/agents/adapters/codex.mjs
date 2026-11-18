@@ -20,15 +20,28 @@ export function codexAdapter(connect = codexTransport, options) {
         return {resumeId: thread.id, checkpoint: structuredClone(checkpoint)};
       } finally {await client.close();}
     },
-    async *run({session, prompt, cwd, signal, whiteboard, integrations, checkpoint, attachments = []}) {
-      const lease = await pool.acquire({session, cwd, signal, whiteboard, integrations, checkpoint});
+    async *run({session, prompt, system = '', cwd, signal, whiteboard, integrations, checkpoint, attachments = []}) {
+      const lease = await pool.acquire({session, cwd, signal, whiteboard, integrations, checkpoint, system});
       const {entry} = lease, client = entry.client;
       let completed = false;
       const items = new Map(), approvals = new Map();
       let candidate;
+      // Codex marks messages commentary or final_answer, but some models leave
+      // the phase empty. Treat those as a provisional answer until a tool
+      // call follows, then relabel them as commentary.
+      const provisional = new Map(), demoted = new Set();
+      const messageKind = item => {
+        if (item.phase) return item.phase === 'final_answer' ? 'answer' : 'commentary';
+        if (demoted.has(item.id)) return 'commentary';
+        provisional.set(item.id, item.text || ''); return 'answer';
+      };
+      function* demote() {
+        for (const [id] of provisional) {demoted.add(id); yield {type: 'item', id, kind: 'commentary', text: items.get(id)?.text || '', status: 'completed'};}
+        provisional.clear();
+      }
       try {
         const options = {cwd, model: session.model || null, approvalPolicy: 'on-request', approvalsReviewer: session.approvalsReviewer === 'auto_review' && entry.autoReview ? 'auto_review' : 'user',
-          sandbox: session.folders.length ? 'workspace-write' : 'read-only'};
+          sandbox: session.folders.length ? 'workspace-write' : 'read-only', ...(system ? {developerInstructions: system} : {})};
         if (session.approvalsReviewer === 'auto_review' && !entry.autoReview) {
           yield {type: 'item', id: 'auto-review-unavailable', kind: 'commentary', status: 'completed',
             text: 'Automatic review is unavailable in this Codex runtime. Using manual approvals for this turn. Use Codex 0.160.1 or newer with automatic review enabled.'};
@@ -66,7 +79,7 @@ export function codexAdapter(connect = codexTransport, options) {
             if (previous && previous.type !== 'agentMessage') continue;
             const item = {...previous, id: params.itemId, type: 'agentMessage', text: (previous?.text || '') + (params.delta || '')};
             items.set(item.id, item);
-            yield {type: 'item', id: item.id, kind: item.phase === 'final_answer' ? 'answer' : 'commentary', text: item.text, status: 'running'};
+            yield {type: 'item', id: item.id, kind: messageKind(item), text: item.text, status: 'running'};
           } else if (method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/summaryPartAdded') {
             const previous = items.get(params.itemId);
             if (previous && previous.type !== 'reasoning') continue;
@@ -81,10 +94,10 @@ export function codexAdapter(connect = codexTransport, options) {
             const item = params.item; items.set(item.id, item);
             if (item.type === 'userMessage') continue;
             let kind = 'tool', text = item.type;
-            if (item.type === 'agentMessage') {kind = item.phase === 'final_answer' ? 'answer' : 'commentary'; text = item.text; if (method === 'item/completed') candidate = item;}
+            if (item.type === 'agentMessage') {kind = messageKind(item); text = item.text; if (method === 'item/completed') candidate = item;}
             else if (item.type === 'reasoning') {kind = 'thinking'; text = (item.summary || []).join('\n\n');}
             else text = codexToolText(item);
-            if (kind === 'tool') candidate = undefined;
+            if (kind === 'tool') {candidate = undefined; yield* demote();}
             yield {type: 'item', id: item.id, kind, text,
               status: item.status || (method === 'item/completed' ? 'completed' : 'running'), ...(kind === 'tool' ? {payload: item} : {})};
           } else if (method === 'turn/completed') {

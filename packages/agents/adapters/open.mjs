@@ -33,9 +33,11 @@ export async function fileTool(name, args, folders, readableFolders = []) {
 export function openAdapter(endpoint = process.env.HYDRA_OLLAMA_URL || 'http://127.0.0.1:11434', request = fetch) {
   return {capabilities: {resume: true, folders: true, thinking: true, streaming: 'tokens', approvals: false},
     async duplicate({checkpoint}) {return {resumeId: '', checkpoint: structuredClone(checkpoint)};},
-    async *run({session, prompt, signal, checkpoint, whiteboard, integrations, attachments = [], readableFolders = []}) {
+    async *run({session, prompt, system = '', signal, checkpoint, whiteboard, integrations, attachments = [], readableFolders = []}) {
       const history = await checkpoint();
-      if (!history.length) history.push({role: 'system', content: `You are a helpful agent. Selected folders: ${JSON.stringify(session.folders)}. Use only provided tools.`});
+      if (!history.length) history.push({role: 'system', content: ''});
+      // Refresh the system message each turn; Hydra's guidance may change.
+      if (history[0].role === 'system') history[0].content = `You are a helpful agent. Selected folders: ${JSON.stringify(session.folders)}. Use only provided tools.` + (system ? '\n\n' + system : '');
       const images = await imageBlocks(attachments);
       history.push({role: 'user', content: whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt, ...(images.length ? {images: images.map(image => image.data)} : {})});
       for (let round = 0; round < 20; round++) {

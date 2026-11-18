@@ -10,6 +10,8 @@ import {api, watch} from './client';
 import {AccountsDialog} from './accounts';
 import {Icon} from '../../browser/ui/design-system/icons';
 import {Setup} from './setup';
+import {fetchProviders, readCachedProviders} from './providers';
+import {MenuSelect} from '../../browser/ui/design-system/menu-select';
 import {TurnView} from './turn';
 import {ApprovalGroup} from './approval-group';
 import {readDraft, writeDraft} from './draft';
@@ -20,7 +22,17 @@ const providerNames: Record<string, string> = {codex: 'Codex', anthropic: 'Claud
 const basename = (folder: string) => folder.split('/').filter(Boolean).at(-1) || folder;
 function Conversation(props: {id: string; title: (title: string) => void; embedded?: boolean; beforeSend?: () => Promise<void>}) {
   const [state, setState] = createStore<{session?: Session; turns: Turn[]; work: Record<string, Work[]>}>({turns: [], work: {}});
-  const [changingMode, setChangingMode] = createSignal(false);
+  const [changingMode, setChangingMode] = createSignal(false), [changingModel, setChangingModel] = createSignal(false);
+  const [providers, setProviders] = createSignal(readCachedProviders());
+  // Only the conversation's own provider: switching between Codex and Claude
+  // would lose the provider's history. Keep the current model listed even if
+  // the catalog no longer offers it.
+  const modelOptions = () => {
+    const session = state.session; if (!session) return [];
+    const models = providers().find(provider => provider.id === session.provider)?.models || [];
+    const options = models.map(model => ({value: model.id, label: model.name}));
+    return session.model && !options.some(option => option.value === session.model) ? [{value: session.model, label: session.model}, ...options] : options;
+  };
   const [error, setError] = createSignal('');
   const [prompt, updatePrompt] = createSignal(readDraft(props.id)), [sending, setSending] = createSignal(false), [older, setOlder] = createSignal(false);
   function setPrompt(value: string) {updatePrompt(value); writeDraft(props.id, value);}
@@ -120,9 +132,17 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
       writeApprovalPreference(approvalsReviewer);
     } catch (error) {setError(String(error));} finally {setChangingMode(false);}
   }
+  async function changeModel(model: string) {
+    if (active() || changingModel() || model === state.session?.model) return;
+    setChangingModel(true); setError('');
+    try {
+      await api(`/sessions/${props.id}/model`, {model});
+      setState('session', 'model', model);
+    } catch (error) {setError(String(error));} finally {setChangingModel(false);}
+  }
   async function stop() {try {await api(`/sessions/${props.id}/cancel`, {});} catch (error) {setError(String(error));}}
   const contentResize = new ResizeObserver(follow);
-  onMount(() => {scrollRoot()?.addEventListener('scroll', trackScroll, {passive: true}); contentResize.observe(container.querySelector('.transcript-content')!); void load();});
+  onMount(() => {void fetchProviders().then(setProviders, () => {}); scrollRoot()?.addEventListener('scroll', trackScroll, {passive: true}); contentResize.observe(container.querySelector('.transcript-content')!); void load();});
   onCleanup(() => {abort.abort(); clearTimeout(retry); contentResize.disconnect(); scrollRoot()?.removeEventListener('scroll', trackScroll);});
   return <div class="conversation" ref={container}>
     <main class="transcript"><div class="transcript-content"><Show when={older()}><button class="subtle" onClick={loadOlder}>Load earlier turns</button></Show>
@@ -134,8 +154,10 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
       <ComposerAttachmentList attachments={attachments}/><SpellingTextarea aria-label="Message agent" placeholder="Follow up with your agent…" rows={2} value={prompt()} onInput={e => setPrompt(e.currentTarget.value)}
       onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e);}}/>
       <ComposerBar integrations={{count: accountIds().length, open: () => setIntegrations(true)}} status={active() ? 'Agent is working' : '⌘ Enter to send'}
-        model={<span class="pill" title={`${providerNames[state.session?.provider || ''] || state.session?.provider || 'Agent'} model. Chosen when the session starts.`}>{state.session?.model || 'Default model'}</span>}
-        approval={state.session?.provider === 'codex' ? {value: state.session?.approvalsReviewer || 'user', disabled: active() || sending() || changingMode(), onChange: changeApprovalMode} : undefined}
+        model={<Show when={modelOptions().length} fallback={<span class="pill" title={`${providerNames[state.session?.provider || ''] || state.session?.provider || 'Agent'} model`}>{state.session?.model || 'Default model'}</span>}>
+          <MenuSelect label="Model" value={state.session?.model || ''} placeholder="Default model" disabled={active() || sending() || changingModel()} options={modelOptions()} onChange={value => void changeModel(value)}/>
+        </Show>}
+        approval={['codex', 'anthropic'].includes(state.session?.provider || '') ? {value: state.session?.approvalsReviewer || 'user', disabled: active() || sending() || changingMode(), onChange: changeApprovalMode} : undefined}
         context={<><Show when={state.session?.folders.length}><div class="pill-group" role="group" aria-label="Working folders">
           <span class="pill" title={state.session!.folders.join('\n')}><Icon name="folder" size={14}/>{basename(state.session!.folders[0])}<Show when={state.session!.folders.length > 1}><small>+{state.session!.folders.length - 1}</small></Show></span>
         </div></Show><AddMenu attachments={attachments}/></>}>

@@ -35,6 +35,14 @@ export async function codexModels() {
     return models;
   } finally {clearTimeout(timeout); lines.close(); child.stdin.destroy(); child.kill();}
 }
+// Claude Code lists aliases (opus, sonnet, default); the model and version they
+// resolve to appear only in the description, e.g. "Opus 5.5 · Best for…".
+export function claudeModel({value, displayName, description = ''}) {
+  const version = description.split(' · ')[0].trim();
+  if (!/\d/.test(version)) return {id: value, name: displayName};
+  if (value === 'default') return {id: value, name: `Default (${version})`};
+  return {id: value, name: displayName && version.startsWith(displayName) ? version : `${displayName} (${version})`};
+}
 export async function claudeModels() {
   const {query} = await import('@anthropic-ai/claude-agent-sdk');
   const abortController = new AbortController();
@@ -47,7 +55,7 @@ export async function claudeModels() {
     const account = await session.accountInfo();
     const hasSource = value => value && value !== 'none';
     if (!account.email && !hasSource(account.tokenSource) && !hasSource(account.apiKeySource)) return [];
-    return (await session.supportedModels()).map(m => ({id: m.value, name: m.displayName}));
+    return (await session.supportedModels()).map(claudeModel);
   } finally {clearTimeout(timeout); release?.(); session.close(); abortController.abort();}
 }
 export async function ollamaModels() {

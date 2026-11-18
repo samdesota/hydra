@@ -360,27 +360,44 @@ function readerRuntime() {
   });
   // Focus restoration must not reveal the offscreen columns by scrolling the document.
   addEventListener('scroll', () => {if (viewport) resetScroll();}, {passive: true});
-  function reflow() {
+  let reflowForced = false, readerFont = '', readerSize = '';
+  function reflow(force = false) {
+    if (force) reflowForced = true;
     if (reflowPending) return;
     reflowPending = true;
     const settle = () => {
       if (restoring || !saved) {requestAnimationFrame(settle); return;}
       reflowPending = false;
-      if (viewport.clientWidth === layoutWidth && viewport.clientHeight === layoutHeight) return;
+      if (!reflowForced && viewport.clientWidth === layoutWidth && viewport.clientHeight === layoutHeight) return;
+      reflowForced = false;
       restoring = true; layout(); page = 0; restore(saved);
       requestAnimationFrame(() => {restoring = false; reflow();});
     };
     requestAnimationFrame(settle);
   }
-  const resizeObserver = new ResizeObserver(reflow);
-  addEventListener('resize', reflow);
+  const resizeObserver = new ResizeObserver(() => reflow());
+  addEventListener('resize', () => reflow());
   addEventListener('message', event => {
     if (event.source !== parent) return;
     try {
       if (event.data?.type === 'epub-theme') {
         document.documentElement.dataset.theme = event.data.value === 'dark' ? 'dark' : 'light';
         const hue = Number(event.data.hue);
-        document.documentElement.style.setProperty('--hue', String(Number.isFinite(hue) && hue >= 0 && hue <= 359 ? hue : 250));
+        const style = document.documentElement.style;
+        style.setProperty('--hue', String(Number.isFinite(hue) && hue >= 0 && hue <= 359 ? hue : 250));
+        // Text tone, font and size come from the reader's appearance preference.
+        const l = Number(event.data.inkL), c = Number(event.data.inkC);
+        if (Number.isFinite(l) && l >= 0 && l <= 1 && Number.isFinite(c) && c >= 0 && c <= .1) {style.setProperty('--ink-l', String(l)); style.setProperty('--ink-c', String(c));}
+        else {style.removeProperty('--ink-l'); style.removeProperty('--ink-c');}
+        const font = typeof event.data.font === 'string' && event.data.font.length <= 200 ? event.data.font : '';
+        const size = Number(event.data.size), px = Number.isInteger(size) && size >= 10 && size <= 40 ? size + 'px' : '';
+        if (font !== readerFont || px !== readerSize) {
+          readerFont = font; readerSize = px;
+          if (font) style.setProperty('--reader-font', font); else style.removeProperty('--reader-font');
+          if (px) style.setProperty('--reader-size', px); else style.removeProperty('--reader-size');
+          // Type changes pagination; keep the reader at the same passage.
+          if (files) reflow(true);
+        }
       }
       if (event.data?.type === 'epub-load' && !files) {
         files = event.data.files; previewJumps = event.data.previewJumps === true; highlighting = event.data.highlights === true; dragging = highlighting && event.data.drag === true;
@@ -453,7 +470,7 @@ function readerRuntime() {
   send('epub-ready', true);
 }
 export const readerBootstrap = `<meta name="referrer" content="no-referrer"><style>
-html{--hue:250;--page:oklch(.962 .007 var(--hue));--ink:oklch(.27 .018 var(--hue));--link:oklch(.43 .075 var(--hue));--rule:oklch(.82 .025 var(--hue));--muted:oklch(.55 .02 var(--hue));color-scheme:light;background:var(--page);color:var(--ink);overflow:clip;height:100%}html[data-theme=dark]{--page:oklch(.205 .018 var(--hue));--ink:oklch(.95 .012 var(--hue));--link:oklch(.82 .07 var(--hue));--rule:oklch(.4 .026 var(--hue));--muted:oklch(.69 .025 var(--hue));color-scheme:dark}body{box-sizing:border-box;margin:0;padding:0 40px 64px;height:100%;overflow:clip;font:19px/1.8 Georgia,serif;touch-action:pan-y}html[data-embedded=true] body{padding:14px 32px 38px;font-size:15px;line-height:1.7}.pages{width:100%;max-width:680px;height:100%;margin:auto;overflow:clip}main{width:100%;height:100%;column-width:680px;column-count:1;column-gap:64px;column-fill:auto;outline:none}h1,h2,h3{line-height:1.25;break-after:avoid}p{margin:0 0 1em;orphans:2;widows:2}img{max-width:100%;max-height:100%;object-fit:contain;display:block;margin:auto;break-inside:avoid}pre{white-space:pre-wrap;overflow-wrap:anywhere}table{max-width:100%;overflow-wrap:anywhere}a{color:var(--link)}blockquote{border-left:2px solid var(--rule);padding-left:1em}footer{position:fixed;bottom:22px;left:0;right:0;text-align:center;color:var(--muted);font:11px/1.4 system-ui;letter-spacing:.03em;pointer-events:none}html[data-embedded=true] footer{bottom:8px}@media(max-width:500px){body{padding:0 24px 52px;font-size:17px}html[data-embedded=true] body{padding:14px 24px 38px;font-size:15px}footer{bottom:16px;font-size:10px}html[data-embedded=true] footer{bottom:8px}}
+html{--hue:250;--page:oklch(.962 .007 var(--hue));--ink:oklch(var(--ink-l,.27) var(--ink-c,.018) var(--hue));--link:oklch(.43 .075 var(--hue));--rule:oklch(.82 .025 var(--hue));--muted:oklch(.55 .02 var(--hue));color-scheme:light;background:var(--page);color:var(--ink);overflow:clip;height:100%}html[data-theme=dark]{--page:oklch(.205 .018 var(--hue));--ink:oklch(var(--ink-l,.95) var(--ink-c,.012) var(--hue));--link:oklch(.82 .07 var(--hue));--rule:oklch(.4 .026 var(--hue));--muted:oklch(.69 .025 var(--hue));color-scheme:dark}body{box-sizing:border-box;margin:0;padding:0 40px 64px;height:100%;overflow:clip;font:var(--reader-size,19px)/1.8 var(--reader-font,Georgia,serif);touch-action:pan-y}html[data-embedded=true] body{padding:14px 32px 38px;font-size:15px;line-height:1.7}.pages{width:100%;max-width:680px;height:100%;margin:auto;overflow:clip}main{width:100%;height:100%;column-width:680px;column-count:1;column-gap:64px;column-fill:auto;outline:none}h1,h2,h3{line-height:1.25;break-after:avoid}p{margin:0 0 1em;orphans:2;widows:2}img{max-width:100%;max-height:100%;object-fit:contain;display:block;margin:auto;break-inside:avoid}pre{white-space:pre-wrap;overflow-wrap:anywhere}table{max-width:100%;overflow-wrap:anywhere}a{color:var(--link)}blockquote{border-left:2px solid var(--rule);padding-left:1em}footer{position:fixed;bottom:22px;left:0;right:0;text-align:center;color:var(--muted);font:11px/1.4 system-ui;letter-spacing:.03em;pointer-events:none}html[data-embedded=true] footer{bottom:8px}@media(max-width:500px){body{padding:0 24px 52px;font-size:calc(var(--reader-size,19px) - 2px)}html[data-embedded=true] body{padding:14px 24px 38px;font-size:15px}footer{bottom:16px;font-size:10px}html[data-embedded=true] footer{bottom:8px}}
 ::highlight(hl-yellow){background-color:oklch(.91 .15 95/.6)}::highlight(hl-green){background-color:oklch(.88 .13 145/.55)}::highlight(hl-blue){background-color:oklch(.86 .09 235/.6)}::highlight(hl-pink){background-color:oklch(.86 .1 0/.55)}::highlight(hl-purple){background-color:oklch(.84 .09 300/.55)}
 html[data-theme=dark] ::highlight(hl-yellow){background-color:oklch(.7 .13 95/.42)}html[data-theme=dark] ::highlight(hl-green){background-color:oklch(.66 .12 145/.42)}html[data-theme=dark] ::highlight(hl-blue){background-color:oklch(.62 .1 235/.48)}html[data-theme=dark] ::highlight(hl-pink){background-color:oklch(.64 .12 0/.45)}html[data-theme=dark] ::highlight(hl-purple){background-color:oklch(.6 .11 300/.48)}
 ::highlight(hl-active){text-decoration:underline 2px;text-decoration-color:var(--muted);text-underline-offset:4px}

@@ -51,3 +51,29 @@ export function chapterLabel(metadata: Metadata | undefined, href: string) {
   const index = metadata?.spine.indexOf(base) ?? -1;
   return index >= 0 ? `Chapter ${index + 1}` : '';
 }
+// Reader appearance is one profile-wide preference (stored in the browser's
+// HyDB preferences). Contrast moves only the text color: 50 is the default ink;
+// higher is darker text in light mode and brighter text in dark mode.
+export const readerFonts = {
+  serif: {label: 'Georgia', stack: 'Georgia, serif'},
+  book: {label: 'Iowan Old Style', stack: '"Iowan Old Style", "Palatino Linotype", Palatino, serif'},
+  sans: {label: 'System sans', stack: 'system-ui, -apple-system, "Segoe UI", sans-serif'},
+  mono: {label: 'Monospace', stack: 'ui-monospace, Menlo, Consolas, monospace'},
+} as const;
+export type ReaderFont = keyof typeof readerFonts;
+export const MIN_READER_FONT_SIZE = 14, MAX_READER_FONT_SIZE = 30;
+export const readerAppearanceSchema = z.object({
+  contrast: z.number().int().min(0).max(100), font: z.enum(Object.keys(readerFonts) as [ReaderFont, ...ReaderFont[]]),
+  size: z.number().int().min(MIN_READER_FONT_SIZE).max(MAX_READER_FONT_SIZE),
+}).strict();
+export type ReaderAppearance = z.infer<typeof readerAppearanceSchema>;
+export const defaultReaderAppearance: ReaderAppearance = {contrast: 50, font: 'serif', size: 19};
+const round = (value: number) => Math.round(value * 1000) / 1000;
+/** OKLCH lightness and chroma of the book text; the hue comes from the workspace. */
+export function readerInkTone(theme: 'light' | 'dark', contrast: number) {
+  const value = Math.max(0, Math.min(100, contrast)), low = Math.min(value, 50) / 50, high = Math.max(value - 50, 0) / 50;
+  // 0 → faint text, 50 → default ink (.27 / .95), 100 → black / white.
+  const [faint, ink, extreme, chroma] = theme === 'light' ? [.6, .27, 0, .018] : [.62, .95, 1, .012];
+  const l = value <= 50 ? faint + (ink - faint) * low : ink + (extreme - ink) * high;
+  return {l: round(l), c: round(chroma * (1 - high))};
+}

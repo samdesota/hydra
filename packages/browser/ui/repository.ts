@@ -5,7 +5,7 @@ import {readLegacyHue} from './workspace-appearance';
 import {hydb, memoryStorage, storageMutation, type Query} from '@438d/hydb';
 import {hyapp, type GatewayClientTransport} from '@438d/hyapp';
 import {clientCommands, principal, readPolicies, schema, createServerCommands, migrateSnapshot,
-  tabs, tabsQuery, workspaces, workspaceQuery, preferences, preferencesQuery, SNAPSHOT_VERSION, type Snapshot} from './model';
+  tabs, tabsQuery, workspaces, workspaceQuery, preferences, preferencesQuery, preferenceSnapshotRow, preferenceDatabaseRow, SNAPSHOT_VERSION, type Snapshot} from './model';
 
 export interface Persistence {
   read(): Promise<Snapshot | undefined>;
@@ -48,7 +48,7 @@ async function materialize(snapshot: Snapshot) {
     ...snapshot.tabs.map(row => storageMutation.insert(tabs, {...row, customName: row.customName ?? null, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null, pane: row.pane ?? null, panePosition: row.panePosition ?? null})),
     ...snapshot.folders.map(row => storageMutation.insert(folders, row)),
     ...snapshot.folderTabs.map(row => storageMutation.insert(folderTabs, row)),
-    ...snapshot.preferences.map(row => storageMutation.insert(preferences, row)),
+    ...snapshot.preferences.map(row => storageMutation.insert(preferences, preferenceDatabaseRow(row))),
     ...snapshot.favorites.map(row => storageMutation.insert(favorites, row)),
     ...snapshot.floatingWindows.map(row => storageMutation.insert(floatingWindows, row)),
   ];
@@ -103,7 +103,7 @@ export async function openRepository(persistence: Persistence, notify = () => {}
         const snapshot: Snapshot = {version: SNAPSHOT_VERSION, revision: previous.revision + 1,
           workspaces: await next.database.fetch(workspaceQuery), tabs: (await next.database.fetch(tabsQuery)).map(({pane, panePosition, customName, ...row}) => ({...row, ...(customName == null ? {} : {customName}), ...(pane == null ? {} : {pane}), ...(panePosition == null ? {} : {panePosition})})),
           folders: await next.database.fetch(foldersQuery), folderTabs: await next.database.fetch(folderTabsQuery),
-          preferences: await next.database.fetch(preferencesQuery), favorites: (await next.database.fetch(favoritesQuery)).map(row => favoriteRow.parse(row)),
+          preferences: (await next.database.fetch(preferencesQuery)).map(row => preferenceSnapshotRow(row)), favorites: (await next.database.fetch(favoritesQuery)).map(row => favoriteRow.parse(row)),
           floatingWindows: (await next.database.fetch(floatingWindowsQuery)).map(row => floatingSnapshotRow(row))};
         await persistence.write(snapshot);
         await publish(snapshot, next);

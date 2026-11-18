@@ -192,6 +192,61 @@ try {
     await until('reader light workspace hue', () => cdp.evaluate(readerFrame, `document.documentElement.dataset.theme === 'light' && getComputedStyle(document.documentElement).getPropertyValue('--hue') === '145'`));
     await screenshot('reader-light');
   });
+  await check('reader text appearance adjusts contrast, font and size, saved in profile preferences', async () => {
+    const frame = await readerFrame();
+    // The shell re-applies its own theme, so switch it through the system color scheme.
+    const scheme = async value => {
+      await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value}]}, shell);
+      await until(`${value} reader`, () => cdp.evaluate(frame, `document.documentElement.dataset.theme === ${JSON.stringify(value)}`));
+    };
+    await scheme('light');
+    const page = () => cdp.evaluate(frame, `(() => {const s=getComputedStyle(document.documentElement), b=getComputedStyle(document.body); return {theme: document.documentElement.dataset.theme, l: s.getPropertyValue('--ink-l'), font: b.fontFamily, size: b.fontSize, color: b.color, bg: s.backgroundColor};})()`);
+    // Text lightness at contrast 0 / 50 / 100 (epub/src/model.ts readerInkTone).
+    const tones = {light: {0: '0.6', 50: '0.27', 100: '0'}, dark: {0: '0.62', 50: '0.95', 100: '1'}};
+    const toned = async contrast => {const value = await page(); return value.l === tones[value.theme][contrast];};
+    const preference = () => cdp.evaluate(shell, "hydra.database.snapshot().preferences.find(p => p.id === 'profile')");
+    const chapterLabel = () => cdp.evaluate(shell, `${element('.epub-reader-title > span')}.textContent`);
+    await click('[aria-label="Text appearance"]');
+    await until('appearance panel', () => cdp.evaluate(shell, `!!${element('.epub-appearance input[type=range]')}`));
+    assert.ok(await toned(50), 'default contrast keeps the default ink');
+    const background = (await page()).bg;
+    await screenshot('reader-appearance-panel');
+    const slide = value => cdp.evaluate(shell, `(() => {const input=${element('.epub-appearance input[type=range]')}; input.value='${value}'; input.dispatchEvent(new Event('input', {bubbles:true})); input.dispatchEvent(new Event('change', {bubbles:true})); return true;})()`);
+    await slide(100);
+    await until('high contrast text', () => toned(100));
+    await until('contrast saved in HyDB preferences', async () => (await preference())?.readerContrast === 100);
+    assert.equal((await page()).bg, background, 'contrast leaves the page background alone');
+    await screenshot('reader-appearance-high-contrast');
+    await slide(0);
+    await until('low contrast text', () => toned(0));
+    await screenshot('reader-appearance-low-contrast');
+    const before = await chapterLabel();
+    await click('.epub-appearance .ds-menu-select-trigger');
+    await until('font menu', () => cdp.evaluate(shell, `Array.from(${root}.querySelectorAll('.ds-menu-select-option')).some(o => o.textContent.includes('Iowan Old Style'))`));
+    await screenshot('reader-appearance-font-menu');
+    await click(`#${await cdp.evaluate(shell, `Array.from(${root}.querySelectorAll('.ds-menu-select-option')).find(o => o.textContent.includes('Iowan Old Style')).id`)}`);
+    await until('book font applied', async () => (await page()).font.includes('Iowan Old Style'));
+    await until('font saved in HyDB preferences', async () => (await preference())?.readerFont === 'book');
+    for (let step = 0; step < 4; step++) await click('[aria-label="Larger text"]');
+    await until('larger text applied', async () => (await page()).size === '23px');
+    await until('size saved in HyDB preferences', async () => (await preference())?.readerFontSize === 23);
+    assert.equal(await chapterLabel(), before, 'type changes keep the reading position');
+    await screenshot('reader-appearance-book-font-larger');
+    await click('[aria-label="Smaller text"]');
+    await until('smaller text applied', async () => (await page()).size === '22px');
+    await scheme('dark');
+    await until('dark low contrast text', () => toned(0));
+    await screenshot('reader-appearance-dark-low-contrast');
+    await slide(100);
+    await until('dark high contrast text', () => toned(100));
+    await screenshot('reader-appearance-dark-high-contrast');
+    await scheme('light');
+    await click('.epub-appearance-reset');
+    await until('appearance reset', async () => {const p = await preference(), v = await page(); return p?.readerContrast === 50 && p?.readerFont === 'serif' && p?.readerFontSize === 19 && await toned(50) && v.font.startsWith('Georgia') && v.size === '19px';});
+    await click('[aria-label="Close appearance"]');
+    await until('appearance closed', () => cdp.evaluate(shell, `!${element('.epub-appearance')}`));
+    await cdp.send('Emulation.setEmulatedMedia', {features: []}, shell);
+  });
   await check('quiet controls reveal at the top and placement has an icon tooltip', async () => {
     const readingBounds = await cdp.evaluate(shell, `JSON.stringify(${element('.epub-reading-area')}.getBoundingClientRect())`);
     await until('controls hidden', () => cdp.evaluate(shell, `getComputedStyle(${element('.epub-reader-controls')}).opacity === '0'`));

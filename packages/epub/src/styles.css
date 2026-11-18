@@ -130,3 +130,19 @@
 .epub-hl:hover .epub-hl-board, .epub-hl-board:focus-visible, .epub-hl-board[aria-expanded="true"] { opacity: 1; }
 .epub-hl-list .epub-hl-board:hover, .epub-hl-list .epub-hl-remove:hover { background: color-mix(in oklch, currentColor 8%, transparent); color: inherit; }
 @media(hover:none) { .epub-hl-board { opacity: 1; } }
+/* Reader appearance: text contrast, font and size, saved in the profile's preferences. */
+.epub-appearance { position: absolute; z-index: 4; top: 0; right: 24px; width: min(300px, calc(100% - 48px)); display: flex; flex-direction: column; gap: 14px; padding: 16px 14px 16px 20px; border: 1px solid var(--epub-border); border-radius: 10px; background: var(--epub-page); box-shadow: 0 8px 32px #0002; font-size: 13px; }
+.epub-appearance > header { display: flex; align-items: center; justify-content: space-between; }
+.epub-appearance h2 { font: 22px Georgia, serif; margin: 0; }
+.epub-appearance > header button { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; }
+.epub-appearance-row { display: flex; align-items: center; gap: 12px; }
+.epub-appearance-row > span { width: 64px; flex: 0 0 auto; color: var(--epub-muted); }
+.epub-appearance-row input[type=range] { flex: 1; min-width: 0; accent-color: var(--epub-text); }
+.epub-appearance-row output { width: 28px; text-align: right; font-variant-numeric: tabular-nums; color: var(--epub-muted); }
+.epub-appearance-row .ds-menu-select { flex: 1; min-width: 0; }
+.epub-appearance-row .ds-menu-select-trigger { width: 100%; justify-content: space-between; }
+.epub-reader .epub-appearance-reset { align-self: flex-end; padding: 6px 10px; color: var(--epub-muted); }
+.epub-reader .epub-appearance .ds-menu-select-trigger { border: 1px solid var(--epub-border); padding: 6px 10px; display: flex; align-items: center; gap: 6px; }
+.epub-appearance-size { flex: 1; display: flex; align-items: center; gap: 4px; }
+.epub-reader .epub-appearance-size button { width: 32px; height: 30px; padding: 0; display: grid; place-items: center; border: 1px solid var(--epub-border); }
+.epub-appearance-size output { flex: 1; text-align: center; font-variant-numeric: tabular-nums; }

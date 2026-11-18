@@ -1995,3 +1995,20 @@ test('custom tab names survive stale title updates, clearing and reopening', asy
   assert.equal(reopened.snapshot().tabs.find(tab => tab.id === child.id)?.title, 'Updated page title');
   await reopened.close();
 });
+
+test('reader appearance is a profile preference that keeps the sidebar default', async () => {
+  const {storage} = persistence();
+  const left = await openRepository(storage), right = await openRepository(storage);
+  await left.client.dispatch('setReaderAppearance', {contrast: 80, font: 'book', size: 22});
+  assert.deepEqual(left.snapshot().preferences, [{id: 'profile', sidebarWidth: 224, readerContrast: 80, readerFont: 'book', readerFontSize: 22}]);
+  await right.client.dispatch('setSidebarWidth', 300);
+  await left.refresh();
+  assert.deepEqual(left.snapshot().preferences, [{id: 'profile', sidebarWidth: 300, readerContrast: 80, readerFont: 'book', readerFontSize: 22}]);
+  for (const value of [{contrast: 101, font: 'book', size: 19}, {contrast: 50, font: 'comic', size: 19}, {contrast: 20.5, font: 'serif', size: 19}, {contrast: 50, font: 'serif', size: 13}, {contrast: 50, font: 'serif', size: 31}, {contrast: 50, font: 'serif'}]) {
+    await assert.rejects(left.client.dispatch('setReaderAppearance', value as never));
+  }
+  await left.close(); await right.close();
+  const reopened = await openRepository(storage);
+  assert.deepEqual(reopened.snapshot().preferences, [{id: 'profile', sidebarWidth: 300, readerContrast: 80, readerFont: 'book', readerFontSize: 22}]);
+  await reopened.close();
+});

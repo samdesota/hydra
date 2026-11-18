@@ -7,6 +7,7 @@ import {folders, folderTabs, folderRow, folderTabRow, folderInputs, positionAt, 
 import {DEFAULT_HUE, isWorkspaceEmoji, normalizeHue} from './workspace-appearance';
 import {extensionFavoriteId, favorites, favoriteRow} from './favorite-model';
 import {floatingWindows, floatingWindowRow, floatingInputs} from './floating-model';
+import {readerAppearanceSchema} from '../../epub/src/model';
 
 export const workspaces = hydb.table('workspaces', {
   id: id().primaryKey(), name: text().notNull(), position: text().notNull(),
@@ -27,10 +28,22 @@ export const MIN_SIDEBAR_WIDTH = 200;
 export const MAX_SIDEBAR_WIDTH = 480;
 export const preferences = hydb.table('preferences', {
   id: text().primaryKey(), sidebarWidth: integer().notNull(),
+  // Book reader appearance (epub/src/model.ts); null until first changed.
+  readerContrast: integer(), readerFont: text(), readerFontSize: integer(),
 });
 export const preferencesQuery = hydb.query(preferences).many();
 export const sidebarWidthInput = z.number().int().min(MIN_SIDEBAR_WIDTH).max(MAX_SIDEBAR_WIDTH);
-const preferenceRow = z.object({id: z.string(), sidebarWidth: sidebarWidthInput});
+// Reader columns are optional, so earlier snapshots parse without a version bump.
+const preferenceRow = z.object({id: z.string(), sidebarWidth: sidebarWidthInput,
+  readerContrast: readerAppearanceSchema.shape.contrast.nullable().optional(), readerFont: readerAppearanceSchema.shape.font.nullable().optional(),
+  readerFontSize: readerAppearanceSchema.shape.size.nullable().optional()});
+/** Snapshots omit unset reader columns, so untouched profiles keep their saved shape. */
+export const preferenceSnapshotRow = (row: Record<string, unknown>) => {
+  const {readerContrast, readerFont, readerFontSize, ...value} = preferenceRow.parse(row);
+  return {...value, ...(readerContrast == null ? {} : {readerContrast}), ...(readerFont == null ? {} : {readerFont}), ...(readerFontSize == null ? {} : {readerFontSize})};
+};
+/** HyDB inserts name every column; unset reader columns are null. */
+export const preferenceDatabaseRow = (row: z.infer<typeof preferenceRow>) => ({...row, readerContrast: row.readerContrast ?? null, readerFont: row.readerFont ?? null, readerFontSize: row.readerFontSize ?? null});
 export const schema = hydb.schema({workspaces, tabs, preferences, folders, folderTabs, favorites, floatingWindows});
 export const workspaceQuery = hydb.query(workspaces).orderBy(row => row.position.asc()).many();
 export const tabsQuery = hydb.query(tabs).orderBy(row => row.position.asc()).many();
@@ -103,6 +116,7 @@ const inputs = {
   moveItems: moveIntentInput,
   placeTab: tabPlacementInput,
   setSidebarWidth: sidebarWidthInput,
+  setReaderAppearance: readerAppearanceSchema,
   putWorkspace: workspaceRow,
   ensureWorkspace: workspaceRow,
   setTabName: z.object({id: z.uuid(), name: z.string().trim().max(100)}),
@@ -211,7 +225,12 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
 
   setSidebarWidth: factory.define({input: inputs.setSidebarWidth, async server({transaction}, sidebarWidth) {
     if (await transaction.get(preferences, ['profile'])) await transaction.update(preferences, ['profile'], {sidebarWidth});
-    else await transaction.insert(preferences, {id: 'profile', sidebarWidth});
+    else await transaction.insert(preferences, {id: 'profile', sidebarWidth, readerContrast: null, readerFont: null, readerFontSize: null});
+  }}),
+  setReaderAppearance: factory.define({input: inputs.setReaderAppearance, async server({transaction}, {contrast, font, size}) {
+    const values = {readerContrast: contrast, readerFont: font, readerFontSize: size};
+    if (await transaction.get(preferences, ['profile'])) await transaction.update(preferences, ['profile'], values);
+    else await transaction.insert(preferences, {id: 'profile', sidebarWidth: DEFAULT_SIDEBAR_WIDTH, ...values});
   }}),
   ensureWorkspace: factory.define({input: inputs.ensureWorkspace, async server({transaction}, row) {
     if (!snapshot.workspaces.length) await transaction.insert(workspaces, row);
@@ -352,6 +371,7 @@ export const clientCommands = hyapp.commandRegistry({
   moveSidebarItems: clientFactory.define({contract: createCommandContract({input: inputs.moveSidebarItems})}),
 
   setSidebarWidth: clientFactory.define({contract: createCommandContract({input: inputs.setSidebarWidth})}),
+  setReaderAppearance: clientFactory.define({contract: createCommandContract({input: inputs.setReaderAppearance})}),
   ensureWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.ensureWorkspace})}),
   putWorkspace: clientFactory.define({contract: createCommandContract({input: inputs.putWorkspace})}),
   moveItems: clientFactory.define({contract: createCommandContract({input: inputs.moveItems})}),

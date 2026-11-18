@@ -433,7 +433,7 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 /* Each stack pane owns its tab strip and navigation controls. */
 .pane-bars { position: absolute; top: 0; left: var(--hydra-sidebar); right: 0; display: grid; pointer-events: none; z-index: 5; }
 .pane-bar-column { position: relative; min-width: 0; }
-.pane-bar-column + .pane-bar-column { border-left: 1px solid var(--ds-border-strong); }
+.pane-bar-column + .pane-bar-column { border-left: 1px solid var(--ds-border); }
 .pane-bars .subtab-bar { position: relative; inset: auto; width: 100%; }
 .pane-bars .navigation-bar { position: relative; inset: auto !important; width: 100%; background: var(--ds-canvas); }
 .pane-bars .subtab-list { flex: 1; }
@@ -448,7 +448,8 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .kept-view-slot, .kept-view { width: 100%; height: 100%; }
 .kept-view { -webkit-app-region: no-drag; }
 .kept-views-parking { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: hidden; pointer-events: none; }
-.pane-internal + .pane-internal { border-left: 1px solid var(--ds-border-strong); }
+/* Web panes are cr-tab-webviews outside this DOM, so pane order, not sibling order, decides the divider. layout.ts draws it for web panes. */
+.pane-internal.pane-follows { box-sizing: border-box; border-left: 1px solid var(--ds-border); }
 .pane-resizer {
   position: absolute; top: 0; bottom: 0; width: 8px; margin-left: -4px; z-index: 7;
   pointer-events: auto; cursor: col-resize; touch-action: none; user-select: none; -webkit-app-region: no-drag; outline: none;

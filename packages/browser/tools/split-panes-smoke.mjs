@@ -265,11 +265,16 @@ try {
   await click(`${root}.querySelector('.whiteboard-host')`);
   await until('internal pane focus',()=>evaluate(`hydra.workspaces.state().selectedId===${JSON.stringify(board.id)}`));
   await screenshot('web-and-whiteboard');
+  // A web pane followed by an internal pane still gets a full-height divider in the sidebar border colour.
+  const divider = await evaluate(`(() => {const pane=getComputedStyle(${root}.querySelector('.pane-internal')), sidebar=getComputedStyle(${root}.querySelector('.sidebar-resizer'),'::after');
+    return {width:pane.borderLeftWidth, color:pane.borderLeftColor, sidebar:sidebar.backgroundColor};})()`);
+  assert.equal(divider.width, '1px', 'internal pane after a web pane draws a divider');
+  assert.equal(divider.color, divider.sidebar, 'pane divider matches the sidebar border');
   await cdp.send('Page.reload',{},shell);
   await until('restored split',()=>evaluate(`document.documentElement.dataset.hydraReady==='true' && ${bars}.length===2 && !!${root}.querySelector('.whiteboard-host')`));
   assert.equal(await evaluate('hydra.workspaces.state().selectedId'),board.id);
   await screenshot('restored-split');
-  await writeFile(path.join(artifacts,'results.json'),JSON.stringify({status:'passed',checks:['divider drag resizes panes, bars and keeps them adjacent','divider minimum width, Escape and keyboard','hover intent delay and cancellation','mouse selection blurs and keyboard selection retains focus','empty tab area focus','split hover overlay without reserved width','split direction menu and keyboard choice','split right','plus creates in its own pane','split','native input in both panes','target blank routing','Command+Option+T','rightmost fallback','drag cancellation','cross-pane insertion','repeated split','empty pane collapse','mixed whiteboard/web','reload']},null,2));
+  await writeFile(path.join(artifacts,'results.json'),JSON.stringify({status:'passed',checks:['divider drag resizes panes, bars and keeps them adjacent','divider minimum width, Escape and keyboard','hover intent delay and cancellation','mouse selection blurs and keyboard selection retains focus','empty tab area focus','split hover overlay without reserved width','split direction menu and keyboard choice','split right','plus creates in its own pane','split','native input in both panes','target blank routing','Command+Option+T','rightmost fallback','drag cancellation','cross-pane insertion','repeated split','empty pane collapse','mixed whiteboard/web','web-to-internal divider','reload']},null,2));
   console.log('PASS split panes and routing'); console.log('Artifacts:',artifacts);
 } catch (error) {
   console.error(error);

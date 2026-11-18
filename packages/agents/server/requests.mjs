@@ -30,6 +30,7 @@ export function createRequests(store, service, epubLibrary, modelSettings = crea
     if (url.pathname === '/model-settings/connection') return modelSettings.connection(body);
     if (url.pathname === '/spelling-settings') return modelSettings.selectSpelling(body);
     if (url.pathname === '/apps-model-settings') return modelSettings.selectApps(body);
+    if (url.pathname === '/agent-model-settings') return modelSettings.selectAgentDefault(body);
     if (url.pathname === '/spelling' || url.pathname.startsWith('/spelling/')) return spelling({path: url.pathname, body});
     if (parts[0] === 'accounts' && service.connectors) return service.connectors.request(parts.slice(1), body);
     if (parts[0] === 'epubs' && epubLibrary) return epubLibrary.request(parts.slice(1), body, url);
@@ -48,7 +49,13 @@ export function createRequests(store, service, epubLibrary, modelSettings = crea
       return store.stageAttachment(id, offset, data);
     }
     if (url.pathname === '/activity' && body === undefined) return {active: await store.activeSessions(), completed: await store.completedSessions()};
-    if (url.pathname === '/sessions') return body === undefined ? await Promise.all((await store.listSessions()).map(publicSession)) : publicSession(await service.create(body));
+    if (url.pathname === '/sessions') {
+      if (body === undefined) return Promise.all((await store.listSessions()).map(publicSession));
+      const created = await service.create(body);
+      // "Last used" means the last agent started; a failed save must not fail the launch.
+      if (created.model) await modelSettings.rememberAgentModel({provider: created.provider, model: created.model}).catch(error => console.error('[agents] Could not remember agent model:', error));
+      return publicSession(created);
+    }
     if (parts[0] !== 'sessions' || !parts[1]) throw new Error('Unknown agent request.');
     const session = await store.get(sessions, parts[1]);
     if (!session) throw new Error('Session not found.');

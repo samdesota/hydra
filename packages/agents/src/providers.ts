@@ -1,6 +1,6 @@
 import {api} from './client';
-
-export type Provider = {id: string; name: string; models: {id: string; name: string; default?: boolean}[]};
+import type {AgentModelPreference, Provider} from './model-choice';
+export {defaultModel, modelKey, preferredModel, type AgentModel, type AgentModelPreference, type Provider} from './model-choice';
 const key = 'hydra.agents.providers';
 
 // Discovering providers can take seconds, so composers show the last known
@@ -16,8 +16,6 @@ export async function fetchProviders(): Promise<Provider[]> {
   try {localStorage.setItem(key, JSON.stringify(providers));} catch {}
   return providers;
 }
-export const modelKey = (provider: string, model: string) => JSON.stringify([provider, model]);
-export function defaultModel(providers: Provider[]): string {
-  const models = providers.flatMap(provider => provider.models.map(model => ({...model, key: modelKey(provider.id, model.id)})));
-  return (models.find(model => model.default) || models[0])?.key || '';
+export async function fetchAgentModelPreference(): Promise<AgentModelPreference> {
+  return (await api<{agents: AgentModelPreference}>('/model-settings')).agents;
 }

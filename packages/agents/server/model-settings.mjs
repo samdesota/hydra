@@ -8,7 +8,11 @@ const key = z.string().trim().min(1).max(4096);
 const selection = z.object({provider: modelProvider, model: z.string().trim().min(1).max(200)}).strict();
 const model = z.object({id: z.string(), name: z.string()});
 const keys = z.object({gemini: key.optional(), openrouter: key.optional()}).strict();
-const schema = z.object({keys, spelling: selection, apps: selection.optional(), catalogs: z.object({gemini: z.array(model).optional(), openrouter: z.array(model).optional()}).strict()}).strict();
+// Agent providers (Codex, Claude, Ollama…) are discovered at runtime, so these are not limited to modelProvider.
+const agentModel = z.object({provider: z.string().trim().min(1).max(100), model: z.string().trim().min(1).max(200)}).strict();
+// `default` absent means "Last used": the model of the most recently started agent.
+const agents = z.object({default: agentModel.optional(), last: agentModel.optional()}).strict();
+const schema = z.object({keys, spelling: selection, apps: selection.optional(), agents: agents.optional(), catalogs: z.object({gemini: z.array(model).optional(), openrouter: z.array(model).optional()}).strict()}).strict();
 const legacy = selection.extend({keys});
 const names = {anthropic: 'Claude', gemini: 'Google Gemini', openrouter: 'OpenRouter'};
 const claudeModels = [{id: 'haiku', name: 'Claude Haiku'}, {id: 'sonnet', name: 'Claude Sonnet'}, {id: 'opus', name: 'Claude Opus'}];
@@ -18,7 +22,8 @@ export const defaultAppsModel = {provider: 'anthropic', model: 'sonnet'};
 // Public settings: selections and model catalogs, never keys.
 export function publicSettings(value) {
   const apps = value.apps || defaultAppsModel;
-  return {spelling: value.spelling, apps, connections: Object.entries(names).map(([provider, name]) => {
+  const agentModels = {default: value.agents?.default || null, last: value.agents?.last || null};
+  return {spelling: value.spelling, apps, agents: agentModels, connections: Object.entries(names).map(([provider, name]) => {
     const models = provider === 'anthropic' ? [...claudeModels] : [...(value.catalogs[provider] || [])];
     for (const chosen of [value.spelling, apps]) if (chosen.provider === provider && !models.some(m => m.id === chosen.model)) models.unshift({id: chosen.model, name: chosen.model});
     return {provider, name, connected: provider === 'anthropic' || !!value.keys[provider], models};
@@ -53,6 +58,18 @@ export function createModelSettings(directory, fetcher = fetch) {
     async get() {return publicValue(await read());},
     selectSpelling: body => select('spelling', body),
     selectApps: body => select('apps', body),
+    // null selects "Last used"; a model pins every new agent to it.
+    async selectAgentDefault(body) {
+      const chosen = z.object({default: agentModel.nullable()}).strict().parse(body).default, value = await read();
+      const next = {...value.agents};
+      if (chosen) next.default = chosen; else delete next.default;
+      value.agents = next; await write(value); return publicValue(value);
+    },
+    // Called only when an agent session is started, never for later model changes or prompts.
+    async rememberAgentModel(body) {
+      const chosen = agentModel.parse(body), value = await read();
+      value.agents = {...value.agents, last: chosen}; await write(value);
+    },
     async connection(body) {
       const change = z.object({provider: z.enum(['gemini', 'openrouter']), action: z.enum(['connect', 'refresh', 'disconnect']), apiKey: key.optional()}).strict().parse(body);
       const value = await read();

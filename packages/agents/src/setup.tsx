@@ -7,7 +7,7 @@ import {Show, createSignal, onMount} from 'solid-js';
 import {AccountsDialog} from './accounts';
 import {api} from './client';
 import {FolderControls} from './folder-controls';
-import {defaultModel, fetchProviders, readCachedProviders} from './providers';
+import {fetchAgentModelPreference, fetchProviders, preferredModel, readCachedProviders, type AgentModelPreference} from './providers';
 import {Icon} from '../../browser/ui/design-system/icons';
 import {MenuSelect} from '../../browser/ui/design-system/menu-select';
 import type {Session, WhiteboardContext} from './types';
@@ -15,7 +15,9 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
   const [approvalMode, setApprovalMode] = createSignal<ApprovalModeValue>(readApprovalPreference());
   // Cached models show at once; the picker only waits when nothing is cached.
   const cached = readCachedProviders();
-  const [providers, setProviders] = createSignal(cached), [selection, setSelection] = createSignal(defaultModel(cached));
+  const [providers, setProviders] = createSignal(cached), [selection, setSelection] = createSignal(preferredModel(cached));
+  const [modelPreference, setModelPreference] = createSignal<AgentModelPreference | null>(null);
+  let modelTouched = false;
   const [checking, setChecking] = createSignal(true), [connections, setConnections] = createSignal(false);
   const loading = () => checking() && !providers().length;
   const [connectionIds, setConnectionIds] = createSignal<string[]>([]), [integrations, setIntegrations] = createSignal(false);
@@ -23,6 +25,8 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
   const [error, setError] = createSignal(''), [busy, setBusy] = createSignal(false), [recent, setRecent] = createSignal<Session[]>([]);
   const choices = () => providers().flatMap(p => p.models.map(m => ({...m, provider: p.id, key: JSON.stringify([p.id, m.id])})));
   const selected = () => choices().find(m => m.key === selection());
+  // Follow the saved preference until the user picks a model here.
+  const applyPreferredModel = () => {if (!modelTouched || !selected()) setSelection(preferredModel(providers(), modelPreference()));};
   let requestId = crypto.randomUUID(), previousAttempt = '';
   const attachments = composerAttachments(message => setError(message));
   const drop = attachmentEvents(attachments, busy);
@@ -32,10 +36,10 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
     setChecking(true); setError('');
     try {
       const fresh = await fetchProviders(); setProviders(fresh);
-      if (!selected()) setSelection(defaultModel(fresh));
+      applyPreferredModel();
     } catch (error) {setError(String(error));} finally {setChecking(false);}
   }
-  onMount(() => {void refresh(); void api<Session[]>('/sessions').then(setRecent).catch(error => setError(String(error)));});
+  onMount(() => {void fetchAgentModelPreference().then(value => {setModelPreference(value); applyPreferredModel();}, () => {}); void refresh(); void api<Session[]>('/sessions').then(setRecent).catch(error => setError(String(error)));});
   async function submit(event: Event) {
     event.preventDefault(); const choice = selected(); if (busy() || !ready() || !choice) return;
     setBusy(true); setError('');
@@ -64,7 +68,7 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
         onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit(e);}}/>
         <ComposerBar integrations={{count: connectionIds().length, open: () => setIntegrations(true)}} status="⌘ Enter to send"
           model={<MenuSelect label="Model" value={selection()} disabled={loading()} placeholder={loading() ? 'Checking connections…' : 'No models connected'}
-            options={providers().flatMap(provider => provider.models.map(model => ({value: JSON.stringify([provider.id, model.id]), label: model.name, group: provider.name})))} onChange={setSelection}
+            options={providers().flatMap(provider => provider.models.map(model => ({value: JSON.stringify([provider.id, model.id]), label: model.name, group: provider.name})))} onChange={value => {modelTouched = true; setSelection(value);}}
             action={{label: 'Connect providers', icon: 'plus', onSelect: () => setConnections(true)}}/>}
           approval={['codex', 'anthropic'].includes(selected()?.provider || '') ? {value: approvalMode(), disabled: busy(), onChange: value => {setApprovalMode(value); writeApprovalPreference(value);}} : undefined}
           context={<FolderControls folders={folders()} recent={recent().flatMap(session => session.folders)} attachments={attachments} disabled={busy()} onChange={setFolders}/>}>

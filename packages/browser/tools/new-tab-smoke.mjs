@@ -48,6 +48,7 @@ let cdp, shell;
 const root = "document.querySelector('webui-browser-app').shadowRoot";
 const popup = `${root}.querySelector('.new-tab-popup')`;
 const input = `${popup}.querySelector('textarea')`;
+const modelTrigger = `${popup}.querySelector('[aria-label="Model"]')`;
 const evaluate = code => cdp.evaluate(shell, code);
 async function click(expression) {
   const point = await evaluate(`(() => {const r = (${expression}).getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
@@ -133,17 +134,39 @@ try {
   assert.equal(sessions[0].model, 'fixture-alt');
   await open();
   await until('models ready', () => evaluate(`!${popup}.textContent.includes('Loading models')`));
+  // "Last used" (the default) follows the most recently started agent, not the provider default.
+  await until('last used model preselected', () => evaluate(`${modelTrigger}.textContent.includes('Alternate test model')`));
+  await screenshot('last-used-model');
   assert.equal(await evaluate(`!!${popup}.querySelector('.folder-control-chip')`), false, 'latest folderless session clears defaults');
   await cdp.send('Input.insertText', {text:'https://example.com/'}, shell);
-  assert.equal(await evaluate(`${popup}.querySelector('[aria-selected="true"] small').textContent`), 'Open website');
+  assert.equal(await evaluate(`${popup}.querySelector('#launcher-results [aria-selected="true"] small').textContent`), 'Open website');
   await screenshot('url');
   await key('Enter');
   await until('URL tab', () => evaluate("hydra.database.snapshot().tabs.some(t=>t.url==='https://example.com/')"));
   const capability = await evaluate("import('chrome://resources/js/load_time_data.js').then(({loadTimeData:d}) => d.valueExists('hydraLauncherSearch') && d.getBoolean('hydraLauncherSearch'))");
   assert.ok(capability, 'launcher search regression requires the native search API');
   await checkLauncherSearch({evaluate, insertText: text => cdp.send('Input.insertText', {text}, shell), open, key, screenshot, popup, input});
+  // A manual default from Settings overrides the last used model.
+  if (await evaluate(`!!${popup}`)) {await key('Escape'); await until('launcher closed', () => evaluate(`!${popup}`));}
+  await evaluate(`${root}.querySelector('.settings-trigger').click()`);
+  await until('settings tabs', () => evaluate(`!!${root}.querySelector('#settings-tab-Models')`));
+  await evaluate(`${root}.querySelector('#settings-tab-Models').click()`);
+  const agentDefault = `${root}.querySelector('[aria-label="Default new agent model"]')`;
+  await until('agent default setting', () => evaluate(`${agentDefault}?.textContent.includes('Last used')`));
+  await click(agentDefault);
+  await until('agent model options', () => evaluate(`[...${root}.querySelectorAll('.ds-menu-select-panel:popover-open .ds-menu-select-option')].some(o => o.textContent.includes('Test model'))`));
+  await screenshot('settings-agent-model-options');
+  await click(`[...${root}.querySelectorAll('.ds-menu-select-panel:popover-open .ds-menu-select-option')].find(o => o.textContent.trim().startsWith('Test model'))`);
+  await until('manual default saved', () => evaluate(`${agentDefault}.textContent.includes('Test model') && ${root}.textContent.includes('Saved')`));
+  await screenshot('settings-agent-model');
+  await evaluate(`${root}.querySelector('#hydra-settings').close()`);
+  await until('settings closed', () => evaluate(`!${root}.querySelector('#settings-tab-Models')`));
+  await open();
+  await until('manual default preselected', () => evaluate(`${modelTrigger}.textContent.includes('Test model') && !${modelTrigger}.textContent.includes('Alternate')`));
+  await screenshot('manual-default-model');
+  await key('Escape');
   await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({ui: 'passed', nativeSearchAvailable: capability, nativeShortcut: 'not verified by UI-only check'}, null, 2));
-  console.log('PASS popup focus, whiteboard action, folder mention/Escape, URL submission, search continuity and current-query submission');
+  console.log('PASS popup focus, last used and manual default agent models, whiteboard action, folder mention/Escape, URL submission, search continuity and current-query submission');
   console.log('Artifacts:', artifacts);
   if (!capability) console.log('Native bookmark/history/search and Cmd+T require a rebuilt browser; not verified.');
 } finally {

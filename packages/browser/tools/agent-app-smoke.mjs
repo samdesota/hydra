@@ -138,7 +138,7 @@ try {
   // A conversation with the app open beside it, and a second app tab saved in
   // the sidebar that has never been shown (so its app has never started).
   sessionId = crypto.randomUUID(); const turnId = crypto.randomUUID();
-  const tab = await evaluate(`hydra.workspaces.createTab('hydra-agent://${sessionId}', 'Agent session')`);
+  const tab = await evaluate(`hydra.workspaces.createTab('chrome://hydra-agent/${sessionId}', 'Agent session')`);
   await evaluate(`hydra.workspaces.openInPane(${JSON.stringify(appLink)}, 'Notebook', ${JSON.stringify(tab.id)}, 'right')`);
   await evaluate(`(async () => {const state = hydra.database.snapshot(); await hydra.database.client.dispatch('putTabs', [{id: crypto.randomUUID(), workspaceId: state.tabs[0].workspaceId, url: ${JSON.stringify(appLink + '/files')}, title: 'Notebook files', parentTabId: null, temporary: 0, position: state.tabs.map(row => row.position).sort().at(-1) + 'z'}]);})()`);
   await until('app beside the conversation', () => evaluate(`!!${root}.querySelector('.app-host .app-toolbar')`), 30000);

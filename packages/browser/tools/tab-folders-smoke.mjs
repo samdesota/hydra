@@ -90,7 +90,7 @@ try {
   await check('Shift and Command selection groups tabs without activating them', async () => {
     home = await cdp.evaluate(shell, 'hydra.workspaces.state().workspaceId');
     ids = await cdp.evaluate(shell, `(async () => {
-      const rows = ['Overview', 'Design notes', 'API reference', 'Release checklist', 'Later'].map((title, i) => ({id: crypto.randomUUID(), workspaceId: hydra.workspaces.state().workspaceId, url: 'hydra-agent://' + crypto.randomUUID(), title, position: String((i + 1) * 1024).padStart(16, '0')}));
+      const rows = ['Overview', 'Design notes', 'API reference', 'Release checklist', 'Later'].map((title, i) => ({id: crypto.randomUUID(), workspaceId: hydra.workspaces.state().workspaceId, url: 'hydra-books://library', title, position: String((i + 1) * 1024).padStart(16, '0')}));
       for (const tab of hydra.database.snapshot().tabs) await hydra.workspaces.closeTab(tab.id);
       await hydra.database.client.dispatch('putTabs', rows); return rows.map(row => row.id);
     })()`);
@@ -339,7 +339,7 @@ try {
     const source = await cdp.evaluate(shell, 'hydra.workspaces.createWorkspace("Multi move source")');
     const tabs = [];
     for (const title of ['First selected', 'Second selected', 'Unselected']) {
-      tabs.push(await cdp.evaluate(shell, `hydra.workspaces.createTab('hydra-agent://' + crypto.randomUUID(), ${JSON.stringify(title)})`));
+      tabs.push(await cdp.evaluate(shell, `hydra.workspaces.createTab('hydra-books://library', ${JSON.stringify(title)})`));
     }
     async function chooseDestination(id) {
       await modifiedClick(row(id) + ' .tab-select', 0, 'right');
@@ -368,7 +368,7 @@ try {
   });
   await check('Move to submenu transfers tabs and nested folders and follows the destination', async () => {
     const destination = await cdp.evaluate(shell, 'hydra.workspaces.createWorkspace("Move destination")');
-    const existing = await cdp.evaluate(shell, `hydra.workspaces.createTab('hydra-agent://' + crypto.randomUUID(), 'Existing destination tab')`);
+    const existing = await cdp.evaluate(shell, `hydra.workspaces.createTab('hydra-books://library', 'Existing destination tab')`);
     const source = await cdp.evaluate(shell, 'hydra.workspaces.createWorkspace("Move source")');
     await click('.new-tab'); await key('Enter', 'Enter');
     await until('real whiteboard created', () => cdp.evaluate(shell, `!!${element('.wb')}`));

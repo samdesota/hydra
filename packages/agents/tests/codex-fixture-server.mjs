@@ -4,7 +4,7 @@ import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 export async function fixtureServer() {
   const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
-  let awaiting, child, threadId = 'fixture-thread', counter = 0;
+  let awaiting, child, developer, threadId = 'fixture-thread', counter = 0;
   const children = new Set(), batch = new Map();
   let accepted = 0, denied = 0;
   function batchRequest(index) {
@@ -38,7 +38,8 @@ export async function fixtureServer() {
     if (request.method === 'initialize') result = {userAgent: 'codex_cli_rs/0.160.1'};
     if (request.method === 'account/read') result = {account: {type: 'chatgpt'}};
     if (request.method === 'model/list') result = {data: [{model: 'fixture-model', displayName: 'Test model', isDefault: true}], nextCursor: null};
-    if (request.method.startsWith('thread/')) {threadId = request.params.threadId || threadId; result = {thread: {id: threadId}};}
+    // Hydra guidance arrives as the thread's developer instructions (a system prompt).
+    if (request.method.startsWith('thread/')) {threadId = request.params.threadId || threadId; developer = request.params.developerInstructions ?? developer; result = {thread: {id: threadId}};}
     if (request.method === 'turn/start') {
       const turnId = `turn-${++counter}`; result = {turn: {id: turnId}};
       if (process.env.HYDRA_AGENT_ATTACHMENT_TEST) {
@@ -95,7 +96,8 @@ export async function fixtureServer() {
       const args = process.argv.slice(2).filter(arg => arg !== 'app-server');
       child = spawn(process.execPath, [process.argv[1], ...args], {stdio: ['pipe', 'pipe', 'inherit']}); children.add(child);
       child.once('exit', () => children.delete(child));
-      child.stdin.end(request.params.input[0].text);
+      // Scripted turns see the system prompt ahead of the user's message, as a model would.
+      child.stdin.end([developer, request.params.input[0].text].filter(Boolean).join('\n\n'));
       createInterface({input: child.stdout}).on('line', line => {
         const event = JSON.parse(line);
         if (event.method) {emit({method:event.method, params:{threadId,turnId,...event.params}}); return;}

@@ -185,7 +185,7 @@ try {
     await evaluate(`[...${popup}.querySelectorAll('[role="option"]')].find(row => row.textContent.includes('New agent')).click()`);
     await until('launcher closed', () => evaluate(`!${popup}`));
     await until('agent window', async () => (await windows()).length === 2);
-    const agent = (await windows()).find(row => row.url.startsWith('hydra-agent://'));
+    const agent = (await windows()).find(row => row.url.startsWith('chrome://hydra-agent/'));
     assert.equal(agent.pinnedTabId, null);
     await evaluate(`hydra.workspaces.selectTab(${JSON.stringify(other)})`);
     await until('both windows over the other tab', async () => (await shown()).length === 2);
@@ -214,12 +214,12 @@ try {
         if (win.classList.contains('compact')) {const r = win.querySelector('.floating-grip').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2};}
         const r = win.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.bottom - 30};})()`);
       for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, ...at}, shell);
-      await until(`${title} raised`, async () => {const rows = await windows(); return rows.find(row => row.title === title || (title === 'Agent session' && row.url.startsWith('hydra-agent://'))).z === Math.max(...rows.map(row => row.z));});
+      await until(`${title} raised`, async () => {const rows = await windows(); return rows.find(row => row.title === title || (title === 'Agent session' && row.url.startsWith('chrome://hydra-agent/'))).z === Math.max(...rows.map(row => row.z));});
     }
     // Clicking into a web page (not the shell's controls) also raises its window.
     const agentBottom = await evaluate(`(() => {const r = [...${root}.querySelectorAll('.floating-window')].find(item => item.getAttribute('aria-label') === 'Agent session').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.bottom - 30};})()`);
     for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, ...agentBottom}, shell);
-    await until('agent raised', async () => {const rows = await windows(); return rows.find(row => row.url.startsWith('hydra-agent://')).z === Math.max(...rows.map(row => row.z));});
+    await until('agent raised', async () => {const rows = await windows(); return rows.find(row => row.url.startsWith('chrome://hydra-agent/')).z === Math.max(...rows.map(row => row.z));});
     const inPage = await evaluate(`(() => {const r = [...${root}.querySelectorAll('.floating-window')].find(item => item.getAttribute('aria-label') === 'Floating notes').querySelector('.wb-browser-surface').getBoundingClientRect(); return {x: r.x + 40, y: r.y + 120};})()`);
     for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, ...inPage}, shell);
     await until('web window raised by a click in its page', async () => {const rows = await windows(); return rows.find(row => row.title === 'Floating notes').z === Math.max(...rows.map(row => row.z));});
@@ -284,15 +284,20 @@ try {
     await until('top edge resized', async () => {const row = (await windows()).find(item => item.id === id); return row.y === before.y + 40 && row.height === before.height - 40;});
   });
 
-  await check('an agent window has no blank scroll space below its content', async () => {
-    const id = (await windows()).find(row => row.url.startsWith('hydra-agent://')).id;
-    const host = `${root}.querySelector('[data-floating-id="${id}"] .agent-host')`;
-    await until('agent view rendered', () => evaluate(`!!${host}?.querySelector('.setup, .conversation')`));
-    const size = await evaluate(`({scroll: ${host}.scrollHeight, client: ${host}.clientHeight})`);
+  await check('an agent window is a native conversation page with no blank scroll space below its content', async () => {
+    const row = (await windows()).find(row => row.url.startsWith('chrome://hydra-agent/'));
+    assert.equal(await evaluate(`!!${root}.querySelector('[data-floating-id="${row.id}"] .agent-app')`), false, 'the shell no longer draws conversations');
+    assert.equal(await evaluate(`!!${root}.querySelector('[data-floating-id="${row.id}"] .wb-browser-bare .wb-browser-surface')`), true);
+    const target = await until('conversation page', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === row.url));
+    const page = await cdp.attach(target.targetId);
+    const host = `document.querySelector('.agent-host')`;
+    await until('agent view rendered', () => cdp.evaluate(page, `!!${host}?.querySelector('.setup, .conversation')`));
+    const size = await cdp.evaluate(page, `({scroll: ${host}.scrollHeight, client: ${host}.clientHeight})`);
     assert.ok(size.scroll <= size.client + 1, `agent window scrolls ${size.scroll - size.client}px past its content`);
     // ...and still fills the window, so the composer sits at the bottom.
-    const view = await evaluate(`${host}.querySelector('.setup, .conversation').getBoundingClientRect().height`);
+    const view = await cdp.evaluate(page, `${host}.querySelector('.setup, .conversation').getBoundingClientRect().height`);
     assert.ok(Math.abs(view - size.client) <= 1, `agent view is ${view}px tall in a ${size.client}px window`);
+    await screenshot('03b-agent-window-native-page');
   });
 
   await check('windows stay fixed while a whiteboard pans underneath', async () => {

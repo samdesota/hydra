@@ -13,9 +13,11 @@ from stage_timing import stage
 
 RECEIPT_VERSION = 2
 
-# These four resources are served directly from each task's development UI.
+# These resources are served directly from each task's development UI.
 DEV_RESOURCES = {"chrome/browser/resources/webui_browser/hydra/" + name
-                 for name in ("shell.ts", "shell.css", "api.ts", "layout.ts")}
+                 for name in ("shell.ts", "shell.css", "api.ts", "layout.ts", "agent.ts", "agent.css")}
+# Valid TypeScript and CSS, for a resource no packaged build has produced yet.
+DEV_PLACEHOLDER = b"/* Development builds load this resource from the task UI (tools/ui.mjs). */\n"
 
 
 def digest(data):

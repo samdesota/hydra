@@ -12,6 +12,9 @@ export async function viewerFixture(entry = 'packages/whiteboard/tests/viewer.ts
   const result = await build({entryPoints: [path.join(repoRoot, entry)],
     bundle: true, write: false, format: 'esm', platform: 'browser', target: 'chrome140', conditions: ['browser'],
     plugins: [{name: 'solid', setup(builder) {
+      // The PDF reader's isolated runtime is bundled by tools/ui.mjs; the published viewer shows no PDFs here.
+      builder.onResolve({filter: /^hydra:pdf-runtime$/}, () => ({path: 'pdf-runtime', namespace: 'hydra-pdf-stub'}));
+      builder.onLoad({filter: /.*/, namespace: 'hydra-pdf-stub'}, () => ({contents: "export const runtime = ''; export const worker = '';", loader: 'js'}));
       builder.onLoad({filter: /\.tsx$/}, async ({path: filename}) => {
         const stripped = await transform(await readFile(filename, 'utf8'), {loader: 'tsx', jsx: 'preserve'});
         const jsx = await transformAsync(stripped.code, {filename, presets: [[solid, {generate: 'dom'}]], configFile: false, babelrc: false});

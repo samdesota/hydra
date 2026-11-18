@@ -17,6 +17,7 @@ test('one resolver picks the icon for every kind of tab', () => {
   assert.deepEqual(tabIconSpec('https://example.com/'), {type: 'web', url: 'https://example.com/'});
   assert.deepEqual(tabIconSpec(board), {type: 'glyph', name: 'grid'});
   assert.deepEqual(tabIconSpec(board, {boardEmoji: () => '🍕'}), {type: 'emoji', value: '🍕'});
+  assert.deepEqual(tabIconSpec('chrome://hydra-agent/00000000-0000-4000-8000-000000000002'), {type: 'glyph', name: 'layers'});
   assert.deepEqual(tabIconSpec('hydra-agent://00000000-0000-4000-8000-000000000002'), {type: 'glyph', name: 'layers'});
   assert.deepEqual(tabIconSpec('hydra-books://library'), {type: 'emoji', value: '📚'});
   assert.deepEqual(tabIconSpec('hydra-books://library/highlights'), {type: 'glyph', name: 'highlight'});
@@ -441,7 +442,7 @@ test('whiteboard tabs select, restore, move and close without native navigation'
   }
 });
 
-for (const kind of ['agent', 'app'] as const) test(`${kind} tabs persist and restore without creating or activating native pages`, async () => {
+for (const kind of ['whiteboard', 'app'] as const) test(`${kind} tabs persist and restore without creating or activating native pages`, async () => {
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
   const values = new Map<string, string>();
   Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
@@ -633,7 +634,7 @@ test('closing the final native tab preserves a selected internal tab', async () 
   const bridge = {snapshot: async () => [...native], bind: async () => true, activate: async () => true};
   const controller = await createController(repository, api, bridge, error => {throw error;});
   try {
-    const agent = await controller.createTab(`hydra-agent://${crypto.randomUUID()}`, 'Agent');
+    const agent = await controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Agent');
     await controller.closeTab(web.id);
     assert.equal(controller.state().selectedId, agent.id);
     assert.deepEqual(repository.snapshot().tabs.map(tab => tab.id), [agent.id]);
@@ -658,7 +659,7 @@ async function withCloseFixture(run: (fixture: {
   observed: string[];
   closeRequests: string[];
   finishCloses: (keep?: string) => void;
-}) => Promise<void>, options: {rejectClose?: boolean; delayedClose?: boolean; dropBeforeFallback?: boolean; expectedErrors?: string[]} = {}) {
+}) => Promise<void>, options: {rejectClose?: boolean; delayedClose?: boolean; dropBeforeFallback?: boolean; expectedErrors?: string[]; createNative?: boolean} = {}) {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
   const values = new Map<string, string>();
   Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
@@ -689,7 +690,13 @@ async function withCloseFixture(run: (fixture: {
   };
   const api: BrowserApi = {changes, tabs: {
     list: () => native.map(tab => ({id: tab.nativeId, isActive: tab.active})),
-    create: async () => {throw new Error('Unexpected native tab creation');},
+    create: async url => {
+      // Agent conversations are native pages (chrome://hydra-agent); tests opt in.
+      if (!options.createNative) throw new Error('Unexpected native tab creation');
+      const tab: NativeTab = {id: '', nativeId: `1:${native.length + 100}`, local: true, active: false, url, title: ''};
+      native.push(tab);
+      return {id: tab.nativeId};
+    },
     activate: async id => {activate(native.find(tab => tab.nativeId === id)!.id);},
     close: async id => {
       const savedId = native.find(tab => tab.nativeId === id)!.id;
@@ -704,8 +711,12 @@ async function withCloseFixture(run: (fixture: {
     if (options.dropBeforeFallback && !native.some(tab => tab.id === ids[0]) && native.some(tab => tab.id === ids[1]) && ++fallbackSnapshots === 2) {
       native = native.filter(tab => tab.id !== ids[1]);
     }
-    return native.map(tab => ({...tab}));
-  }, bind: async () => true, activate: async () => true};
+    return native.filter(tab => tab.id).map(tab => ({...tab}));
+  }, bind: async (nativeId: string, id: string) => {
+    const tab = native.find(row => row.nativeId === nativeId);
+    if (tab) {tab.id = id; activate(id);}
+    return true;
+  }, activate: async () => true};
   const errors: unknown[] = [], observed: string[] = [];
   let controller = await createController(repository, api, bridge, error => errors.push(error));
   const observe = () => observed.push(controller.state().workspaceId);
@@ -843,7 +854,7 @@ test('mixed internal and native tab history survives closes and excludes moved t
   await withCloseFixture(async f => {
     const [first, second, third] = f.ids;
     const board = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Board');
-    const agent = await f.controller.createTab(`hydra-agent://${crypto.randomUUID()}`, 'Agent');
+    const agent = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Agent');
     await f.controller.selectTab(second);
     await f.controller.selectTab(board.id);
     await f.controller.selectTab(agent.id);
@@ -871,7 +882,7 @@ test('reordering persists first, middle and last positions without changing tab 
   await repository.client.dispatch('putWorkspace', home);
   await repository.client.dispatch('putWorkspace', other);
   const rows = ['https://example.com', 'chrome-extension://voice/index.html', `hydra-whiteboard://${crypto.randomUUID()}`,
-    `hydra-agent://${crypto.randomUUID()}`].map((url, index) => ({id: crypto.randomUUID(), workspaceId: home.id,
+    `hydra-whiteboard://${crypto.randomUUID()}`].map((url, index) => ({id: crypto.randomUUID(), workspaceId: home.id,
       title: `Tab ${index}`, url, position: String((index + 1) * 1024).padStart(16, '0')}));
   const unrelated = {...rows[0], id: crypto.randomUUID(), workspaceId: other.id};
   await repository.client.dispatch('putTabs', [...rows, unrelated]);
@@ -1070,7 +1081,7 @@ test('removing a folder keeps its tabs in place, includes concurrent additions, 
 test('removing a folder with close tabs closes native and internal tabs without affecting other tabs', async () => {
   await withCloseFixture(async f => {
     const folder = crypto.randomUUID(), internal = crypto.randomUUID();
-    await f.repository.client.dispatch('putTabs', [{id: internal, workspaceId: f.home, url: 'hydra-agent://' + crypto.randomUUID(), title: 'Agent', position: '99'}]);
+    await f.repository.client.dispatch('putTabs', [{id: internal, workspaceId: f.home, url: 'hydra-whiteboard://' + crypto.randomUUID(), title: 'Agent', position: '99'}]);
     await f.repository.client.dispatch('createFolder', {id: folder, workspaceId: f.home, tabIds: [f.ids[0], internal], name: 'Close these'});
     await f.controller.removeFolder(folder, true);
     assert.equal(f.repository.snapshot().folders.length, 0);
@@ -1166,7 +1177,7 @@ test('closing a parent folder closes descendant tabs and removes all nested fold
 test('context moves append native, whiteboard and agent tabs and select them in the destination', async () => {
   await withCloseFixture(async f => {
     const board = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Board');
-    const agent = await f.controller.createTab(`hydra-agent://${crypto.randomUUID()}`, 'Agent');
+    const agent = await f.controller.createTab(`chrome://hydra-agent/${crypto.randomUUID()}`, 'Agent');
     const folder = await f.controller.createFolder([board.id, agent.id]);
     for (const id of [f.ids[1], board.id, agent.id]) {
       await f.controller.selectWorkspace(f.home);
@@ -1181,7 +1192,7 @@ test('context moves append native, whiteboard and agent tabs and select them in 
     await f.restart();
     assert.equal(f.controller.state().selectedId, agent.id);
     assert.equal(f.controller.state().workspaceId, f.other);
-  });
+  }, {createNative: true});
 });
 
 test('context moves transfer all selected tabs in order and retain the context tab after restart', async () => {
@@ -1316,7 +1327,7 @@ test('subtab selection survives restart and parent closure respects cancellation
     await fixture.controller.closeTab(child.id);
     assert.equal(fixture.controller.state().selectedId, ids[0]);
     const board = await fixture.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Board', ids[0]);
-    const agent = await fixture.controller.createTab(`hydra-agent://${crypto.randomUUID()}`, 'Agent', ids[0]);
+    const agent = await fixture.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Agent', ids[0]);
     await fixture.controller.closeTab(ids[0]);
     assert.ok(repository.snapshot().tabs.every(tab => ![ids[0], board.id, agent.id].includes(tab.id)));
   });
@@ -1810,7 +1821,7 @@ test('tab navigation reveals collapsed folder ancestors without reopening them o
     f.controller.focusNativeTab('1:1');
     await f.controller.idle();
     revealed();
-    const internal = await f.controller.createTab('hydra-agent://' + crypto.randomUUID(), 'Internal');
+    const internal = await f.controller.createTab('hydra-whiteboard://' + crypto.randomUUID(), 'Internal');
     await f.controller.moveSidebarItems({ids: [internal.id], workspaceId: f.home, folderId: inner, beforeId: null});
     await f.controller.selectTab(outside);
     await collapse();
@@ -1828,7 +1839,7 @@ test('agents read their stack layout and open panes right without moving focus',
   const {agentLayoutCommands, STALE_LAYOUT} = await import('../ui/agent-layout');
   await withCloseFixture(async f => {
     const sessionId = crypto.randomUUID(), parent = f.ids[0];
-    const agent = await f.controller.createTab(`hydra-agent://${sessionId}`, 'Agent', parent);
+    const agent = await f.controller.createTab(`chrome://hydra-agent/${sessionId}`, 'Agent', parent);
     const run = agentLayoutCommands(f.controller, () => f.repository.snapshot().tabs);
     const grouped = () => stackPanes(f.repository.snapshot().tabs, parent).map(pane => pane.tabs.map(tab => tab.id));
     const read = async () => await run({type: 'read', sessionId}) as any;
@@ -1856,10 +1867,11 @@ test('agents read their stack layout and open panes right without moving focus',
     await assert.rejects(run({type: 'close', sessionId, expected: layout.fingerprint, tabId: f.ids[1]}), /not in this conversation/);
     await assert.rejects(run({type: 'open', sessionId, expected: layout.fingerprint, url: 'javascript:alert(1)'}));
     await assert.rejects(run({type: 'open', sessionId, expected: layout.fingerprint, url: `hydra-agent://${crypto.randomUUID()}`}), /Unsupported/);
+    await assert.rejects(run({type: 'open', sessionId, expected: layout.fingerprint, url: `chrome://hydra-agent/${crypto.randomUUID()}`}), /Only http/);
     await run({type: 'close', sessionId, expected: layout.fingerprint, tabId: fresh.opened});
     assert.ok(!grouped().flat().includes(fresh.opened));
     await assert.rejects(run({type: 'read', sessionId: crypto.randomUUID()}), /not open in a tab/);
-  });
+  }, {createNative: true});
 });
 
 test('workspaces reorder before another workspace or to the end', async () => {
@@ -1891,7 +1903,7 @@ test('v7 profiles gain floating windows; windows save, merge edits and close wit
   const {storage} = persistence();
   await storage.write(snapshotSchema.parse(v7));
   const repository = await openRepository(storage);
-  const window = (values: Record<string, unknown> = {}) => ({id: crypto.randomUUID(), workspaceId: home.id, url: 'hydra-agent://' + crypto.randomUUID(), title: 'Agent session',
+  const window = (values: Record<string, unknown> = {}) => ({id: crypto.randomUUID(), workspaceId: home.id, url: 'chrome://hydra-agent/' + crypto.randomUUID(), title: 'Agent session',
     pinnedTabId: null, x: 40, y: 40, width: 460, height: 640, minimized: 0, z: 1, ...values});
   const global = window(), pinned = window({url: 'https://example.org/', title: 'Example', pinnedTabId: tab.id, z: 2});
   await repository.client.dispatch('putFloatingWindow', global);
@@ -1937,7 +1949,7 @@ test('floating conversations learn their pin and what is on screen; they cannot 
     const sessionId = crypto.randomUUID(), board = `hydra-whiteboard://${crypto.randomUUID()}`;
     const boardTab = await f.controller.createTab(board, 'Whiteboard', f.ids[0]);
     await f.controller.splitTab(boardTab.id);
-    const row = {id: crypto.randomUUID(), workspaceId: f.home, url: `hydra-agent://${sessionId}`, title: 'Agent session', pinnedTabId: boardTab.id, x: 0, y: 0, width: 460, height: 640, minimized: 0, z: 1};
+    const row = {id: crypto.randomUUID(), workspaceId: f.home, url: `chrome://hydra-agent/${sessionId}`, title: 'Agent session', pinnedTabId: boardTab.id, x: 0, y: 0, width: 460, height: 640, minimized: 0, z: 1};
     const other = {...row, id: crypto.randomUUID(), url: 'https://example.org/', title: 'Example', pinnedTabId: null, z: 2};
     let windows = [row, other];
     const run = agentLayoutCommands(f.controller, () => f.repository.snapshot().tabs, () => windows);

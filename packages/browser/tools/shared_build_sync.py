@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 import patches
-from shared_build_state import DEV_RESOURCES, atomic_json, digest
+from shared_build_state import DEV_PLACEHOLDER, DEV_RESOURCES, atomic_json, digest
 
 
 def patch_texts(repository, root, local, recorded):
@@ -49,9 +49,15 @@ def synchronize(repository, root, local, src, identity):
     new_texts = patch_texts(repository, root, local, desired_patches)
     # Preserve packaged UI resources: task UI is loaded separately in development.
     desired_files = dict(identity['overlay'])
+    # A resource added since the last packaged build gets a placeholder: development
+    # runs serve it from the task UI, and `hydra.py build` packages the real one.
+    placeholders = {}
     for name in DEV_RESOURCES:
         if name in recorded['files']:
             desired_files[name] = recorded['files'][name]
+        else:
+            placeholders[name] = DEV_PLACEHOLDER
+            desired_files[name] = digest(DEV_PLACEHOLDER)
     changed = (list(recorded['patches'].items()) != list(desired_patches.items()) or
                recorded['files'] != desired_files)
     if not changed:
@@ -64,7 +70,7 @@ def synchronize(repository, root, local, src, identity):
     updates = {}
     for name, sha in desired_files.items():
         if sha != recorded['files'].get(name):
-            data = (root / 'overlay' / name).read_bytes()
+            data = placeholders.get(name) or (root / 'overlay' / name).read_bytes()
             if digest(data) != sha:
                 raise RuntimeError('Native source changed while preparing the build; retry Run app.')
             updates[name] = data

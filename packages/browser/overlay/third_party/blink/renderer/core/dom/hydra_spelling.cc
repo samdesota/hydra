@@ -13,10 +13,17 @@
 #include "third_party/blink/renderer/core/editing/position.h"
 
 namespace blink {
+namespace {
+// Hydra's own pages: the shell, and agent conversations (chrome://hydra-agent).
+bool IsHydraPage(const Document& document) {
+  return document.Url().ProtocolIs("chrome") &&
+         (document.Url().Host() == "webui-browser" ||
+          document.Url().Host() == "hydra-agent");
+}
+}  // namespace
 bool HydraSpelling::hydraHasSpellingMarker(Document& document, Range* range) {
   // Never expose internal markers to embedded websites or another document.
-  if (!document.Url().ProtocolIs("chrome") ||
-      document.Url().Host() != "webui-browser" || !range ||
+  if (!IsHydraPage(document) || !range ||
       &range->OwnerDocument() != &document || range->collapsed() ||
       !range->startContainer()->isConnected() ||
       !range->endContainer()->isConnected())
@@ -33,8 +40,7 @@ bool HydraSpelling::hydraHasSpellingMarker(Document& document, Range* range) {
 }
 Vector<unsigned> HydraSpelling::hydraTextAreaSpellingAtPoint(
     Document& document, HTMLTextAreaElement* element, double x, double y) {
-  if (!document.Url().ProtocolIs("chrome") ||
-      document.Url().Host() != "webui-browser" || !element ||
+  if (!IsHydraPage(document) || !element ||
       &element->GetDocument() != &document || !element->isConnected())
     return {};
   const auto hit = HitTestInDocument(&document, x, y);

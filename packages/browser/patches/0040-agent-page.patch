@@ -1,0 +1,54 @@
+--- a/chrome/browser/resources/webui_browser/BUILD.gn
++++ b/chrome/browser/resources/webui_browser/BUILD.gn
+@@ -12,12 +12,15 @@
+   static_files = [
+     "webui_browser.html",
+     "hydra/shell.css",
++    "hydra/agent.html",
++    "hydra/agent.css",
+   ]
+ 
+   ts_files = [
+     "hydra/api.ts",
+     "hydra/layout.ts",
+     "hydra/shell.ts",
++    "hydra/agent.ts",
+     "app.html.ts",
+     "app.ts",
+     "bookmark_bar.html.ts",
+--- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
++++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+@@ -91,6 +91,7 @@
+ #include "chrome/browser/ui/tabs/tab_group_home/tab_group_home_ui.h"
+ #include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_ui.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
++#include "chrome/browser/ui/webui_browser/hydra/agent_page.h"
+ #if !BUILDFLAG(IS_CHROMEOS)
+ #include "chrome/browser/ui/webui/app_home/app_home_ui.h"
+ #endif  // !BUILDFLAG(IS_CHROMEOS)
+@@ -421,6 +422,7 @@
+   map.AddWebUIConfig(std::make_unique<WebNNInternalsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<IndigoInternalsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<WebUIBrowserUIConfig>());
++  map.AddWebUIConfig(std::make_unique<hydra::AgentPageUIConfig>());
+   map.AddWebUIConfig(std::make_unique<WebuiGalleryUIConfig>());
+   map.AddWebUIConfig(std::make_unique<WebUIJsErrorUIConfig>());
+   map.AddWebUIConfig(std::make_unique<WebUIToolbarConfig>());
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -17,6 +17,7 @@
+     "browser_elements_webui_browser.h",
+     "find_bar_owner_webui_browser.h",
+     "webui_browser_exclusive_access_context.h",
++    "hydra/agent_page.h",
+     "webui_browser_side_panel_ui.h",
+     "webui_browser_ui.h",
+     "webui_browser_window.h",
+@@ -76,6 +76,7 @@
+     "hydra/drag_regions_debug.h",
+     "bookmark_bar_page_handler.cc",
+     "bookmark_bar_page_handler.h",
++    "hydra/agent_page.cc",
+     "hydra/app_preview_host.cc",
+     "hydra/app_preview_host.h",
+     "hydra/workspace_handler.cc",

@@ -3,6 +3,7 @@ import type {AppIcon} from '../../app-kit/src/appearance';
 import {matchIntegrationTab} from '../../integrations/src/bundled';
 import {bookRoute} from '../../epub/src/model';
 import {boardIdFromUrl} from '../../whiteboard/src/model';
+import {agentIdFromUrl} from '../../agents/src/tabs';
 import {isIconName, type IconName} from './design-system/icons';
 /** An app's icon: the user's emoji or image, or its manifest's glyph. */
 export type AppIconSpec = AppIcon | {type: 'glyph'; name: string};
@@ -45,6 +46,7 @@ export function tabIconSpec(url: string, context: {boardEmoji?: (id: string) => 
     if (icon?.type === 'glyph') return {type: 'glyph', name: isIconName(icon.name) ? icon.name : 'layers'};
     return icon || {type: 'glyph', name: 'layers'};
   }
+  if (agentIdFromUrl(url)) return {type: 'glyph', name: actionIcons.agent};
   if (!matchIntegrationTab(url)) return {type: 'web', url};
   const board = boardIdFromUrl(url);
   if (board) {

@@ -12,8 +12,6 @@ export type BundledIntegration = {
 export const bundledIntegrations = createIntegrationRegistry<BundledIntegration>([
   {manifest: defineIntegration({id: 'hydra.whiteboard', version: '1.0.0', apiVersion: 1, name: 'Whiteboard', capabilities: ['Canvas tabs']}),
     tab: {match: (url: string) => new RegExp(`^hydra-whiteboard://(${uuid})$`).exec(url)?.[1]}},
-  {manifest: defineIntegration({id: 'hydra.agent', version: '1.0.0', apiVersion: 1, name: 'Agent', capabilities: ['Conversation tabs']}),
-    tab: {match: (url: string) => new RegExp(`^hydra-agent://(${uuid})$`).exec(url)?.[1]}},
   {manifest: epubManifest, tab: {match: bookRoute}, launcher: {async search(query) {
     const value = query.trim().toLowerCase();
     const library = !value || 'library import read epub books'.includes(value)

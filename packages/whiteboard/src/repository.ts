@@ -190,7 +190,8 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
       return board && {id, title: board.title, emoji: board.emoji};
     },
     appCards: () => [...current.values()].flatMap(board => board.cards.filter(card => card.kind === 'app').map(card => ({id: card.id, url: card.content}))),
-    browserCardIds: () => [...current.values()].flatMap(board => board.cards.filter(card => card.kind === 'browser').map(card => card.id)),
+    // Cards that own an embedded native tab: web pages and conversations (chrome://hydra-agent).
+    browserCardIds: () => [...current.values()].flatMap(board => board.cards.filter(card => card.kind === 'browser' || (card.kind === 'conversation' && card.sessionId)).map(card => card.id)),
     get: (id: string): Board | undefined => structuredClone(current.get(id)),
     snapshot: () => structuredClone([...current.values()]),
     subscribe(listener: () => void) {listeners.add(listener); return () => {listeners.delete(listener);};},

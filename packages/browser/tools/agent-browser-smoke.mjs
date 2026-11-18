@@ -118,7 +118,7 @@ try {
   await evaluate(`hydra.workspaces.createTab(${JSON.stringify(privateUrl)}, 'Private inbox')`);
   await evaluate(`hydra.workspaces.createTab(${JSON.stringify(notesUrl)}, 'Release notes')`);
   sessionId = crypto.randomUUID(); const turnId = crypto.randomUUID();
-  const tab = await evaluate(`hydra.workspaces.createTab('hydra-agent://${sessionId}', 'Agent session')`);
+  const tab = await evaluate(`hydra.workspaces.createTab('chrome://hydra-agent/${sessionId}', 'Agent session')`);
   const signup = await evaluate(`hydra.workspaces.openInPane(${JSON.stringify(signupUrl)}, 'Waitlist signup', ${JSON.stringify(tab.id)}, 'right')`);
   await until('signup loaded', () => evaluate(`hydra.workspaces.state().native.find(t => t.id === ${JSON.stringify(signup.id)})?.title === 'Waitlist signup'`), 30000);
   const created = await agent('/sessions', {id: turnId, sessionId, provider: 'codex', model: 'fixture', folders: [], prompt: 'Sign me up for the waitlist as Ada, then read the release notes tab'});

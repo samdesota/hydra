@@ -1,0 +1,54 @@
+diff --git a/chrome/browser/ui/views/permissions/permission_prompt_factory.cc b/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
+--- a/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
++++ b/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
+@@ -18,6 +18,7 @@
+ #include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
+ #include "chrome/browser/ui/permission_bubble/permission_prompt.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
+ #include "chrome/browser/ui/views/permissions/embedded_permission_prompt.h"
+ #include "chrome/browser/ui/views/permissions/embedded_permission_prompt_content_scrim_view.h"
+@@ -159,9 +160,23 @@ bool ShouldUseChip(content::WebContents* web_contents,
+       });
+ }
+ 
++// WebUI browser windows have no BrowserView. Their location bar is a stub
++// whose request chip only appears, and only opens its bubble, once the
++// upstream WebUI toolbar draws it. The Hydra shell replaces that toolbar, so a
++// chip would leave the request pending invisibly. Side-panel location bars
++// (`LocationBarOverrideData`) draw their own chip.
++bool CanShowRequestChip(content::WebContents* web_contents) {
++  if (::location_bar::LocationBarOverrideData::FromWebContents(web_contents)) {
++    return true;
++  }
++  BrowserWindowInterface* browser = GetBrowser(web_contents);
++  return !browser || BrowserView::GetBrowserViewForBrowser(browser);
++}
++
+ bool IsLocationBarDisplayed(content::WebContents* web_contents) {
+   LocationBar* lb = ::location_bar::GetLocationBarForWebContents(web_contents);
+-  return lb && lb->IsDrawn() && !lb->IsFullscreen();
++  return lb && lb->IsDrawn() && !lb->IsFullscreen() &&
++         CanShowRequestChip(web_contents);
+ }
+ 
+ bool ShouldCurrentRequestUseQuietChip(
+@@ -269,10 +284,13 @@ std::unique_ptr<permissions::PermissionPrompt> CreateQuietPrompt(
+     if (IsLocationBarDisplayed(web_contents)) {
+       return std::make_unique<PermissionPromptChip>(web_contents, delegate);
+     } else {
+-      // If LocationBar is not displayed (Fullscreen mode), display a default
+-      // bubble only for non-abusive origins.
+-      CHECK(!delegate->ShouldDropCurrentRequestIfCannotShowQuietly(),
+-            base::NotFatalUntil::M162);
++      // If LocationBar is not displayed (Fullscreen mode, or a window that
++      // cannot show the chip), display a default bubble only for non-abusive
++      // origins. Fullscreen requests from abusive origins were already
++      // dropped in CreatePermissionPrompt().
++      if (delegate->ShouldDropCurrentRequestIfCannotShowQuietly()) {
++        return nullptr;
++      }
+       return std::make_unique<PermissionPromptBubble>(web_contents, delegate);
+     }
+   } else {

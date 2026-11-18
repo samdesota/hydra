@@ -33,6 +33,7 @@ Keep each patch limited to one purpose. Implement Hydra behavior in `overlay/` w
 | 0036 | Consume keyboard shortcuts the shell registers at runtime (`hydraSetShortcuts`, `hydra/shortcut_registry.cc`) before pages, apps or the shell see them, and report each as a `hydra-shortcut` event. New or rebound shortcuts need no native rebuild; see `ui/shortcuts.ts`. |
 | 0037 | Build `hydra/window_controls`, which lets the shell show or hide (and fade) the macOS traffic lights with `hydraSetWindowControls`; the collapsed sidebar hides them. |
 | 0038 | With `--hydra-debug-drag-regions`, log each window-drag region list the shell sends (`HYDRA_DRAG_REGIONS`, in combination order; later rectangles win). This is what macOS window dragging hit-tests against; the sidebar smoke test asserts on it. |
+| 0039 | Show permission requests as bubbles in WebUI browser windows. Requests made from a click otherwise use the location-bar chip, which only the upstream WebUI toolbar draws; Hydra's shell replaces that toolbar, so the request stayed pending with no prompt. Quiet-UI requests that may only appear as a chip are dropped there, as in fullscreen. `npm run test:permissions -- --headed` covers both gesture paths. |
 
 Patch 0003 addresses a specific upstream gap: built-in panels wrap a named WebView, whereas extension panels are WebViews themselves. Patch 0005 preserves upstream's explicit visibility handling for tabs that have not attached a surface yet.
 

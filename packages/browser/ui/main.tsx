@@ -330,7 +330,9 @@ async function start() {
       },
     };
     onCleanup(() => {appTabs = undefined;});
-    const selectedAgent = () => agentIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
+    // Conversations are Hydra pages with no history or address to show, so they fill their pane to the top.
+    const hasNavigationBar = (tab: NativeTab | undefined) => !!tab && !agentIdFromUrl(tab.url);
+    const selectedAgent = () =>agentIdFromUrl(tabs.data()?.find(tab => tab.id === selection().selectedId)?.url || '');
     const [settingsOpen, setSettingsOpen] = createSignal(false);
     const [newTabOpen, setNewTabOpen] = createSignal(false);
     const [newTabParent, setNewTabParent] = createSignal<string | null>(null);
@@ -528,12 +530,13 @@ async function start() {
     const resizePanes = (fractions: number[]) => {const key = stackKey(); setPaneSizes(sizes => ({...sizes, [key]: fractions}));};
     createEffect(() => {
       const ids = visibleIds(), current = selection();
-      layout.showPanes(ids.map(id => current.native.find(tab => tab.local && tab.id === id)?.nativeId || null), (nativeId: string) => {
+      const native = ids.map(id => current.native.find(tab => tab.local && tab.id === id));
+      layout.showPanes(native.map(tab => tab?.nativeId || null), (nativeId: string) => {
         if (drag.active()) return false;
         // An internal pane can have focus while Chromium still considers this web tab active.
         controller.focusNativeTab(nativeId);
         return true;
-      }, contentFractions());
+      }, contentFractions(), native.map(tab => !hasNavigationBar(tab)));
       if (!current.switching) app.toggleAttribute('hydra-empty', !ids.some(id => current.native.some(tab => tab.local && tab.id === id)));
       app.toggleAttribute('hydra-split', panes().length > 1);
       if (ids.some(id => {const tab = displayedState().tabs.find(tab => tab.id === id); return tab && !matchIntegrationTab(tab.url) && !appIdFromUrl(tab.url) && !current.native.some(row => row.id === id);})) {
@@ -666,7 +669,7 @@ async function start() {
             pane={id} parentId={activeParent()!.id} focused={panes().find(pane => pane.id === id)?.tabs.some(tab => tab.id === selection().selectedId)}
             tabs={panes().find(pane => pane.id === id)?.tabs || []} selectedId={paneSelected(id)} title={displayTabTitle}
             split={(tabId, direction) => act(() => controller.splitTab(tabId, direction))} select={tabId => act(() => controller.selectTab(tabId))} close={tabId => act(() => controller.closeTab(tabId))} create={() => openNewTab(paneSelected(id), true)}/></Show>
-          <Show when={selection().native.find(tab => tab.local && tab.id === paneSelected(id))}>{tab => <NavigationBar search={searchAddresses} api={api.tabs} report={report} run={act} tab={tab()} focus={() => {if (selection().selectedId !== tab().id) act(() => controller.selectTab(tab().id));}}
+          <Show when={selection().native.find(tab => tab.local && tab.id === paneSelected(id) && hasNavigationBar(tab))}>{tab => <NavigationBar search={searchAddresses} api={api.tabs} report={report} run={act} tab={tab()} focus={() => {if (selection().selectedId !== tab().id) act(() => controller.selectTab(tab().id));}}
             control={browserControl.get(tab().id) && <AgentControlPill control={browserControl.get(tab().id)!} stop={() => act(() => browserControl.release(tab().id))}/>}/>}</Show>
         </div>}</For>
       </div>

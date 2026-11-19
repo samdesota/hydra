@@ -16,6 +16,7 @@ import {createService} from './service.mjs';
 import {createRequests} from './requests.mjs';
 import {createModelSettings} from './model-settings.mjs';
 import {configuredTitles} from './titles.mjs';
+import {configuredDescriptions, createLinkPreview, tabScript} from './link-preview.mjs';
 import {createModelClient} from './model-client.mjs';
 import {createConnectors} from './connectors/service.mjs';
 import {adapters} from '../adapters/index.mjs';
@@ -76,6 +77,8 @@ const epubLibrary = await openAgentEpubLibrary(path.join(directory, 'epubs'));
 const appTools = createAppTools({directory: path.join(directory, 'apps'), kitDirectory: fileURLToPath(new URL('./app-kit', import.meta.url)), apps, readBoard: boardStore.readBoard, mutateCard: boardStore.mutateCard, viewImage: imagePreview});
 service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard, boardStore, connectors, [epubLibrary, appTools, createTabLayout(layoutHost), browserControl], process.env.HYDRA_AGENT_TITLES === 'off' ? undefined : configuredTitles(modelSettings));
 const request = createRequests(store, service, epubLibrary, modelSettings);
+// Whiteboard web link cards: page details, thumbnail and a brief AI description.
+const linkPreview = createLinkPreview({inspect: (tabId, viewport) => browserControl.inspectTab(tabId, tabScript, viewport), describe: configuredDescriptions(modelSettings)});
 let closing = false;
 async function close() {
   if (closing) return;
@@ -93,7 +96,7 @@ input.on('line', line => {
     try {
       if (line.length > 512 * 1024) throw new Error('Request too large.');
       const message = JSON.parse(line);
-      const result = await (typeof message.path === 'string' && message.path.startsWith('/whiteboards/') ? boardRequest(message) : typeof message.path === 'string' && message.path.startsWith('/apps/') ? appRequest(message) : typeof message.path === 'string' && message.path.startsWith('/layout-host/') ? layoutHost.request(message) : typeof message.path === 'string' && message.path.startsWith('/agent-page/') ? agentPage.request(message) : typeof message.path === 'string' && message.path.startsWith('/browser-control/') ? browserControl.request(message) : typeof message.path === 'string' && (message.path === '/modules' || message.path.startsWith('/modules/')) ? modules.request(message.path, message.body) : request(message));
+      const result = await (typeof message.path === 'string' && message.path.startsWith('/whiteboards/') ? boardRequest(message) : typeof message.path === 'string' && message.path.startsWith('/apps/') ? appRequest(message) : typeof message.path === 'string' && message.path.startsWith('/layout-host/') ? layoutHost.request(message) : typeof message.path === 'string' && message.path.startsWith('/agent-page/') ? agentPage.request(message) : typeof message.path === 'string' && message.path.startsWith('/browser-control/') ? browserControl.request(message) : typeof message.path === 'string' && (message.path === '/link-preview' || message.path.startsWith('/link-preview/')) ? linkPreview.request(message) : typeof message.path === 'string' && (message.path === '/modules' || message.path.startsWith('/modules/')) ? modules.request(message.path, message.body) : request(message));
       process.stdout.write(JSON.stringify({result}) + '\n');
     } catch (error) {process.stdout.write(JSON.stringify({error: error.message}) + '\n');}
   });

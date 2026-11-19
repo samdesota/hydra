@@ -190,7 +190,30 @@ export async function createBrowserControl({connect, host, title, notify, viewIm
     throw new Error('Hydra’s window for that tab was not found.');
   }
 
+  // Reads a live tab for a web link preview: page details plus a viewport
+  // screenshot (base64 JPEG). Used for whiteboard browser cards, not by agents.
+  // `viewport` sizes a hidden tab's layout (not used for the user's visible panes).
+  async function inspectTab(id, script, viewport) {
+    const root = await connection();
+    const targetId = await targetFor(id, 3000);
+    const {sessionId} = await root.send('Target.attachToTarget', {targetId, flatten: true});
+    const within = (promise, milliseconds) => Promise.race([promise, delay(milliseconds).then(() => {throw new Error('Tab did not respond in time.');})]);
+    const evaluate = async expression => (await within(root.send('Runtime.evaluate', {expression, returnByValue: true}, sessionId), 5000)).result?.value;
+    try {
+      for (const started = Date.now(); Date.now() - started < 8000; await delay(200))
+        if (await evaluate('document.readyState').catch(() => '') === 'complete') break;
+      if (viewport) {
+        await root.send('Emulation.setDeviceMetricsOverride', {...viewport, deviceScaleFactor: 1, mobile: false}, sessionId);
+        await delay(400);
+      }
+      const info = await evaluate(script);
+      const screenshot = await within(root.send('Page.captureScreenshot', {format: 'jpeg', quality: 72}, sessionId), 8000).then(value => value.data, () => undefined);
+      return {...info, screenshot};
+    } finally {await root.send('Target.detachFromTarget', {sessionId}).catch(() => {});}
+  }
+
   return {
+    inspectTab,
     manifest: {id: 'hydra.browser-control', version: '1.0.0', apiVersion: 1, name: 'Browser control', capabilities: ['Operate web and app tabs the user lets an agent control']},
     request({path: route, body}) {
       if (route === '/browser-control/state') return Promise.all([...grants].map(async ([id, grant]) => ({tabId: id, sessionId: grant.sessionId, agent: await title(grant.sessionId).catch(() => 'An agent'), acting: grant.acting > 0}))).then(tabs => ({tabs}));

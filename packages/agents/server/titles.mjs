@@ -1,4 +1,4 @@
-import {requestProvider} from './model-client.mjs';
+import {claudeReply, configuredReply} from './small-model.mjs';
 
 // A short conversation title from the first prompt, made by the same small,
 // tool-free model as spelling (Settings → Models; Claude Haiku by default).
@@ -21,35 +21,14 @@ const input = prompt => JSON.stringify({message: String(prompt).slice(0, 4000)})
 
 // An isolated Claude turn through the existing sign-in, like spelling.
 export async function suggestTitle(prompt, signal, run, model = 'haiku') {
-  const query = run || (await import('@anthropic-ai/claude-agent-sdk')).query;
-  const abortController = new AbortController(), abort = () => abortController.abort();
-  signal.addEventListener('abort', abort, {once: true});
-  if (signal.aborted) abort();
-  const stream = query({prompt: input(prompt), options: {
-    model, tools: [], mcpServers: {}, settingSources: [], persistSession: false,
-    maxTurns: 1, thinking: {type: 'disabled'}, abortController, systemPrompt: titlePrompt,
-  }});
-  try {
-    for await (const message of stream) if (message.type === 'result') {
-      if (message.is_error || message.subtype !== 'success') throw new Error('Title unavailable');
-      return parseTitle(message.result);
-    }
-    throw new Error('Missing title result');
-  } finally {signal.removeEventListener('abort', abort); stream.close?.();}
+  return parseTitle(await claudeReply(titlePrompt, input(prompt), signal, run, model));
 }
 
 export function configuredTitles(settings, fetcher = fetch, claude = suggestTitle) {
+  const reply = configuredReply(settings, titlePrompt, {fetcher, missing: 'No title model configured.'});
   return async (prompt, signal) => {
-    const {spelling, keys} = await settings.read();
-    signal.throwIfAborted();
-    if (spelling.provider === 'anthropic') return claude(prompt, signal, undefined, spelling.model);
-    const apiKey = keys[spelling.provider];
-    if (!apiKey) throw new Error('No title model configured.');
-    const response = await requestProvider({provider: spelling.provider, apiKey, signal,
-      body: {model: spelling.model, messages: [{role: 'system', content: titlePrompt}, {role: 'user', content: input(prompt)}],
-        ...(spelling.provider === 'gemini' ? {reasoning_effort: 'minimal'} : {reasoning: {enabled: false}}), max_tokens: 1024}}, fetcher);
-    if (!response.ok) throw new Error('Title request failed.');
-    const result = await response.json();
-    return parseTitle(result.choices?.[0]?.message?.content || '');
+    const {spelling} = await settings.read();
+    if (spelling.provider === 'anthropic') {signal.throwIfAborted(); return claude(prompt, signal, undefined, spelling.model);}
+    return parseTitle(await reply(input(prompt), signal));
   };
 }

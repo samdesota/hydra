@@ -12,6 +12,8 @@ import {GroupDeleteDialog, CardMenu} from './group-controls';
 import {GroupOverview, OVERVIEW_ZOOM} from './group-overview';
 import {WhiteboardLinks} from './link-menu';
 import {FileImage} from './file-image';
+import {LinkPrompt} from './link-view';
+import {toBrowserCard, toLinkCard, LINK_SIZE, linkContent, parseLink, pastedUrl, thumbnailFile, type LinkPage, type LinkPreviewHost} from './link-card';
 import {formatBytes, MAX_FILE_BYTES, MAX_PDF_BYTES, type FileRangeReader, type FileResolver, type FileUrlResolver} from './files';
 import {isPdf} from './pdf-position';
 import {pointerDrag} from './pointer-drag';
@@ -42,6 +44,8 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   onChange?: (change: Change) => Promise<void>;
   onPatch?: (id: string, patch: CardPatch) => Promise<void>; onDelete?: (id: string) => void;
   report?: (error: unknown) => void; onAdd?: (kind: Card['kind'], position: Placement, url?: string) => void;
+  // Web link cards: add from a URL, convert to or from a browser pane, and which are still loading a preview.
+  onAddLink?: (url: string, position: {x: number; y: number}) => void; onConvert?: (id: string) => void; linkLoading?: (id: string) => boolean;
   openLink?: (url: string) => void; onImage?: (file: File, position: Placement) => void; uploadImage?: (file: File) => Promise<Asset>; onRename?: (title: string) => void; status?: string}) {
   const [fullscreen, setFullscreen] = createSignal<string>();
   createEffect(() => {if (!props.board.cards.some(card => card.id === fullscreen())) setFullscreen(undefined);});
@@ -191,9 +195,15 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
     } catch (error) {props.report?.(error);}
   }
   function pasteSelection(event: ClipboardEvent) {
-    if (!ownsClipboard(event) || !event.clipboardData || !props.onPasteSelection) return;
-    const value = readBoardClipboard(event.clipboardData);
-    if (!value) return;
+    if (!ownsClipboard(event) || !event.clipboardData) return;
+    const value = props.onPasteSelection && readBoardClipboard(event.clipboardData);
+    const url = !value && props.onAddLink ? pastedUrl(event.clipboardData.getData('text/plain')) : undefined;
+    if (url) {
+      event.preventDefault();
+      props.onAddLink!(url, {x: (viewport.clientWidth / 2 - pan().x) / zoom() - LINK_SIZE.width / 2, y: (viewport.clientHeight / 2 - pan().y) / zoom() - LINK_SIZE.height / 2});
+      return;
+    }
+    if (!value || !props.onPasteSelection) return;
     event.preventDefault();
     const text = JSON.stringify(value);
     if (text !== pastedText) {pastedText = text; pasteCount = 0;}
@@ -225,6 +235,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
     if ((event.key === 'Delete' || event.key === 'Backspace') && selectedIds().length) {event.preventDefault(); removeSelection();}
   }
   const [placing, setPlacing] = createSignal<'conversation' | 'browser'>();
+  const [linkPrompt, setLinkPrompt] = createSignal<{x: number; y: number; position: {x: number; y: number}}>();
   let placementUrl: string | undefined;
   const resetPlacement = () => {setPlacing(undefined); setPlacement(undefined); placementUrl = undefined;};
   const [placement, setPlacement] = createSignal<Placement>();
@@ -315,6 +326,12 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
     cancelPan?.(); resetPlacement(); placementUrl = url; setPlacing(kind); viewport.focus({preventScroll: true});
   }
 
+  function convertAction(id: string) {
+    const card = props.board.cards.find(card => card.id === id);
+    if (!props.onConvert || !card) return;
+    if (card.kind === 'link' && props.browser) return {label: 'Open as web pane', run: () => props.onConvert!(id)};
+    if (card.kind === 'browser' && pastedUrl(card.content)) return {label: 'Convert to web link', run: () => props.onConvert!(id)};
+  }
   const markdownCard = (event: Event) => {
     const id = (event.target as HTMLElement).closest<HTMLElement>('.wb-card')?.dataset.cardId;
     return id && markdownEditors.has(id) ? id : undefined;
@@ -417,7 +434,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
             }}/></Show><Show when={!props.readonly}><button class="wb-group-delete" aria-label="Delete group" title="Delete group" onClick={() => setDeleteGroup(group.id)}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6"/></svg></button></Show></div>
           </div>;
         }}</For>
-        <For each={props.board.cards.map(card => card.id)}>{id => <BoardCard readFileRange={props.readFileRange} fileUrl={props.fileUrl} card={displayedCard(props.board.cards.find(card => card.id === id)!)} grouped={groupedIds().has(id)} selected={selectedIds().includes(id) && !selectedGroups().some(group => group.id === selectedGroup() && group.cardIds.includes(id))}
+        <For each={props.board.cards.map(card => card.id)}>{id => <BoardCard readFileRange={props.readFileRange} fileUrl={props.fileUrl} card={displayedCard(props.board.cards.find(card => card.id === id)!)} grouped={groupedIds().has(id)} linkLoading={props.linkLoading?.(id)} selected={selectedIds().includes(id) && !selectedGroups().some(group => group.id === selectedGroup() && group.cardIds.includes(id))}
           onMarkdownImageDrag={props.onChange && !fullscreen() ? extractImage : undefined}
           onMarkdownImages={files => void insertImages(id, files)} onMarkdownReady={controls => {if (controls) markdownEditors.set(id, controls); else markdownEditors.delete(id);}}
           fullscreen={fullscreen() === id} obscured={!!fullscreen() && fullscreen() !== id}
@@ -453,6 +470,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       <button role="menuitem" onClick={() => {menu.hidePopover(); imageCard = undefined; imagePosition = menuPosition(); upload.click();}}>Image or PDF card</button>
       <button role="menuitem" onClick={() => {menu.hidePopover(); props.onAdd?.('mindmap', menuPosition());}}>New mindmap</button>
       <button role="menuitem" onClick={() => {menu.hidePopover(); props.onAdd?.('code', menuPosition());}}>Code card</button>
+      <Show when={props.onAddLink}><button role="menuitem" aria-haspopup="dialog" onClick={() => {const rect = menu.getBoundingClientRect(); menu.hidePopover(); setLinkPrompt({x: rect.left, y: rect.top, position: menuPosition()});}}>Web link…</button></Show>
       <Show when={props.browser}><button role="menuitem" onClick={() => {menu.hidePopover(); beginPlacement('browser');}}>New Web Pane</button></Show>
       <Show when={props.chooseApp}><button role="menuitem" onClick={() => {menu.hidePopover(); props.chooseApp?.();}}>New app</button></Show>
       <Show when={props.conversation}><button role="menuitem" onClick={() => {menu.hidePopover(); beginPlacement('conversation');}}>New conversation</button></Show>
@@ -462,14 +480,16 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       const group = props.board.groups?.find(group => group.id === id());
       if (group) await change(all ? {type: 'removeCards', id: props.board.id, cardIds: group.cardIds} : {type: 'removeGroup', id: props.board.id, groupId: group.id});
     }}/>}</Show>
-    <Show when={cardMenu()} keyed>{target => <CardMenu target={target} spelling={target.spelling} checkSpelling={props.checkSpelling} onCorrect={value => {markdownEditors.get(target.id)?.correct(target.spelling!, value); setCardMenu(undefined);}} column={target.column} onRow={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeRow(action);}} onColumn={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeColumn(action);}} onInsert={markdownEditors.has(target.id) ? value => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.insert(value);} : undefined} onImage={markdownEditors.has(target.id) ? () => {setCardMenu(undefined); imageCard = target.id; upload.click();} : undefined} grouped={!!props.board.groups?.some(group => group.cardIds.includes(target.id))} onClose={() => {setCardMenu(undefined); viewport.focus({preventScroll: true});}} onAction={remove => {
+    <Show when={cardMenu()} keyed>{target => <CardMenu target={target} spelling={target.spelling} checkSpelling={props.checkSpelling} onCorrect={value => {markdownEditors.get(target.id)?.correct(target.spelling!, value); setCardMenu(undefined);}} column={target.column} onRow={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeRow(action);}} onColumn={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeColumn(action);}} onInsert={markdownEditors.has(target.id) ? value => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.insert(value);} : undefined} onImage={markdownEditors.has(target.id) ? () => {setCardMenu(undefined); imageCard = target.id; upload.click();} : undefined} convert={convertAction(target.id)} grouped={!!props.board.groups?.some(group => group.cardIds.includes(target.id))} onClose={() => {setCardMenu(undefined); viewport.focus({preventScroll: true});}} onAction={remove => {
       void change(remove ? {type: 'removeFromGroup', id: props.board.id, cardId: target.id} : {type: 'removeCard', id: props.board.id, cardId: target.id});
     }}/>}</Show>
+    <Show when={linkPrompt()} keyed>{target => <LinkPrompt x={target.x} y={target.y} onAdd={url => props.onAddLink?.(url, target.position)}
+      onClose={() => {setLinkPrompt(undefined); viewport.focus({preventScroll: true});}}/>}</Show>
     <Show when={expandedAsset()}>{asset => <FileImage expanded asset={asset()} resolveFile={props.resolveFile} alt={expandedCard()?.content || asset().name} onClose={() => {setExpanded(undefined); queueMicrotask(() => imageTrigger?.focus({preventScroll: true}));}}/>}</Show>
   </section></WhiteboardLinks>;
 }
 
-export function WhiteboardEditor(props: {id: string; repository: Repository; checkSpelling?: SpellingCheck; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; chooseApp?: () => void; previewSource?: (code: string) => string; openLink?: (url: string) => void; contributions?: () => CardContribution[]; cardDrag?: CardDrag}) {
+export function WhiteboardEditor(props: {id: string; repository: Repository; checkSpelling?: SpellingCheck; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; chooseApp?: () => void; previewSource?: (code: string) => string; openLink?: (url: string) => void; contributions?: () => CardContribution[]; cardDrag?: CardDrag; linkPreview?: LinkPreviewHost}) {
   const [revision, setRevision] = createSignal(0);
   const [pending, setPending] = createSignal(0);
   const [error, setError] = createSignal('');
@@ -498,6 +518,59 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; che
     const data = await new Promise<string>((resolve, reject) => {const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file);});
     return props.repository.uploadFile(props.id, name, data.slice(data.indexOf(',') + 1));
   }
+  // Web links save at once and fill in their preview: title and thumbnail first, then the AI description.
+  const [loadingLinks, setLoadingLinks] = createSignal<ReadonlySet<string>>(new Set());
+  const setLoading = (id: string, loading: boolean) => setLoadingLinks(previous => {const next = new Set(previous); if (loading) next.add(id); else next.delete(id); return next;});
+  const currentLink = (id: string, url: string) => {
+    const card = props.repository.get(props.id)?.cards.find(card => card.id === id);
+    return card?.kind === 'link' && parseLink(card.content)?.url === url ? card : undefined;
+  };
+  async function thumbnail(page: LinkPage | undefined) {
+    if (!page?.image) return;
+    try {return await upload(await thumbnailFile(page.image));} catch {return;}
+  }
+  async function describe(id: string, url: string, page: LinkPage) {
+    const description = await props.linkPreview!.describe(page).catch(() => '');
+    const card = currentLink(id, url), link = card && parseLink(card.content);
+    if (card && link && description && description !== link.description)
+      await change({type: 'patchCard', id: props.id, cardId: id, patch: {content: linkContent({...link, description})}}).catch(() => {});
+  }
+  async function addLink(url: string, position: {x: number; y: number}) {
+    const id = crypto.randomUUID();
+    try {await change({type: 'putCard', id: props.id, card: {id, kind: 'link', ...position, ...LINK_SIZE, content: linkContent({url})}});}
+    catch {return;}
+    if (!props.linkPreview) return;
+    setLoading(id, true);
+    try {
+      // Without a preview the card still links to its page by host name.
+      const page = await props.linkPreview.page(url).catch(() => undefined);
+      if (!page) return;
+      const asset = await thumbnail(page), card = currentLink(id, url);
+      if (!card) return;
+      await change({type: 'putCard', id: props.id, asset, card: {...card, content: linkContent({url, title: page.title, description: page.description}), ...(asset ? {assetId: asset.id} : {})}});
+      await describe(id, url, page);
+    } catch {} finally {setLoading(id, false);}
+  }
+  // The card keeps its identity, position and group; only its kind and size change.
+  async function convert(id: string) {
+    const card = props.repository.get(props.id)?.cards.find(card => card.id === id);
+    if (card?.kind === 'link') {
+      if (parseLink(card.content)) await change({type: 'putCard', id: props.id, card: toBrowserCard(card)}).catch(() => {});
+      return;
+    }
+    const url = card?.kind === 'browser' ? pastedUrl(card.content) : undefined;
+    if (!url || loadingLinks().has(id)) return;
+    setLoading(id, true);
+    try {
+      // Read the live pane (title, text, screenshot) before it closes.
+      const page = await props.linkPreview?.page(url, id).catch(() => undefined);
+      const asset = await thumbnail(page);
+      const current = props.repository.get(props.id)?.cards.find(card => card.id === id);
+      if (current?.kind !== 'browser') return;
+      await change({type: 'putCard', id: props.id, asset, card: toLinkCard(current, page, asset?.id)});
+      if (page && props.linkPreview) await describe(id, url, page);
+    } catch {} finally {setLoading(id, false);}
+  }
   // Dropped or chosen files become image cards, or PDF cards opened at page 1.
   async function image(file: File, position: {x: number; y: number}) {
     try {
@@ -509,7 +582,7 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; che
   }
   return <><Show when={board()} fallback={<div class="wb-missing">{storageError() || 'This whiteboard could not be found.'}<Show when={storageError()}><button onClick={() => {void props.repository.refresh().catch(report);}}>Retry storage connection</button></Show></div>}>{value =>
     <Whiteboard chooseApp={props.chooseApp} contributions={props.contributions} cardDrag={props.cardDrag}
-      onPlaceCard={(card, position) => {void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), kind: 'integration', content: card.content, width: card.width, height: card.height, ...position}}).catch(() => {});}} onContribution={(item, position) => {void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), ...item.card(), ...position}}).catch(() => {});}} checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} readFileRange={(assetId, offset, length) => props.repository.readFileRange(props.id, assetId, offset, length)} fileUrl={props.repository.native ? assetId => props.repository.fileUrl(props.id, assetId) : undefined} conversation={props.conversation} browser={props.browser} integration={props.integration} app={props.app} appIcon={props.appIcon} manageApp={props.manageApp} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onImage={image} uploadImage={upload} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
+      onPlaceCard={(card, position) => {void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), kind: 'integration', content: card.content, width: card.width, height: card.height, ...position}}).catch(() => {});}} onContribution={(item, position) => {void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), ...item.card(), ...position}}).catch(() => {});}} checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} readFileRange={(assetId, offset, length) => props.repository.readFileRange(props.id, assetId, offset, length)} fileUrl={props.repository.native ? assetId => props.repository.fileUrl(props.id, assetId) : undefined} conversation={props.conversation} browser={props.browser} integration={props.integration} app={props.app} appIcon={props.appIcon} manageApp={props.manageApp} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onAddLink={(url, position) => void addLink(url, position)} onConvert={id => void convert(id)} linkLoading={id => loadingLinks().has(id)} onImage={image} uploadImage={upload} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
       onPasteSelection={async (value, position) => {
         setError(''); setPending(count => count + 1);
         try {return await props.repository.pasteSelection(props.id, value, position);}

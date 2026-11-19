@@ -132,7 +132,7 @@ test('legacy profiles acquire preferences without losing workspace or tab data',
   await repository.client.dispatch('setSidebarWidth', 300);
   assert.deepEqual(repository.snapshot().workspaces, [work]);
   assert.deepEqual(repository.snapshot().tabs, [{...tab, parentTabId: null, temporary: null}]);
-  assert.equal(repository.snapshot().version, 8);
+  assert.equal(repository.snapshot().version, 9);
   assert.equal(repository.snapshot().revision, 8);
   await repository.close();
   const reopened = await openRepository(storage);
@@ -294,7 +294,7 @@ test('legacy workspace appearance preserves the old hue once and defaults invali
     const legacy = {version, revision: 5, workspaces: [row], tabs: [], ...(version === 2 ? {preferences: [{id: 'profile', sidebarWidth: 300}]} : {})};
     const migrated = migrateSnapshot(legacy, '145');
     assert.deepEqual(migrated.workspaces, [{...row, emoji: '', hue: 145}]);
-    assert.equal(migrated.version, 8);
+    assert.equal(migrated.version, 9);
     assert.equal(migrated.revision, 5);
     assert.deepEqual(migrateSnapshot(migrated, 300), migrated, 'legacy global hue no longer controls migrated workspaces');
     assert.equal(migrateSnapshot(legacy, 'bad').workspaces[0].hue, 250);
@@ -1005,7 +1005,7 @@ test('v3 profiles migrate losslessly and folders preserve membership through met
   const disk = persistence(), home = workspace('Folders');
   const rows = ['First', 'Second', 'Third'].map((title, index) => ({id: crypto.randomUUID(), workspaceId: home.id, title, url: 'about:blank', position: String(index)}));
   const migrated = migrateSnapshot({version: 3, revision: 9, workspaces: [home], tabs: rows, preferences: []});
-  assert.equal(migrated.version, 8); assert.deepEqual(migrated.tabs, rows); assert.deepEqual(migrated.folders, []);
+  assert.equal(migrated.version, 9); assert.deepEqual(migrated.tabs, rows); assert.deepEqual(migrated.folders, []);
   await disk.storage.write(migrated);
   const repo = await openRepository(disk.storage), folder = crypto.randomUUID();
   await repo.client.dispatch('createFolder', {id: folder, workspaceId: home.id, tabIds: [rows[0].id, rows[2].id], name: 'Reading'});
@@ -1338,7 +1338,7 @@ test('version 4 profiles migrate to subtab-aware storage without losing folder s
   const migrated = migrateSnapshot({version: 4, revision: 3, workspaces: [work], preferences: [],
     tabs: [{id, workspaceId: work.id, title: 'Tab', url: 'about:blank', position: '1'}],
     folders: [], folderTabs: []});
-  assert.equal(migrated.version, 8);
+  assert.equal(migrated.version, 9);
   assert.equal(migrated.tabs[0].id, id);
   assert.equal(migrated.tabs[0].parentTabId ?? null, null);
 });
@@ -1606,7 +1606,7 @@ test('favorites: one list per workspace, planned like moves, and cleaned up on c
   }});
   // Version 5 profiles gain an empty favorites list; shared version 6 favorites join a workspace.
   const legacy = migrateSnapshot({version: 5, revision: 2, workspaces: [], tabs: [], preferences: [], folders: [], folderTabs: []});
-  assert.equal(legacy.version, 8); assert.deepEqual(legacy.favorites, []);
+  assert.equal(legacy.version, 9); assert.deepEqual(legacy.favorites, []);
   const w1 = workspace('One'), w2 = workspace('Two');
   const shared = {id: crypto.randomUUID(), workspaceId: w2.id, url: 'https://shared.example/', title: 'Shared', position: '1'};
   const v6 = migrateSnapshot({version: 6, revision: 2, workspaces: [w1, w2], tabs: [shared], preferences: [], folders: [], folderTabs: [],
@@ -1899,7 +1899,7 @@ test('v7 profiles gain floating windows; windows save, merge edits and close wit
   const tab = {id: crypto.randomUUID(), workspaceId: home.id, url: 'https://example.com/', title: 'Example', position: '1'};
   const v7 = {version: 7, revision: 3, workspaces: [home, other], tabs: [tab], preferences: [], folders: [], folderTabs: [], favorites: []};
   const migrated = migrateSnapshot(v7);
-  assert.equal(migrated.version, 8); assert.deepEqual(migrated.floatingWindows, []); assert.deepEqual(migrated.tabs, [tab]);
+  assert.equal(migrated.version, 9); assert.deepEqual(migrated.floatingWindows, []); assert.deepEqual(migrated.tabs, [tab]);
   const {storage} = persistence();
   await storage.write(snapshotSchema.parse(v7));
   const repository = await openRepository(storage);
@@ -2023,4 +2023,92 @@ test('reader appearance is a profile preference that keeps the sidebar default',
   const reopened = await openRepository(storage);
   assert.deepEqual(reopened.snapshot().preferences, [{id: 'profile', sidebarWidth: 300, readerContrast: 80, readerFont: 'book', readerFontSize: 22}]);
   await reopened.close();
+});
+
+test('v8 profiles gain bookmarks; bookmarks save once per URL and lead launcher suggestions', async () => {
+  const {bookmarkSuggestions} = await import('../ui/bookmark-model');
+  const {launcherResults} = await import('../ui/new-tab-model');
+  const home = workspace('Home');
+  const v8 = {version: 8, revision: 2, workspaces: [home], tabs: [], preferences: [], folders: [], folderTabs: [], favorites: [], floatingWindows: []};
+  const migrated = migrateSnapshot(v8);
+  assert.equal(migrated.version, 9); assert.deepEqual(migrated.bookmarks, []); assert.deepEqual(migrated.bookmarkFolders, []); assert.deepEqual(migrated.workspaces, [home]);
+  const {storage} = persistence();
+  await storage.write(snapshotSchema.parse(v8));
+  const repository = await openRepository(storage);
+  await repository.client.dispatch('addBookmark', {url: 'https://example.com/', title: 'Example'});
+  await repository.client.dispatch('addBookmark', {url: 'https://docs.example.org/guide', title: 'Guide'});
+  const first = repository.snapshot().bookmarks.find(row => row.url === 'https://example.com/')!;
+  await repository.client.dispatch('addBookmark', {url: 'https://example.com/', title: 'Example Domain'});
+  const saved = () => repository.snapshot().bookmarks;
+  assert.equal(saved().length, 2, 'a URL is bookmarked at most once');
+  assert.deepEqual(saved().find(row => row.url === 'https://example.com/'), {...first, title: 'Example Domain'}, 're-bookmarking keeps the date and refreshes the title');
+  await assert.rejects(repository.client.dispatch('addBookmark', {url: '', title: 'Empty'}));
+  await repository.close();
+  const reopened = await openRepository(storage);
+  assert.deepEqual(reopened.snapshot().bookmarks.map(row => row.url).sort(), ['https://docs.example.org/guide', 'https://example.com/']);
+  await reopened.client.dispatch('removeBookmark', {url: 'https://docs.example.org/guide'});
+  await reopened.client.dispatch('removeBookmark', {url: 'https://docs.example.org/guide'});
+  assert.deepEqual(reopened.snapshot().bookmarks.map(row => row.url), ['https://example.com/']);
+  await reopened.close();
+
+  const rows = [{url: 'https://old.example/', title: 'Old notes', createdAt: 1, folderId: null, position: '1'}, {url: 'https://new.example/', title: 'New docs', createdAt: 2, folderId: null, position: '2'}];
+  assert.deepEqual(bookmarkSuggestions(rows, '').map(row => row.url), ['https://new.example/', 'https://old.example/'], 'newest first');
+  assert.deepEqual(bookmarkSuggestions(rows, 'NOTES').map(row => row.url), ['https://old.example/'], 'matches titles');
+  assert.deepEqual(bookmarkSuggestions(rows, 'new.ex').map(row => row.url), ['https://new.example/'], 'matches addresses');
+  const results = launcherResults('', [...bookmarkSuggestions(rows, ''), {kind: 'history', title: 'History', url: 'https://old.example/'}]);
+  assert.deepEqual(results.filter(row => row.url?.includes('.example/')).map(row => row.kind), ['bookmark', 'bookmark'], 'a bookmark replaces its history row in the launcher');
+});
+
+test('bookmark folders: bookmarks reorder, move between folders, edit, and survive folder removal', async () => {
+  const {inFolder} = await import('../ui/bookmark-model');
+  const {storage} = persistence();
+  const repository = await openRepository(storage);
+  const dispatch = repository.client.dispatch;
+  const order = (folderId: string | null) => inFolder(repository.snapshot().bookmarks, folderId).map(row => row.title);
+  for (const title of ['A', 'B', 'C']) await dispatch('addBookmark', {url: `https://${title.toLowerCase()}.example/`, title});
+  assert.deepEqual(order(null), ['A', 'B', 'C'], 'new bookmarks join the end of the top level');
+  await dispatch('moveBookmarks', {urls: ['https://c.example/'], folderId: null, beforeUrl: 'https://a.example/'});
+  assert.deepEqual(order(null), ['C', 'A', 'B']);
+  await dispatch('moveBookmarks', {urls: ['https://c.example/'], folderId: null, beforeUrl: null});
+  assert.deepEqual(order(null), ['A', 'B', 'C']);
+
+  const work = crypto.randomUUID(), read = crypto.randomUUID();
+  await dispatch('createBookmarkFolder', {id: work, name: 'Work'});
+  await dispatch('createBookmarkFolder', {id: read, name: 'Reading'});
+  await dispatch('moveBookmarkFolder', {id: read, beforeId: work});
+  assert.deepEqual([...repository.snapshot().bookmarkFolders].sort((a, b) => a.position.localeCompare(b.position)).map(row => row.name), ['Reading', 'Work']);
+  await dispatch('renameBookmarkFolder', {id: work, name: 'Projects'});
+  assert.equal(repository.snapshot().bookmarkFolders.find(row => row.id === work)?.name, 'Projects');
+  await assert.rejects(dispatch('renameBookmarkFolder', {id: work, name: '  '}), 'folders need a name');
+
+  await dispatch('moveBookmarks', {urls: ['https://b.example/'], folderId: work, beforeUrl: null});
+  await dispatch('addBookmark', {url: 'https://d.example/', title: 'D', folderId: work});
+  assert.deepEqual([order(null), order(work)], [['A', 'C'], ['B', 'D']]);
+  await assert.rejects(dispatch('addBookmark', {url: 'https://e.example/', title: 'E', folderId: crypto.randomUUID()}), /removed/);
+
+  await dispatch('updateBookmark', {url: 'https://d.example/', title: 'Dee', newUrl: 'https://dee.example/'});
+  assert.deepEqual(inFolder(repository.snapshot().bookmarks, work).map(row => [row.title, row.url]), [['B', 'https://b.example/'], ['Dee', 'https://dee.example/']], 'a new address keeps its place');
+  await assert.rejects(dispatch('updateBookmark', {url: 'https://dee.example/', title: 'Dee', newUrl: 'https://a.example/'}), /already bookmarked/);
+
+  await dispatch('removeBookmarkFolder', {id: work});
+  assert.deepEqual(order(null), ['A', 'C', 'B', 'Dee'], "a removed folder's bookmarks move to the top level");
+  assert.deepEqual(repository.snapshot().bookmarkFolders.map(row => row.name), ['Reading']);
+  await repository.close();
+  const reopened = await openRepository(storage);
+  assert.deepEqual(inFolder(reopened.snapshot().bookmarks, null).map(row => row.title), ['A', 'C', 'B', 'Dee']);
+  await reopened.close();
+});
+
+test('early v9 profiles without bookmark folders still open', async () => {
+  const early = {version: 9, revision: 4, workspaces: [workspace('Home')], tabs: [], preferences: [], folders: [], folderTabs: [], favorites: [], floatingWindows: [],
+    bookmarks: [{url: 'https://b.example/', title: 'B', createdAt: 2}, {url: 'https://a.example/', title: 'A', createdAt: 1}]};
+  const migrated = migrateSnapshot(early);
+  assert.deepEqual(migrated.bookmarkFolders, []);
+  assert.deepEqual([...migrated.bookmarks].sort((a, b) => a.position.localeCompare(b.position)).map(row => [row.title, row.folderId]), [['A', null], ['B', null]]);
+  const {storage} = persistence();
+  await storage.write(migrated);
+  const repository = await openRepository(storage);
+  await repository.client.dispatch('addBookmark', {url: 'https://c.example/', title: 'C'});
+  assert.equal(repository.snapshot().bookmarks.length, 3);
+  await repository.close();
 });

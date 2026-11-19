@@ -11,12 +11,13 @@ import {epubManifest, highlightCardSchema, passageSchema, passageContent, type R
 type UI = {tab: (route: string) => JSX.Element; cards?: Record<string, IntegrationCardRenderer>};
 export function createIntegrationViews(options: {open: (url: string, title: string, matches?: (tabUrl: string) => boolean) => void; replace: (url: string, title: string) => void; host: IntegrationHost;
   agentRequest: <T>(path: string, body?: unknown) => Promise<T>;
-  readerAppearance: () => ReaderAppearance; setReaderAppearance: (value: ReaderAppearance) => void; whiteboard: (id: string) => JSX.Element}) {
+  readerAppearance: () => ReaderAppearance; setReaderAppearance: (value: ReaderAppearance) => void; whiteboard: (id: string) => JSX.Element; bookmarks: () => JSX.Element}) {
   configureHighlightSync(options.agentRequest);
   // Each entry supplies its own components; the shell and whiteboard only
   // dispatch through these interfaces. Registration is bundled for now.
   const views = new Map<string, UI>([
     ['hydra.whiteboard', {tab: options.whiteboard}],
+    ['hydra.bookmarks', {tab: () => options.bookmarks()}],
     [epubManifest.id, {tab: route => route.startsWith('library') ? <Library section={route === 'library/highlights' ? 'highlights' : 'books'} open={options.open} replace={options.replace} host={options.host} agentRequest={options.agentRequest}/> : <Reader bookId={route} open={options.open} host={options.host} appearance={options.readerAppearance} setAppearance={options.setReaderAppearance}/>,
       cards: {
         default: props => {

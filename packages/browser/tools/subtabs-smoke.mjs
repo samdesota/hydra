@@ -313,7 +313,7 @@ try {
   await click(`${parentRow}.querySelector('.subtab-toggle')`);
   await until('expanded child', () => evaluate(`${root}.querySelectorAll('.subtab-row').length===1`));
   assert.equal(await evaluate('hydra.workspaces.state().selectedId'), childTab.id, 'expanding must not change selection');
-  const bounds = await evaluate(`(() => {const bar=${root}.querySelector('.subtab-bar').getBoundingClientRect(),main=${root}.querySelector('#main').getBoundingClientRect(),nav=${root}.querySelector('.navigation-bar').getBoundingClientRect();return {bar:bar.bottom,main:main.top,navTop:nav.top,navBottom:nav.bottom}})()`);
+  const bounds = await evaluate(`(() => {const bar=${root}.querySelector('.subtab-bar').getBoundingClientRect(),view=[...${root}.querySelector('#contentRegion').shadowRoot.querySelectorAll('cr-tab-webview')].find(item => getComputedStyle(item).visibility === 'visible').getBoundingClientRect(),nav=${root}.querySelector('.navigation-bar').getBoundingClientRect();return {bar:bar.bottom,main:view.top,navTop:nav.top,navBottom:nav.bottom}})()`);
   assert.ok(bounds.bar <= bounds.navTop, 'tabs must appear above the URL bar');
   assert.ok(bounds.main >= bounds.navBottom, 'URL bar must not cover browser content');
   await screenshot('expanded-browser');

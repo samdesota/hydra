@@ -103,7 +103,10 @@ try {
   assert.equal(await evaluate('hydra.workspaces.state().selectedId'), tab.id);
   assert.equal(await evaluate(`!!${root}.querySelector('.agent-app')`), false, 'the shell no longer draws conversations');
   const pageTitle = await cdp.evaluate(page, 'document.title');
-  await until('the bar shows the conversation title, not its address', () => evaluate(`${root}.querySelector('.navigation-bar').querySelector('.navigation-title')?.textContent === ${JSON.stringify(pageTitle)} && !${root}.querySelector('.navigation-bar').querySelector('.address-input')`));
+  // Only the web pane keeps a navigation bar; the conversation fills its pane up to the tab strip.
+  await until('only the web pane has a navigation bar', () => evaluate(`(() => {const columns = [...${root}.querySelectorAll('.pane-bar-column')]; return columns.length === 2 && !columns[0].querySelector('.navigation-bar') && !!columns[1].querySelector('.navigation-bar');})()`));
+  const tabStripBottom = await evaluate(`${bars}[0].getBoundingClientRect().bottom`);
+  await until('the conversation starts right below the tab strip', async () => Math.abs(await cdp.evaluate(page, 'innerHeight') - (await evaluate('innerHeight') - tabStripBottom)) <= 1);
   await until('the sidebar row follows the page title', () => evaluate(`hydra.database.snapshot().tabs.find(t => t.id === ${JSON.stringify(tab.id)}).title === ${JSON.stringify(pageTitle)}`));
 
   // Switching away and back keeps the page's document: its scroll position,
@@ -148,7 +151,18 @@ try {
   await until('split restored after migration', () => evaluate(`${bars}.length === 2`), 30000);
   await evaluate('new Promise(resolve => setTimeout(resolve, 800))');
   await screenshot('agent-opened-right-pane');
-  await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({status: 'passed', checks: ['turn briefing includes layout', 'read_tab_layout', 'open_in_pane defaults right', 'conversation keeps focus', 'conversation is a native page', 'scroll, draft and document survive tab switches', 'saved hydra-agent:// tabs migrate', 'page follows theme and workspace hue']}, null, 2));
+
+  // A lone conversation has no tab strip or navigation bar, so its page fills the window's height.
+  await evaluate(`hydra.workspaces.selectStack('${legacyId}')`);
+  const loneTarget = await until('lone conversation page', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === `chrome://hydra-agent/${legacySession}`), 30000);
+  const lone = await cdp.attach(loneTarget.targetId);
+  await until('lone conversation fills the window height', async () => !(await evaluate(`!!${root}.querySelector('.navigation-bar, .subtab-bar')`)) && await cdp.evaluate(lone, 'innerHeight') === await evaluate('innerHeight'), 15000);
+  await screenshot('agent-tab-alone');
+  await evaluate(`${root}.querySelector('.sidebar-toggle').click()`);
+  await until('sidebar collapsed', () => evaluate(`document.querySelector('webui-browser-app').hasAttribute('hydra-sidebar-collapsed')`));
+  await evaluate('new Promise(resolve => setTimeout(resolve, 400))');
+  await screenshot('agent-tab-sidebar-collapsed');
+  await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({status: 'passed', checks: ['turn briefing includes layout', 'read_tab_layout', 'open_in_pane defaults right', 'conversation keeps focus', 'conversation is a native page', 'scroll, draft and document survive tab switches', 'saved hydra-agent:// tabs migrate', 'conversations fill their pane without a navigation bar', 'page follows theme and workspace hue']}, null, 2));
   console.log('PASS agent panes'); console.log('Artifacts:', artifacts);
 } catch (error) {
   console.error(error);

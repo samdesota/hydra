@@ -11,6 +11,8 @@
   position: fixed; inset: 0; overflow: clip; overscroll-behavior: none;
   /* Keep navigation and window dragging in the native 40px title bar. */
   --hydra-sidebar: 224px; --hydra-sidebar-width: 224px; --hydra-topbar: 40px;
+  /* Web panes start below their navigation bar (layout.ts); conversations fill the pane. */
+  --hydra-pane-bar: var(--hydra-topbar);
   --hydra-tools-bottom: 12px; --hydra-tools-height: 32px;
   background: var(--ds-canvas);
 }
@@ -23,7 +25,7 @@
 /* Extension buttons are re-hosted in Favorites and the sidebar menu (ui/extensions.ts). */
 #extensionsBar { display: none !important; }
 #main {
-  position: absolute; inset: var(--hydra-topbar) 0 0 var(--hydra-sidebar);
+  position: absolute; inset: 0 0 0 var(--hydra-sidebar);
   border: 0; border-radius: 0; overflow: hidden;
   background: var(--ds-pane) !important; box-shadow: none;
 }
@@ -31,12 +33,13 @@
 #hydra-shell { position: absolute; inset: 0; overflow: clip; overscroll-behavior: none; pointer-events: none; font: 13px/1.5 var(--ds-font); color: var(--ds-text); -webkit-font-smoothing: antialiased; }
 #hydra-shell * { box-sizing: border-box; }
 .shell-titlebar { position: absolute; inset: 0 0 auto; height: var(--hydra-topbar); pointer-events: auto; -webkit-app-region: drag; }
+/* Panes own the row once a page shows: web panes draw their bar there, and conversations their content. */
+:host(:not([hydra-empty])) .shell-titlebar { display: none; }
 .navigation-bar {
   position: absolute; top: 0; left: var(--hydra-sidebar); right: 0;
   height: var(--hydra-topbar); display: flex; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--ds-border);
   pointer-events: auto; -webkit-app-region: no-drag;
 }
-.navigation-title { flex: 1; min-width: 0; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--ds-text); }
 .navigation-back .ds-icon { transform: rotate(180deg); }
 :host([hydra-empty]) .navigation-bar { display: none; }
 
@@ -87,6 +90,7 @@
 /* Hide, don't remove: display:none would tear down embedded card pages' surface connectors. */
 :host([fullscreen-mode='tab']) #extensionsBar { display: none; }
 :host([fullscreen-mode='tab']) #hydra-shell, :host([fullscreen-mode='tab']) #hydra-shell * { visibility: hidden !important; pointer-events: none !important; }
+:host([fullscreen-mode='tab']) { --hydra-pane-bar: 0px; }
 :host([fullscreen-mode='tab']) #main { inset: 0; border: 0; border-radius: 0; visibility: visible; }
 
 .workspace-menu {
@@ -188,7 +192,7 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .subtab-close:focus-visible { outline: 2px solid var(--ds-focus); }
 .subtab > [role="tab"]:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: -2px; }
 .subtab-bar > .ds-icon-button { margin: 0 4px; flex-shrink: 0; }
-:host([hydra-subtabs]) #main { top: calc(var(--hydra-topbar) + 36px); }
+:host([hydra-subtabs]) #main { top: 36px; }
 :host([hydra-subtabs]) .empty-state { top: 36px; }
 :host([hydra-subtabs]) .whiteboard-host, :host([hydra-subtabs]) .agent-host { top: 36px; }
 :host([hydra-subtabs][fullscreen-mode='tab']) #main { top: 0; }

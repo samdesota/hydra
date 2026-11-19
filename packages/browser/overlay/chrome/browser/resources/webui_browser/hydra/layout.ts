@@ -10,6 +10,8 @@ export function createLayout(api: HydraApi, region: ContentRegionElement) {
   let onPaneFocus: ((id: string) => boolean) | undefined;
   // Widths of managed panes as fractions of the region; equal shares when absent.
   let fractions: number[] | null = null;
+  // Managed panes that draw their page from the top, with no navigation bar above.
+  let bare: boolean[] = [];
   let ratio = 0.5;
   let selectedPane = 0;
   let frame = 0;
@@ -34,10 +36,12 @@ export function createLayout(api: HydraApi, region: ContentRegionElement) {
         const widths = managed ? (fractions?.length === managed.length ? fractions : managed.map(() => 1 / managed!.length))
           : [ratio, 1 - ratio];
         const left = widths.slice(0, index).reduce((sum, width) => sum + width, 0);
+        // The shell sets --hydra-pane-bar to the height of its per-pane navigation bar.
+        const top = managed && bare[index] ? '0px' : 'var(--hydra-pane-bar, 0px)';
         Object.assign(view.style, {
-          visibility: 'visible', position: 'absolute', top: '0', bottom: '0',
+          visibility: 'visible', position: 'absolute', top, bottom: '0',
           left: `${left * 100}%`, width: `${(widths[index] ?? 0) * 100}%`,
-          height: '100%', boxSizing: 'border-box',
+          height: `calc(100% - ${top})`, boxSizing: 'border-box',
           borderLeft: index > 0 ? '1px solid var(--ds-border)' : 'none',
         });
       } else {
@@ -67,13 +71,14 @@ export function createLayout(api: HydraApi, region: ContentRegionElement) {
   schedule();
 
   return Object.freeze({
-    showPanes(ids: (string | null)[], focus?: (id: string) => boolean, widths?: number[]) {
+    showPanes(ids: (string | null)[], focus?: (id: string) => boolean, widths?: number[], barePanes: boolean[] = []) {
       // Keep an explicit diagnostic split until single(), closure, or a stack split.
       if (managed === null && panes.length > 1 && ids.length < 2) return;
       panes = [];
       managed = [...ids];
       onPaneFocus = focus;
       fractions = widths ? [...widths] : null;
+      bare = [...barePanes];
       render();
     },
     split(leftId: string, rightId: string, fraction = 0.5) {

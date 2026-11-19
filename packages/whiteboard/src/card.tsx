@@ -6,6 +6,7 @@ import {layoutMindmap, parseMindmap} from './mindmap';
 import {WhiteboardLinkContext} from './link-menu';
 import {Widget} from './widget';
 import {FileImage} from './file-image';
+import {LinkCardView} from './link-view';
 import {PdfView} from './pdf-view';
 import type {FileRangeReader, FileResolver, FileUrlResolver} from './files';
 import type {AppRenderer, BrowserRenderer, ConversationRenderer} from './editor';
@@ -27,7 +28,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
   selected?: boolean; grouped?: boolean; onSelect?: (extend: boolean) => void;
   onMove?: (event: PointerEvent, origin: {x: number; y: number}) => void; onBounds?: (rect: Rect) => void;
   onPatch?: (patch: CardPatch) => Promise<void>; onDelete?: () => void; onExpand?: () => void; report?: (error: unknown) => void;
-  onPlace?: (card: PlacedCard) => void}) {
+  onPlace?: (card: PlacedCard) => void; linkLoading?: boolean}) {
   const [appName, setAppName] = createSignal('');
   let article!: HTMLElement;
   let previousActive = {browser: false, conversation: false};
@@ -199,7 +200,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
     catch (error) { props.report?.(error); }
     finally { setSaving(false); }
   }
-  return <article ref={article} popover={props.fullscreen ? "manual" : undefined} inert={props.obscured} class="wb-card" classList={{'wb-fullscreen': !!props.fullscreen, 'wb-app-card': props.card.kind === 'app', 'wb-integration-card': props.card.kind === 'integration', 'wb-pdf-card': props.card.kind === 'pdf', 'wb-mindmap-card': props.card.kind === 'mindmap', 'wb-selected': !!props.selected, 'wb-grouped-card': !!props.grouped, 'wb-browser-card': props.card.kind === 'browser', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
+  return <article ref={article} popover={props.fullscreen ? "manual" : undefined} inert={props.obscured} class="wb-card" classList={{'wb-fullscreen': !!props.fullscreen, 'wb-app-card': props.card.kind === 'app', 'wb-integration-card': props.card.kind === 'integration', 'wb-pdf-card': props.card.kind === 'pdf', 'wb-mindmap-card': props.card.kind === 'mindmap', 'wb-selected': !!props.selected, 'wb-grouped-card': !!props.grouped, 'wb-browser-card': props.card.kind === 'browser', 'wb-link-card': props.card.kind === 'link', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
     data-active={conversationActive() || browserActive()} on:pointerdown={startDrag}
     onDblClick={event => {
       const target = (article.getRootNode() as Document | ShadowRoot).elementFromPoint(event.clientX, event.clientY);
@@ -265,6 +266,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
         <Show when={props.card.kind === 'pdf' && props.card.assetId} keyed>{assetId => <PdfView asset={props.board.assets.find(asset => asset.id === assetId)} readRange={props.readFileRange} fileUrl={props.fileUrl}
           initial={props.card.content} zoom={props.fullscreen ? 1 : props.zoom} readonly={props.readonly} report={props.report}
           onPosition={content => assetId === props.card?.assetId ? props.onPatch?.({content}) : undefined}/>}</Show>
+        <Show when={props.card.kind === 'link'}><LinkCardView card={props.card} asset={props.board.assets.find(asset => asset.id === props.card.assetId)} resolveFile={props.resolveFile} loading={props.linkLoading}/></Show>
         <Show when={props.card.kind === 'code'}><Widget card={props.card} board={props.board} resolveFile={props.resolveFile} previewSource={props.previewSource}/></Show>
       </>}>
         <form class="wb-card-editor" onSubmit={event => {event.preventDefault(); void save();}}>

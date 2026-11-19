@@ -81,7 +81,7 @@ const registry = hyapp.commandRegistry({
         if (card.kind === 'conversation') throw new Error('Conversation cards cannot be edited by whiteboard tools.');
         if (mutation.type === 'delete') change = {type: 'removeCard' as const, id: boardId, cardId: resultId};
         else if (mutation.input.asset || mutation.input.assetId) {
-          if (card.kind !== 'image' && card.kind !== 'pdf') throw new Error('Only image and PDF cards accept assets.');
+          if (card.kind !== 'image' && card.kind !== 'pdf' && card.kind !== 'link') throw new Error('Only image, PDF and link cards accept assets.');
           if (card.kind === 'pdf' && mutation.input.asset) throw new Error('PDF cards require an imported PDF assetId.');
           const asset = mutation.input.asset ? {...mutation.input.asset, id: crypto.randomUUID()} : undefined;
           const assetId = asset?.id || mutation.input.assetId;

@@ -5,7 +5,7 @@ exports `WhiteboardEditor` (repository-backed) and `Whiteboard` (document-based;
 set `readonly` to hide editing and disable mutations while retaining widget
 interaction and pan/zoom). Import `src/styles.css` alongside either component.
 
-Boards contain Markdown, raster-image, HTML/CSS/JavaScript agent conversation and browser cards. Hover a card to reveal borderless edit/delete controls in its top margin.
+Boards contain Markdown, raster-image, HTML/CSS/JavaScript agent conversation, browser and web link cards. Hover a card to reveal borderless edit/delete controls in its top margin.
 Drag a card to move it; click Markdown text to edit and select it until blur.
 The top margin always drags. Click a code preview to interact with its widget.
 Use the corner to resize, or focus the card/resize control and use arrow keys.
@@ -220,6 +220,24 @@ Deleting the card closes its page. URLs and geometry are saved with the board;
 read-only standalone viewers show a URL placeholder. Browser surfaces use atomic
 DOM moves (`moveBefore`) to preserve Chromium's embedding connector when mounting
 and parking; ordinary append/remove operations must not be used for live surfaces.
+
+## Web links
+
+A web link card shows a page as a compact link instead of a live site: a thumbnail,
+the page title, a brief AI-generated description and the host. Clicking the title
+shows the usual link menu. Add one by pasting a single HTTP(S) URL onto the canvas,
+or right-click empty canvas and choose **Web link…**. Right-click a browser pane's
+frame or address bar and choose **Convert to web link**; right-click a web link and
+choose **Open as web pane** to go back. Both keep the URL, position and group.
+
+Content is JSON `{url, title?, description?}`; the thumbnail is the card's image
+asset. In Hydra, the agent worker (`packages/agents/server/link-preview.mjs`)
+reads converted panes over its private DevTools socket and fetches other URLs. It
+uses the page's Open Graph image, or a screenshot when there is none: the live
+pane's, or a short-lived hidden tab's for pasted URLs. The description comes from
+the small model chosen in Settings → Models (the spelling model); without one, the
+page's meta description is kept. Previews are saved with the board, so read-only
+viewers show them without network access.
 
 ## Conversations
 

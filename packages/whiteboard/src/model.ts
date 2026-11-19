@@ -5,6 +5,7 @@ import {validMindmap} from './mindmap.ts';
 import {fileManifest, storedFileSchema} from './files.ts';
 import {MIN_IMAGE_WIDTH, markdownAssetIds} from './markdown-image.ts';
 import {PDF_MIME, validPdfPosition} from './pdf-position.ts';
+import {validLink} from './link-card.ts';
 
 const emojiSegmenter = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
 export function isBoardEmoji(value: string) {
@@ -14,7 +15,7 @@ export function isBoardEmoji(value: string) {
 export const emojiSchema = z.string().refine(isBoardEmoji, 'Choose a single emoji');
 
 const cardFields = z.object({
-  id: z.uuid(), kind: z.enum(['markdown', 'image', 'pdf', 'code', 'conversation', 'browser', 'mindmap', 'integration', 'app']),
+  id: z.uuid(), kind: z.enum(['markdown', 'image', 'pdf', 'code', 'conversation', 'browser', 'mindmap', 'integration', 'app', 'link']),
   x: z.number().finite(), y: z.number().finite(),
   width: z.number().nonnegative().max(2400), height: z.number().nonnegative().max(2400),
   sessionId: z.uuid().optional(),
@@ -22,11 +23,11 @@ const cardFields = z.object({
 });
 export const cardPatchSchema = cardFields.omit({id: true, kind: true, assetId: true, sessionId: true}).partial();
 export const cardSchema = cardFields.refine(card => card.kind === 'markdown' || (card.width >= 220 && card.height >= 160),
-  'Image, PDF, code, conversation, browser and mindmap cards must be at least 220 × 160').refine(card => {
+  'Image, PDF, code, conversation, browser, link and mindmap cards must be at least 220 × 160').refine(card => {
   if (card.kind !== 'browser') return true;
   try {return ['http:', 'https:', 'about:', 'chrome:', 'chrome-extension:'].includes(new URL(card.content).protocol);}
   catch {return false;}
-}, 'Browser cards require a supported URL').refine(card => card.kind !== 'pdf' || validPdfPosition(card.content), 'PDF card content must be a {page, offset} reading position').refine(card => card.kind !== 'mindmap' || validMindmap(card.content), 'Mindmap content must be a valid JSON tree').refine(card => {
+}, 'Browser cards require a supported URL').refine(card => card.kind !== 'link' || validLink(card.content), 'Link card content must be JSON {url, title?, description?} with an HTTP(S) URL').refine(card => card.kind !== 'pdf' || validPdfPosition(card.content), 'PDF card content must be a {page, offset} reading position').refine(card => card.kind !== 'mindmap' || validMindmap(card.content), 'Mindmap content must be a valid JSON tree').refine(card => {
   if (card.kind !== 'integration') return true;
   try {validateIntegrationCard(card.content); return true;} catch {return false;}
 }, 'Invalid integration card data').refine(card => card.kind !== 'app' || !!appIdFromUrl(card.content), 'App cards require an installed app identity');
@@ -40,10 +41,10 @@ export const inlineAssetSchema = z.object({id: z.uuid(), name: z.string().max(30
 export const assetSchema = z.union([storedFileSchema, inlineAssetSchema]);
 // Shared agent inputs: conversation/session lifecycle is intentionally separate.
 export const agentCreateCardSchema = cardFields.omit({id: true, sessionId: true}).extend({
-  kind: z.enum(['markdown', 'code', 'image', 'pdf', 'browser', 'mindmap', 'integration', 'app']), asset: inlineAssetSchema.optional(),
+  kind: z.enum(['markdown', 'code', 'image', 'pdf', 'browser', 'mindmap', 'integration', 'app', 'link']), asset: inlineAssetSchema.optional(),
 }).strict().refine(value => value.kind === 'image' ? Boolean(value.asset || value.assetId) && !(value.asset && value.assetId)
-  : value.kind === 'pdf' ? Boolean(value.assetId) && !value.asset : !value.asset && !value.assetId,
-'Image cards require exactly one asset or assetId; PDF cards require an imported PDF assetId; other cards accept neither');
+  : value.kind === 'pdf' ? Boolean(value.assetId) && !value.asset : value.kind === 'link' ? !(value.asset && value.assetId) : !value.asset && !value.assetId,
+'Image cards require exactly one asset or assetId; PDF cards require an imported PDF assetId; link cards accept an optional thumbnail asset or assetId; other cards accept neither');
 // Every non-conversation card must be exposed to agents. Check both directions so
 // adding a saved card kind or narrowing the tool schema cannot silently drift.
 type AssertNoUncoveredKinds<T extends never> = T;
@@ -96,7 +97,9 @@ export const boardSchema = z.object({version: z.literal(1), id: z.uuid(), title:
       context.addIssue({code: 'custom', message: 'Image asset is missing or is not an image'});
     if (card.kind === 'pdf' && !board.assets.some(asset => asset.id === card.assetId && 'mimeType' in asset && asset.mimeType === PDF_MIME))
       context.addIssue({code: 'custom', message: 'PDF asset is missing or is not a PDF'});
-    if (card.kind !== 'image' && card.kind !== 'pdf' && card.assetId) context.addIssue({code: 'custom', message: 'Only image and PDF cards accept assetId'});
+    if (card.kind === 'link' && card.assetId && !board.assets.some(asset => asset.id === card.assetId && (!('mimeType' in asset) || asset.mimeType.startsWith('image/'))))
+      context.addIssue({code: 'custom', message: 'Link thumbnail is missing or is not an image'});
+    if (card.kind !== 'image' && card.kind !== 'pdf' && card.kind !== 'link' && card.assetId) context.addIssue({code: 'custom', message: 'Only image, PDF and link cards accept assetId'});
     if (card.files && card.kind !== 'code') context.addIssue({code: 'custom', message: 'Only code cards accept files'});
     for (const file of card.files || []) if (!board.assets.some(asset => asset.id === file.assetId))
       context.addIssue({code: 'custom', message: 'Attached file is missing'});

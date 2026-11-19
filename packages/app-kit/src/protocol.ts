@@ -19,6 +19,9 @@ export const manifestSchema = z.object({
   format: z.literal(1), id: identifier, name: z.string().trim().min(1).max(100),
   version: z.string().min(1).max(80),
   frontend: z.string().min(1), server: z.string().min(1),
+  // The app kit (a "way of building": framework, UI library and CSS pipeline)
+  // its source uses. Apps without one predate kits and use "solid-paper".
+  kit: identifier.optional(),
   description: z.string().max(400).optional(),
   // A glyph from Hydra's shared icon set, shown for the app's tabs, cards and
   // launcher rows until the user picks their own emoji or image.

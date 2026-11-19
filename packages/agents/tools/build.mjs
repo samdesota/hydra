@@ -17,7 +17,7 @@ export async function prepareWorker(destination = path.join(root, '.local/agents
     define: {HYDRA_LOCAL_GOOGLE_CLIENT_FILE: JSON.stringify(localClient), HYDRA_MODULE_REPO: JSON.stringify(root)},
     bundle: true, platform: 'node', format: 'esm', target: 'node24', packages: 'external'});
   const kit = path.join(destination, 'app-kit');
-  for (const name of ['src', 'ui', 'starter', 'guides']) await cp(path.join(root, 'packages/app-kit', name), path.join(kit, name), {recursive: true, filter: value => !['.hydra', 'node_modules'].includes(path.basename(value))});
+  for (const name of ['src', 'ui', 'starter', 'guides', 'kits']) await cp(path.join(root, 'packages/app-kit', name), path.join(kit, name), {recursive: true, filter: value => !['.hydra', 'node_modules'].includes(path.basename(value))});
   await mkdir(path.join(kit, 'server'), {recursive: true});
   await cp(path.join(root, 'packages/app-kit/server/definition.ts'), path.join(kit, 'server/definition.ts'));
   await build({entryPoints: [path.join(root, 'packages/app-kit/tools/validate.mjs')], outfile: path.join(kit, 'tools/validate.mjs'), bundle: true, packages: 'external', platform: 'node', format: 'esm', target: 'node24'});
@@ -38,8 +38,9 @@ export async function prepareWorker(destination = path.join(root, '.local/agents
   // Hydra serves this bootstrap to every installed app (app-kit/src/contract.ts).
   const {buildBootstrap} = await import(pathToFileURL(path.join(root, 'packages/app-kit/tools/build.mjs')).href);
   await buildBootstrap(kit, path.join(kit, 'bootstrap.js'));
-  // Fail the build if the runtime dependency no longer ships its guide.
-  await readAppGuides(kit);
+  // Fail the build if the runtime dependency no longer ships its guide, or a
+  // kit's descriptor or guide is missing.
+  await readAppGuides(kit, {kits: 'all'});
   console.log('Browser agent runtime ready:', destination);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -69,7 +70,12 @@ async function copyDependencies(destination) {
     for (const dependency of Object.keys(pkg.optionalDependencies || {})) await copy(dependency, manifest, true);
     for (const dependency of Object.keys(pkg.peerDependencies || {})) await copy(dependency, manifest, true);
   }
-  for (const name of ['@438d/hydb', '@438d/hyapp', 'zod', 'sharp', 'solid-js', '@solidjs/router', 'esbuild', '@babel/core', 'babel-preset-solid', '@pandacss/dev', '@pandacss/preset-base', 'typescript', '@types/node', '@openai/codex-sdk', '@anthropic-ai/claude-agent-sdk', '@playwright/mcp', 'playwright', '@modelcontextprotocol/sdk', 'ws']) {
+  for (const name of ['@438d/hydb', '@438d/hyapp', 'zod', 'sharp', 'solid-js', '@solidjs/router', 'esbuild', '@babel/core', 'babel-preset-solid', '@pandacss/dev', '@pandacss/preset-base',
+    // The react-shadcn app kit: React, shadcn/ui's packages and Tailwind CSS v4.
+    'react', 'react-dom', 'react-router', '@types/react', '@types/react-dom', 'radix-ui', 'cn', 'class-variance-authority', 'clsx', 'tailwind-merge', 'lucide-react',
+    '@base-ui/react', '@shadcn/react', 'cmdk', 'date-fns', 'embla-carousel-react', 'input-otp', 'react-day-picker', 'react-hook-form', '@hookform/resolvers',
+    'react-resizable-panels', 'recharts', 'sonner', 'vaul',
+    'tailwindcss', 'tw-animate-css', '@tailwindcss/node', '@tailwindcss/oxide', 'typescript', '@types/node', '@openai/codex-sdk', '@anthropic-ai/claude-agent-sdk', '@playwright/mcp', 'playwright', '@modelcontextprotocol/sdk', 'ws']) {
     await copy(name, path.join(root, 'packages/agents/package.json'));
   }
 }

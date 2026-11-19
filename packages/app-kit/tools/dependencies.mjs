@@ -7,10 +7,12 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runNpm} from '../server/npm.mjs';
 
-// Hydra supplies these at runtime. A second copy would split Solid reactivity,
-// Zod schema identity and the HyDB gateway, so apps always use the host's.
+// Hydra supplies these at runtime. A second copy would split framework state
+// (Solid reactivity, React hooks), Zod schema identity and the HyDB gateway, so
+// apps always use the host's. Each app kit adds its own (tools/kits.mjs); this
+// default list is the original Solid kit's and the server runtime's.
 export const hostPackages = ['solid-js', '@solidjs/router', 'zod', '@438d/hydb', '@438d/hyapp', '@types/node'];
-const reserved = name => ['solid-js', '@solidjs/router', 'zod'].includes(name) || name.startsWith('@438d/') || name.startsWith('@hydra/');
+const reservedBy = names => name => (names.includes(name) && !name.startsWith('@types/')) || name.startsWith('@438d/') || name.startsWith('@hydra/');
 const exists = target => access(target).then(() => true, () => false);
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
 const dependencyFields = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
@@ -24,9 +26,9 @@ export function hostModulesDirectory() {
 
 // Link host packages into an app's node_modules, replacing any copy npm placed
 // there (for example an auto-installed peer dependency).
-export async function linkHostPackages(modules, hostModules = hostModulesDirectory()) {
+export async function linkHostPackages(modules, hostModules = hostModulesDirectory(), names = hostPackages) {
   await mkdir(modules, {recursive: true});
-  for (const name of hostPackages) {
+  for (const name of names) {
     const source = path.join(hostModules, name), target = path.join(modules, name);
     if (!await exists(source)) continue;
     await rm(target, {recursive: true, force: true}); await mkdir(path.dirname(target), {recursive: true});
@@ -45,10 +47,13 @@ export async function clearQuarantine(folder) {
 }
 
 // Install exactly the locked packages without running any package scripts.
-export async function installDependencies(directory, {signal} = {}) {
+// `declarable` host packages may also appear in package.json (a component CLI
+// adds them); they install from the lockfile, then the host copy replaces them.
+export async function installDependencies(directory, {signal, hostPackages: names = hostPackages, declarable = []} = {}) {
   const pkg = await readJson(path.join(directory, 'package.json')).catch(error => {if (error.code === 'ENOENT') return {}; throw error;});
   const declared = [...new Set(dependencyFields.flatMap(field => Object.keys(pkg[field] || {})))];
-  const conflicts = declared.filter(reserved);
+  const conflicts = declared.filter(reservedBy(names)).filter(name => !declarable.includes(name));
+  const hostSupplied = declared.filter(name => declarable.includes(name) && names.includes(name)).sort();
   if (conflicts.length) throw new Error(`Hydra provides ${conflicts.join(', ')}. Remove ${conflicts.length > 1 ? 'them' : 'it'} from package.json (npm uninstall ${conflicts.join(' ')}) and import the host version.`);
   const modules = path.join(directory, 'node_modules');
   await rm(modules, {recursive: true, force: true});
@@ -58,17 +63,17 @@ export async function installDependencies(directory, {signal} = {}) {
     catch (error) {throw new Error('Installing npm packages failed. If package.json changed, run npm install in the working copy so package-lock.json matches.\n' + (error.output || error.message));}
   }
   await clearQuarantine(modules);
-  await linkHostPackages(modules);
-  return {packages: declared.length ? declared.sort() : []};
+  await linkHostPackages(modules, undefined, names);
+  return {packages: declared.length ? declared.sort() : [], hostSupplied};
 }
 
 // Native analysis. A package needs its own installed files (rather than being
 // bundled) when it, or anything it depends on, has native code or install scripts.
-export function createNativeAnalysis(directory) {
+export function createNativeAnalysis(directory, {hostPackages: names = hostPackages} = {}) {
   directory = realpathSync(directory); // esbuild reports canonical paths (/private/var on macOS)
   const modules = path.join(directory, 'node_modules');
   const manifests = new Map(), own = new Map(), closures = new Map();
-  const isHost = dir => hostPackages.some(name => dir === path.join(modules, name));
+  const isHost = dir => names.some(name => dir === path.join(modules, name));
   const isApp = dir => dir.startsWith(modules + path.sep) && !isHost(dir);
   async function manifest(dir) {
     if (!manifests.has(dir)) manifests.set(dir, readJson(path.join(dir, 'package.json')).catch(() => ({})));

@@ -8,7 +8,9 @@ import {parseWire, stringifyWire} from '@438d/hyapp/wire';
 import {z} from 'zod';
 import {appEmoji} from '../src/appearance.ts';
 import {appIdFromUrl} from '../src/tabs.ts';
-import {readAppGuides} from './guides.mjs';
+import {readAppGuides, readKitGuide} from './guides.mjs';
+import {DEFAULT_KIT, kitForApp, loadKit} from '../tools/kits.mjs';
+import {addComponents, listComponents} from '../tools/registry.mjs';
 import {readSource, writeSource, copySource} from './source.mjs';
 import {npmCommand} from './npm.mjs';
 import {clearQuarantine} from '../tools/dependencies.mjs';
@@ -17,8 +19,9 @@ const workspace = z.object({workspaceId: z.uuid()}).strict();
 const definitions = [
   ['update', 'Rename an installed app or set its icon everywhere in Hydra without changing its code/data. For an image, pass an absolute imageFile path inside this conversation’s authorized folders or app working copies (PNG/JPEG/WebP/GIF/AVIF, up to 2 MiB). Use icon:null to restore the default.', z.object({installationId: z.string().min(1), name: z.string().trim().min(1).max(100).optional(), icon: z.union([z.object({type: z.literal('emoji'), value: appEmoji}).strict(), z.object({type: z.literal('image'), imageFile: z.string().min(1)}).strict()]).nullable().optional()}).strict()],
   ['list', 'List installed apps and this conversation’s durable working copies.', z.object({}).strict()],
-  ['create', 'Create an isolated SolidJS working copy. Returns its directory for native file editing; does not install an app. End this provider turn when restartRequired is true; continuation is automatic.', z.object({app: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/), name: z.string().min(1).max(100)}).strict()],
+  ['create', `Create an isolated working copy of a new app from an app kit’s starter. kit chooses the way of building (framework, UI components, styling) from the kits listed in the AppKit guide (default ${DEFAULT_KIT}); it is recorded in app.json. Returns its directory for native file editing; does not install an app. End this provider turn when restartRequired is true; continuation is automatic.`, z.object({app: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/), name: z.string().min(1).max(100), kit: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/).optional()}).strict()],
   ['checkout', 'Check out an installed app’s versioned source into an isolated working copy for native edits. Resume an existing workspace by workspaceId instead. Never edits the installed app.', z.object({installationId: z.string().min(1).optional(), workspaceId: z.uuid().optional()}).strict().refine(value => Boolean(value.installationId) !== Boolean(value.workspaceId), 'Provide exactly one of installationId or workspaceId')],
+  ['add_components', 'Copy UI components from the app kit’s bundled component library into a working copy (for react-shadcn: the full shadcn/ui library, adapted to Hydra and offline), with the library files they import. The app owns the copies; edit them freely. Existing files are kept unless overwrite (requested components only). Omit components to list what is available. No restart is needed.', workspace.extend({components: z.array(z.string().regex(/^[a-z][a-z0-9-]{0,63}$/)).min(1).max(100).optional(), overwrite: z.boolean().optional()})],
   ['status', 'Show changed/added/deleted files, base revision, validation freshness and preview for a working copy.', workspace],
   ['validate', 'Freeze the working copy, install its locked npm packages (npm ci), typecheck, compile, run *.test.ts/js/mjs tests, and check fresh and upgrade startup on disposable data. Returns an exact-candidate validation ID. No live data changes.', workspace],
   ['preview', 'Render, drive and inspect a validated candidate in Hydra’s hidden preview renderer (never shown to the user; it keeps one stable preview per working copy, updated in place by each validation, with its route, size, theme and UI state kept between calls even while other previews run; a failed validation keeps it for apps_logs). inspect returns visible text, controls and errors; screenshot returns a PNG image of the app at width × height (starts at 900 × 760; omitted sizes keep the last one) and optional route/theme; click (target), type (target, text, submit?) and press (key, target?) interact with the running preview by CSS selector or visible text/label, and screenshot: true also captures the result. reset: true reopens it fresh. Gateway, server-function (call: {name, input}; stream: {name, input} for streaming functions, returns all chunks and the result, up to 2 minutes) and asset operations exercise only preview data. Does not publish. Read console output and errors with apps_logs.', workspace.extend({validationId: z.uuid(), operation: z.enum(['inspect', 'screenshot', 'click', 'type', 'press', 'fetch', 'dispatch', 'call', 'stream', 'assets.list', 'assets.upload', 'assets.read', 'assets.remove']).default('inspect'), input: z.unknown().optional(),
@@ -67,7 +70,7 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
   const locks = new Map();
   const serial = (key, action) => {const result = (locks.get(key) || Promise.resolve()).catch(() => {}).then(action); locks.set(key, result); void result.finally(() => {if (locks.get(key) === result) locks.delete(key);}).catch(() => {}); return result;};
   return {
-    manifest: {id: 'hydra.app-builder', version: '2.0.0', apiVersion: 1, name: 'App builder', capabilities: ['Develop persistent SolidJS apps in isolated working copies']},
+    manifest: {id: 'hydra.app-builder', version: '2.0.0', apiVersion: 1, name: 'App builder', capabilities: ['Develop persistent apps with selectable app kits in isolated working copies']},
     context(sessionId, signal, runtime = {}) {
       z.uuid().parse(sessionId);
       const records = path.join(directory, 'workspaces', sessionId);
@@ -97,10 +100,21 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
           changes: [...new Set([...before.keys(), ...after.keys()])].filter(name => before.get(name) !== after.get(name)).map(path => ({path, change: !before.has(path) ? 'added' : !after.has(path) ? 'deleted' : 'modified'})),
           validation: record.validation ? {...record.validation, current: record.validation.hash === source.hash} : null};
       }
+      // App kits whose guides this conversation's context already carries.
+      const delivered = new Set();
+      async function kitsInUse() {
+        const ids = await Promise.all((await all()).map(record => editable(record).then(folder => kitForApp(kitDirectory, folder)).then(kit => kit.id, () => undefined)));
+        return [...new Set(ids.filter(Boolean))];
+      }
       async function grant(record) {
         pending = true;
         const npm = await npmCommand().then(command => command.map(part => JSON.stringify(part)).join(' '), () => undefined);
-        return {...await describe(record), restartRequired: true, instructions: handoff, ...(npm ? {npm: `Run npm in this directory to add packages. If npm is not on your PATH, use: ${npm}`} : {})};
+        // The kit's guide arrives with the working copy unless it is already loaded.
+        const kit = await kitForApp(kitDirectory, await editable(record));
+        const guide = delivered.has(kit.id) ? undefined : await readKitGuide(kit);
+        delivered.add(kit.id);
+        return {...await describe(record), kit: kit.id, restartRequired: true, instructions: handoff, ...(npm ? {npm: `Run npm in this directory to add packages. If npm is not on your PATH, use: ${npm}`} : {}),
+          ...(guide ? {kitGuide: `# ${guide.title}\n\n${guide.content}`} : {})};
       }
       async function place(id, cardId) {
         if (!runtime.binding || !mutateCard) return cardId;
@@ -189,9 +203,10 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
           try {
             let installed;
             if (tool === 'create') {
-              await copySource(path.join(kitDirectory, 'starter'), folder);
+              const kit = await loadKit(kitDirectory, args.kit ?? DEFAULT_KIT);
+              await copySource(kit.starterDirectory, folder);
               const manifest = JSON.parse(await readFile(path.join(folder, 'app.json'), 'utf8'));
-              await writeFile(path.join(folder, 'app.json'), JSON.stringify({...manifest, id: args.app, name: args.name}, null, 2));
+              await writeFile(path.join(folder, 'app.json'), JSON.stringify({...manifest, id: args.app, name: args.name, kit: kit.id}, null, 2));
             } else installed = await apps.checkout(args.installationId, folder);
             const source = await readSource(folder);
             const record = {workspaceId, installationId: installed?.id, baseRevision: installed?.revision, createdAt: Date.now(), files: source.files.map(file => [file.path, createHash('sha256').update(file.bytes).digest('hex')])};
@@ -200,6 +215,11 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
         }
         const record = await load(args.workspaceId), folder = await editable(record);
         if (tool === 'checkout') return grant(record);
+        if (tool === 'add_components') {
+          const kit = await kitForApp(kitDirectory, folder);
+          if (!args.components) return {kit: kit.id, available: await listComponents(kit)};
+          return {kit: kit.id, ...await addComponents(kit, folder, args.components, {overwrite: args.overwrite})};
+        }
         if (tool === 'status') return describe(record);
         if (tool === 'logs') {
           const id = previewOf(record);
@@ -231,7 +251,7 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
             if (previous && previous !== preview.id) await apps.discardPreview(previous);
             signal.throwIfAborted();
             const {native, installed: nativeFiles, devOnly} = built.dependencies;
-            checks.dependencies = {...checks.dependencies, native, nativeFiles: nativeFiles.length, warnings: devOnly.map(name => `${name} is a devDependency but server code imports it at runtime; move it to dependencies (npm install ${name} --save-prod).`)};
+            checks.dependencies = {...checks.dependencies, native, nativeFiles: nativeFiles.length, warnings: [...(checks.dependencies?.warnings || []), ...devOnly.map(name => `${name} is a devDependency but server code imports it at runtime; move it to dependencies (npm install ${name} --save-prod).`)]};
             record.validation = {id, hash: source.hash, previewId: preview.id, checks, freshStartup: 'passed', upgradeStartup: record.installationId ? 'passed' : 'not applicable', at: Date.now()};
             await save(record); return {validationId: id, ...await describe(record)};
           } catch (error) {
@@ -287,7 +307,7 @@ export function createAppTools({directory, kitDirectory, apps, readBoard, mutate
         return {applied: true, ...installed, cardId: record.cardId, workspaceId: record.workspaceId, url: `hydra-app://${installed.id}`};
       }
       return {
-        toolset: {name: 'apps', guides: () => readAppGuides(kitDirectory), description: 'Create, check out, validate, preview and publish SolidJS apps with HyDB and assets.', instructions: 'Use apps_update to rename an installed app or set an emoji/image icon without changing app code or data. Use apps_list, then apps_create or apps_checkout. When restartRequired is returned, end this provider turn; Hydra resumes automatically with native editing access. Read and edit only the returned directory using your normal Read/Edit/Write or apply_patch tools. Read app.json, model.ts, server.ts and main.tsx first. Give every distinct screen a route with HydraRouter from @hydra/app-kit/router so Hydra restores it. Build the UI from @hydra/app-kit/ui components and layouts (see the UI kit guide section); they follow Hydra’s light/dark theme and fit narrow cards. Use <Input variant="minimal"> and <Select variant="minimal"> for search and filter fields in an ActionBar above tables and lists. Let Box, Stack, Row and CardGrid own padding and spacing, and style the app’s own elements with css() from @hydra/app-kit/css using Hydra’s tokens. Add npm packages with npm install <package> in the working copy and keep package.json and package-lock.json; Hydra already provides solid-js, @solidjs/router, zod, @438d/hydb, @438d/hyapp and @hydra/app-kit (including @hydra/app-kit/ui and the Panda CSS behind @hydra/app-kit/css), so never install those or another CSS framework. To use AI, call the user’s connected models from server functions with ai.fetch and the openai package (model "default"), streaming output through a streaming function; for other OpenRouter APIs such as Decisions, use @openrouter/sdk with ai.fetch as its fetcher; see the AI models guide section. Do not launch Hydra, run repository browser tests, or edit installed packages/data. Use apps_status to review your diff; apps_validate to typecheck/build/test frozen source and exercise fresh/upgrade startup on disposable data; apps_preview to render it in Hydra’s hidden preview renderer (inspect, screenshot, click/type/press) and exercise its backend — look at screenshots to check layout and spacing before publishing; apps_logs ({workspaceId} for the preview, {installationId} for a live app; target frontend|backend|all) for console output and errors; apps_eval ({installationId} for a live app, {workspaceId} for the preview) to run JavaScript against the app’s server and query its database — when investigating or fixing an app’s behavior, check the actual stored data with it rather than reasoning from code alone, and ask before changing live data; app tabs the user has open can be read and operated with the browser toolset; apps_apply with that validationId to publish. The preview is never shown to the user and is not placed on the whiteboard; apps_apply places the published app. Any edit requires revalidation. Preserve app identity, gateway contracts and existing migrations; append migrations for stored data changes. Preview/test data is never published. apps_discard removes a working copy, not the installed app.'},
+        toolset: {name: 'apps', guides: async () => {const kits = await kitsInUse(); kits.forEach(id => delivered.add(id)); return readAppGuides(kitDirectory, {kits});}, description: 'Create, check out, validate, preview and publish apps with HyDB and assets, built with selectable app kits (SolidJS + Hydra UI, React + shadcn/ui).', instructions: 'Use apps_update to rename an installed app or set an emoji/image icon without changing app code or data. Use apps_list, then apps_create or apps_checkout. Apps are built with an app kit (a framework, UI components and styling; see the AppKit guide’s list): pass kit to apps_create when the user asks for a framework or UI library a kit provides (for example React or shadcn/ui → react-shadcn), otherwise omit it for the default. Never change an existing app’s kit. Follow the kit guide for the app’s kit (loaded below or returned as kitGuide). When restartRequired is returned, end this provider turn; Hydra resumes automatically with native editing access. Read and edit only the returned directory using your normal Read/Edit/Write or apply_patch tools. Read app.json, model.ts, server.ts and main.tsx first. Give every distinct screen a route with HydraRouter from @hydra/app-kit/router so Hydra restores it. Add npm packages with npm install <package> in the working copy and keep package.json and package-lock.json; Hydra already provides zod, @438d/hydb, @438d/hyapp, @hydra/app-kit and the kit’s framework, UI and CSS packages (listed in its guide), so never install those or another CSS framework. To use AI, call the user’s connected models from server functions with ai.fetch and the openai package (model "default"), streaming output through a streaming function; for other OpenRouter APIs such as Decisions, use @openrouter/sdk with ai.fetch as its fetcher; see the AI models guide section. Do not launch Hydra, run repository browser tests, or edit installed packages/data. Use apps_status to review your diff; apps_validate to typecheck/build/test frozen source and exercise fresh/upgrade startup on disposable data; apps_preview to render it in Hydra’s hidden preview renderer (inspect, screenshot, click/type/press) and exercise its backend — look at screenshots to check layout and spacing before publishing; apps_logs ({workspaceId} for the preview, {installationId} for a live app; target frontend|backend|all) for console output and errors; apps_eval ({installationId} for a live app, {workspaceId} for the preview) to run JavaScript against the app’s server and query its database — when investigating or fixing an app’s behavior, check the actual stored data with it rather than reasoning from code alone, and ask before changing live data; app tabs the user has open can be read and operated with the browser toolset; apps_apply with that validationId to publish. The preview is never shown to the user and is not placed on the whiteboard; apps_apply places the published app. Any edit requires revalidation. Preserve app identity, gateway contracts and existing migrations; append migrations for stored data changes. Preview/test data is never published. apps_discard removes a working copy, not the installed app.'},
         get restartRequested() {return pending;}, acknowledgeWorkspace() {pending = false;},
         async workspaceFolders() {return Promise.all((await all()).map(editable));},
         tools: definitions.map(([name, description, schema]) => ({name: 'apps_' + name, description, inputSchema: z.toJSONSchema(schema)})),

@@ -13,15 +13,15 @@ export const turns = hydb.table('agentTurns', {
   id: text().primaryKey(), sessionId: text().notNull(), number: integer().notNull(), prompt: text().notNull(),
   final: text().notNull(), status: text().notNull(), error: text().notNull(), startedAt: integer().notNull(),
   endedAt: integer().notNull(), toolCount: integer().notNull(), finalItemId: text().notNull(),
-}, c => [index('turn_session').on(c.sessionId)]);
+}, c => [index('turn_session_number').on(c.sessionId, c.number)]);
 export const work = hydb.table('agentWork', {
   id: text().primaryKey(), sessionId: text().notNull(), turnId: text().notNull(), itemId: text().notNull(),
   position: integer().notNull(), kind: text().notNull(), text: text().notNull(), status: text().notNull(),
   payload: text().notNull(),
-}, c => [index('work_turn').on(c.turnId)]);
+}, c => [index('work_turn_position').on(c.turnId, c.position)]);
 export const events = hydb.table('agentEvents', {
   id: text().primaryKey(), sessionId: text().notNull(), sequence: integer().notNull(), data: json().notNull(),
-}, c => [index('event_session').on(c.sessionId)]);
+}, c => [index('event_session_sequence').on(c.sessionId, c.sequence)]);
 export const sessionBoards = hydb.table('agentSessionBoards', {id: text().primaryKey(), boardId: text().notNull(), cardId: text().notNull()});
 export const sessionApprovals = hydb.table('agentSessionApprovals', {id: text().primaryKey(), reviewer: text().notNull()});
 export const connections = hydb.table('agentConnections', {id: text().primaryKey(), connectorId: text().notNull(), email: text().notNull(), state: text().notNull()});
@@ -37,7 +37,13 @@ const schema = hydb.schema({sessions, turns, work, events, sessionBoards, connec
 const migrations = [defineMigration({id: '0001-session-boards', steps: [ddl.addTable(sessionBoards)]}),
   defineMigration({id: '0002-connectors', steps: [ddl.addTable(connections), ddl.addTable(sessionConnections)]}),
   defineMigration({id: '0003-session-approvals', steps: [ddl.addTable(sessionApprovals)]}),
-  defineMigration({id: '0004-turn-attachments', steps: [ddl.addTable(turnAttachments)]})];
+  defineMigration({id: '0004-turn-attachments', steps: [ddl.addTable(turnAttachments)]}),
+  // Paged reads (`after`/`before` a sequence, position or number) are bounded
+  // index ranges instead of reading every row of the session or turn.
+  defineMigration({id: '0005-ordered-indexes', steps: [
+    ddl.dropIndex('agentTurns', {name: 'turn_session', unique: false, columns: ['sessionId']}), ddl.addIndex(turns, 'turn_session_number'),
+    ddl.dropIndex('agentWork', {name: 'work_turn', unique: false, columns: ['turnId']}), ddl.addIndex(work, 'work_turn_position'),
+    ddl.dropIndex('agentEvents', {name: 'event_session', unique: false, columns: ['sessionId']}), ddl.addIndex(events, 'event_session_sequence')]})];
 const principal = z.object({scope: z.literal('local')});
 const writes = hydb.writePolicy(principal);
 export async function openStore(directory) {
@@ -50,8 +56,23 @@ export async function openStore(directory) {
   await mkdir(staging, {recursive: true, mode: 0o700});
   const storage = await openNodeStorage({schema, directory: path.join(directory, 'db'), migrations});
   const database = await hydb.database({schema, storage});
-  const transact = callback => database.transact({principalSchema: principal, principal: {scope: 'local'},
-    defaultPolicy: [sessions, turns, work, events, sessionBoards, sessionApprovals, connections, sessionConnections, turnAttachments].map(table => writes.allowAll(table))}, callback);
+  // Listeners learn which sessions gained events once those events are committed,
+  // so conversation pages can read them without polling.
+  const eventListeners = new Set();
+  const transact = async callback => {
+    const appended = new Set();
+    const result = await database.transact({principalSchema: principal, principal: {scope: 'local'},
+      defaultPolicy: [sessions, turns, work, events, sessionBoards, sessionApprovals, connections, sessionConnections, turnAttachments].map(table => writes.allowAll(table))},
+      tx => callback(new Proxy(tx, {get(target, key) {
+        const value = Reflect.get(target, key, target);
+        if (key !== 'insert') return typeof value === 'function' ? value.bind(target) : value;
+        return (table, row) => {if (table === events) appended.add(row.sessionId); return value.call(target, table, row);};
+      }})));
+    for (const sessionId of appended) for (const listener of eventListeners) {
+      try {listener(sessionId);} catch (error) {console.error('[agents] Event listener failed:', error);}
+    }
+    return result;
+  };
   const get = (table, id) => database.fetch(hydb.query(table).where(r => r.id.eq(id)).one());
   const safeName = id => {if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('Invalid payload ID'); return path.join(payloadDirectory, id);};
   const uuid = id => {if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) throw new Error('Invalid attachment ID.'); return id;};
@@ -65,6 +86,7 @@ export async function openStore(directory) {
   }
   return {
     directory, database, transact, get, withAttachments, attachmentPath,
+    onEvents(listener) {eventListeners.add(listener); return () => eventListeners.delete(listener);},
     attachmentDirectories: async sessionId => (await database.fetch(hydb.query(turnAttachments).where(r => r.sessionId.eq(sessionId)).many()))
       .flatMap(row => row.files.map(file => path.dirname(attachmentPath(file)))),
     // Uploads arrive as sequential base64 pages over the bridge and are staged

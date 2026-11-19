@@ -3,10 +3,25 @@ import assert from 'node:assert/strict';
 import {mkdtemp, mkdir, writeFile, readFile, rm} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {hydb} from '@438d/hydb';
+import {hydb, text, integer, json, index} from '@438d/hydb';
 import {openNodeStorage, describeSchema, schemaFingerprint} from '@438d/hydb/node';
 import {z} from 'zod';
-import {openStore, sessions, turns, work, events, sessionBoards, sessionApprovals} from '../server/store.mjs';
+import {openStore, sessions, sessionBoards, sessionApprovals} from '../server/store.mjs';
+
+// The tables as first released, before later migrations changed their indexes.
+const turns = hydb.table('agentTurns', {
+  id: text().primaryKey(), sessionId: text().notNull(), number: integer().notNull(), prompt: text().notNull(),
+  final: text().notNull(), status: text().notNull(), error: text().notNull(), startedAt: integer().notNull(),
+  endedAt: integer().notNull(), toolCount: integer().notNull(), finalItemId: text().notNull(),
+}, c => [index('turn_session').on(c.sessionId)]);
+const work = hydb.table('agentWork', {
+  id: text().primaryKey(), sessionId: text().notNull(), turnId: text().notNull(), itemId: text().notNull(),
+  position: integer().notNull(), kind: text().notNull(), text: text().notNull(), status: text().notNull(),
+  payload: text().notNull(),
+}, c => [index('work_turn').on(c.turnId)]);
+const events = hydb.table('agentEvents', {
+  id: text().primaryKey(), sessionId: text().notNull(), sequence: integer().notNull(), data: json().notNull(),
+}, c => [index('event_session').on(c.sessionId)]);
 
 test('upgrades the pre-whiteboard database, preserving conversations and payloads across restarts', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'hydra-agent-upgrade-'));

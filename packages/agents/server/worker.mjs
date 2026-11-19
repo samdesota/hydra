@@ -64,6 +64,8 @@ const agentPage = createAgentPage(layoutHost, event => {
   if (!appEvents) throw new Error('This browser needs the app subscription event bridge. Rebuild Hydra.');
   appEvents.write(JSON.stringify(event) + '\n');
 });
+// Conversation pages read new session events when told, instead of polling.
+store.onEvents(sessionId => appEvents?.write(JSON.stringify({agentPageEvents: {sessionId}}) + '\n'));
 // Agents operate web tabs over Hydra's private DevTools socket, scoped per conversation.
 let cdp;
 const browserControl = await createBrowserControl({

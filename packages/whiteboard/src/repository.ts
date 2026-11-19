@@ -16,17 +16,24 @@ const emptySnapshot = (): Snapshot => ({version: 1, revision: 0, boards: []});
 
 // One long-lived frontend HyDB replica. Confirmed rows are overlaid with pending
 // commands, then reconciled after acknowledgement or rolled back on failure.
+// Sync requests run outside the local lock, so an edit's optimistic layer never
+// waits for a backend round-trip. While a board has commands in flight, its
+// pending layer applies to the board as confirmed when the first was sent: a
+// sync may already include a sent command, and applying it twice would be
+// wrong for relative edits such as moves.
 export async function openRepository(transport: BoardTransport, legacy: LegacyPersistence, pollMs = 500, native?: NativeFiles) {
   const fileUrls = new Map<string, Promise<string>>();
   const rpc = boardRpc(transport);
   const database = await hydb.database({schema, storage: await memoryStorage({schema})});
   const confirmed = new Map<string, ContentRecord>(), confirmedBoards = new Map<string, Board>(), pending = new Map<string, Change>();
+  // Board ID → confirmed board when its earliest in-flight command was sent.
+  const bases = new Map<string, Board | undefined>();
   const listeners = new Set<() => void>();
   let current = new Map<string, Board>();
   let cursor: SyncCursor | undefined;
   const dirty = new Set<string>();
   let failure = '', initialized = false, closed = false;
-  let localTail = Promise.resolve(), commandTail = Promise.resolve();
+  let localTail = Promise.resolve(), commandTail = Promise.resolve(), syncTail = Promise.resolve();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const serial = <T>(operation: () => Promise<T>): Promise<T> => {
     const result = localTail.then(operation); localTail = result.then(() => {}, () => {}); return result;
@@ -37,7 +44,7 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
     const affected = new Set([...dirty, ...[...pending.values()].map(input => input.id)]);
     const projected = new Map(current);
     for (const id of affected) {
-      const board = confirmedBoards.get(id);
+      const board = bases.has(id) ? bases.get(id) : confirmedBoards.get(id);
       if (board) projected.set(id, board); else projected.delete(id);
     }
     for (const input of pending.values()) {
@@ -60,8 +67,28 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
     }
     dirty.clear();
   }
-  async function sync() {
-    const result = await rpc<RecordSync>({type: 'sync', input: cursor});
+  async function sync() {return applySync(await rpc<RecordSync>({type: 'sync', input: cursor}));}
+  // Fetches outside the local lock, then applies in request order inside it.
+  // `then` runs in the same locked step, after the result is applied.
+  function syncInOrder(then?: () => void) {
+    const run = syncTail.then(async () => {
+      const result = await rpc<RecordSync>({type: 'sync', input: cursor});
+      return serial(async () => {
+        if (closed) return;
+        const changed = applySync(result);
+        then?.();
+        if (changed || then) await publish();
+      });
+    });
+    syncTail = run.then(() => {}, () => {});
+    return run;
+  }
+  // Removes a settled command; its board leaves the frozen base once none remain.
+  function settle(invocationId: string, boardId: string) {
+    pending.delete(invocationId); dirty.add(boardId);
+    if (![...pending.values()].some(input => input.id === boardId)) bases.delete(boardId);
+  }
+  function applySync(result: RecordSync) {
     const updates = new Map(result.changed.map(record => [recordKey(record), record]));
     const removed = new Set(result.removed);
     const getRecord = (key: string) => removed.has(key) ? undefined : updates.get(key) || (result.reset ? undefined : confirmed.get(key));
@@ -107,11 +134,10 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
     await sync(); await publish(); initialized = true;
   }
   async function refresh() {
-    return serial(async () => {
-      if (closed) return;
-      try {if (!initialized) await initialize(); else if (await sync()) await publish();}
-      catch (error) {setError(error); throw error;}
-    });
+    try {
+      if (!initialized) await serial(async () => {if (!closed && !initialized) await initialize();});
+      else if (!closed) await syncInOrder();
+    } catch (error) {setError(error); throw error;}
   }
   const gatewayTransport: GatewayClientTransport = {
     fetch: query => database.fetch(query),
@@ -122,19 +148,20 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
       const input = request.input as Change;
       await serial(async () => {
         applyChange(current.get(input.id), input); // Validate before publishing an optimistic layer.
+        if (!bases.has(input.id)) bases.set(input.id, confirmedBoards.get(input.id));
         pending.set(request.invocationId, input); await publish();
       });
       const execute = async () => {
-        try {
-          const response = await rpc<{result: unknown}>({type: 'dispatch', input: request});
-          await serial(async () => {
-            await sync(); pending.delete(request.invocationId); dirty.add(input.id); await publish();
-          });
-          return response;
-        } catch (error) {
-          await serial(async () => {pending.delete(request.invocationId); dirty.add(input.id); await publish(); setError(error);});
+        let response: {result: unknown};
+        try {response = await rpc<{result: unknown}>({type: 'dispatch', input: request});}
+        catch (error) {
+          await serial(async () => {settle(request.invocationId, input.id); await publish(); setError(error);});
           throw error;
         }
+        // The acknowledgement and the sync that includes it publish together.
+        try {await syncInOrder(() => settle(request.invocationId, input.id));}
+        catch (error) {await serial(async () => {settle(request.invocationId, input.id); await publish(); setError(error);});}
+        return response;
       };
       const result = commandTail.then(execute);
       commandTail = result.then(() => {}, () => {});
@@ -197,8 +224,8 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
     subscribe(listener: () => void) {listeners.add(listener); return () => {listeners.delete(listener);};},
     change: (input: Change) => client.dispatch('change', input),
     refresh,
-    async flush() {await localTail; await commandTail; if (failure) throw new Error(failure);},
-    async close() {closed = true; clearTimeout(timer); await commandTail; await localTail; listeners.clear(); legacy.close?.(); await database.close();},
+    async flush() {await commandTail; await syncTail; await localTail; if (failure) throw new Error(failure);},
+    async close() {closed = true; clearTimeout(timer); await commandTail; await syncTail; await localTail; listeners.clear(); legacy.close?.(); await database.close();},
   };
 }
 export type Repository = Awaited<ReturnType<typeof openRepository>>;

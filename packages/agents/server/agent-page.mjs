@@ -8,6 +8,8 @@ import {z} from 'zod';
 //   the latest on load and follow `{agentPageTheme}` events.
 // - open and flush: queued on the layout host, so exactly one Hydra window
 //   (whichever picks the command up) acts on them.
+// - events: `{agentPageEvents: {sessionId}}` tells pages a session has new
+//   events (worker.mjs); `ping` echoes `{agentPagePing}` to confirm delivery.
 // Worker requests are answered one at a time, and the shell answers queued
 // commands with requests of its own, so nothing here waits for the shell.
 const theme = z.object({theme: z.enum(['light', 'dark']), hue: z.number().int().min(0).max(359)}).strict();
@@ -41,6 +43,12 @@ export function createAgentPage(host, notify) {
         return {ticket: id};
       }
       if (path === '/agent-page/flushed') return flushes.get(ticket.parse(body).ticket) ?? true;
+      // Pages confirm that pushed events reach them before relying on them; a
+      // browser without the event bridge never delivers the echo.
+      if (path === '/agent-page/ping') {
+        notify({agentPagePing: ticket.parse(body).ticket});
+        return null;
+      }
       throw new Error('Unknown agent page request.');
     },
   };

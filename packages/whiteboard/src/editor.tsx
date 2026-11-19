@@ -63,7 +63,10 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   const [selected, setSelected] = createSignal<string[]>([]);
   const [selectedGroup, setSelectedGroup] = createSignal<string>();
   const [marquee, setMarquee] = createSignal<Rect>();
-  const [moving, setMoving] = createSignal<{ids: string[]; dx: number; dy: number}>();
+  // While dragging, cards show the board position plus the pointer delta. After a
+  // drop they show their absolute `dropped` positions until the change settles,
+  // so neither a delayed optimistic update nor an early confirmed one moves them.
+  const [moving, setMoving] = createSignal<{ids: string[]; dx: number; dy: number; dropped?: Record<string, {x: number; y: number}>}>();
   const [extractedImage, setExtractedImage] = createSignal<Card>();
   const [dropGroups, setDropGroups] = createSignal<string[]>([]);
   const [bounds, setBounds] = createSignal<Record<string, Rect>>({});
@@ -87,7 +90,8 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   }
   const displayedCard = (card: Card) => {
     const move = moving();
-    return move?.ids.includes(card.id) ? {...card, x: card.x + move.dx, y: card.y + move.dy} : card;
+    if (!move?.ids.includes(card.id)) return card;
+    return move.dropped ? {...card, ...move.dropped[card.id]} : {...card, x: card.x + move.dx, y: card.y + move.dy};
   };
   function moveCards(event: PointerEvent, ids: string[], origin = {x: event.clientX, y: event.clientY}, wholeGroup = false) {
     if (props.readonly || !ids.length) return;
@@ -123,9 +127,13 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       const delta = moving();
       for (const timer of hoverTimers.values()) clearTimeout(timer);
       setDropGroups([]);
-      // The repository supplies the optimistic preview after dispatch.
-      setMoving(undefined);
       imageTarget?.previewDrop();
+      const moved = commit && !(imageTarget && image?.assetId) && delta && (delta.dx || delta.dy);
+      const dropped = moved ? {...delta, dropped: Object.fromEntries(props.board.cards.filter(card => ids.includes(card.id))
+        .map(card => [card.id, {x: card.x + delta.dx, y: card.y + delta.dy}]))} : undefined;
+      setMoving(dropped);
+      // A later drag replaces the preview; only clear our own.
+      const settle = () => {if (dropped && moving() === dropped) setMoving(undefined);};
       if (commit && imageTarget && image?.assetId) {
         try {
           await imageTarget.insertImages([{assetId: image.assetId, alt: image.content}], imagePosition);
@@ -134,11 +142,12 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
         } catch (error) {props.report?.(error);}
         return;
       }
-      if (!commit || !delta || (!delta.dx && !delta.dy)) return;
-      if (props.onChange) await change({type: 'moveCards', id: props.board.id, cardIds: ids, dx: delta.dx, dy: delta.dy, memberships: wholeGroup ? undefined : memberships(delta.dx, delta.dy)});
-      else try {
-        await Promise.all(props.board.cards.filter(card => ids.includes(card.id)).map(card => props.onPatch?.(card.id, {x: card.x + delta.dx, y: card.y + delta.dy})));
+      if (!dropped || !delta) return;
+      try {
+        if (props.onChange) await change({type: 'moveCards', id: props.board.id, cardIds: ids, dx: delta.dx, dy: delta.dy, memberships: wholeGroup ? undefined : memberships(delta.dx, delta.dy)});
+        else await Promise.all(Object.entries(dropped.dropped).map(([id, position]) => props.onPatch?.(id, position)));
       } catch (error) {props.report?.(error);}
+      finally {settle();}
     }});
   }
   const extractImage: ImageDrag = (event, image, remove) => {

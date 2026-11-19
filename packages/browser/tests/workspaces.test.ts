@@ -976,6 +976,60 @@ test('embedded browsers bind before reconciliation and never replace the selecte
   }
 });
 
+test('whiteboard cards block autoplay before their page loads', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  }});
+  const repository = await openRepository(persistence().storage);
+  const owned = new Set<string>(), errors: unknown[] = [], calls: string[] = [];
+  let rows: NativeTab[] = [], creates = 0;
+  const changes = new EventTarget();
+  const api: BrowserApi = {changes, tabs: {
+    list: () => rows.map(row => ({id: row.nativeId, isActive: row.active})),
+    create: async (url = 'about:blank') => {
+      calls.push(`create ${url}`);
+      const row = {id: crypto.randomUUID(), nativeId: `native:${++creates}`, local: true, active: true, url, title: 'Browser'};
+      rows.push(row); return {id: row.nativeId};
+    },
+    activate: async () => {}, navigate: async () => {throw new Error('Cards load through blockAutoplay');},
+    close: async id => {calls.push(`close ${id}`); rows = rows.filter(row => row.nativeId !== id);},
+  }};
+  let blocked = true;
+  const bridge = {snapshot: async () => structuredClone(rows), activate: async () => true,
+    bind: async (nativeId: string, id: string) => {calls.push(`bind ${nativeId}`); rows.find(row => row.nativeId === nativeId)!.id = id; return true;},
+    blockAutoplay: async (nativeId: string, url: string) => {calls.push(`block ${nativeId} ${url}`); return blocked;}};
+  const controller = await createController(repository, api, bridge, error => errors.push(error), id => owned.has(id));
+  try {
+    const cardId = crypto.randomUUID(); owned.add(cardId);
+    const nativeId = await controller.ensureEmbeddedTab(cardId, 'https://video.example/watch', {blockAutoplay: true});
+    assert.deepEqual(calls, ['create about:blank', `bind ${nativeId}`, `block ${nativeId} https://video.example/watch`]);
+    calls.length = 0;
+    // A remounted (or session-restored) page keeps its tab; blocking is reasserted without a URL.
+    assert.equal(await controller.ensureEmbeddedTab(cardId, 'https://video.example/watch', {blockAutoplay: true}), nativeId);
+    assert.deepEqual(calls, [`block ${nativeId} `]);
+    calls.length = 0;
+    // Floating windows and conversations load directly.
+    const floating = crypto.randomUUID(); owned.add(floating);
+    const direct = await controller.ensureEmbeddedTab(floating, 'https://video.example/');
+    assert.deepEqual(calls, ['create https://video.example/', `bind ${direct}`]);
+    calls.length = 0;
+    // A page that cannot be blocked is closed rather than left to autoplay.
+    blocked = false;
+    const failing = crypto.randomUUID(); owned.add(failing);
+    await assert.rejects(controller.ensureEmbeddedTab(failing, 'https://video.example/other', {blockAutoplay: true}), /pause browser card media/);
+    assert.deepEqual(calls.at(-1), `close native:${creates}`);
+    assert.ok(!rows.some(row => row.id === failing));
+    await controller.idle();
+  } finally {
+    controller.dispose(); await repository.close();
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});
+
 test('address suggestions prioritize explicit URLs and always offer Google search', () => {
   const rows = addressResults('example.com/path', [
     {kind: 'history', title: 'Duplicate', url: 'https://example.com/path'},

@@ -160,6 +160,7 @@ async function start() {
     snapshot: () => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>,
     bind: (nativeId, id) => sendWithPromise('hydraBindTab', nativeId, id),
     activate: id => sendWithPromise('hydraActivateTab', id),
+    blockAutoplay: (nativeId, url) => sendWithPromise('hydraBlockAutoplay', nativeId, url),
   }, report, id => browserCards.has(id));
   // Diff only whiteboard cards: floating windows close their tabs themselves.
   let previousBrowserCards = new Set(whiteboards.browserCardIds());
@@ -181,7 +182,7 @@ async function start() {
       const id = crypto.randomUUID();
       browserCards.add(id);
       try {
-        await controller.ensureEmbeddedTab(id, url);
+        await controller.ensureEmbeddedTab(id, url, {blockAutoplay: true});
         const live = await linkPage(url, id, {hidden: true});
         return {...fetched, ...live, title: live.title || fetched?.title, description: fetched?.description || live.description, url};
       } catch (error) {if (fetched) return fetched; throw error;}
@@ -459,7 +460,7 @@ async function start() {
         open={(url, title) => controller.createTab(url, title || 'New tab', source())}/>,
       whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor cardDrag={cardDrag} contributions={cardContributions} manageApp={manageApp} appIcon={url => <TabIcon url={url}/>} chooseApp={() => {setManageAppId(''); setAppsOpen(true);}} app={props => keptApp(appCardKey(props.cardId, props.url), {id: appIdFromUrl(props.url)!, get route() {return parseAppUrl(props.url)?.route;}, onName: props.onName,
         onRoute: route => props.onNavigate(appUrl(appIdFromUrl(props.url)!, route)), openLink: url => act(() => controller.createTab(url, 'New tab', source()))})} checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={id} repository={whiteboards} linkPreview={agentWorker ? linkPreview : undefined} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
-        ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <WhiteboardBrowser bare card={() => ({id: card.id, content: agentTabUrl(card.sessionId!, {boardId, cardId: card.id})}) as never} active={() => true} onNavigate={() => {}}
+        ensure={(id, url) => controller.ensureEmbeddedTab(id, url, {blockAutoplay: true})} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <WhiteboardBrowser bare card={() => ({id: card.id, content: agentTabUrl(card.sessionId!, {boardId, cardId: card.id})}) as never} active={() => true} onNavigate={() => {}}
           onTitle={value => {const title = agentPageTitle(value, agentTabUrl(card.sessionId!)); if (title && whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}
           search={searchAddresses} api={api.tabs} changes={api.changes} ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>,
     });

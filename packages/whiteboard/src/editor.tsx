@@ -64,6 +64,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   const [dropGroups, setDropGroups] = createSignal<string[]>([]);
   const [bounds, setBounds] = createSignal<Record<string, Rect>>({});
   const selectedIds = () => selected().filter(id => props.board.cards.some(card => card.id === id));
+  const groupedIds = createMemo(() => new Set((props.board.groups || []).flatMap(group => group.cardIds)));
   const canGroup = () => !!props.onChange && selectedIds().length > 1 && !props.board.groups?.some(group => group.cardIds.some(id => selectedIds().includes(id)));
   const selectedGroups = () => (props.board.groups || []).filter(group => group.cardIds.every(id => selectedIds().includes(id)));
   const change = (input: Change) => props.onChange?.(input).catch(error => props.report?.(error));
@@ -416,7 +417,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
             }}/></Show><Show when={!props.readonly}><button class="wb-group-delete" aria-label="Delete group" title="Delete group" onClick={() => setDeleteGroup(group.id)}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6"/></svg></button></Show></div>
           </div>;
         }}</For>
-        <For each={props.board.cards.map(card => card.id)}>{id => <BoardCard readFileRange={props.readFileRange} fileUrl={props.fileUrl} card={displayedCard(props.board.cards.find(card => card.id === id)!)} selected={selectedIds().includes(id) && !selectedGroups().some(group => group.id === selectedGroup() && group.cardIds.includes(id))}
+        <For each={props.board.cards.map(card => card.id)}>{id => <BoardCard readFileRange={props.readFileRange} fileUrl={props.fileUrl} card={displayedCard(props.board.cards.find(card => card.id === id)!)} grouped={groupedIds().has(id)} selected={selectedIds().includes(id) && !selectedGroups().some(group => group.id === selectedGroup() && group.cardIds.includes(id))}
           onMarkdownImageDrag={props.onChange && !fullscreen() ? extractImage : undefined}
           onMarkdownImages={files => void insertImages(id, files)} onMarkdownReady={controls => {if (controls) markdownEditors.set(id, controls); else markdownEditors.delete(id);}}
           fullscreen={fullscreen() === id} obscured={!!fullscreen() && fullscreen() !== id}

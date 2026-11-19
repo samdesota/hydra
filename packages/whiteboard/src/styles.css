@@ -146,13 +146,13 @@
 .wb .wb-group-heading input:focus { outline: none; border-bottom-color: var(--wb-muted); }
 .wb-group-handle { padding: 0 4px; color: var(--wb-muted); }
 
-/* Zoomed-out group titles (group-overview.tsx): one large centred title per group in screen space; cards recede behind it. */
+/* Zoomed-out group titles (group-overview.tsx): one large centred title per group in screen space; grouped cards recede behind it; loose cards stay opaque. */
 .wb-world .wb-group { transition: border-color .2s ease; }
 .wb-world .wb-group-heading { transition: opacity .2s ease, visibility .2s; }
 .wb-world .wb-card { transition: opacity .2s ease; }
 .wb-overview .wb-group { border-color: transparent; }
 .wb-overview .wb-group-heading { opacity: 0; visibility: hidden; }
-.wb-overview .wb-card { opacity: .4; }
+.wb-overview .wb-grouped-card { opacity: .4; }
 /* Stays mounted so the titles can fade out as well as in when crossing the zoom threshold. */
 .wb-group-overview { position: absolute; inset: 0; z-index: 1; overflow: hidden; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility .2s; }
 .wb-group-overview-active { opacity: 1; visibility: visible; }

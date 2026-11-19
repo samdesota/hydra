@@ -8,6 +8,8 @@
 #include "chrome/browser/ui/webui_browser/hydra/app_preview_host.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/ui/webui_browser/hydra/whiteboard_links.h"
+#include "chrome/browser/media/hydra_autoplay.h"
+#include "content/public/browser/navigation_controller.h"
 #include "ui/display/screen.h"
 #include "chrome/browser/ui/webui_browser/hydra/dev_resources.h"
 
@@ -199,6 +201,8 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
     ConfigureDevRequests(web_ui());
     web_ui()->RegisterMessageCallback("hydraWhiteboardLinks", base::BindRepeating(
         &WorkspaceHandler::SetWhiteboardLinks, base::Unretained(this)));
+    web_ui()->RegisterMessageCallback("hydraBlockAutoplay", base::BindRepeating(
+        &WorkspaceHandler::BlockTabAutoplay, base::Unretained(this)));
     web_ui()->RegisterMessageCallback("hydraAgentRequest", base::BindRepeating(
         &WorkspaceHandler::AgentRequest, base::Unretained(this)));
     web_ui()->RegisterMessageCallback("hydraBoardFileUrl", base::BindRepeating(
@@ -235,6 +239,40 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
                                 std::string id, const GURL& url) {
             return self && self->ShowWhiteboardLink(id, url);
           }, weak_factory_.GetWeakPtr(), TabId(tab))));
+    });
+    ResolveJavascriptCallback(args[0], base::Value(found));
+  }
+  // [callback, tabId, url]: media in this tab starts only from a user gesture
+  // (hydra_autoplay.h). A nonempty `url` then replaces the blank page the tab
+  // was created with, so the first real document already has the policy. A
+  // page that loaded before it was blocked (restored after a restart) reloads
+  // once to apply it.
+  void BlockTabAutoplay(const base::ListValue& args) {
+    if (args.size() != 3 || !args[0].is_string() || !args[1].is_string() ||
+        !args[2].is_string()) return;
+    AllowJavascript();
+    const GURL url(args[2].GetString());
+    if (!args[2].GetString().empty() && !url.is_valid()) {
+      RejectJavascriptCallback(args[0], base::Value("Invalid URL"));
+      return;
+    }
+    bool found = false;
+    EachTab([&](BrowserWindowInterface* window, TabStripModel* model, int index) {
+      auto* tab = model->GetTabAtIndex(index);
+      if (found || window != browser_ || TabId(tab) != args[1].GetString()) return;
+      found = true;
+      auto* contents = tab->GetContents();
+      auto& controller = contents->GetController();
+      const bool changed = hydra::BlockAutoplay(contents);
+      if (url.is_valid()) {
+        content::NavigationController::LoadURLParams params(url);
+        params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+        params.should_replace_current_entry = true;
+        controller.LoadURLWithParams(params);
+      } else if (changed && !controller.NeedsReload() &&
+                 contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
+        controller.Reload(content::ReloadType::NORMAL, false);
+      }
     });
     ResolveJavascriptCallback(args[0], base::Value(found));
   }

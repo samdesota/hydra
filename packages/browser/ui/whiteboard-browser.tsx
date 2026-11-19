@@ -50,7 +50,8 @@ export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
       setHistory(state);
       setPage({url: tab.url, title: tab.title});
       if (tab.title) props.onTitle?.(tab.title);
-      if (tab.url && tab.url !== props.card().content) props.onNavigate(tab.url);
+      // Cards that block autoplay open blank before loading their URL; never save that placeholder.
+      if (tab.url && tab.url !== 'about:blank' && tab.url !== props.card().content) props.onNavigate(tab.url);
     } catch (cause) {report(cause);}
   }
   onMount(() => {

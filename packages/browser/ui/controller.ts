@@ -34,6 +34,8 @@ export interface NativeBridge {
   snapshot(): Promise<NativeTab[]>;
   bind(nativeId: string, id: string): Promise<boolean>;
   activate(id: string): Promise<boolean>;
+  /** Media in the tab starts only from a user gesture; a nonempty `url` then replaces its blank page. */
+  blockAutoplay?(nativeId: string, url: string): Promise<boolean>;
 }
 export async function createController(
     repository: Awaited<ReturnType<typeof openRepository>>, api: BrowserApi,
@@ -322,12 +324,21 @@ export async function createController(
     }),
     // Share the reconciliation queue so native create events cannot publish a
     // card's transient tab identity into the sidebar before it is bound.
-    ensureEmbeddedTab: (id: string, url: string) => queued(async () => {
+    // `blockAutoplay` (whiteboard cards): no video plays until the user interacts with it.
+    // The page opens blank and loads `url` only once blocking is installed, so its
+    // first document already has the policy. A page that loaded without it (restored
+    // after a restart) reloads once natively.
+    ensureEmbeddedTab: (id: string, url: string, {blockAutoplay = false} = {}) => queued(async () => {
+      const block = blockAutoplay && bridge.blockAutoplay;
       const existing = (await bridge.snapshot()).find(tab => tab.id === id && tab.local);
-      if (existing) return existing.nativeId;
-      const created = await api.tabs.create(url);
+      if (existing) {
+        if (block && !await block(existing.nativeId, '')) throw new Error('Could not pause browser card media');
+        return existing.nativeId;
+      }
+      const created = await api.tabs.create(block ? 'about:blank' : url);
       try {
         if (!await bridge.bind(created.id, id)) throw new Error('Could not bind browser card');
+        if (block && !await block(created.id, url)) throw new Error('Could not pause browser card media');
       } catch (error) {await api.tabs.close(created.id); throw error;}
       return created.id;
     }),

@@ -1,0 +1,50 @@
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1007,6 +1007,7 @@
+     "chrome_browser_interface_binders_webui_parts_features.cc",
+     "chrome_browser_main.cc",
+     "chrome_content_browser_client.cc",
++    "media/hydra_autoplay.h",
+     "chrome_content_browser_client_binder_policies.cc",
+     "chrome_content_browser_client_binder_policies.h",
+     "chrome_content_browser_client_navigation_throttles.cc",
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -120,6 +120,7 @@
+ #include "chrome/browser/loader/keep_alive_request_tracker.h"
+ #include "chrome/browser/media/audio_service_util.h"
+ #include "chrome/browser/media/autoplay_policy_status_observer.h"
++#include "chrome/browser/media/hydra_autoplay.h"
+ #include "chrome/browser/media/media_engagement_service.h"
+ #include "chrome/browser/media/prefs/capture_device_ranking.h"
+ #include "chrome/browser/media/router/media_router_feature.h"
+@@ -1131,6 +1132,10 @@
+ 
+ blink::mojom::AutoplayPolicy GetAutoplayPolicyForWebContents(
+     WebContents* web_contents) {
++  // Hydra whiteboard cards start media only from a user gesture.
++  if (hydra::IsAutoplayBlocked(web_contents)) {
++    return blink::mojom::AutoplayPolicy::kUserGestureRequired;
++  }
+   const base::CommandLine& command_line =
+       *base::CommandLine::ForCurrentProcess();
+ 
+diff --git a/third_party/blink/renderer/core/html/media/autoplay_policy.cc b/third_party/blink/renderer/core/html/media/autoplay_policy.cc
+--- a/third_party/blink/renderer/core/html/media/autoplay_policy.cc
++++ b/third_party/blink/renderer/core/html/media/autoplay_policy.cc
+@@ -144,8 +144,11 @@
+ // static
+ bool AutoplayPolicy::DocumentShouldAutoplayMutedVideos(
+     const Document& document) {
+-  return GetAutoplayPolicyForDocument(document) !=
+-         AutoplayPolicy::Type::kNoUserGestureRequired;
++  // A policy that requires a gesture on the element applies to muted video
++  // too. Without a gesture, muted video autoplays only under the unified
++  // document-activation policy.
++  return GetAutoplayPolicyForDocument(document) ==
++         AutoplayPolicy::Type::kDocumentUserActivationRequired;
+ }
+ 
+ // static

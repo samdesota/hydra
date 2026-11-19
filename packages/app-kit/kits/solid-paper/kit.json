@@ -1,0 +1,16 @@
+{
+  "id": "solid-paper",
+  "title": "SolidJS + Hydra paper UI",
+  "description": "SolidJS with Hydra's own app design system (@hydra/app-kit/ui, the borderless \"paper\" look) and Panda CSS. Looks native to Hydra and fits narrow cards. The default.",
+  "framework": "solid",
+  "starter": "starter",
+  "guide": "kits/solid-paper/guide.md",
+  "imports": {
+    "@hydra/app-kit/solid": "src/solid.ts",
+    "@hydra/app-kit/router": "src/router.ts",
+    "@hydra/app-kit/ui": "ui/index.ts",
+    "@hydra/app-kit/css": "ui/css/index.ts"
+  },
+  "css": "panda",
+  "instructions": "Give every distinct screen a route with HydraRouter from @hydra/app-kit/router so Hydra restores it. Build the UI from @hydra/app-kit/ui components and layouts (see the UI kit guide section); they follow Hydra’s light/dark theme and fit narrow cards. Use <Input variant=\"minimal\"> and <Select variant=\"minimal\"> for search and filter fields in an ActionBar above tables and lists. Let Box, Stack, Row and CardGrid own padding and spacing, and style the app’s own elements with css() from @hydra/app-kit/css using Hydra’s tokens. Hydra already provides solid-js, @solidjs/router and the Panda CSS behind @hydra/app-kit/css, so never install those or another CSS framework."
+}

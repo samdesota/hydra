@@ -1,6 +1,7 @@
 import {build, transform} from 'esbuild';
 import {transformAsync} from '@babel/core';
 import solid from 'babel-preset-solid';
+import {realpathSync} from 'node:fs';
 import {mkdir, readFile, writeFile, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -9,18 +10,28 @@ import {manifestSchema} from '../src/protocol.ts';
 import {APP_CONTRACT} from '../src/contract.ts';
 import {createNativeAnalysis, copyNative, devOnlyImports, writeNativeRecord} from './dependencies.mjs';
 import {generateAppCss} from './css.mjs';
+import {kitForApp, kitImportsPlugin} from './kits.mjs';
+import {tailwindPlugin} from './tailwind.mjs';
 
 // Hydra's own runtime packages stay external and resolve to the host copy.
 export const hostExternals = ['@438d/hydb', '@438d/hydb/*', '@438d/hyapp', '@438d/hyapp/*', 'zod'];
-export function resolutionOptions(kitDirectory) {
-  return {logLevel: 'silent', nodePaths: [path.resolve(kitDirectory, '../node_modules'), path.resolve(kitDirectory, '../../node_modules')], alias: {
-    '@hydra/app-kit/server': path.join(kitDirectory, 'server/definition.ts'),
-    '@hydra/app-kit/solid': path.join(kitDirectory, 'src/solid.ts'),
-    '@hydra/app-kit/router': path.join(kitDirectory, 'src/router.ts'),
-    '@hydra/app-kit/ui': path.join(kitDirectory, 'ui/index.ts'),
-    '@hydra/app-kit/css': path.join(kitDirectory, 'ui/css/index.ts'),
-    '@hydra/app-kit': path.join(kitDirectory, 'src/client.ts'),
-  }};
+// `kit` (see kits.mjs) decides which `@hydra/app-kit/*` modules resolve; `directory`
+// enables the kit's app-relative import prefixes.
+export function resolutionOptions(kitDirectory, kit, directory) {
+  return {logLevel: 'silent', nodePaths: [path.resolve(kitDirectory, '../node_modules'), path.resolve(kitDirectory, '../../node_modules')],
+    plugins: kit ? [kitImportsPlugin(kit, directory)] : []};
+}
+// Compiles the kit's framework JSX. React uses esbuild's automatic runtime;
+// Solid needs its Babel preset.
+function jsxOptions(kit) {
+  if (kit.compiler.jsx === 'automatic') return {options: {jsx: 'automatic', jsxImportSource: kit.compiler.jsxImportSource}, plugins: []};
+  return {options: {}, plugins: [{name: 'solid', setup(builder) {
+    builder.onLoad({filter: /\.tsx$/}, async ({path: filename}) => {
+      const ts = await transform(await readFile(filename, 'utf8'), {loader: 'tsx', jsx: 'preserve'});
+      const js = await transformAsync(ts.code, {filename, presets: [[solid, {generate: 'dom'}]], configFile: false, babelrc: false});
+      return {contents: js.code, loader: 'js'};
+    });
+  }}]};
 }
 
 // npm packages are bundled into the frontend and server output. Server packages
@@ -35,8 +46,10 @@ export async function buildBootstrap(kitDirectory, outfile) {
 }
 export async function buildApp(directory, options = {}) {
   const kitDirectory = options.kitDirectory || fileURLToPath(new URL('..', import.meta.url));
-  const resolution = resolutionOptions(kitDirectory);
-  directory = path.resolve(directory);
+  directory = realpathSync(path.resolve(directory)); // esbuild reports canonical paths
+  const kit = await kitForApp(kitDirectory, directory);
+  const {plugins: resolvePlugins, ...resolution} = resolutionOptions(kitDirectory, kit, directory);
+  const jsx = jsxOptions(kit);
   const manifest = manifestSchema.parse(JSON.parse(await readFile(path.join(directory, 'app.json'), 'utf8')));
   const entry = name => {
     const target = path.resolve(directory, name);
@@ -44,25 +57,19 @@ export async function buildApp(directory, options = {}) {
     return target;
   };
   const output = path.join(directory, '.hydra');
-  const analysis = createNativeAnalysis(directory), native = new Set(), used = new Set();
+  const analysis = createNativeAnalysis(directory, {hostPackages: kit.hostPackages}), native = new Set(), used = new Set();
   await rm(output, {recursive: true, force: true});
   await mkdir(path.join(output, 'public'), {recursive: true});
   const failure = error => {throw new Error('Build failed:\n' + (error.errors?.map(item => item.text).join('\n') || error.message));};
-  await build({...resolution, entryPoints: [entry(manifest.frontend)], outfile: path.join(output, 'public/main.js'),
+  await build({...resolution, ...jsx.options, entryPoints: [entry(manifest.frontend)], outfile: path.join(output, 'public/main.js'),
     bundle: true, platform: 'browser', format: 'esm', target: 'es2022', conditions: ['browser'],
     define: {'process.env.NODE_ENV': '"production"', 'process.env.HYOS_BOOT_TRACE': '"0"'},
-    plugins: [analysis.plugin({target: 'browser'}), {name: 'solid', setup(builder) {
-      builder.onLoad({filter: /\.tsx$/}, async ({path: filename}) => {
-        const ts = await transform(await readFile(filename, 'utf8'), {loader: 'tsx', jsx: 'preserve'});
-        const js = await transformAsync(ts.code, {filename, presets: [[solid, {generate: 'dom'}]], configFile: false, babelrc: false});
-        return {contents: js.code, loader: 'js'};
-      });
-    }}],
+    plugins: [...resolvePlugins, analysis.plugin({target: 'browser'}), ...(kit.css === 'tailwind' ? [tailwindPlugin({directory, kit})] : []), ...jsx.plugins],
   }).catch(failure);
   // Styles written with css() from @hydra/app-kit/css: Panda extracts them from
   // the source and they join the bundle's stylesheet (in cascade layers, so
   // kit components keep their own styling).
-  const appCss = await generateAppCss(directory, {kitDirectory}).catch(failure);
+  const appCss = kit.css === 'panda' ? await generateAppCss(directory, {kitDirectory}).catch(failure) : '';
   if (appCss.includes('@layer utilities')) {
     const stylesheet = path.join(output, 'public/main.css');
     const bundled = await readFile(stylesheet, 'utf8').catch(() => '');
@@ -71,7 +78,7 @@ export async function buildApp(directory, options = {}) {
   // Keep server handlers out of the browser bundle.
   await build({...resolution, entryPoints: [entry(manifest.server)], outfile: path.join(output, 'server.mjs'),
     bundle: true, platform: 'node', format: 'esm', external: hostExternals, target: 'node24',
-    plugins: [analysis.plugin({target: 'node', used, native})]}).catch(failure);
+    plugins: [...resolvePlugins, analysis.plugin({target: 'node', used, native})]}).catch(failure);
   const dependencies = {native: [...native].map(analysis.relative).sort(), installed: [], devOnly: await devOnlyImports(directory, analysis, used)};
   if (native.size) {
     dependencies.installed = await copyNative(directory, analysis, native, output);

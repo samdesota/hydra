@@ -7,6 +7,7 @@ import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {openApp} from '../server/host.ts';
 import {connectApp} from '../src/client.ts';
+import {checkApp} from '../tools/validate.mjs';
 
 const exec = promisify(execFile);
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -19,10 +20,10 @@ test('scaffold builds and runs an independent app without copying generated outp
   const project = path.join(directory, 'nested/my-ideas');
   await exec(process.execPath, [cli, 'create', project]);
   const manifest = JSON.parse(await readFile(path.join(project, 'app.json'), 'utf8'));
-  assert.equal(manifest.id, 'my-ideas');
+  assert.equal(manifest.id, 'my-ideas'); assert.equal(manifest.kit, 'react-shadcn', 'new apps use the default kit');
   await assert.rejects(readFile(path.join(project, '.hydra/manifest.json')));
   await assert.rejects(exec(process.execPath, [cli, 'create', project]));
-  await exec(process.execPath, [path.join(root, 'node_modules/typescript/bin/tsc'), '--project', path.join(project, 'tsconfig.json')]);
+  assert.equal((await checkApp(project, {kitDirectory: path.join(root, 'packages/app-kit'), signal: AbortSignal.timeout(120000)})).typecheck, 'passed');
   await exec(process.execPath, [cli, 'build', project]);
   const browser = await readFile(path.join(project, '.hydra/public/main.js'), 'utf8');
   assert.ok(!browser.includes('node:fs') && !browser.includes('0001-note-body'), 'Server handlers and migrations stay out of the browser');

@@ -1,0 +1,96 @@
+/* shadcn/ui theme for Hydra apps (the react-shadcn kit). Import it after
+   tailwindcss in the app stylesheet: @import "@hydra/app-kit/shadcn.css".
+   shadcn's semantic variables (--background, --primary, …) are derived from
+   Hydra's design tokens, which follow data-theme and --ds-hue on <html>. Hydra
+   updates both live, so the app tracks the shell's light/dark mode and
+   workspace hue without code. Override a variable in the app's own :root rule
+   to restyle it; keep using the semantic names in markup. */
+@import "../../ui/foundation/tokens.css";
+
+/* `dark:` follows Hydra's resolved theme, not the OS preference. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  --radius: var(--ds-radius-md);
+  --background: var(--ds-pane);
+  --foreground: var(--ds-text);
+  --card: var(--ds-surface);
+  --card-foreground: var(--ds-text);
+  --popover: var(--ds-surface-raised);
+  --popover-foreground: var(--ds-text);
+  --primary: var(--ds-accent);
+  --primary-foreground: var(--ds-on-accent);
+  --secondary: var(--ds-surface-muted);
+  --secondary-foreground: var(--ds-text);
+  --muted: var(--ds-surface-muted);
+  --muted-foreground: var(--ds-text-muted);
+  --accent: var(--ds-surface-hover);
+  --accent-foreground: var(--ds-text);
+  --destructive: var(--ds-danger);
+  --destructive-foreground: var(--ds-danger-soft);
+  --border: var(--ds-border);
+  --input: var(--ds-border-strong);
+  --ring: var(--ds-focus);
+  --chart-1: var(--ds-accent);
+  --chart-2: var(--ds-success);
+  --chart-3: var(--ds-warning);
+  --chart-4: var(--ds-on-lilac);
+  --chart-5: var(--ds-on-peach);
+  --sidebar: var(--ds-canvas);
+  --sidebar-foreground: var(--ds-text);
+  --sidebar-primary: var(--ds-accent);
+  --sidebar-primary-foreground: var(--ds-on-accent);
+  --sidebar-accent: var(--ds-surface-hover);
+  --sidebar-accent-foreground: var(--ds-text);
+  --sidebar-border: var(--ds-border);
+  --sidebar-ring: var(--ds-focus);
+}
+
+@theme inline {
+  --font-sans: var(--ds-font);
+  --font-mono: var(--ds-mono);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  html, body, #root { height: 100%; }
+  body { @apply bg-background text-foreground font-sans antialiased; margin: 0; font-size: var(--ds-text-md); line-height: 1.5; }
+  /* Apps live in sidebar panes and whiteboard cards: size layouts by the app's width. */
+  #root { container-type: inline-size; }
+}

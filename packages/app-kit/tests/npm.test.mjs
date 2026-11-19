@@ -150,8 +150,8 @@ test('stale lockfiles, host packages and native frontend imports fail validation
   await writeFile(manifest, JSON.stringify(pkg));
   assert.match((await call('validate', args)).error, /package-lock\.json matches/);
 
-  await writeFile(manifest, JSON.stringify({...JSON.parse(original), dependencies: {...JSON.parse(original).dependencies, zod: '^4.0.0'}}));
-  assert.match((await call('validate', args)).error, /Hydra provides zod/);
+  await writeFile(manifest, JSON.stringify({...JSON.parse(original), dependencies: {...JSON.parse(original).dependencies, react: '^19.0.0'}}));
+  assert.match((await call('validate', args)).error, /Hydra provides react/);
   await writeFile(manifest, original);
 
   await prepend(path.join(folder, 'main.tsx'), "import {compiled} from 'compiled-lib';\nconsole.log(compiled);");

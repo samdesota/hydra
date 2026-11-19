@@ -1,8 +1,64 @@
 # App Kit
 
-SolidJS apps run in **dedicated Hydra app tabs and whiteboard app cards**. There
+Apps run in **dedicated Hydra app tabs and whiteboard app cards**. There
 is no localhost server, port, web URL, or browser-pane wrapper. App identity is
 `hydra-app://<installation-id>`; Hydra manages opening, closing and persistence.
+
+## App kits
+
+An app kit is a "way of building" apps: a frontend framework, a starter, UI
+components, a CSS pipeline and the guide the agent follows. All kits share the
+host runtime (bootstrap, `connectApp`, `@hydra/app-kit/server`, routing in the
+tab or card URL, theme sync), so they differ only in the frontend.
+
+| Kit | Frontend | UI and styling |
+| --- | --- | --- |
+| `react-shadcn` (default) | React 19, `react-router` | the full shadcn/ui library (copied into the app, which owns it), Tailwind CSS v4 |
+| `solid-paper` | SolidJS, `@solidjs/router` | `@hydra/app-kit/ui` (paper design), Panda CSS `css()` |
+
+Each kit is a descriptor, `kits/<id>/kit.json`, read by `tools/kits.mjs`:
+
+* `framework`: `solid` (Babel Solid preset) or `react` (esbuild automatic JSX);
+  sets the JSX compiler, `jsxImportSource` and the framework's host packages.
+* `starter` and `guide`: the files `apps_create` copies and the agent guide.
+* `imports`: the `@hydra/app-kit/*` modules apps of this kit may import. Others
+  fail the build with a message naming the kit.
+* `hostPackages`: extra npm packages Hydra supplies (linked into the app's
+  `node_modules`, reserved from `package.json`).
+* `declarable`: host packages an app may still declare (component CLIs add
+  them). Validation installs the lockfile, links Hydra's copy over it and warns.
+* `registry`: optional component library folder (`components/…`, `hooks/…`)
+  that `apps_add_components` copies into working copies (`tools/registry.mjs`),
+  following the files' `@/components/ui/*` and `@/hooks/*` imports.
+* `css`: `panda` (extract `css()` calls) or `tailwind` (compile app stylesheets
+  that `@import "tailwindcss"`, scanning the app's source; `tools/tailwind.mjs`).
+* `appPaths`: app-relative import prefixes such as `@/` (shadcn's convention).
+* `instructions`: kit-specific agent instructions.
+
+An app records its kit in `app.json` (`"kit": "react-shadcn"`); apps without one
+predate kits and build as `solid-paper`. `buildApp`, `checkApp` (typecheck,
+tests, host packages) and the CLI all read the app's kit. To add a kit, add a
+descriptor, starter and guide under `kits/<id>/`; the worker build ships `kits/`
+and fails if a kit's guide is missing.
+
+The React kit's registry is the whole shadcn/ui library (61 components),
+generated with the official CLI (`shadcn add --all`, new-york style) and
+committed unchanged except `sonner.tsx`, which follows Hydra's `data-theme`
+instead of `next-themes`. Every package it imports is a host package. Its
+starter carries the 16 common components. The shadcn CLI also works in a working
+copy for anything else; the Tailwind build rejects the `@custom-variant dark`
+and `.dark` blocks it appends to `app.css` (`themeOverrides` in
+`tools/tailwind.mjs`), since Hydra sets the theme. To refresh the registry, run
+`shadcn add --all -y --overwrite` in a copy of the starter, copy
+`components/ui` and `hooks` into `kits/react-shadcn/registry`, reapply the
+sonner change, and update the host packages to the versions it installed.
+
+The React kit's bindings are `@hydra/app-kit/react` (`useGatewayQuery`,
+`useCommandDispatcher`, `useFunctionStream`) and `@hydra/app-kit/router`
+(`HydraRouter` over react-router's `MemoryRouter`). Its theme,
+`kits/react-shadcn/theme.css` (imported as `@hydra/app-kit/shadcn.css`),
+derives shadcn's variables from Hydra's `--ds-*` tokens and maps `dark:` to
+`data-theme`, so apps follow Hydra's theme and hue live.
 
 ## Build with an agent
 
@@ -14,9 +70,10 @@ continues automatically. Codex and Claude use this same handoff; the open-model
 adapter resumes its saved history with a new tool list. The user sees one task,
 not the intermediate handoff reply.
 
-Loading `apps` also injects two guides into the resumed provider context:
-AppKit's core guide (SolidJS, gateway usage, native editing and lifecycle tools),
-and the installed `@438d/hydb` package's `skills/hydb/SKILL.md` with all its
+Loading `apps` also injects guides into the resumed provider context:
+AppKit's core guide (app kits, gateway usage, native editing and lifecycle
+tools, with the list of kits), the guides of the kits this conversation's
+working copies use, and the installed `@438d/hydb` package's `skills/hydb/SKILL.md` with all its
 Markdown references. The HyDB text is read directly from the runtime dependency,
 with its package version identified; no copied or separately versioned guide is
 maintained. This works for Codex, Claude and the open-model adapter.
@@ -37,7 +94,8 @@ automatic restart/resume mechanism. Editing and testing do not publish changes.
 | `load_toolset` | `{name: "apps"}` | Load the normal app tool definitions. |
 | `apps_update` | `{installationId, name?, icon?}` | Rename an app, set an emoji or a local image, or clear its icon with null; preserve code and data. |
 | `apps_list` | `{}` | List installations and this conversation’s working copies. |
-| `apps_create` | `{app, name}` | Create starter source and grant native directory access. |
+| `apps_create` | `{app, name, kit?}` | Create starter source from an app kit (default `react-shadcn`) and grant native directory access. The result carries the kit's guide when the context does not have it yet. |
+| `apps_add_components` | `{workspaceId, components?, overwrite?}` | Copy components (and the library files they import) from the app's kit registry; omit `components` to list them. |
 | `apps_checkout` | `{installationId}` or `{workspaceId}` | Check out versioned source or resume a working copy. |
 | `apps_status` | `{workspaceId}` | Report changed files, base revision, and validation freshness. |
 | `apps_validate` | `{workspaceId}` | Freeze, typecheck, build, run app tests, and check fresh/upgrade startup. |
@@ -126,7 +184,8 @@ agent development workflow, tool contracts, recovery behavior, and next steps.
 Requires this repository's dependencies and Node 24.11+. From the repository root:
 
 ```sh
-node packages/app-kit/tools/cli.mjs create .local/my-app
+node packages/app-kit/tools/cli.mjs kits
+node packages/app-kit/tools/cli.mjs create [--kit solid-paper] .local/my-app
 node packages/app-kit/tools/cli.mjs build .local/my-app
 ```
 
@@ -152,10 +211,11 @@ in Settings › Modules, and can define an `uninstall` hook. See
 
 ## App authoring
 
-The starter includes editable Solid components, styles, notes and workspace
-files, built with the app UI kit.
+Each kit's starter is the same notebook (notes, a server function and workspace
+files): the `solid-paper` one with Solid and the app UI kit below, the
+`react-shadcn` one with React and shadcn/ui.
 
-* `app.json`: stable package identity, version, frontend and server entries.
+* `app.json`: stable package identity, version, kit, frontend and server entries.
 * `model.ts`: tables, named read registry and client command contracts.
 * `server.ts`: `defineApp({schema, migrations, commands, reads, readPolicies,
   assets})`. Use the exported `appPrincipal` in your policies.

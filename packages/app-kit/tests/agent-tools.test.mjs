@@ -28,7 +28,7 @@ async function fixture(t, packaged = false, options = {}) {
 }
 test('native edits remain private, validation is exact, previews are disposable, apply preserves data and card identity', async t => {
   const {call, context, apps, gateway, cards, builder, sessionId} = await fixture(t);
-  assert.equal(context.tools.length, 11); assert.ok(context.tools.every(tool => tool.inputSchema.type === 'object'), 'MCP requires object-root tool schemas'); assert.ok(!context.tools.some(t => /apps_(read|write|install)/.test(t.name)));
+  assert.equal(context.tools.length, 12); assert.ok(context.tools.every(tool => tool.inputSchema.type === 'object'), 'MCP requires object-root tool schemas'); assert.ok(!context.tools.some(t => /apps_(read|write|install)/.test(t.name)));
   const created = await call('create', {app: 'todos', name: 'Tasks'}), args = {workspaceId: created.workspaceId};
   assert.ok(created.restartRequired); assert.deepEqual(await context.workspaceFolders(), [created.directory]);
   assert.equal(context.restartRequested, true); context.acknowledgeWorkspace(); assert.equal(context.restartRequested, false);
@@ -94,6 +94,61 @@ test('bundled worker validates and applies outside the repository', async t => {
   const copy = await call('create', {app: 'portable', name: 'Portable'}), args = {workspaceId: copy.workspaceId};
   const valid = await call('validate', args); assert.ok(valid.validationId, JSON.stringify(valid));
   const applied = await call('apply', {...args, validationId: valid.validationId}); assert.equal(applied.applied, true, JSON.stringify(applied));
+  // The packaged runtime carries every kit's starter, guide and toolchain.
+  const react = await call('create', {app: 'portable-react', name: 'Portable React', kit: 'react-shadcn'}), reactArgs = {workspaceId: react.workspaceId};
+  const reactValid = await call('validate', reactArgs); assert.ok(reactValid.validationId, JSON.stringify(reactValid));
+  assert.equal((await call('apply', {...reactArgs, validationId: reactValid.validationId})).applied, true);
+});
+
+test('apps choose an app kit; the kit decides the starter, guide, imports and host packages', async t => {
+  const {call, context, builder, sessionId, gateway} = await fixture(t);
+  assert.match((await call('create', {app: 'nope', name: 'Nope', kit: 'vue-nothing'})).error, /Unknown app kit "vue-nothing".*react-shadcn, solid-paper/);
+  assert.deepEqual((await context.toolset.guides()).length, 2, 'no kit guide before a working copy uses one');
+  const created = await call('create', {app: 'react-notes', name: 'React notes', kit: 'react-shadcn'}), args = {workspaceId: created.workspaceId};
+  assert.equal(created.kit, 'react-shadcn');
+  assert.match(created.kitGuide, /^# App kit react-shadcn: React \+ shadcn\/ui/, 'the new kit’s guide arrives with the working copy');
+  assert.equal(JSON.parse(await readFile(path.join(created.directory, 'app.json'), 'utf8')).kit, 'react-shadcn');
+  assert.match(await readFile(path.join(created.directory, 'components/ui/button.tsx'), 'utf8'), /radix-ui/);
+  // A later turn loads the guides of the kits in use and does not repeat them.
+  const next = builder.context(sessionId, new AbortController().signal);
+  const guides = await next.toolset.guides();
+  assert.deepEqual(guides.map(guide => guide.source).slice(2), ['AppKit/kits/react-shadcn/guide.md']);
+  assert.match(next.toolset.instructions, /react-shadcn/);
+  const main = path.join(created.directory, 'main.tsx'), original = await readFile(main, 'utf8');
+  await writeFile(main, "import {Button} from '@hydra/app-kit/ui';\n" + original);
+  assert.match((await call('validate', args)).error, /@hydra\/app-kit\/ui/, 'another kit’s modules are not available');
+  await writeFile(main, original + '\nconst wrong: number = <div/>;');
+  assert.match((await call('validate', args)).error, /Typecheck failed/, 'React JSX is typechecked');
+  await writeFile(main, original);
+  await writeFile(path.join(created.directory, 'package.json'), JSON.stringify({private: true, type: 'module', dependencies: {react: '^19.0.0'}}));
+  assert.match((await call('validate', args)).error, /Hydra provides react\./, 'the kit’s framework is host-supplied');
+  await writeFile(path.join(created.directory, 'package.json'), JSON.stringify({private: true, type: 'module'}));
+  await writeFile(path.join(created.directory, 'utils.test.ts'), "import test from 'node:test'; import assert from 'node:assert/strict'; import {cn} from '@/lib/utils'; test('cn merges tailwind classes', () => assert.equal(cn('px-2 text-sm', 'px-4'), 'text-sm px-4'));");
+  const valid = await call('validate', args); assert.ok(valid.validationId, JSON.stringify(valid));
+  assert.equal(valid.validation.checks.tests.status, 'passed');
+  const row = {id: randomUUID(), title: 'From React', body: 'shadcn'};
+  await call('preview', {...args, validationId: valid.validationId, operation: 'dispatch', input: {command: 'saveNote', input: row}});
+  assert.deepEqual((await call('preview', {...args, validationId: valid.validationId, operation: 'call', input: {name: 'noteStats', input: {}}})).result, {notes: 1, words: 3});
+  const installed = await call('apply', {...args, validationId: valid.validationId}); assert.equal(installed.applied, true, JSON.stringify(installed));
+  assert.equal(installed.manifest.kit, 'react-shadcn');
+  assert.deepEqual(await gateway(installed.id, 'fetch', {name: 'notes'}), []);
+  const checkout = await call('checkout', {installationId: installed.id});
+  assert.equal(checkout.kit, 'react-shadcn'); assert.equal(checkout.kitGuide, undefined, 'already delivered in this context');
+  // The kit's component library: list, add with dependencies, keep edited files.
+  const listed = await call('add_components', {workspaceId: checkout.workspaceId});
+  assert.ok(listed.available.includes('sidebar') && listed.available.length >= 60);
+  const added = await call('add_components', {workspaceId: checkout.workspaceId, components: ['sidebar', 'button']});
+  assert.deepEqual(added.added.map(file => file.path).sort(), ['components/ui/sheet.tsx', 'components/ui/sidebar.tsx', 'hooks/use-mobile.ts']);
+  assert.ok(added.kept.includes('components/ui/button.tsx'));
+  // A CLI-style theme block in app.css fails validation with instructions.
+  const css = path.join(checkout.directory, 'app.css'), plain = await readFile(css, 'utf8');
+  await writeFile(css, plain + '\n.dark { --sidebar: hsl(240 5.9% 10%); }\n');
+  assert.match((await call('validate', {workspaceId: checkout.workspaceId})).error, /\.dark \{ … \} block.*delete those rules/s);
+  await writeFile(css, plain);
+  assert.ok((await call('validate', {workspaceId: checkout.workspaceId})).validationId, 'the sidebar app validates');
+  const solid = await call('create', {app: 'paper', name: 'Paper', kit: 'solid-paper'});
+  assert.equal(solid.kit, 'solid-paper'); assert.match(solid.kitGuide, /@hydra\/app-kit\/ui/);
+  assert.match((await call('add_components', {workspaceId: solid.workspaceId, components: ['button']})).error, /solid-paper kit has no component registry/);
 });
 
 test('agent sets an app image only from authorized working folders', async t => {

@@ -1,0 +1,7 @@
+/* The app's stylesheet, compiled by Tailwind CSS v4 when main.tsx imports it.
+   Classes are found by scanning the app's source files. */
+@import "tailwindcss";
+@import "tw-animate-css";
+/* shadcn/ui variables derived from Hydra's tokens: they follow Hydra's
+   light/dark theme and workspace hue. Override them in :root below if needed. */
+@import "@hydra/app-kit/shadcn.css";

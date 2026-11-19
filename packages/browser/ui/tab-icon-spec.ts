@@ -2,6 +2,7 @@ import {appIdFromUrl} from '../../app-kit/src/tabs';
 import type {AppIcon} from '../../app-kit/src/appearance';
 import {matchIntegrationTab} from '../../integrations/src/bundled';
 import {bookRoute} from '../../epub/src/model';
+import {bookmarksManagerUrl} from './bookmark-url';
 import {boardIdFromUrl} from '../../whiteboard/src/model';
 import {agentIdFromUrl} from '../../agents/src/tabs';
 import {isIconName, type IconName} from './design-system/icons';
@@ -57,6 +58,7 @@ export function tabIconSpec(url: string, context: {boardEmoji?: (id: string) => 
   if (book === 'library') return {type: 'emoji', value: '📚'};
   if (book === 'library/highlights') return {type: 'glyph', name: 'highlight'};
   if (book) return {type: 'book', id: book};
+  if (url === bookmarksManagerUrl) return {type: 'glyph', name: 'star'};
   return {type: 'glyph', name: actionIcons.agent};
 }
 

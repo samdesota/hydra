@@ -1,6 +1,7 @@
 import {folders, folderTabs, foldersQuery, folderTabsQuery} from './folder-model';
 import {favorites, favoriteRow, favoritesQuery} from './favorite-model';
 import {floatingWindows, floatingWindowsQuery, floatingSnapshotRow} from './floating-model';
+import {bookmarks, bookmarkFolders, bookmarkFolderRow, bookmarkFoldersQuery, bookmarkSnapshotRow, bookmarksQuery} from './bookmark-model';
 import {readLegacyHue} from './workspace-appearance';
 import {hydb, memoryStorage, storageMutation, type Query} from '@438d/hydb';
 import {hyapp, type GatewayClientTransport} from '@438d/hyapp';
@@ -51,6 +52,8 @@ async function materialize(snapshot: Snapshot) {
     ...snapshot.preferences.map(row => storageMutation.insert(preferences, preferenceDatabaseRow(row))),
     ...snapshot.favorites.map(row => storageMutation.insert(favorites, row)),
     ...snapshot.floatingWindows.map(row => storageMutation.insert(floatingWindows, row)),
+    ...snapshot.bookmarks.map(row => storageMutation.insert(bookmarks, row)),
+    ...snapshot.bookmarkFolders.map(row => storageMutation.insert(bookmarkFolders, row)),
   ];
   if (mutations.length) await storage.commit({expectedVersion: 0, mutations});
   const database = await hydb.database({schema, storage});
@@ -63,7 +66,7 @@ async function materialize(snapshot: Snapshot) {
 // policy-checked commands. Web Locks serialize writers across browser windows.
 // Publish only after durable commit; a failed command/write leaves the old view.
 export async function openRepository(persistence: Persistence, notify = () => {}) {
-  let current: Snapshot = await persistence.read() || {version: SNAPSHOT_VERSION, revision: 0, workspaces: [], tabs: [], preferences: [], folders: [], folderTabs: [], favorites: [], floatingWindows: []};
+  let current: Snapshot = await persistence.read() || {version: SNAPSHOT_VERSION, revision: 0, workspaces: [], tabs: [], preferences: [], folders: [], folderTabs: [], favorites: [], floatingWindows: [], bookmarks: [], bookmarkFolders: []};
   let view = await materialize(current);
   const listeners = new Set<() => void>();
   let tail: Promise<unknown> = Promise.resolve();
@@ -104,7 +107,9 @@ export async function openRepository(persistence: Persistence, notify = () => {}
           workspaces: await next.database.fetch(workspaceQuery), tabs: (await next.database.fetch(tabsQuery)).map(({pane, panePosition, customName, ...row}) => ({...row, ...(customName == null ? {} : {customName}), ...(pane == null ? {} : {pane}), ...(panePosition == null ? {} : {panePosition})})),
           folders: await next.database.fetch(foldersQuery), folderTabs: await next.database.fetch(folderTabsQuery),
           preferences: (await next.database.fetch(preferencesQuery)).map(row => preferenceSnapshotRow(row)), favorites: (await next.database.fetch(favoritesQuery)).map(row => favoriteRow.parse(row)),
-          floatingWindows: (await next.database.fetch(floatingWindowsQuery)).map(row => floatingSnapshotRow(row))};
+          floatingWindows: (await next.database.fetch(floatingWindowsQuery)).map(row => floatingSnapshotRow(row)),
+          bookmarks: (await next.database.fetch(bookmarksQuery)).map(row => bookmarkSnapshotRow(row)),
+          bookmarkFolders: (await next.database.fetch(bookmarkFoldersQuery)).map(row => bookmarkFolderRow.parse(row))};
         await persistence.write(snapshot);
         await publish(snapshot, next);
         notify();

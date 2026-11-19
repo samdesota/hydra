@@ -7,6 +7,7 @@ import {folders, folderTabs, folderRow, folderTabRow, folderInputs, positionAt, 
 import {DEFAULT_HUE, isWorkspaceEmoji, normalizeHue} from './workspace-appearance';
 import {extensionFavoriteId, favorites, favoriteRow} from './favorite-model';
 import {floatingWindows, floatingWindowRow, floatingInputs} from './floating-model';
+import {bookmarks, bookmarkFolders, bookmarkRow, bookmarkFolderRow, bookmarkInputs, inFolder, lastPosition, planBookmarkMove, planFolderMove} from './bookmark-model';
 import {readerAppearanceSchema} from '../../epub/src/model';
 
 export const workspaces = hydb.table('workspaces', {
@@ -44,7 +45,7 @@ export const preferenceSnapshotRow = (row: Record<string, unknown>) => {
 };
 /** HyDB inserts name every column; unset reader columns are null. */
 export const preferenceDatabaseRow = (row: z.infer<typeof preferenceRow>) => ({...row, readerContrast: row.readerContrast ?? null, readerFont: row.readerFont ?? null, readerFontSize: row.readerFontSize ?? null});
-export const schema = hydb.schema({workspaces, tabs, preferences, folders, folderTabs, favorites, floatingWindows});
+export const schema = hydb.schema({workspaces, tabs, preferences, folders, folderTabs, favorites, floatingWindows, bookmarks, bookmarkFolders});
 export const workspaceQuery = hydb.query(workspaces).orderBy(row => row.position.asc()).many();
 export const tabsQuery = hydb.query(tabs).orderBy(row => row.position.asc()).many();
 const legacyWorkspaceRow = z.object({id: z.uuid(), name: z.string().trim().min(1).max(100), position: z.string()});
@@ -72,12 +73,23 @@ const v6SnapshotSchema = v4SnapshotSchema.extend({version: z.literal(6),
   favorites: z.array(z.object({id: z.string(), kind: z.enum(['tab', 'extension']), position: z.string()}))});
 const v7SnapshotSchema = v4SnapshotSchema.extend({version: z.literal(7), favorites: z.array(favoriteRow)});
 // Version 8 adds floating windows (ui/floating-model.ts).
-const currentSnapshotSchema = v7SnapshotSchema.extend({version: z.literal(8), floatingWindows: z.array(floatingWindowRow)});
-export const SNAPSHOT_VERSION = 8;
+const v8SnapshotSchema = v7SnapshotSchema.extend({version: z.literal(8), floatingWindows: z.array(floatingWindowRow)});
+// Version 9 adds Hydra's own bookmarks and their folders (ui/bookmark-model.ts).
+const currentSnapshotSchema = v8SnapshotSchema.extend({version: z.literal(9), bookmarks: z.array(bookmarkRow), bookmarkFolders: z.array(bookmarkFolderRow)});
+export const SNAPSHOT_VERSION = 9;
+// Early version 9 profiles saved bookmarks before folders existed: no folder
+// table, and bookmarks without a folder or position. They keep their saved order.
+function withBookmarkFolders(value: Record<string, unknown>) {
+  const rows = Array.isArray(value.bookmarks) ? value.bookmarks as Record<string, unknown>[] : [];
+  const order = [...rows].sort((a, b) => Number(a.createdAt) - Number(b.createdAt));
+  return {...value, bookmarkFolders: value.bookmarkFolders ?? [],
+    bookmarks: rows.map(row => ({...row, folderId: row.folderId ?? null, position: row.position ?? positionAt(order.indexOf(row))}))};
+}
 export function migrateSnapshot(value: unknown, legacyHue: unknown = DEFAULT_HUE) {
   const version = (value as {version?: number})?.version;
-  if (version === 8) return currentSnapshotSchema.parse(value);
-  return {...migrateToV7(value, legacyHue), version: 8 as const, floatingWindows: []};
+  if (version === 9) return currentSnapshotSchema.parse(withBookmarkFolders(value as Record<string, unknown>));
+  const v8 = version === 8 ? v8SnapshotSchema.parse(value) : {...migrateToV7(value, legacyHue), version: 8 as const, floatingWindows: []};
+  return {...v8, version: 9 as const, bookmarks: [], bookmarkFolders: []};
 }
 function migrateToV7(value: unknown, legacyHue: unknown) {
   const version = (value as {version?: number})?.version;
@@ -99,20 +111,21 @@ function migrateToV7(value: unknown, legacyHue: unknown) {
     ...row, emoji: '', hue: normalizeHue(legacyHue),
   }))};
 }
-export const snapshotSchema = z.union([currentSnapshotSchema, z.union([v7SnapshotSchema, v6SnapshotSchema, v5SnapshotSchema, v4SnapshotSchema, v3SnapshotSchema, legacySnapshots]).transform(value => migrateSnapshot(value))]);
+export const snapshotSchema = z.union([currentSnapshotSchema, z.union([v8SnapshotSchema, v7SnapshotSchema, v6SnapshotSchema, v5SnapshotSchema, v4SnapshotSchema, v3SnapshotSchema, legacySnapshots]).transform(value => migrateSnapshot(value))]);
 export type Workspace = z.infer<typeof workspaceRow>;
 export type SavedTab = z.infer<typeof tabRow>;
 export type Snapshot = z.infer<typeof snapshotSchema>;
 // This is the trusted, local profile boundary. A remote transport will need
 // authenticated principals and ownership policies before it can be exposed.
 export const principal = z.object({scope: z.literal('profile')});
-export const readPolicies = [hydb.readPolicy(principal).allowAll(workspaces), hydb.readPolicy(principal).allowAll(tabs), hydb.readPolicy(principal).allowAll(preferences), hydb.readPolicy(principal).allowAll(folders), hydb.readPolicy(principal).allowAll(folderTabs), hydb.readPolicy(principal).allowAll(favorites), hydb.readPolicy(principal).allowAll(floatingWindows)];
+export const readPolicies = [hydb.readPolicy(principal).allowAll(workspaces), hydb.readPolicy(principal).allowAll(tabs), hydb.readPolicy(principal).allowAll(preferences), hydb.readPolicy(principal).allowAll(folders), hydb.readPolicy(principal).allowAll(folderTabs), hydb.readPolicy(principal).allowAll(favorites), hydb.readPolicy(principal).allowAll(floatingWindows), hydb.readPolicy(principal).allowAll(bookmarks), hydb.readPolicy(principal).allowAll(bookmarkFolders)];
 const writes = hydb.writePolicy(principal);
-const factory = hyapp.commandFactory({principal, defaultPolicy: [writes.allowAll(workspaces), writes.allowAll(tabs), writes.allowAll(preferences), writes.allowAll(folders), writes.allowAll(folderTabs), writes.allowAll(favorites), writes.allowAll(floatingWindows)]});
+const factory = hyapp.commandFactory({principal, defaultPolicy: [writes.allowAll(workspaces), writes.allowAll(tabs), writes.allowAll(preferences), writes.allowAll(folders), writes.allowAll(folderTabs), writes.allowAll(favorites), writes.allowAll(floatingWindows), writes.allowAll(bookmarks), writes.allowAll(bookmarkFolders)]});
 const clientFactory = createClientCommandFactory();
 const inputs = {
   ...folderInputs,
   ...floatingInputs,
+  ...bookmarkInputs,
   moveItems: moveIntentInput,
   placeTab: tabPlacementInput,
   setSidebarWidth: sidebarWidthInput,
@@ -349,6 +362,43 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
   removeFloatingWindows: factory.define({input: inputs.removeFloatingWindows, async server({transaction}, ids) {
     for (const key of ids) if (await transaction.get(floatingWindows, [key])) await transaction.delete(floatingWindows, [key]);
   }}),
+  addBookmark: factory.define({input: inputs.addBookmark, async server({transaction}, {url, title, folderId = null}) {
+    // Re-bookmarking a page keeps its original date and place, and refreshes its title.
+    if (await transaction.get(bookmarks, [url])) {await transaction.update(bookmarks, [url], {title}); return;}
+    if (folderId && !snapshot.bookmarkFolders.some(row => row.id === folderId)) throw new Error('This bookmark folder was removed');
+    await transaction.insert(bookmarks, {url, title, createdAt: Date.now(), folderId, position: lastPosition(inFolder(snapshot.bookmarks, folderId))});
+  }}),
+  updateBookmark: factory.define({input: inputs.updateBookmark, async server({transaction}, {url, title, newUrl}) {
+    const existing = snapshot.bookmarks.find(row => row.url === url);
+    if (!existing) throw new Error('This bookmark was removed');
+    if (newUrl === url) {await transaction.update(bookmarks, [url], {title}); return;}
+    if (snapshot.bookmarks.some(row => row.url === newUrl)) throw new Error('That address is already bookmarked');
+    await transaction.delete(bookmarks, [url]);
+    await transaction.insert(bookmarks, {...existing, url: newUrl, title});
+  }}),
+  removeBookmark: factory.define({input: inputs.removeBookmark, async server({transaction}, {url}) {
+    if (await transaction.get(bookmarks, [url])) await transaction.delete(bookmarks, [url]);
+  }}),
+  moveBookmarks: factory.define({input: inputs.moveBookmarks, async server({transaction}, move) {
+    if (move.folderId && !snapshot.bookmarkFolders.some(row => row.id === move.folderId)) throw new Error('This bookmark folder was removed');
+    for (const row of planBookmarkMove(snapshot.bookmarks, move)) await transaction.update(bookmarks, [row.url], {folderId: row.folderId, position: row.position});
+  }}),
+  createBookmarkFolder: factory.define({input: inputs.createBookmarkFolder, async server({transaction}, {id, name}) {
+    await transaction.insert(bookmarkFolders, {id, name, position: lastPosition(snapshot.bookmarkFolders)});
+  }}),
+  renameBookmarkFolder: factory.define({input: inputs.renameBookmarkFolder, async server({transaction}, {id, name}) {
+    if (!await transaction.get(bookmarkFolders, [id])) throw new Error('This bookmark folder was removed');
+    await transaction.update(bookmarkFolders, [id], {name});
+  }}),
+  moveBookmarkFolder: factory.define({input: inputs.moveBookmarkFolder, async server({transaction}, {id, beforeId}) {
+    for (const row of planFolderMove(snapshot.bookmarkFolders, id, beforeId)) await transaction.update(bookmarkFolders, [row.id], {position: row.position});
+  }}),
+  removeBookmarkFolder: factory.define({input: inputs.removeBookmarkFolder, async server({transaction}, {id}) {
+    // A removed folder's bookmarks are kept: they move to the end of the top level.
+    const urls = inFolder(snapshot.bookmarks, id).map(row => row.url);
+    if (urls.length) for (const row of planBookmarkMove(snapshot.bookmarks, {urls, folderId: null, beforeUrl: null})) await transaction.update(bookmarks, [row.url], {folderId: row.folderId, position: row.position});
+    if (await transaction.get(bookmarkFolders, [id])) await transaction.delete(bookmarkFolders, [id]);
+  }}),
   removeTabs: factory.define({input: inputs.removeTabs, async server({transaction}, ids) {
     // Windows pinned to a closed tab close with it.
     for (const row of snapshot.floatingWindows.filter(row => row.pinnedTabId && ids.includes(row.pinnedTabId))) {
@@ -388,6 +438,14 @@ export const clientCommands = hyapp.commandRegistry({
   putFloatingWindow: clientFactory.define({contract: createCommandContract({input: inputs.putFloatingWindow})}),
   patchFloatingWindow: clientFactory.define({contract: createCommandContract({input: inputs.patchFloatingWindow})}),
   removeFloatingWindows: clientFactory.define({contract: createCommandContract({input: inputs.removeFloatingWindows})}),
+  addBookmark: clientFactory.define({contract: createCommandContract({input: inputs.addBookmark})}),
+  removeBookmark: clientFactory.define({contract: createCommandContract({input: inputs.removeBookmark})}),
+  updateBookmark: clientFactory.define({contract: createCommandContract({input: inputs.updateBookmark})}),
+  moveBookmarks: clientFactory.define({contract: createCommandContract({input: inputs.moveBookmarks})}),
+  createBookmarkFolder: clientFactory.define({contract: createCommandContract({input: inputs.createBookmarkFolder})}),
+  renameBookmarkFolder: clientFactory.define({contract: createCommandContract({input: inputs.renameBookmarkFolder})}),
+  moveBookmarkFolder: clientFactory.define({contract: createCommandContract({input: inputs.moveBookmarkFolder})}),
+  removeBookmarkFolder: clientFactory.define({contract: createCommandContract({input: inputs.removeBookmarkFolder})}),
 });
 export const nextPosition = (rows: {position: string}[]) =>
   String(Math.max(0, ...rows.map(row => Number(row.position))) + 1024).padStart(16, '0');

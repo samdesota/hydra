@@ -1,6 +1,7 @@
 import {createIntegrationRegistry, defineIntegration, integrationCardKind, parseIntegrationCard, type IntegrationCardDefinition, type IntegrationLauncherProvider, type IntegrationManifest} from './registry.ts';
 import {epubManifest, bookRoute, bookUrl, highlightCardSchema, highlightCardSize, highlightsUrl, libraryUrl, passageCardSize, passageSchema} from '../../epub/src/model.ts';
 import {listBooks} from '../../epub/src/storage.ts';
+import {bookmarksManagerUrl} from '../../browser/ui/bookmark-url.ts';
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 export type BundledIntegration = {
   manifest: IntegrationManifest;
@@ -29,6 +30,13 @@ export const bundledIntegrations = createIntegrationRegistry<BundledIntegration>
       default: {version: 1, validate: (data: unknown) => passageSchema.parse(data), ...passageCardSize},
       highlight: {version: 1, validate: (data: unknown) => highlightCardSchema.parse(data), ...highlightCardSize},
     }},
+  {manifest: defineIntegration({id: 'hydra.bookmarks', version: '1.0.0', apiVersion: 1, name: 'Bookmarks', capabilities: ['Bookmark manager tab']}),
+    tab: {match: (url: string) => url === bookmarksManagerUrl ? 'manager' : undefined},
+    launcher: {search(query) {
+      const value = query.trim().toLowerCase();
+      return value && 'bookmarks manage bookmarks folders'.includes(value)
+        ? [{id: 'manager', url: bookmarksManagerUrl, title: 'Bookmarks', detail: 'Organize bookmarks and folders'}] : [];
+    }}},
 ]);
 export function matchIntegrationTab(url: string) {
   for (const integration of bundledIntegrations.all()) {const route = integration.tab?.match(url); if (route) return {integration, route};}

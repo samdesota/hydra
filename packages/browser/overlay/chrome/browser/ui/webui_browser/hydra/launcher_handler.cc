@@ -6,15 +6,9 @@
 #include "base/memory/weak_ptr.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/cancelable_task_tracker.h"
-#include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
-#include "components/bookmarks/browser/bookmark_model.h"
-#include "components/bookmarks/browser/bookmark_node.h"
-#include "components/bookmarks/browser/bookmark_utils.h"
-#include "components/bookmarks/browser/titled_url_match.h"
-#include "components/bookmarks/browser/titled_url_node.h"
 #include "components/history/core/browser/history_service.h"
 #include "components/history/core/browser/history_types.h"
 #include "components/keyed_service/core/service_access_type.h"
@@ -52,21 +46,8 @@ class LauncherHandler final : public content::WebUIMessageHandler {
       return;
     }
     const auto query = base::UTF8ToUTF16(args[1].GetString());
+    // Bookmarks live in the shell's profile database, not Chromium's model.
     base::ListValue rows;
-    auto* bookmarks = BookmarkModelFactory::GetForBrowserContext(profile_);
-    if (bookmarks && bookmarks->loaded()) {
-      if (query.empty()) {
-        std::vector<const bookmarks::BookmarkNode*> nodes;
-        bookmarks::GetMostRecentlyAddedEntries(bookmarks, 5, &nodes);
-        for (const auto* node : nodes) Append(rows, "bookmark", node->GetTitle(), node->url());
-      } else {
-        for (const auto& match : bookmarks->GetBookmarksMatching(
-                 query, 5, query_parser::MatchingAlgorithm::ALWAYS_PREFIX_SEARCH)) {
-          Append(rows, "bookmark", match.node->GetTitledUrlNodeTitle(),
-                 match.node->GetTitledUrlNodeUrl());
-        }
-      }
-    }
     base::ListValue search;
     auto* engine = TemplateURLServiceFactory::GetForProfile(profile_);
     if (!query.empty() && engine && engine->GetDefaultSearchProvider()) {

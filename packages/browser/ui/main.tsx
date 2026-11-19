@@ -18,6 +18,8 @@ import type {CardContribution} from '../../whiteboard/src/editor';
 import {boardRpc} from '../../whiteboard/src/bridge';
 import type {Installed} from './apps-panel';
 import {AppsPanel} from './apps-panel';
+import {BookmarksPage} from './bookmarks-page';
+import {bookmarksManagerUrl} from './bookmark-url';
 import {SettingsPanel} from './settings-panel';
 import {prepareStartupTheme, syncStartupTheme} from './startup-theme';
 import {createItemDrag} from './item-drag';
@@ -66,6 +68,8 @@ import {installTooltips} from './tooltip';
 import {createShortcutRegistry} from './shortcuts';
 import {createSidebarCollapse} from './sidebar-collapse';
 import {favoriteExtensionId, favoritesQuery} from './favorite-model';
+import {bookmarkFoldersQuery, bookmarkSuggestions, bookmarksQuery} from './bookmark-model';
+import type {BookmarkControls} from './bookmark-popover';
 import {SidebarResizer} from './sidebar-resizer';
 import {PaneResizer} from './pane-resizer';
 import {paneFractions, paneOffsets} from './pane-sizes';
@@ -217,10 +221,13 @@ async function start() {
   // It sits inside #hydra-shell so parked views inherit the same styles.
   const parkedViews = document.createElement('div');
   parkedViews.className = 'kept-views-parking'; parkedViews.setAttribute('aria-hidden', 'true');
-  const searchAddresses = (query: string) => {
+  // Hydra's own bookmarks (ui/bookmark-model.ts) lead; native search adds history
+  // and the web search row. Chromium bookmarks are not used, even from older builds.
+  const searchAddresses = async (query: string) => {
     if (!loadTimeData.valueExists('hydraLauncherSearch') || !loadTimeData.getBoolean('hydraLauncherSearch'))
-      return Promise.reject(new Error('Rebuild Hydra to enable bookmark, history, and web search.'));
-    return sendWithPromise('hydraLauncherSearch', query) as Promise<Suggestion[]>;
+      throw new Error('Rebuild Hydra to enable bookmark, history, and web search.');
+    const native = await (sendWithPromise('hydraLauncherSearch', query) as Promise<Suggestion[]>);
+    return [...bookmarkSuggestions(repository.snapshot().bookmarks, query), ...native.filter(row => row.kind !== 'bookmark')];
   };
   const act = (action: () => unknown) => { setError(''); Promise.resolve().then(action).catch(report); };
   // Reveal the shell once the sidebar has its data, so rows like the divider and New tab don't shift after startup.
@@ -414,6 +421,12 @@ async function start() {
       };
       return {contrast: pick('contrast', row?.readerContrast), font: pick('font', row?.readerFont), size: pick('size', row?.readerFontSize)};
     }, defaultReaderAppearance, {equals: (a, b) => a.contrast === b.contrast && a.font === b.font && a.size === b.size});
+    const bookmarkRows = createGatewayQuery(repository.client, bookmarksQuery), bookmarkFolderRows = createGatewayQuery(repository.client, bookmarkFoldersQuery);
+    // The bookmark manager is a single tab: reuse an open one.
+    const openBookmarks = () => act(async () => {
+      const existing = repository.snapshot().tabs.find(tab => tab.url === bookmarksManagerUrl && tab.workspaceId === selection().workspaceId);
+      if (existing) await controller.selectTab(existing.id); else await controller.createTab(bookmarksManagerUrl, 'Bookmarks');
+    });
     const makeIntegrationViews = (source: () => string, replace?: (url: string, title: string) => unknown) => createIntegrationViews({
       agentRequest: agentApi, readerAppearance, setReaderAppearance: value => act(() => repository.client.dispatch('setReaderAppearance', value)),
       replace: (url, title) => act(() => replace ? replace(url, title) : controller.replaceInternalUrl(source(), url, title)),
@@ -422,6 +435,8 @@ async function start() {
         if (existing) await controller.selectTab(existing.id); else await controller.createTab(url, title, source());
       }),
       host: integrationHost,
+      bookmarks: () => <BookmarksPage bookmarks={bookmarkRows.data() || []} folders={bookmarkFolderRows.data() || []} dispatch={repository.client.dispatch}
+        open={(url, title) => controller.createTab(url, title || 'New tab', source())}/>,
       whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor cardDrag={cardDrag} contributions={cardContributions} manageApp={manageApp} appIcon={url => <TabIcon url={url}/>} chooseApp={() => {setManageAppId(''); setAppsOpen(true);}} app={props => keptApp(appCardKey(props.cardId, props.url), {id: appIdFromUrl(props.url)!, get route() {return parseAppUrl(props.url)?.route;}, onName: props.onName,
         onRoute: route => props.onNavigate(appUrl(appIdFromUrl(props.url)!, route)), openLink: url => act(() => controller.createTab(url, 'New tab', source()))})} checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={id} repository={whiteboards} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
         ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <WhiteboardBrowser bare card={() => ({id: card.id, content: agentTabUrl(card.sessionId!, {boardId, cardId: card.id})}) as never} active={() => true} onNavigate={() => {}}
@@ -432,6 +447,11 @@ async function start() {
     // Global shortcuts work from pages and apps too (ui/shortcuts.ts).
     for (const definition of [
       {id: 'new-tab', keys: 'Meta+KeyT', label: 'New tab', focusShell: true, run: () => openNewTab()},
+      {id: 'bookmarks', keys: 'Meta+Alt+KeyB', label: 'Bookmarks', focusShell: true, run: openBookmarks},
+      {id: 'bookmark-page', keys: 'Meta+KeyD', label: 'Bookmark this page', focusShell: true, run: () => {
+        const tabId = selection().selectedId;
+        if (tabId) setBookmarkRequest(previous => ({tabId, n: (previous?.n ?? 0) + 1}));
+      }},
       {id: 'new-subtab', keys: 'Meta+Alt+KeyT', label: 'New subtab', focusShell: true, run: () => openNewTab(selection().selectedId || null)},
       // A floating window pinned to the focused tab.
       {id: 'new-floating-window', keys: 'Meta+Alt+KeyF', label: 'New floating window', focusShell: true, run: openFloatingLauncher},
@@ -450,6 +470,21 @@ async function start() {
     const extensionMenu = createExtensionMenu(extensions);
     onMount(() => installTooltips(app.shadowRoot));
     const favoriteRows = createGatewayQuery(repository.client, favoritesQuery);
+    // The star's store. Lookups fall back to the repository snapshot, which is
+    // current as soon as a command commits, before the query re-renders.
+    const bookmark: BookmarkControls = {
+      find: url => bookmarkRows.data()?.find(row => row.url === url) ?? repository.snapshot().bookmarks.find(row => row.url === url),
+      folders: () => bookmarkFolderRows.data() || [],
+      add: (url, title) => repository.client.dispatch('addBookmark', {url, title: title.slice(0, 500)}),
+      remove: url => repository.client.dispatch('removeBookmark', {url}),
+      async save(row, edit) {
+        let folderId = edit.folderId;
+        if (edit.newFolder) {folderId = crypto.randomUUID(); await repository.client.dispatch('createBookmarkFolder', {id: folderId, name: edit.newFolder});}
+        if (edit.title !== row.title || edit.url !== row.url) await repository.client.dispatch('updateBookmark', {url: row.url, title: edit.title, newUrl: edit.url});
+        if (folderId !== (row.folderId ?? null)) await repository.client.dispatch('moveBookmarks', {urls: [edit.url], folderId, beforeUrl: null});
+      },
+    };
+    const [bookmarkRequest, setBookmarkRequest] = createSignal<{tabId: string; n: number}>();
     createEffect(() => {if (workspaces.data() && tabs.data() && folders.data() && memberships.data() && favoriteRows.data()) markSidebarLoaded();});
     // Sidebar filter: matches tab titles and addresses, and folder names.
     const [searching, setSearching] = createSignal(false);
@@ -669,7 +704,7 @@ async function start() {
             pane={id} parentId={activeParent()!.id} focused={panes().find(pane => pane.id === id)?.tabs.some(tab => tab.id === selection().selectedId)}
             tabs={panes().find(pane => pane.id === id)?.tabs || []} selectedId={paneSelected(id)} title={displayTabTitle}
             split={(tabId, direction) => act(() => controller.splitTab(tabId, direction))} select={tabId => act(() => controller.selectTab(tabId))} close={tabId => act(() => controller.closeTab(tabId))} create={() => openNewTab(paneSelected(id), true)}/></Show>
-          <Show when={selection().native.find(tab => tab.local && tab.id === paneSelected(id) && hasNavigationBar(tab))}>{tab => <NavigationBar search={searchAddresses} api={api.tabs} report={report} run={act} tab={tab()} focus={() => {if (selection().selectedId !== tab().id) act(() => controller.selectTab(tab().id));}}
+          <Show when={selection().native.find(tab => tab.local && tab.id === paneSelected(id) && hasNavigationBar(tab))}>{tab => <NavigationBar search={searchAddresses} bookmark={bookmark} bookmarkRequest={bookmarkRequest()} api={api.tabs} report={report} run={act} tab={tab()} focus={() => {if (selection().selectedId !== tab().id) act(() => controller.selectTab(tab().id));}}
             control={browserControl.get(tab().id) && <AgentControlPill control={browserControl.get(tab().id)!} stop={() => act(() => browserControl.release(tab().id))}/>}/>}</Show>
         </div>}</For>
       </div>
@@ -702,7 +737,7 @@ async function start() {
         <IconButton class="sidebar-search-trigger" classList={{active: searching()}} variant="ghost" size="sm" icon="search" label="Filter tabs" aria-expanded={searching()} onClick={openSearch}/>
         <SidebarMenu drag={drag} extensions={extensions} favoriteIds={favoriteExtensions()}
           favorite={id => act(() => favoriteAware({kind: 'favorite', id, workspaceId: selection().workspaceId, extension: true, beforeId: null}))} extensionMenu={extensionMenu}
-          open={url => act(() => controller.createTab(url, 'New tab'))} settings={() => setSettingsOpen(true)}/>
+          open={url => act(() => controller.createTab(url, 'New tab'))} settings={() => setSettingsOpen(true)} bookmarks={openBookmarks}/>
       </div>
       <aside ref={sidebarElement} id="hydra-sidebar" class="sidebar" aria-label="Workspace tabs" style={{'--swipe-out': swipe.state() ? String(1 - swipe.state()!.progress) : undefined}}>
         {/* The filter bar sits under the title bar row until it is cleared or blurred while empty. */}

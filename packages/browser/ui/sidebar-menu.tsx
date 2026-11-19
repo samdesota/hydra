@@ -10,7 +10,7 @@ import {Icon, IconButton} from './design-system';
 // Settings. Extensions drag from here into Favorites.
 export function SidebarMenu(props: {
   drag: ItemDrag; extensions: ExtensionHost; favoriteIds: Set<string>;
-  favorite: (id: string) => void; open: (url: string) => void; settings: () => void;
+  favorite: (id: string) => void; open: (url: string) => void; settings: () => void; bookmarks: () => void;
   extensionMenu: ExtensionMenu;
 }) {
   let menu!: HTMLDivElement, trigger!: HTMLButtonElement;
@@ -43,6 +43,7 @@ export function SidebarMenu(props: {
       </Show>
       <hr class="ds-divider"/>
       <button type="button" role="menuitem" onClick={() => close(() => props.open('chrome://extensions/'))}><Icon name="puzzle" size={15}/>Manage extensions</button>
+      <button type="button" role="menuitem" aria-haspopup="dialog" onClick={() => close(props.bookmarks)}><Icon name="star" size={15}/>Bookmarks</button>
       <button type="button" role="menuitem" onClick={() => close(() => props.open('chrome://history/'))}><Icon name="history" size={15}/>History</button>
       <button type="button" role="menuitem" onClick={() => close(() => props.open('chrome://downloads/'))}><Icon name="download" size={15}/>Downloads</button>
       <button type="button" role="menuitem" class="settings-trigger" aria-haspopup="dialog" onClick={() => close(props.settings)}><Icon name="settings" size={15}/>Settings</button>

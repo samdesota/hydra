@@ -68,9 +68,10 @@ class Handler final : public content::WebUIMessageHandler {
         .Then(base::BindOnce(&Handler::Resolve, weak_factory_.GetWeakPtr(),
                              args[0].Clone()));
   }
-  // Pages follow only the shell's published theme, not app or layout events.
+  // Pages receive only events addressed to them (`{"agentPage…": …}`, see
+  // agents/server/agent-page.mjs), not app or layout events.
   void Event(const std::string& event) {
-    if (IsJavascriptAllowed() && event.starts_with("{\"agentPageTheme\":"))
+    if (IsJavascriptAllowed() && event.starts_with("{\"agentPage"))
       FireWebUIListener("hydra-agent-page-event", base::Value(event));
   }
   void Resolve(base::Value callback, std::string response) {

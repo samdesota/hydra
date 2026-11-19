@@ -2,7 +2,7 @@ import {render} from 'solid-js/web';
 // @ts-ignore Chromium-provided bridge
 import {sendWithPromise, addWebUiListener} from 'chrome://resources/js/cr.js';
 import {AgentView} from '../../agents/src/main';
-import {api, browserAgentTransport, configureAgentTransport} from '../../agents/src/client';
+import {api, browserAgentTransport, configureAgentEventWake, configureAgentTransport} from '../../agents/src/client';
 import {AGENT_PAGE_TITLE, parseAgentPageUrl} from '../../agents/src/tabs';
 import {DEFAULT_HUE} from './workspace-appearance';
 
@@ -37,9 +37,28 @@ function start() {
   document.title = AGENT_PAGE_TITLE;
   applyTheme(null);
   configureAgentTransport(browserAgentTransport(message => sendWithPromise('hydraAgentRequest', message), true));
-  addWebUiListener('hydra-agent-page-event', (json: string) => {
-    try {const event = JSON.parse(json); if (event.agentPageTheme) applyTheme(event.agentPageTheme);} catch {}
+  // Session event notices replace polling once a ping echo proves this
+  // browser delivers worker events to pages.
+  const listeners = new Map<string, Set<() => void>>();
+  let live = false;
+  const ping = crypto.randomUUID();
+  configureAgentEventWake({
+    live: () => live,
+    subscribe(id, listener) {
+      const set = listeners.get(id) ?? new Set();
+      listeners.set(id, set.add(listener));
+      return () => {set.delete(listener); if (!set.size) listeners.delete(id);};
+    },
   });
+  addWebUiListener('hydra-agent-page-event', (json: string) => {
+    try {
+      const event = JSON.parse(json);
+      if (event.agentPageTheme) applyTheme(event.agentPageTheme);
+      if (event.agentPagePing === ping) live = true;
+      if (event.agentPageEvents) for (const listener of listeners.get(event.agentPageEvents.sessionId) ?? []) listener();
+    } catch {}
+  });
+  void api('/agent-page/ping', {ticket: ping}).catch(() => {});
   void api<PageTheme | null>('/agent-page/theme').then(applyTheme, () => {});
   const mount = document.createElement('div');
   mount.className = 'agent-host';

@@ -8,17 +8,34 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   if (!transport) throw new Error('The browser agent worker is unavailable.');
   return transport.request<T>(path, body);
 }
+// Pushed "session has new events" notices. Until `live()` confirms delivery,
+// watch keeps its short poll so older browsers still stream.
+export interface AgentEventWake {
+  subscribe(id: string, listener: () => void): () => void;
+  live(): boolean;
+}
+let wake: AgentEventWake | undefined;
+export function configureAgentEventWake(value: AgentEventWake) {wake = value;}
+const POLL_MS = 150, SAFETY_MS = 15_000;
 export async function watch(id: string, after: number, signal: AbortSignal, receive: (event: AgentEvent) => void) {
-  while (!signal.aborted) {
-    const events = await api<AgentEvent[]>(`/sessions/${id}/events?after=${after}`);
-    if (signal.aborted) return;
-    for (const event of events) {receive(event); after = event.sequence;}
-    if (events.length < 100) await new Promise<void>(resolve => {
-      const done = () => {clearTimeout(timer); signal.removeEventListener('abort', done); resolve();};
-      const timer = setTimeout(done, 150); signal.addEventListener('abort', done, {once: true});
-      if (signal.aborted) done();
-    });
-  }
+  // A notice that lands while a read is in flight still triggers the next read.
+  let pending = false, notify: (() => void) | undefined;
+  const unsubscribe = wake?.subscribe(id, () => {pending = true; notify?.();});
+  try {
+    while (!signal.aborted) {
+      pending = false;
+      const events = await api<AgentEvent[]>(`/sessions/${id}/events?after=${after}`);
+      if (signal.aborted) return;
+      for (const event of events) {receive(event); after = event.sequence;}
+      if (events.length === 100 || pending) continue;
+      await new Promise<void>(resolve => {
+        const done = () => {clearTimeout(timer); notify = undefined; signal.removeEventListener('abort', done); resolve();};
+        const timer = setTimeout(done, wake?.live() ? SAFETY_MS : POLL_MS);
+        notify = done; signal.addEventListener('abort', done, {once: true});
+        if (signal.aborted) done();
+      });
+    }
+  } finally {unsubscribe?.();}
 }
 export function browserAgentTransport(send: (message: string) => Promise<string>, supported: boolean): AgentTransport {
   return {async request<T>(path: string, body?: unknown) {

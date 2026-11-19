@@ -392,3 +392,58 @@ test('clipboard transfers images, Markdown assets, widgets and web panes in one 
   await assert.rejects(reopened.pasteSelection(target.id, copied, {x: 0, y: 0}), /File not found/);
   assert.deepEqual(reopened.get(target.id), before, 'failed asset transfer leaves no partial selection');
 });
+
+// Holds whiteboard responses after the backend has handled them, so tests can
+// order a sync and a command the way a busy agent worker does.
+async function gatedFixture(t: any) {
+  const directory = await mkdtemp('/tmp/hydra-whiteboard-gated-');
+  const store = await openBoardStore(directory);
+  const bridge = createBoardBridge(value => store.request(value));
+  const source = snapshot(), types = new Map<string, string>();
+  const gates: {type: string; open: Promise<void>}[] = [];
+  const transport: BoardTransport = {async request<T>(path: string, body?: unknown) {
+    const {id, data} = (body || {}) as {id?: string; data?: string};
+    if (path.endsWith('/upload') && id && data && !types.has(id)) types.set(id, /"type":"(\w+)"/.exec(data)?.[1] ?? '');
+    const result = await bridge({path, body}) as T;
+    if (path.endsWith('/call') && id) {
+      const gate = gates.find(gate => gate.type === types.get(id));
+      if (gate) {gates.splice(gates.indexOf(gate), 1); await gate.open;}
+    }
+    return result;
+  }};
+  const repo = await openRepository(transport, legacy(source), 0);
+  t.after(async () => {await repo.close(); await store.close(); await rm(directory, {recursive: true, force: true});});
+  const hold = (type: string) => {let release!: () => void; gates.push({type, open: new Promise<void>(resolve => {release = resolve;})}); return release;};
+  return {repo, board: source.boards[0], hold};
+}
+
+test('an edit publishes its optimistic layer while a sync request is still in flight', async t => {
+  const {repo, board, hold} = await gatedFixture(t);
+  const id = board.cards[0].id, release = hold('sync');
+  const refreshing = repo.refresh();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  let seen: number | undefined;
+  const unsubscribe = repo.subscribe(() => {seen ??= repo.get(board.id)!.cards[0].x;});
+  const moving = repo.change({type: 'moveCards', id: board.id, cardIds: [id], dx: 25, dy: 0});
+  try {
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(seen, 35, 'the move is visible before the held sync answers');
+  } finally {release(); await Promise.all([refreshing, moving]); unsubscribe();}
+  assert.equal(repo.get(board.id)!.cards[0].x, 35);
+});
+
+test('a sync that already includes an unacknowledged move does not apply it twice', async t => {
+  const {repo, board, hold} = await gatedFixture(t);
+  const id = board.cards[0].id, positions: number[] = [];
+  const unsubscribe = repo.subscribe(() => positions.push(repo.get(board.id)!.cards[0].x));
+  // The command commits on the backend, but its acknowledgement is held while a
+  // poll's sync, which already contains the move, is applied.
+  const release = hold('dispatch');
+  const moving = repo.change({type: 'moveCards', id: board.id, cardIds: [id], dx: 25, dy: 0});
+  await new Promise(resolve => setTimeout(resolve, 20));
+  release();
+  await Promise.all([moving, repo.refresh()]);
+  unsubscribe();
+  assert.ok(positions.length > 0);
+  assert.deepEqual([...new Set(positions)], [35], `card positions seen: ${positions}`);
+});

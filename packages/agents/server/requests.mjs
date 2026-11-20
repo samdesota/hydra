@@ -35,6 +35,8 @@ export function createRequests(store, service, epubLibrary, modelSettings = crea
     if (parts[0] === 'accounts' && service.connectors) return service.connectors.request(parts.slice(1), body);
     if (parts[0] === 'epubs' && epubLibrary) return epubLibrary.request(parts.slice(1), body, url);
     if (url.pathname === '/providers' && body === undefined) return discoverProviders();
+    // Conversation pages may only reach /providers routes, so the agent model preference lives here too.
+    if (url.pathname === '/providers/preference' && body === undefined) return (await modelSettings.get()).agents;
     if (url.pathname === '/config' && body === undefined) return {hostId: 'local', providers: Object.entries(service.adapters).map(([id, adapter]) => ({id, capabilities: adapter.capabilities}))};
     if (url.pathname === '/folders' && body === undefined) {
       const folder = await realpath(url.searchParams.get('path') || homedir());

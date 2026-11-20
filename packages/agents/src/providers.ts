@@ -17,5 +17,6 @@ export async function fetchProviders(): Promise<Provider[]> {
   return providers;
 }
 export async function fetchAgentModelPreference(): Promise<AgentModelPreference> {
-  return (await api<{agents: AgentModelPreference}>('/model-settings')).agents;
+  // Conversation pages cannot reach /model-settings (packages/browser/overlay/.../hydra/agent_page.cc).
+  return api<AgentModelPreference>('/providers/preference');
 }

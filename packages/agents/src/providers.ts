@@ -1,6 +1,6 @@
 import {api} from './client';
 import type {AgentModelPreference, Provider} from './model-choice';
-export {defaultModel, modelKey, preferredModel, type AgentModel, type AgentModelPreference, type Provider} from './model-choice';
+export {defaultModel, modelKey, preferredEffort, preferredModel, type AgentDefault, type AgentModel, type AgentModelPreference, type Provider} from './model-choice';
 const key = 'hydra.agents.providers';
 
 // Discovering providers can take seconds, so composers show the last known

@@ -11,7 +11,7 @@ import path from 'node:path';
 import {EventEmitter} from 'node:events';
 import {z} from 'zod';
 import {hydb} from '@438d/hydb';
-import {sessions, turns, work, events, sessionBoards, sessionApprovals, turnAttachments, MAX_ATTACHMENTS} from './store.mjs';
+import {sessions, turns, work, events, sessionBoards, sessionApprovals, sessionEfforts, turnAttachments, MAX_ATTACHMENTS} from './store.mjs';
 import {fallbackTitle} from './titles.mjs';
 // Images go to the model as image input; every attachment is also readable as a local file.
 import {imageTypes} from '../adapters/attachments.mjs';
@@ -19,6 +19,9 @@ import {imageTypes} from '../adapters/attachments.mjs';
 // Codex uses its separate reviewer; Claude uses Claude Code's auto permission mode.
 const autoReviewProviders = ['codex', 'anthropic'];
 const modelInput = z.object({model: z.string().trim().min(1).max(200)}).strict();
+// Effort names come from the provider's catalog (low, high, xhigh…); empty uses the model's default.
+const effort = z.string().trim().max(40).regex(/^[a-z0-9_-]*$/);
+const effortInput = z.object({effort}).strict();
 const reviewerInput = z.object({approvalsReviewer: z.enum(['user', 'auto_review'])}).strict();
 const attachmentInput = z.object({id: z.uuid(), name: z.string().trim().min(1).max(300), mimeType: z.string().max(200).regex(/^[\w.+-]+\/[\w.+-]+$/).or(z.literal('')),
   // Informational; the stored size is measured from the uploaded file.
@@ -42,7 +45,7 @@ export async function agentsFallback(folder) {
   return text ? `\n\nInstructions from ${path.join(folder, 'AGENTS.md')}:\n${text.slice(0, 32000)}` : '';
 }
 const sessionInput = promptInput.extend({sessionId: z.uuid(), provider: z.enum(['codex', 'anthropic', 'open']),
-  approvalsReviewer: z.enum(['user', 'auto_review']).default('user'), model: z.string().trim().max(200), connectionIds: z.array(z.uuid()).max(16).default([]), folders: z.array(z.string().min(1).max(4096)).max(16), whiteboard: z.object({boardId: z.uuid(), cardId: z.uuid()}).strict().optional()});
+  approvalsReviewer: z.enum(['user', 'auto_review']).default('user'), model: z.string().trim().max(200), effort: effort.default(''), connectionIds: z.array(z.uuid()).max(16).default([]), folders: z.array(z.string().min(1).max(4096)).max(16), whiteboard: z.object({boardId: z.uuid(), cardId: z.uuid()}).strict().optional()});
 export async function createService(store, adapters, readBoard = async () => undefined, mutateCard, boardFiles, connectors, localIntegrations = [], titles) {
   const integrationRegistry = createIntegrationRegistry([...(connectors ? [connectors] : []), ...localIntegrations]);
   const notifications = new EventEmitter(); notifications.setMaxListeners(0);
@@ -106,7 +109,7 @@ export async function createService(store, adapters, readBoard = async () => und
       if (binding || !session.folders.length) await mkdir(workspace, {recursive: true, mode: 0o700});
       const folders = binding ? [...new Set([...session.folders, await realpath(workspace)])] : session.folders;
       const cwd = folders[0] || workspace;
-      const runtimeSession = {...session, folders, managedWorkspace: !session.folders.length, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user'};
+      const runtimeSession = {...session, folders, managedWorkspace: !session.folders.length, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user', effort: (await store.get(sessionEfforts, session.id))?.effort || ''};
       const whiteboard = binding ? await whiteboardContext(readBoard, binding, session.id, mutateCard, boardFiles && {
         import: input => boardFiles.importFile(binding, session.id, input, folders, abort.signal),
         read: assetId => boardFiles.readFile(binding.boardId, assetId),
@@ -262,6 +265,17 @@ export async function createService(store, adapters, readBoard = async () => und
       await store.transact(tx => tx.update(sessions, [id], {model}));
       return {model};
     }),
+    // Effort can change between turns, like the model.
+    configureEffort: (id, value) => serial(async () => {
+      if (closing) throw new Error('Agent host is stopping.');
+      const {effort} = effortInput.parse(value);
+      const session = await store.get(sessions, id);
+      if (!session) throw new Error('Session not found.');
+      if (session.activeTurn || running.has(id)) throw new Error('Wait for this turn or stop it first.');
+      const existing = await store.get(sessionEfforts, id);
+      await store.transact(tx => existing ? tx.update(sessionEfforts, [id], {effort}) : tx.insert(sessionEfforts, {id, effort}));
+      return {effort};
+    }),
     approve: (sessionId, key, value) => serial(() => approvals.answer(sessionId, key, value)),
     create: value => serial(async () => {
       if (closing) throw new Error('Agent host is stopping.');
@@ -293,6 +307,7 @@ export async function createService(store, adapters, readBoard = async () => und
         await store.transact(async tx => {
           await tx.insert(sessions, session);
           await tx.insert(sessionApprovals, {id: session.id, reviewer: input.approvalsReviewer});
+          if (input.effort) await tx.insert(sessionEfforts, {id: session.id, effort: input.effort});
           if (connectors) await connectors.saveGrants(session.id, input.connectionIds, tx);
           if (input.whiteboard) await tx.insert(sessionBoards, {id: session.id, ...input.whiteboard});
         });

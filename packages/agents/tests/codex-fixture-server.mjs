@@ -37,11 +37,13 @@ export async function fixtureServer() {
     let result = {};
     if (request.method === 'initialize') result = {userAgent: 'codex_cli_rs/0.160.1'};
     if (request.method === 'account/read') result = {account: {type: 'chatgpt'}};
-    if (request.method === 'model/list') result = {data: [{model: 'fixture-model', displayName: 'Test model', isDefault: true}], nextCursor: null};
+    if (request.method === 'model/list') result = {data: [{model: 'fixture-model', displayName: 'Test model', isDefault: true, defaultReasoningEffort: 'medium',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'].map(reasoningEffort => ({reasoningEffort, description: `${reasoningEffort} reasoning`}))}], nextCursor: null};
     // Hydra guidance arrives as the thread's developer instructions (a system prompt).
     if (request.method.startsWith('thread/')) {threadId = request.params.threadId || threadId; developer = request.params.developerInstructions ?? developer; result = {thread: {id: threadId}};}
     if (request.method === 'turn/start') {
       const turnId = `turn-${++counter}`; result = {turn: {id: turnId}};
+      if (process.env.HYDRA_AGENT_FIXTURE) await (await import('node:fs/promises')).appendFile(process.env.HYDRA_AGENT_FIXTURE + '/turn-efforts.jsonl', JSON.stringify(request.params.effort ?? null) + '\n');
       if (process.env.HYDRA_AGENT_ATTACHMENT_TEST) {
         // Record exactly what Codex received, then answer immediately.
         const {appendFile} = await import('node:fs/promises');

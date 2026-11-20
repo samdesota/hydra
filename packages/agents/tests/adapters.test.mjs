@@ -55,6 +55,14 @@ test('Claude loads project settings and the Hydra appended prompt only for proje
   assert.deepEqual(seen[1].settingSources, []);
   assert.equal(seen[0].permissionMode, 'acceptEdits');
 });
+test('Claude receives the session effort only when one is chosen', async () => {
+  const seen = [];
+  const adapter = anthropicAdapter(({options}) => {seen.push(options); return iterable([{type: 'result', subtype: 'success', result: 'Done'}]);});
+  await Array.fromAsync(adapter.run({...context(), session: {model: 'opus', resumeId: '', folders: [], effort: 'xhigh'}}));
+  await Array.fromAsync(adapter.run(context()));
+  assert.equal(seen[0].effort, 'xhigh');
+  assert.equal('effort' in seen[1], false);
+});
 test('Claude text is a provisional answer until a tool call follows it', async () => {
   const stream = (index, block, text) => [
     {type: 'stream_event', event: {type: 'content_block_start', index, content_block: block}},

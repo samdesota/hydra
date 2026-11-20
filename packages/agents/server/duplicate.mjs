@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {rm} from 'node:fs/promises';
 import path from 'node:path';
 import {hydb} from '@438d/hydb';
-import {sessions, turns, work, events, sessionBoards, sessionApprovals, sessionConnections, turnAttachments} from './store.mjs';
+import {sessions, turns, work, events, sessionBoards, sessionApprovals, sessionEfforts, sessionConnections, turnAttachments} from './store.mjs';
 
 // Provider history and Hydra's presentation history must both be independent.
 // The service serializes this with sends so the source cannot change mid-copy.
@@ -27,7 +27,7 @@ export async function duplicateConversations({store, adapters, readBoard, runnin
       if (fork.checkpoint !== undefined) {checkpoints.push(id); await store.checkpoint(id, fork.checkpoint);}
       rows.push([sessions, {...session, id, resumeId: fork.resumeId || '', createdAt: Date.now(), activeTurn: ''}]);
       rows.push([sessionBoards, {id, boardId: destination.boardId, cardId: destination.cardId}]);
-      for (const table of [sessionApprovals, sessionConnections]) {
+      for (const table of [sessionApprovals, sessionEfforts, sessionConnections]) {
         const row = await store.get(table, session.id);
         if (row) rows.push([table, {...row, id}]);
       }

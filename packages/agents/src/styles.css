@@ -592,3 +592,12 @@ kbd { font: inherit; font-size: 10px; border: 1px solid var(--ds-border); border
 .attachment-lightbox-step.previous { left: 12px; }
 .attachment-lightbox-step.next { right: 12px; }
 @media (max-width: 540px) { .attachment-lightbox { width: calc(100vw - 16px); } .attachment-lightbox-stage { padding: 0 44px 12px; } }
+
+/* The model and effort picker also appears in Settings, outside .agent-app. */
+.model-effort-select .ds-menu-select-trigger { gap: 5px; justify-content: flex-start; }
+.model-effort-select .model-effort-name { color: var(--ds-text); }
+.model-effort-select .model-effort-level { flex-shrink: 0; margin-right: auto; color: var(--ds-text-muted); }
+.model-effort-panel .model-effort-columns { display: flex; min-height: 0; flex: 1; }
+.model-effort-panel .model-effort-models { flex: 1; min-width: 0; }
+.model-effort-panel .model-effort-efforts { flex: 0 0 132px; border-left: 1px solid var(--ds-border); }
+.model-effort-panel .model-effort-efforts .ds-menu-select-option { padding: 6px 9px; }

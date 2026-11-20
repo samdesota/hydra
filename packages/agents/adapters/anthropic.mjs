@@ -49,7 +49,7 @@ export function anthropicAdapter(query, fork = async (...args) => (await import(
       })() : text;
       const hydraTools = [...(whiteboard?.tools.map(tool => `mcp__hydra_whiteboard__${tool.name}`) || []), ...(integrations?.tools.map(tool => `mcp__hydra_integrations__${tool.name}`) || [])];
       const stream = query({prompt: input, options: {cwd, additionalDirectories: [...session.folders.slice(1), ...readableFolders],
-        model: session.model || undefined, resume: session.resumeId || undefined,
+        model: session.model || undefined, resume: session.resumeId || undefined, ...(session.effort ? {effort: session.effort} : {}),
         abortController, includePartialMessages: true,
         // Match the native harness: Claude Code's prompt and tools, project
         // CLAUDE.md and settings. User-level settings stay out for now.

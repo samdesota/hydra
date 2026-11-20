@@ -11,7 +11,11 @@ const keys = z.object({gemini: key.optional(), openrouter: key.optional()}).stri
 // Agent providers (Codex, Claude, Ollama…) are discovered at runtime, so these are not limited to modelProvider.
 const agentModel = z.object({provider: z.string().trim().min(1).max(100), model: z.string().trim().min(1).max(200)}).strict();
 // `default` absent means "Last used": the model of the most recently started agent.
-const agents = z.object({default: agentModel.optional(), last: agentModel.optional()}).strict();
+// `effort` is the reasoning effort last picked in any agent composer; empty uses each model's default.
+const agentEffort = z.string().trim().max(40).regex(/^[a-z0-9_-]*$/);
+// A pinned default may pin an effort too; absent uses the model's own default.
+const agentDefault = agentModel.extend({effort: agentEffort.optional()}).strict();
+const agents = z.object({default: agentDefault.optional(), last: agentModel.optional(), effort: agentEffort.optional()}).strict();
 const schema = z.object({keys, spelling: selection, apps: selection.optional(), agents: agents.optional(), catalogs: z.object({gemini: z.array(model).optional(), openrouter: z.array(model).optional()}).strict()}).strict();
 const legacy = selection.extend({keys});
 const names = {anthropic: 'Claude', gemini: 'Google Gemini', openrouter: 'OpenRouter'};
@@ -58,9 +62,10 @@ export function createModelSettings(directory, fetcher = fetch) {
     async get() {return publicValue(await read());},
     selectSpelling: body => select('spelling', body),
     selectApps: body => select('apps', body),
-    // null selects "Last used"; a model pins every new agent to it.
+    // null selects "Last used"; a model (and optional effort) pins every new agent to it.
     async selectAgentDefault(body) {
-      const chosen = z.object({default: agentModel.nullable()}).strict().parse(body).default, value = await read();
+      const chosen = z.object({default: agentDefault.nullable()}).strict().parse(body).default, value = await read();
+      if (chosen && !chosen.effort) delete chosen.effort;
       const next = {...value.agents};
       if (chosen) next.default = chosen; else delete next.default;
       value.agents = next; await write(value); return publicValue(value);
@@ -69,6 +74,14 @@ export function createModelSettings(directory, fetcher = fetch) {
     async rememberAgentModel(body) {
       const chosen = agentModel.parse(body), value = await read();
       value.agents = {...value.agents, last: chosen}; await write(value);
+    },
+    // The launcher, new agents and conversations share one remembered effort.
+    async agentEffort() {return (await read()).agents?.effort || '';},
+    async rememberAgentEffort(body) {
+      const {effort} = z.object({effort: agentEffort}).strict().parse(body), value = await read();
+      const next = {...value.agents};
+      if (effort) next.effort = effort; else delete next.effort;
+      value.agents = next; await write(value); return effort;
     },
     async connection(body) {
       const change = z.object({provider: z.enum(['gemini', 'openrouter']), action: z.enum(['connect', 'refresh', 'disconnect']), apiKey: key.optional()}).strict().parse(body);

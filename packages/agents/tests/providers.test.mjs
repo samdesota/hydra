@@ -19,15 +19,21 @@ const readline=require('node:readline');
 readline.createInterface({input:process.stdin}).on('line',line=>{
   const r=JSON.parse(line);if(!r.id)return;
   if(!['initialize','account/read','model/list'].includes(r.method))process.exit(1);
-  const result=r.method==='account/read'?{account:{type:'apiKey'}}:r.method==='model/list'?{data:[{model:'available',displayName:'Available',isDefault:true},{model:'hidden',hidden:true}],nextCursor:null}:{};
+  const result=r.method==='account/read'?{account:{type:'apiKey'}}:r.method==='model/list'?{data:[{model:'available',displayName:'Available',isDefault:true},{model:'reasoning',displayName:'Reasoning',isDefault:false,supportedReasoningEfforts:[{reasoningEffort:'low',description:'Fast'},{reasoningEffort:'high',description:''}],defaultReasoningEffort:'low'},{model:'hidden',hidden:true}],nextCursor:null}:{};
   process.stdout.write(JSON.stringify({id:r.id,result})+'\\n');
 });`, {mode:0o755});
   process.env.HYDRA_CODEX_BIN=executable;
-  assert.deepEqual(await codexModels(), [{id:'available',name:'Available',default:true}]);
+  assert.deepEqual(await codexModels(), [{id:'available',name:'Available',default:true},
+    {id:'reasoning',name:'Reasoning',default:false,efforts:[{id:'low',description:'Fast'},{id:'high'}],defaultEffort:'low'}]);
 });
 
 test('Claude model aliases show the model version they resolve to', () => {
   assert.deepEqual(claudeModel({value: 'opus', displayName: 'Opus', description: 'Opus 5.5 · Best for everyday, complex tasks'}), {id: 'opus', name: 'Opus 5.5'});
   assert.deepEqual(claudeModel({value: 'default', displayName: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks'}), {id: 'default', name: 'Default (Opus 5.5)'});
   assert.deepEqual(claudeModel({value: 'custom', displayName: 'Custom', description: 'Your model'}), {id: 'custom', name: 'Custom'});
+});
+test('Claude models list the effort levels they support', () => {
+  assert.deepEqual(claudeModel({value: 'opus', displayName: 'Opus', description: 'Opus 5.5 · Best', supportsEffort: true, supportedEffortLevels: ['low', 'high', 'max']}),
+    {id: 'opus', name: 'Opus 5.5', efforts: [{id: 'low'}, {id: 'high'}, {id: 'max'}]});
+  assert.deepEqual(claudeModel({value: 'haiku', displayName: 'Haiku', description: 'Haiku 5.5 · Fast', supportsEffort: false, supportedEffortLevels: ['low']}), {id: 'haiku', name: 'Haiku 5.5'});
 });

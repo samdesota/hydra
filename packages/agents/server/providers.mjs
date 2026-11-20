@@ -29,19 +29,28 @@ export async function codexModels() {
     const models = []; let cursor = null;
     do {
       const page = await request('model/list', {cursor, limit: 100, includeHidden: false});
-      models.push(...page.data.filter(m => !m.hidden).map(m => ({id: m.model, name: m.displayName, default: m.isDefault})));
+      models.push(...page.data.filter(m => !m.hidden).map(m => ({id: m.model, name: m.displayName, default: m.isDefault, ...codexEfforts(m)})));
       cursor = page.nextCursor;
     } while (cursor && models.length < 500);
     return models;
   } finally {clearTimeout(timeout); lines.close(); child.stdin.destroy(); child.kill();}
 }
+// Reasoning effort levels a model accepts, and the one it uses unless told otherwise.
+function codexEfforts(model) {
+  const efforts = (model.supportedReasoningEfforts || []).filter(option => option?.reasoningEffort).map(option => ({id: option.reasoningEffort, ...(option.description ? {description: option.description} : {})}));
+  return efforts.length ? {efforts, ...(model.defaultReasoningEffort ? {defaultEffort: model.defaultReasoningEffort} : {})} : {};
+}
 // Claude Code lists aliases (opus, sonnet, default); the model and version they
 // resolve to appear only in the description, e.g. "Opus 5.5 · Best for…".
-export function claudeModel({value, displayName, description = ''}) {
+export function claudeModel(info) {
+  const {value, displayName, description = ''} = info;
+  // Claude reports no default effort; leaving it unset uses Claude Code's own.
+  const levels = info.supportsEffort === false ? [] : info.supportedEffortLevels || [];
+  const efforts = levels.length ? {efforts: levels.map(id => ({id}))} : {};
   const version = description.split(' · ')[0].trim();
-  if (!/\d/.test(version)) return {id: value, name: displayName};
-  if (value === 'default') return {id: value, name: `Default (${version})`};
-  return {id: value, name: displayName && version.startsWith(displayName) ? version : `${displayName} (${version})`};
+  if (!/\d/.test(version)) return {id: value, name: displayName, ...efforts};
+  if (value === 'default') return {id: value, name: `Default (${version})`, ...efforts};
+  return {id: value, name: displayName && version.startsWith(displayName) ? version : `${displayName} (${version})`, ...efforts};
 }
 export async function claudeModels() {
   const {query} = await import('@anthropic-ai/claude-agent-sdk');

@@ -13,6 +13,11 @@ function fixture(messages, userAgent = 'codex_cli_rs/0.160.1') {
   }));
   return {adapter, requests, responses, closed: () => closed};
 }
+test('Codex sends the chosen effort with every turn', async () => {
+  const f = fixture([notification('turn/completed', {turn: {id: 'turn', status: 'completed'}})]), ctx = context(); ctx.session.effort = 'high';
+  await Array.fromAsync(f.adapter.run(ctx));
+  assert.equal(f.requests.find(r => r.method === 'turn/start').params.effort, 'high');
+});
 test('Codex app-server starts/resumes with interactive approvals and preserves item/final semantics', async () => {
   const messages = [notification('item/completed', {item: {id: 'thought', type: 'reasoning', summary: ['Thinking']}}),
     notification('item/completed', {item: {id: 'answer', type: 'agentMessage', text: 'Done'}}),
@@ -20,6 +25,7 @@ test('Codex app-server starts/resumes with interactive approvals and preserves i
   const f = fixture(messages), ctx = context(); ctx.session.resumeId = 'thread'; ctx.session.folders = ['/tmp', '/other'];
   const events = await Array.fromAsync(f.adapter.run(ctx));
   assert.equal(f.requests.find(r => r.method === 'turn/start').params.summary, 'auto');
+  assert.equal('effort' in f.requests.find(r => r.method === 'turn/start').params, false);
   assert.equal(f.requests.find(r => r.method.startsWith('thread/')).method, 'thread/resume');
   assert.equal(f.requests.find(r => r.method.startsWith('thread/')).params.approvalPolicy, 'on-request');
   assert.equal(f.requests.find(r => r.method.startsWith('thread/')).params.approvalsReviewer, 'user');

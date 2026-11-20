@@ -8,7 +8,8 @@ import {ComposerAttachmentList, attachmentEvents, composerAttachments} from '../
 import {readApprovalPreference, writeApprovalPreference} from '../../agents/src/approval-preference';
 import type {ApprovalModeValue} from '../../agents/src/approval-mode';
 import type {Session} from '../../agents/src/types';
-import {fetchAgentModelPreference, fetchProviders, preferredModel, readCachedProviders, type AgentModelPreference} from '../../agents/src/providers';
+import {ModelEffortSelect, effortFor, rememberEffort} from '../../agents/src/effort';
+import {fetchAgentModelPreference, fetchProviders, preferredEffort, preferredModel, readCachedProviders, type AgentModelPreference} from '../../agents/src/providers';
 import type {ParentTabChoice} from './parent-tab-control';
 import {MenuSelect} from './design-system/menu-select';
 import {Icon, IconButton} from './design-system';
@@ -58,8 +59,12 @@ export function NewTabPopup(props: {
   const sessionId = crypto.randomUUID();
   const choices = () => providers().flatMap(p => p.models.map(m => ({...m, provider: p.id, key: JSON.stringify([p.id, m.id])})));
   const selectedModel = () => choices().find(m => m.key === model());
+  // The remembered effort, narrowed to what the selected model supports.
+  const [wantedEffort, setWantedEffort] = createSignal('');
+  let effortTouched = false;
+  const effort = () => effortFor(selectedModel(), wantedEffort());
   // Follow the saved preference until the user picks a model here.
-  const applyPreferredModel = () => {if (!modelTouched || !selectedModel()) setModel(preferredModel(providers(), modelPreference()));};
+  const applyPreferredModel = () => {if (!modelTouched || !selectedModel()) setModel(preferredModel(providers(), modelPreference())); if (!effortTouched) setWantedEffort(preferredEffort(providers(), modelPreference()));};
   const mention = () => folderMention(query(), caret());
   const recentFolders = () => [...new Set(recent().flatMap(s => s.folders))].filter(f => !folders().includes(f));
   const matchingFolders = () => recentFolders().filter(f => f.toLowerCase().includes(mention()?.query.toLowerCase() || ''));
@@ -150,7 +155,7 @@ export function NewTabPopup(props: {
       else if (row.kind === 'agent' && !message) await props.agent(sessionId);
       else if (row.kind === 'agent') {
         const choice = selectedModel()!;
-        const values = {approvalsReviewer: ['codex', 'anthropic'].includes(choice.provider) ? approvalMode() : 'user', provider: choice.provider, model: choice.id, folders: folders(), connectionIds: connectionIds(), prompt, attachments: attachments.payload()};
+        const values = {approvalsReviewer: ['codex', 'anthropic'].includes(choice.provider) ? approvalMode() : 'user', provider: choice.provider, model: choice.id, effort: effort(), folders: folders(), connectionIds: connectionIds(), prompt, attachments: attachments.payload()};
         const signature = JSON.stringify(values);
         if (previousAttempt && previousAttempt !== signature) {requestId = crypto.randomUUID(); createdSession = undefined;}
         previousAttempt = signature;
@@ -195,7 +200,8 @@ export function NewTabPopup(props: {
         onInput={event => {setQuery(event.currentTarget.value); setCaret(event.currentTarget.selectionStart);}}
         onClick={() => setCaret(input.selectionStart)} onKeyUp={() => setCaret(input.selectionStart)} onKeyDown={key}/>
       <ComposerBar integrations={{count: connectionIds().length, open: () => setIntegrations(true)}}
-        model={<MenuSelect label="Model" value={model()} disabled={(loading() && !providers().length) || busy()} placeholder={loading() ? 'Loading models…' : 'No models connected'} options={providers().flatMap(p => p.models.map(m => ({value: JSON.stringify([p.id, m.id]), label: m.name, group: p.name})))} onChange={value => {modelTouched = true; setModel(value);}} action={{label: 'Refresh models', icon: 'reload', onSelect: () => void load()}}/>}
+        model={<ModelEffortSelect label="Model" value={model()} disabled={(loading() && !providers().length) || busy()} placeholder={loading() ? 'Loading models…' : 'No models connected'} options={providers().flatMap(p => p.models.map(m => ({value: JSON.stringify([p.id, m.id]), label: m.name, group: p.name})))} onModel={value => {modelTouched = true; setModel(value);}}
+          model={selectedModel()} effort={effort()} onEffort={value => {effortTouched = true; setWantedEffort(value); rememberEffort(value);}} action={{label: 'Refresh models', icon: 'reload', onSelect: () => void load()}}/>}
         approval={['codex', 'anthropic'].includes(selectedModel()?.provider || '') ? {value: approvalMode(), disabled: busy(), onChange: value => {setApprovalMode(value); writeApprovalPreference(value);}} : undefined}
         context={<FolderControls folders={folders()} recent={recent().flatMap(session => session.folders)} attachments={attachments} disabled={busy()} onChange={value => {foldersTouched = true; setFolders(value);}}/>}/>
       <div class="accounts-control"><AccountsDialog open={integrations()} onClose={() => setIntegrations(false)} selected={connectionIds()} change={setConnectionIds}/></div>

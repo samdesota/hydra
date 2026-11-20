@@ -24,6 +24,8 @@ export const events = hydb.table('agentEvents', {
 }, c => [index('event_session_sequence').on(c.sessionId, c.sequence)]);
 export const sessionBoards = hydb.table('agentSessionBoards', {id: text().primaryKey(), boardId: text().notNull(), cardId: text().notNull()});
 export const sessionApprovals = hydb.table('agentSessionApprovals', {id: text().primaryKey(), reviewer: text().notNull()});
+// Reasoning effort for the next turns; empty means the provider's default.
+export const sessionEfforts = hydb.table('agentSessionEfforts', {id: text().primaryKey(), effort: text().notNull()});
 export const connections = hydb.table('agentConnections', {id: text().primaryKey(), connectorId: text().notNull(), email: text().notNull(), state: text().notNull()});
 export const sessionConnections = hydb.table('agentSessionConnections', {id: text().primaryKey(), connectionIds: json().notNull()});
 // Files the user attached to a turn's prompt. The bytes live outside the database
@@ -33,7 +35,7 @@ export const turnAttachments = hydb.table('agentTurnAttachments', {id: text().pr
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024, MAX_ATTACHMENTS = 10;
 const ATTACHMENT_PAGE = 256 * 1024;
 export const attachmentFileName = name => name.replace(/[\u0000-\u001f\u007f/\\:]/g, '_').replace(/^\.+/, '').trim().slice(0, 200) || 'file';
-export const schema = hydb.schema({sessions, turns, work, events, sessionBoards, connections, sessionConnections, sessionApprovals, turnAttachments});
+export const schema = hydb.schema({sessions, turns, work, events, sessionBoards, connections, sessionConnections, sessionApprovals, sessionEfforts, turnAttachments});
 export const migrations = [defineMigration({id: '0001-session-boards', steps: [ddl.addTable(sessionBoards)]}),
   defineMigration({id: '0002-connectors', steps: [ddl.addTable(connections), ddl.addTable(sessionConnections)]}),
   defineMigration({id: '0003-session-approvals', steps: [ddl.addTable(sessionApprovals)]}),
@@ -43,7 +45,8 @@ export const migrations = [defineMigration({id: '0001-session-boards', steps: [d
   defineMigration({id: '0005-ordered-indexes', steps: [
     ddl.dropIndex('agentTurns', {name: 'turn_session', unique: false, columns: ['sessionId']}), ddl.addIndex(turns, 'turn_session_number'),
     ddl.dropIndex('agentWork', {name: 'work_turn', unique: false, columns: ['turnId']}), ddl.addIndex(work, 'work_turn_position'),
-    ddl.dropIndex('agentEvents', {name: 'event_session', unique: false, columns: ['sessionId']}), ddl.addIndex(events, 'event_session_sequence')]})];
+    ddl.dropIndex('agentEvents', {name: 'event_session', unique: false, columns: ['sessionId']}), ddl.addIndex(events, 'event_session_sequence')]}),
+  defineMigration({id: '0006-session-efforts', steps: [ddl.addTable(sessionEfforts)]})];
 const principal = z.object({scope: z.literal('local')});
 const writes = hydb.writePolicy(principal);
 export async function openStore(directory) {
@@ -66,7 +69,7 @@ export async function openStore(directory) {
   const transact = async callback => {
     const appended = new Set();
     const result = await database.transact({principalSchema: principal, principal: {scope: 'local'},
-      defaultPolicy: [sessions, turns, work, events, sessionBoards, sessionApprovals, connections, sessionConnections, turnAttachments].map(table => writes.allowAll(table))},
+      defaultPolicy: [sessions, turns, work, events, sessionBoards, sessionApprovals, sessionEfforts, connections, sessionConnections, turnAttachments].map(table => writes.allowAll(table))},
       tx => callback(new Proxy(tx, {get(target, key) {
         const value = Reflect.get(target, key, target);
         if (key !== 'insert') return typeof value === 'function' ? value.bind(target) : value;

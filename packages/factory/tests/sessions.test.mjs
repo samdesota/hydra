@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {mkdtemp, rm, mkdir, writeFile, readFile} from 'node:fs/promises';
+import {mkdtemp, rm, mkdir, writeFile, readFile, stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {WebSocket} from 'ws';
@@ -91,6 +91,9 @@ test('a legacy database upgrades without losing tasks; restart reconciles interr
   await old.close();
   let store=await openStore(directory);
   assert.equal((await store.session.fetch(taskQuery))[0].title,fields.title);
+  // The file database moves into LMDB and stays in place for rollback.
+  assert.ok((await stat(path.join(directory,'lmdb'))).isDirectory());
+  assert.ok((await stat(path.join(directory,'hydb.data'))).isFile());
   const repository=await repositoryAt(directory);
   const runtime=fake(); let service=await createSessionService(store,directory,{launch:runtime.launch, repository, startRuntime:async()=>({args:[],close:async()=>{}})});
   const session=await service.start({id:crypto.randomUUID(),taskId:id,revision:1});

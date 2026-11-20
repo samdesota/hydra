@@ -3,7 +3,7 @@ import path from 'node:path';
 import {format} from 'node:util';
 import vm from 'node:vm';
 import {hydb} from '@438d/hydb';
-import {openNodeStorage} from '@438d/hydb/node';
+import {openStorage} from '@438d/hydb/node';
 import {hyapp} from '@438d/hyapp';
 import {appPrincipal, identifier, type AppManifest} from '../src/protocol.ts';
 import type {AppAI, AppDefinition, FunctionContext} from './definition.ts';
@@ -37,7 +37,10 @@ export async function openApp(options: {manifest: AppManifest; definition: AppDe
   const release = async () => {await lock.close(); await rm(lockPath, {force: true});};
   try {
     await lock.writeFile(String(process.pid));
-    const storage = await openNodeStorage({schema: options.definition.schema, directory: path.join(directory, 'db'), migrations: options.definition.migrations});
+    // LMDB with a bounded history window; a legacy file database is migrated
+    // on first open and its hydb.data is kept for rollback.
+    const storage = await openStorage({schema: options.definition.schema, directory: path.join(directory, 'db'), migrations: options.definition.migrations, gcIntervalMs: 10 * 60_000,
+      onGarbageCollection: ({error}) => {if (error) console.error(`[apps] ${installationId} storage garbage collection failed:`, error);}});
     try {database = await hydb.database({schema: options.definition.schema, storage});}
     catch (error) {await storage.close(); throw error;}
     const assets = await openAssets(path.join(directory, 'assets'), options.definition.assets);

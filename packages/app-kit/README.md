@@ -366,7 +366,10 @@ server code. Installing arbitrary untrusted server modules is out of scope.
 
 Installs copy built code and versioned source into `<profile>/Agents/apps/packages/<revision>`.
 Registry records store stable installation IDs; data is separate under
-`instances/<installation-id>/db` and `assets`. The worker links its installed Node
+`instances/<installation-id>/db` and `assets`. The database is HyDB's LMDB engine
+in `db/lmdb` with a 500-commit history window, collected every ten minutes. A
+legacy `db/hydb.data` is migrated (with the app's migrations) on first open and
+kept for rollback. The worker links its installed Node
 dependencies into each package.
 package requires compatible Hydra/HyApp/HyDB versions; authentication, remote
 hosting and multi-user permission management remain future work.

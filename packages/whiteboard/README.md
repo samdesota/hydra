@@ -309,10 +309,12 @@ restarts. Initial frontend replication still includes all boards so the shell
 can track embedded browser ownership across hidden boards. This is local profile
 synchronization, not cross-device or offline synchronization.
 
-HyDB retains before/after rows in its durable commit history, including deleted
-rows' `whiteboardId`. Future board-history filtering can match that column on
-either side of each change. Undo/redo and a history query API are not implemented;
-pre-migration document commits retain their original schema.
+Boards are stored in HyDB's LMDB engine (`lmdb/` in the store directory). A
+legacy `hydb.data` there is migrated on first open and kept for rollback until
+it is removed by hand. Commit history keeps before/after rows, including deleted
+rows' `whiteboardId`, for the last 500 commits; older history is collected every
+ten minutes. Future board-history filtering can match that column on either
+side of each change. Undo/redo and a history query API are not implemented.
 
 ### Upgrading existing personal boards
 
@@ -322,7 +324,6 @@ then all documents are validated and converted in one data step. Required-column
 constraints and removal of the old document column follow only after that step
 commits. HyDB records each step durably and resumes interrupted migrations;
 IDs, array order, optional fields, file references, and import receipts survive.
-The old documents remain in retained history.
 
 On first launch, the shell takes the legacy writer lock and reads the existing
 `hydra-whiteboards` IndexedDB `state/profile` snapshot. The backend validates and

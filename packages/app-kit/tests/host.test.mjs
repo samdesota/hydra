@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, mkdir, readdir, readFile, rm, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -105,6 +105,9 @@ test('ordered migration upgrades a title-only database and reopens without data 
   await database.close();
   const upgraded = await f.open();
   assert.deepEqual(await upgraded.client.fetch(noteQuery), [{...row, body: ''}]);
+  // The legacy file database moved to LMDB; hydb.data stays for rollback.
+  assert.ok((await readdir(path.join(f.directory, 'default/db'))).includes('lmdb'));
+  assert.ok((await readdir(path.join(f.directory, 'default/db'))).includes('hydb.data'));
   await upgraded.client.dispatch('saveNote', {...row, body: 'Added after upgrade'}); await upgraded.host.close();
   assert.deepEqual(await (await f.open()).client.fetch(noteQuery), [{...row, body: 'Added after upgrade'}]);
 });

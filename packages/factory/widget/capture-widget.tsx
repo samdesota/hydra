@@ -13,6 +13,8 @@ export function CaptureWidget(props: {endpoint?: string; context?: () => string}
   onCleanup(() => dialog?.close());
   const show = () => {setOpen(true); dialog.showModal();};
   const close = () => {dialog.close(); setOpen(false); opener?.focus();};
+  // Discard the draft so the next capture starts fresh and no notification lingers.
+  const cancel = () => {setImage(undefined); setDescription(''); setError(''); context = ''; close();};
   function activate() {
     if (busy() || open()) return;
     opener = (dialog.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement | null;
@@ -55,7 +57,7 @@ export function CaptureWidget(props: {endpoint?: string; context?: () => string}
       <div class="fc-notification" role={error() ? 'alert' : 'status'} aria-live="polite">
         <Show when={busy()}><span class="fc-spinner" aria-hidden="true"/><span>{busy()}</span></Show>
         <Show when={!busy() && created()}><span>Created {created()}</span><a href={endpoint()} target="_blank" rel="noreferrer">Open Factory ↗</a><button type="button" aria-label="Dismiss notification" onClick={() => setCreated('')}>×</button></Show>
-        <Show when={!busy() && error()}><span>Generation needs attention. Your draft is kept in this window.</span><button type="button" onClick={show}>Review & retry</button></Show>
+        <Show when={!busy() && error()}><span>Generation needs attention. Your draft is kept in this window.</span><button type="button" onClick={show}>Review & retry</button><button type="button" aria-label="Discard draft" onClick={cancel}>×</button></Show>
       </div>
     </Show>
     <dialog ref={dialog} class="fc-dialog" aria-label="Capture task" onCancel={event => {event.preventDefault(); close();}}>
@@ -72,7 +74,7 @@ export function CaptureWidget(props: {endpoint?: string; context?: () => string}
           <div class="fc-success" role="status"><span>Task created</span><strong>{created()}</strong><a href={endpoint()} target="_blank" rel="noreferrer">Open Factory ↗</a></div>
         </Show>
         <Show when={error()}><p class="fc-error" role="alert">{error()}</p></Show>
-        <footer><Show when={created()} fallback={<><button type="button" disabled={!!busy()} onClick={close}>Close</button><button class="fc-primary" type="submit" disabled={!!busy() || !image() || !description().trim()}>{busy() || 'Create task'}</button></>}><button class="fc-primary" type="button" onClick={close}>Done</button></Show></footer>
+        <footer><Show when={created()} fallback={<><button type="button" disabled={!!busy()} onClick={cancel}>Cancel</button><button class="fc-primary" type="submit" disabled={!!busy() || !image() || !description().trim()}>{busy() || 'Create task'}</button></>}><button class="fc-primary" type="button" onClick={close}>Done</button></Show></footer>
       </form>
     </dialog>
   </div>;

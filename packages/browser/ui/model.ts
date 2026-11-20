@@ -23,6 +23,9 @@ export const tabs = hydb.table('tabs', {
   pane: integer(), panePosition: text(),
   // 1 marks a tab in the temporary section; legacy rows without it are permanent.
   temporary: integer(),
+  // The window whose temporary section holds this tab (ui/window-presence.ts).
+  // Null rows are unowned: every window lists them until one adopts them.
+  windowId: text(),
 }, columns => [index('tabs_workspace').on(columns.workspaceId)]);
 export const DEFAULT_SIDEBAR_WIDTH = 224;
 export const MIN_SIDEBAR_WIDTH = 200;
@@ -49,8 +52,10 @@ export const schema = hydb.schema({workspaces, tabs, preferences, folders, folde
 export const workspaceQuery = hydb.query(workspaces).orderBy(row => row.position.asc()).many();
 export const tabsQuery = hydb.query(tabs).orderBy(row => row.position.asc()).many();
 const legacyWorkspaceRow = z.object({id: z.uuid(), name: z.string().trim().min(1).max(100), position: z.string()});
-export const tabRow = z.object({id: z.uuid(), workspaceId: z.uuid(), url: z.string(), title: z.string(), customName: z.string().trim().min(1).max(100).nullable().optional(), position: z.string(), parentTabId: z.uuid().nullable().optional(), pane: z.number().int().nonnegative().nullable().optional(), panePosition: z.string().nullable().optional(), temporary: z.number().int().min(0).max(1).nullable().optional()});
+export const tabRow = z.object({id: z.uuid(), workspaceId: z.uuid(), url: z.string(), title: z.string(), customName: z.string().trim().min(1).max(100).nullable().optional(), position: z.string(), parentTabId: z.uuid().nullable().optional(), pane: z.number().int().nonnegative().nullable().optional(), panePosition: z.string().nullable().optional(), temporary: z.number().int().min(0).max(1).nullable().optional(), windowId: z.string().min(1).max(64).nullable().optional()});
 export const isTemporary = (tab: Pick<SavedTab, 'temporary'>) => tab.temporary === 1;
+/** Each window lists only its own temporary tabs; kept tabs are shared by every window. */
+export const listedInWindow = (tab: Pick<SavedTab, 'temporary' | 'windowId'>, windowId: string) => !isTemporary(tab) || !tab.windowId || tab.windowId === windowId;
 export const appearanceInput = z.object({
   emoji: z.string().max(64).refine(isWorkspaceEmoji, 'Choose a single emoji or the default icon'),
   hue: z.number().int().min(0).max(359),
@@ -278,9 +283,9 @@ export const createServerCommands = (snapshot: Snapshot) => hyapp.commandRegistr
       // Favorites belong to one workspace; a favorite tab moved elsewhere joins that list instead.
       if (existing && existing.workspaceId !== row.workspaceId && await transaction.get(favorites, [row.id])) await transaction.delete(favorites, [row.id]);
       // Page-title updates may arrive from a stale window; only setTabName changes the alias.
-      const {id: key, ...values} = {...row, customName: (existing ? existing.customName : row.customName) ?? null, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null, pane: row.pane ?? null, panePosition: row.panePosition ?? null};
+      const {id: key, ...values} = {...row, customName: (existing ? existing.customName : row.customName) ?? null, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null, windowId: row.windowId ?? null, pane: row.pane ?? null, panePosition: row.panePosition ?? null};
       if (await transaction.get(tabs, [key])) await transaction.update(tabs, [key], values);
-      else await transaction.insert(tabs, {...row, customName: (existing ? existing.customName : row.customName) ?? null, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null, pane: row.pane ?? null, panePosition: row.panePosition ?? null});
+      else await transaction.insert(tabs, {...row, customName: (existing ? existing.customName : row.customName) ?? null, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null, windowId: row.windowId ?? null, pane: row.pane ?? null, panePosition: row.panePosition ?? null});
     }
   }}),
   placeTab: factory.define({input: inputs.placeTab, async server({transaction}, input) {

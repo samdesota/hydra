@@ -1,10 +1,10 @@
 .wb { --wb-bg: var(--ds-pane, #f3f4f8); --wb-surface: var(--ds-surface, #fff); --wb-text: var(--ds-text, #202331); --wb-muted: var(--ds-text-muted, #747989); --wb-border: var(--ds-border, #e3e5ed); color: var(--wb-text); background: var(--wb-bg); height: 100%; position: relative; display: flex; flex-direction: column; -webkit-app-region: no-drag; font: 13px/1.5 var(--ds-font, system-ui); }
 .wb * { box-sizing: border-box; }
-.wb button:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *)), .wb input:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *)), .wb textarea:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *)) { font: inherit; color: inherit; }
-.wb button:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *)) { border: 1px solid transparent; background: transparent; border-radius: 7px; cursor: pointer; padding: 6px 10px; }
-.wb button:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *)):hover { background: var(--ds-surface-hover, #eeedf5); }
+.wb button:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *, .tab-elsewhere *)), .wb input:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *, .tab-elsewhere *)), .wb textarea:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *, .tab-elsewhere *)) { font: inherit; color: inherit; }
+.wb button:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *, .tab-elsewhere *)) { border: 1px solid transparent; background: transparent; border-radius: 7px; cursor: pointer; padding: 6px 10px; }
+.wb button:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *, .tab-elsewhere *)):hover { background: var(--ds-surface-hover, #eeedf5); }
 .wb button:focus-visible, .wb input:focus-visible, .wb textarea:focus-visible { outline: 2px solid var(--ds-accent, #7659e8); outline-offset: 2px; }
-.wb button:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *)):disabled { cursor: default; opacity: .55; }
+.wb button:not(:where(.wb-conversation-content *, .whiteboard-icon-panel *, .tab-elsewhere *)):disabled { cursor: default; opacity: .55; }
 .wb-toolbar { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; z-index: 3; pointer-events: none; }
 .wb-identity { display: flex; align-items: center; min-width: 0; }
 .wb-identity > input { field-sizing: content; width: auto; min-width: 1ch; max-width: 24vw; padding: 0; background: transparent; border: none; font-size: 12px; font-weight: 600; }

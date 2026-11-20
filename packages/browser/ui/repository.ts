@@ -46,7 +46,7 @@ async function materialize(snapshot: Snapshot) {
   const storage = await memoryStorage({schema});
   const mutations = [
     ...snapshot.workspaces.map(row => storageMutation.insert(workspaces, row)),
-    ...snapshot.tabs.map(row => storageMutation.insert(tabs, {...row, customName: row.customName ?? null, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null, pane: row.pane ?? null, panePosition: row.panePosition ?? null})),
+    ...snapshot.tabs.map(row => storageMutation.insert(tabs, {...row, customName: row.customName ?? null, parentTabId: row.parentTabId ?? null, temporary: row.temporary ?? null, windowId: row.windowId ?? null, pane: row.pane ?? null, panePosition: row.panePosition ?? null})),
     ...snapshot.folders.map(row => storageMutation.insert(folders, row)),
     ...snapshot.folderTabs.map(row => storageMutation.insert(folderTabs, row)),
     ...snapshot.preferences.map(row => storageMutation.insert(preferences, preferenceDatabaseRow(row))),

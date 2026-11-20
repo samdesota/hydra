@@ -5,7 +5,7 @@ import {folderTree} from './folder-tree';
 import type {SidebarMove, TabPlacement} from './folder-model';
 import {matchIntegrationTab} from '../../integrations/src/bundled';
 import {DEFAULT_HUE} from './workspace-appearance';
-import {isTemporary, nextPosition, type SavedTab, type Workspace} from './model';
+import {isTemporary, listedInWindow, nextPosition, type SavedTab, type Workspace} from './model';
 import type {openRepository} from './repository';
 import {createTabFaviconCache} from './tab-favicon-state';
 import {isFavoriteTab} from './favorite-model';
@@ -36,16 +36,62 @@ export interface NativeBridge {
   activate(id: string): Promise<boolean>;
   /** Media in the tab starts only from a user gesture; a nonempty `url` then replaces its blank page. */
   blockAutoplay?(nativeId: string, url: string): Promise<boolean>;
+  /** Moves the live page from another window into this one, keeping its state; resolves its native id here. */
+  moveHere?(id: string): Promise<string>;
+}
+/** How this window relates to the profile's other windows (ui/window-presence.ts). */
+export interface WindowContext {
+  id: string;
+  /** Whether to take a page another window owns; false while that window shows it. */
+  shouldClaim(id: string): boolean;
+  /** Whether a window is still open. */
+  live(windowId: string): boolean;
+  /** Whether this window adopts temporary tabs left by closed windows. */
+  isAdopter(): boolean;
+  /** Announces a page about to move here, and notes one that left. */
+  announce?(id: string): void;
+  departed?(id: string): void;
+}
+const singleWindow: WindowContext = {id: '', shouldClaim: () => true, live: () => true, isAdopter: () => false};
+/** The page is open in another window, which shows it; the user can bring it here. */
+export class TabElsewhereError extends Error {
+  constructor() {super('This tab is open in another window.'); this.name = 'TabElsewhereError';}
 }
 export async function createController(
     repository: Awaited<ReturnType<typeof openRepository>>, api: BrowserApi,
-    bridge: NativeBridge, report: (error: unknown) => void, isEmbedded: (id: string) => boolean = () => false) {
+    bridge: NativeBridge, report: (error: unknown) => void, isEmbedded: (id: string) => boolean = () => false,
+    windows: WindowContext = singleWindow) {
   let native: NativeTab[] = [];
+  const me = windows.id || null;
+  // Temporary tabs of other windows are not listed here (ui/model.ts).
+  const listed = (tab: SavedTab) => listedInWindow(tab, windows.id);
+  async function moveHere(id: string) {
+    if (!bridge.moveHere) throw new Error('Rebuild Hydra to move tabs between windows.');
+    windows.announce?.(id);
+    const nativeId = await bridge.moveHere(id);
+    await arrived(nativeId);
+    native = (await bridge.snapshot()).filter(tab => !isEmbedded(tab.id));
+    return nativeId;
+  }
+  // The tab strip announces a moved-in tab on its own channel, which can lag
+  // the move's reply; the tab API rejects ids it has not heard of yet.
+  function arrived(nativeId: string, timeout = 3000) {
+    const known = () => api.tabs.list().some(tab => tab.id === nativeId);
+    if (known()) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const done = () => {clearTimeout(timer); api.changes.removeEventListener('change', check);};
+      const check = () => {if (known()) {done(); resolve();}};
+      const timer = setTimeout(() => {done(); reject(new Error('The moved tab did not appear in this window'));}, timeout);
+      api.changes.addEventListener('change', check);
+    });
+  }
   const faviconCache = createTabFaviconCache();
   // Tabs created here whose native tab has not appeared yet. They are live
   // pages, not unloaded ones, so the shell must not show stored icons for them.
   const opening = new Set<string>();
   let previous = new Set<string>();
+  // Every page this window rendered at the last reconcile, including cards.
+  let rendered = new Set<string>();
   let lastActive = '';
   let workspaceId = sessionStorage.getItem('hydra.workspace') || '';
   let selections: Record<string, string> = {};
@@ -58,7 +104,8 @@ export async function createController(
   const emit = () => changes.dispatchEvent(new Event('change'));
   const queued = <T>(action: () => Promise<T>) => {
     const result = tail.then(action);
-    tail = result.then(() => {}, report);
+    // A page shown by another window is an expected state, which callers render.
+    tail = result.then(() => {}, error => {if (!(error instanceof TabElsewhereError)) report(error);});
     return result;
   };
   // Favorite tabs belong to their workspace and are never cleared as temporary tabs.
@@ -89,7 +136,10 @@ export async function createController(
   }
   async function reconcile(closed: string[] = []) {
     await repository.refresh();
-    native = (await bridge.snapshot()).filter(tab => !isEmbedded(tab.id));
+    const instances = await bridge.snapshot();
+    for (const id of rendered) if (instances.some(tab => tab.id === id && !tab.local)) windows.departed?.(id);
+    rendered = new Set(instances.filter(tab => tab.local).map(tab => tab.id));
+    native = instances.filter(tab => !isEmbedded(tab.id));
     // Chromium supplies rasterized page and extension icons. Keep them live,
     // outside the persisted workspace records, and match by native identity.
     native = faviconCache.update(native, api.tabs.list());
@@ -125,16 +175,29 @@ export async function createController(
         parentTabId: parent && parent.id !== id ? parent.id : null,
         ...(source ? {pane: destinationPane([...known.values()], source.id)} : {}),
         // New native tabs are temporary unless they join a permanent tab group.
-        temporary: parent && parent.id !== id ? (isTemporary(parent) ? 1 : 0) : 1};
+        temporary: parent && parent.id !== id ? (isTemporary(parent) ? 1 : 0) : 1,
+        windowId: parent && parent.id !== id ? parent.windowId ?? null : me};
       position = nextPosition([{position}]);
       resolving.delete(id); known.set(id, row); updates.push(row);
       return row;
     };
+    // A temporary stack belongs to the window rendering it. Stacks left by a
+    // closed window, or saved before windows had their own, go to the adopter.
+    const claimed = new Set<string>();
+    if (me) for (const row of state.tabs) {
+      if (!isTemporary(row) || row.windowId === me) continue;
+      const here = native.some(tab => tab.id === row.id && tab.local);
+      const orphan = (!row.windowId || !windows.live(row.windowId)) && !native.some(tab => tab.id === row.id);
+      if (here || (orphan && windows.isAdopter())) claimed.add(stackId(row));
+    }
     for (const tab of native) {
       const saved = state.tabs.find(row => row.id === tab.id);
       if (!saved) {if (tab.local) resolve(tab.id); continue;}
-      const row = {...saved, url: tab.url || saved.url, title: tab.title || saved.title};
+      const row = {...saved, url: tab.url || saved.url, title: tab.title || saved.title, ...(claimed.has(stackId(saved)) ? {windowId: me} : {})};
       if (JSON.stringify(row) !== JSON.stringify(saved)) updates.push(row);
+    }
+    for (const saved of state.tabs) {
+      if (claimed.has(stackId(saved)) && saved.windowId !== me && !updates.some(row => row.id === saved.id)) updates.push({...saved, windowId: me});
     }
     if (updates.length) await repository.client.dispatch('putTabs', updates);
     // Absence at startup is not closure: native session restore can still be
@@ -148,14 +211,18 @@ export async function createController(
     for (const [workspace, id] of Object.entries(selections)) {
       if (!savedTabs.some(tab => tab.id === id && tab.workspaceId === workspace)) delete selections[workspace];
     }
+    // Pages that moved to another window leave this window's selection alone;
+    // Chromium's replacement activation is not the user choosing a tab.
+    const departed = [...previous].some(id => native.some(row => row.id === id && !row.local));
     previous = new Set(native.filter(tab => tab.local).map(tab => tab.id));
     const active = native.find(tab => tab.local && tab.active);
+    if (departed) {lastActive = active?.id || ''; remember(); return;}
     if (removed.length) {
       // Chromium's fallback ignores workspace membership. Consume that native
       // activation before selecting our own fallback, including shortcut and
       // delayed beforeunload closes observed by the change listener or polling.
       lastActive = active?.id || '';
-      const remaining = savedTabs.filter(tab => tab.workspaceId === workspaceId);
+      const remaining = savedTabs.filter(tab => tab.workspaceId === workspaceId && listed(tab));
       const samePane = selectedRow && stackPanes(state.tabs, selectedBefore).length > 1 ? remaining.filter(tab => stackId(tab) === stackId(selectedRow) && paneId(tab) === paneId(selectedRow)) : [];
       const paneFallback = (history[workspaceId] || []).map(id => samePane.find(tab => tab.id === id)).find(Boolean) || samePane[0];
       const target = remaining.find(tab => tab.id === selectedBefore) || (removed.includes(selectedBefore)
@@ -193,8 +260,10 @@ export async function createController(
     native = (await bridge.snapshot()).filter(tab => !isEmbedded(tab.id));
     const existing = native.find(row => row.id === id);
     if (existing) {
+      // A page shown by another window stays there behind a placeholder until
+      // the user brings it here or that window stops showing it.
       if (existing.local) await api.tabs.activate(existing.nativeId);
-      else await bridge.activate(id);
+      else if (windows.shouldClaim(id)) await api.tabs.activate(await moveHere(id));
     } else if (restoreMissing) {
       const created = await api.tabs.create(saved.url);
       await bridge.bind(created.id, id);
@@ -283,7 +352,7 @@ export async function createController(
       const state = repository.snapshot();
       if (!state.workspaces.some(row => row.id === id)) throw new Error('Workspace no longer exists');
       workspaceId = id;
-      const target = state.tabs.find(tab => tab.id === selections[id] && tab.workspaceId === id) || state.tabs.find(tab => tab.workspaceId === id);
+      const target = state.tabs.find(tab => tab.id === selections[id] && tab.workspaceId === id) || state.tabs.find(tab => tab.workspaceId === id && listed(tab));
       // Show the workspace now; the native page follows once its tab has activated.
       if (target) selections[id] = target.id;
       switching = !!target; emit();
@@ -315,7 +384,7 @@ export async function createController(
       delete selections[id];
       if (wasSelected) {
         workspaceId = targetId;
-        const rows = repository.snapshot().tabs.filter(tab => tab.workspaceId === targetId);
+        const rows = repository.snapshot().tabs.filter(tab => tab.workspaceId === targetId && listed(tab));
         const target = rows.find(tab => tab.id === selected) || rows.find(tab => tab.id === selections[targetId]) || rows[0];
         if (target) await select(target.id);
       }
@@ -328,12 +397,16 @@ export async function createController(
     // The page opens blank and loads `url` only once blocking is installed, so its
     // first document already has the policy. A page that loaded without it (restored
     // after a restart) reloads once natively.
-    ensureEmbeddedTab: (id: string, url: string, {blockAutoplay = false} = {}) => queued(async () => {
+    // A card's page open in another window is not duplicated: it moves here
+    // when `claim` asks or that window no longer shows it, else TabElsewhereError.
+    ensureEmbeddedTab: (id: string, url: string, {blockAutoplay = false, claim = false} = {}) => queued(async () => {
       const block = blockAutoplay && bridge.blockAutoplay;
-      const existing = (await bridge.snapshot()).find(tab => tab.id === id && tab.local);
+      const instance = (await bridge.snapshot()).find(tab => tab.id === id);
+      if (instance && !instance.local && !claim && !windows.shouldClaim(id)) throw new TabElsewhereError();
+      const existing = instance && (instance.local ? instance.nativeId : await moveHere(id));
       if (existing) {
-        if (block && !await block(existing.nativeId, '')) throw new Error('Could not pause browser card media');
-        return existing.nativeId;
+        if (block && !await block(existing, '')) throw new Error('Could not pause browser card media');
+        return existing;
       }
       const created = await api.tabs.create(block ? 'about:blank' : url);
       try {
@@ -353,7 +426,8 @@ export async function createController(
       const parent = source && state.tabs.find(tab => tab.id === stackId(source));
       parentTabId = parent?.id || null;
       const temporary = parent ? isTemporary(parent) : !permanent;
-      const row: SavedTab = {id: crypto.randomUUID(), workspaceId: parent?.workspaceId || workspaceId, url, title, parentTabId, ...(source ? {pane: inSourcePane ? paneId(source) : destinationPane(state.tabs, source.id)} : {}), temporary: temporary ? 1 : 0, position: nextPosition([...state.tabs, ...state.folders])};
+      const row: SavedTab = {id: crypto.randomUUID(), workspaceId: parent?.workspaceId || workspaceId, url, title, parentTabId, ...(source ? {pane: inSourcePane ? paneId(source) : destinationPane(state.tabs, source.id)} : {}), temporary: temporary ? 1 : 0,
+        windowId: parent ? parent.windowId ?? null : temporary ? me : null, position: nextPosition([...state.tabs, ...state.folders])};
       opening.add(row.id); emit();
       try {
         await repository.client.dispatch('putTabs', [row]);
@@ -374,7 +448,7 @@ export async function createController(
       const placed = placeInPane(state.tabs, sourceId, placement);
       const shifted = placed.tabs.filter((tab, index) => tab !== state.tabs[index]);
       const row: SavedTab = {id: crypto.randomUUID(), workspaceId: parent.workspaceId, url, title, parentTabId: parent.id, pane: placed.pane,
-        temporary: isTemporary(parent) ? 1 : 0, position: nextPosition([...state.tabs, ...state.folders])};
+        temporary: isTemporary(parent) ? 1 : 0, windowId: parent.windowId ?? null, position: nextPosition([...state.tabs, ...state.folders])};
       opening.add(row.id); emit();
       try {
         await repository.client.dispatch('putTabs', [...shifted, row]);
@@ -444,7 +518,7 @@ export async function createController(
     }),
     moveItems: (input: MoveIntent) => queued(async () => {
       const selected=selections[workspaceId];
-      await repository.client.dispatch('moveItems', input);
+      await repository.client.dispatch('moveItems', input.kind === 'move' && input.temporary && me ? {...input, windowId: me} : input);
       const moved=repository.snapshot().tabs.find(row=>row.id===selected);
       if(moved&&moved.workspaceId!==workspaceId){workspaceId=moved.workspaceId;selections[workspaceId]=selected;}
       remember();
@@ -480,7 +554,7 @@ export async function createController(
         if (!tabs.some(tab => tab.id === tabId && tab.workspaceId === workspace)) delete selections[workspace];
       }
       workspaceId = target;
-      const next = tabs.find(tab => tab.id === targetTab && tab.workspaceId === target) || tabs.find(tab => tab.workspaceId === target);
+      const next = tabs.find(tab => tab.id === targetTab && tab.workspaceId === target) || tabs.find(tab => tab.workspaceId === target && listed(tab));
       if (next) await select(next.id);
       else remember();
     }),
@@ -493,11 +567,31 @@ export async function createController(
       remember();
     }),
     closeTab: (id: string) => queued(() => closeTab(id)),
-    // Close every root tab in the current workspace's temporary section, with its subtabs.
+    /** Brings a page open in another window here. The selected tab is activated. */
+    claimTab: (id: string) => queued(async () => {
+      const instance = (await bridge.snapshot()).find(tab => tab.id === id);
+      if (!instance) return;
+      const nativeId = instance.local ? instance.nativeId : await moveHere(id);
+      if (selections[workspaceId] === id) await api.tabs.activate(nativeId);
+      await reconcile();
+    }),
+    /** Takes the visible pages other windows no longer show (window-presence.ts decides). */
+    claimVisible: (ids: string[]) => queued(async () => {
+      const instances = await bridge.snapshot();
+      let moved = false;
+      for (const id of ids) {
+        if (!instances.some(tab => tab.id === id && !tab.local) || !windows.shouldClaim(id)) continue;
+        const nativeId = await moveHere(id);
+        if (selections[workspaceId] === id) await api.tabs.activate(nativeId);
+        moved = true;
+      }
+      if (moved) await reconcile();
+    }),
+    // Close every root tab in this window's temporary section of the current workspace, with its subtabs.
     clearTemporaryTabs: () => queued(async () => {
       await repository.refresh();
       const state = repository.snapshot(), tree = folderTree(state);
-      const targets = state.tabs.filter(tab => tab.workspaceId === workspaceId && !tree.parent(tab.id) && isTemporary(tab) && !favorite(tab.id));
+      const targets = state.tabs.filter(tab => tab.workspaceId === workspaceId && !tree.parent(tab.id) && isTemporary(tab) && listed(tab) && !favorite(tab.id));
       const ids = new Set(targets.flatMap(tab => [...tree.subtree(tab.id)]));
       if ((await bridge.snapshot()).some(tab => ids.has(tab.id) && !tab.local)) throw new Error('Some temporary tabs are open in another window. Close them there first.');
       await requestCloseTabs(targets.map(tab => tab.id));

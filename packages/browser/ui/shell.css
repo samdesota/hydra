@@ -711,3 +711,11 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .bookmark-popover label > span { color: var(--ds-text-secondary); font-size: 12px; font-weight: 500; }
 .bookmark-popover .ds-input { height: 32px; }
 .bookmark-popover-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+
+/* A page rendered by another window (ui/tab-elsewhere.tsx). The pane stays a window-drag area around the message. */
+.pane-elsewhere { -webkit-app-region: drag; }
+.tab-elsewhere { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; background: var(--ds-pane); color: var(--ds-text-muted); }
+.tab-elsewhere p { margin: 0; font-size: var(--ds-text-md); }
+.tab-elsewhere .ds-button { -webkit-app-region: no-drag; pointer-events: auto; }
+.tab-elsewhere.compact { gap: 8px; padding: 12px; }
+.tab-elsewhere.compact p { font-size: var(--ds-text-sm); }

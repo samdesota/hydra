@@ -2,14 +2,15 @@ import {paneId, stackId, stackPanes, splitPane} from './panes';
 import {folderTree} from './folder-tree';
 import {positionAt, type Folder, type FolderTab} from './folder-model';
 import {extensionFavoriteId, type Favorite} from './favorite-model';
-import type {SavedTab, Workspace} from './model';
+import {isTemporary, type SavedTab, type Workspace} from './model';
 
 export type MoveState = {tabs: SavedTab[]; folders: Folder[]; folderTabs: FolderTab[]; workspaces: Workspace[]; favorites?: Favorite[]};
 export type MoveIntent =
   | {kind: 'split'; id: string; direction?: 'left' | 'right'}
   | {kind: 'pane'; ids: string[]; parentId: string; pane: number; beforeId: string | null}
   // `temporary` picks the sidebar section for root-level drops; omitted, tabs keep theirs.
-  | {kind: 'move'; ids: string[]; workspaceId: string; containerId: string | null; beforeId: string | null; temporary?: boolean}
+  // `windowId` names the window whose temporary section receives the tabs.
+  | {kind: 'move'; ids: string[]; workspaceId: string; containerId: string | null; beforeId: string | null; temporary?: boolean; windowId?: string}
   | {kind: 'promote'; id: string; parentId: string}
   // Favorites are ordered within a workspace; `beforeId` names another favorite there.
   // An extension `id` is either its Chromium id (from the menu) or its favorite row id.
@@ -75,7 +76,7 @@ export function planMove(state: MoveState, intent: MoveIntent): MoveState {
     if (!parent || parent.parentTabId || !promoted || promoted.parentTabId !== parent.id || promoted.workspaceId !== parent.workspaceId) throw new Error('Parent relationship changed; try the drop again');
     const children = tree.children(parent.workspaceId, parent.id);
     const remaining = [parent, ...children.filter(row => row.id !== promoted.id).map(row => tab(row.id))];
-    promoted.parentTabId = null; promoted.position = parent.position; promoted.temporary = parent.temporary ?? null;
+    promoted.parentTabId = null; promoted.position = parent.position; promoted.temporary = parent.temporary ?? null; promoted.windowId = parent.windowId ?? null;
     const folderId = tree.parent(parent.id); membership(parent.id, null); membership(promoted.id, folderId);
     remaining.forEach((row,index) => {row.parentTabId = promoted.id; row.position = children[index].position;});
     return next;
@@ -109,13 +110,17 @@ export function planMove(state: MoveState, intent: MoveIntent): MoveState {
       row.parentTabId = parent?.id || null;
       if (previousParent !== row.parentTabId && (row.pane != null || parent?.pane != null)) {row.pane = parent ? paneId(parent) : 0; if (row.panePosition != null) row.panePosition = row.position;}
       // Folder contents are permanent; subtabs share their parent's section.
-      if (parent) row.temporary = parent.temporary ?? null;
+      if (parent) {row.temporary = parent.temporary ?? null; row.windowId = parent.windowId ?? null;}
       else if (intent.containerId) row.temporary = 0;
-      else if (intent.temporary !== undefined) row.temporary = intent.temporary ? 1 : 0;
+      else if (intent.temporary !== undefined) {
+        // A tab joining the temporary section belongs to the window it was dropped in.
+        if (intent.temporary && !isTemporary(row) && intent.windowId) row.windowId = intent.windowId;
+        row.temporary = intent.temporary ? 1 : 0;
+      }
     }
     membership(id, parent ? null : intent.containerId);
   }
-  for (const row of next.tabs) if (row.parentTabId && moving.includes(row.parentTabId)) row.temporary = tab(row.parentTabId).temporary ?? null;
+  for (const row of next.tabs) if (row.parentTabId && moving.includes(row.parentTabId)) {const parent = tab(row.parentTabId); row.temporary = parent.temporary ?? null; row.windowId = parent.windowId ?? null;}
   siblings.forEach((row,index) => {const target = tab(row.id) || next.folders.find(folder => folder.id === row.id)!; target.position = positionAt(index);});
   if (parent) {
     // Sidebar ordering changes children without displacing the home tab in its pane.

@@ -49,11 +49,13 @@ import {connect, diagnostic} from './api.js';
 // @ts-ignore Local Chromium adapter
 import {createLayout} from './layout.js';
 import {createController, type NativeTab} from './controller';
+import {createWindowPresence, windowIdentity} from './window-presence';
+import {TabElsewhere} from './tab-elsewhere';
 import {storedFaviconUrl, tabFaviconUrl} from './tab-icon-spec';
 import {FloatingLayer} from './floating-windows';
 import {clampFloating, floatingOnScreen, floatingSnapshotRow, floatingWindowsQuery, nextFloatingZ, type FloatingPatch, type FloatingWindow} from './floating-model';
 import {openBrowserPersistence, openRepository} from './repository';
-import {preferencesQuery, tabsQuery, workspaceQuery, type Workspace, type SavedTab} from './model';
+import {listedInWindow, preferencesQuery, tabsQuery, workspaceQuery, type Workspace, type SavedTab} from './model';
 import {defaultReaderAppearance, readerAppearanceSchema, type ReaderAppearance} from '../../epub/src/model';
 import {CaptureWidget} from '../../factory/widget/capture-widget';
 declare const __FACTORY_DEV__: boolean;
@@ -156,12 +158,28 @@ async function start() {
   // delayed close/beforeunload cannot promote a card into a sidebar tab.
   // Floating windows that show web pages own embedded tabs the same way (ui/floating-windows.tsx).
   const browserCards = new Set([...whiteboards.browserCardIds(), ...repository.snapshot().floatingWindows.map(row => row.id)]);
+  // Windows share saved tabs; each live page renders in one window at a time (ui/window-presence.ts).
+  const presence = createWindowPresence({id: windowIdentity(sessionStorage), channel: new BroadcastChannel('hydra-windows')});
+  window.addEventListener('focus', () => presence.focus());
+  window.addEventListener('pagehide', () => presence.dispose());
   const controller = await createController(repository, api, {
     snapshot: () => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>,
     bind: (nativeId, id) => sendWithPromise('hydraBindTab', nativeId, id),
     activate: id => sendWithPromise('hydraActivateTab', id),
     blockAutoplay: (nativeId, url) => sendWithPromise('hydraBlockAutoplay', nativeId, url),
-  }, report, id => browserCards.has(id));
+    moveHere: id => sendWithPromise('hydraMoveTabHere', id),
+  }, report, id => browserCards.has(id), {id: presence.id, shouldClaim: presence.shouldClaim, live: presence.live, isAdopter: presence.isAdopter,
+    announce: presence.announce, departed: presence.departed});
+  // Cards and floating windows tell other windows which pages they render.
+  const embeddedPresence = new Map<string, 'shown' | 'wanted'>();
+  const [embeddedRevision, setEmbeddedRevision] = createSignal(0);
+  const cardPresence = {changes: presence.changes, mark(id: string, state: 'shown' | 'wanted' | null) {
+    if ((embeddedPresence.get(id) ?? null) === state) return;
+    if (state) embeddedPresence.set(id, state); else embeddedPresence.delete(id);
+    setEmbeddedRevision(value => value + 1);
+  }};
+  // A closed window's temporary tabs need an adopter; pages it showed may now come here.
+  presence.changes.addEventListener('change', () => {void controller.reconcile().catch(report);});
   // Diff only whiteboard cards: floating windows close their tabs themselves.
   let previousBrowserCards = new Set(whiteboards.browserCardIds());
   whiteboards.subscribe(() => {
@@ -460,9 +478,9 @@ async function start() {
         open={(url, title) => controller.createTab(url, title || 'New tab', source())}/>,
       whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor cardDrag={cardDrag} contributions={cardContributions} manageApp={manageApp} appIcon={url => <TabIcon url={url}/>} chooseApp={() => {setManageAppId(''); setAppsOpen(true);}} app={props => keptApp(appCardKey(props.cardId, props.url), {id: appIdFromUrl(props.url)!, get route() {return parseAppUrl(props.url)?.route;}, onName: props.onName,
         onRoute: route => props.onNavigate(appUrl(appIdFromUrl(props.url)!, route)), openLink: url => act(() => controller.createTab(url, 'New tab', source()))})} checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={id} repository={whiteboards} linkPreview={agentWorker ? linkPreview : undefined} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
-        ensure={(id, url) => controller.ensureEmbeddedTab(id, url, {blockAutoplay: true})} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <WhiteboardBrowser bare card={() => ({id: card.id, content: agentTabUrl(card.sessionId!, {boardId, cardId: card.id})}) as never} active={() => true} onNavigate={() => {}}
+        ensure={(id, url, claim) => controller.ensureEmbeddedTab(id, url, {blockAutoplay: true, claim})} presence={cardPresence} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <WhiteboardBrowser bare card={() => ({id: card.id, content: agentTabUrl(card.sessionId!, {boardId, cardId: card.id})}) as never} active={() => true} onNavigate={() => {}}
           onTitle={value => {const title = agentPageTitle(value, agentTabUrl(card.sessionId!)); if (title && whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}
-          search={searchAddresses} api={api.tabs} changes={api.changes} ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>,
+          search={searchAddresses} api={api.tabs} changes={api.changes} ensure={(id, url, claim) => controller.ensureEmbeddedTab(id, url, {claim})} presence={cardPresence} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>,
     });
     const integrationViews = makeIntegrationViews(() => selection().selectedId);
     // Global shortcuts work from pages and apps too (ui/shortcuts.ts).
@@ -547,7 +565,8 @@ async function start() {
       const value = {theme: theme.resolved(), hue: current()?.hue ?? DEFAULT_HUE};
       if (agentWorker) void agentApi('/agent-page/theme', value).catch(() => {});
     });
-    const moveState = () => ({tabs:tabs.data() || [], folders:folders.data() || [], folderTabs:memberships.data() || [], workspaces:workspaces.data() || [], favorites:favoriteRows.data() || []});
+    // Other windows' temporary tabs are not listed here.
+    const moveState = () => ({tabs:(tabs.data() || []).filter(tab => listedInWindow(tab, presence.id)), folders:folders.data() || [], folderTabs:memberships.data() || [], workspaces:workspaces.data() || [], favorites:favoriteRows.data() || []});
     // Favoriting an extension also pins it in Chrome's toolbar model: Chromium only sends icons for pinned actions.
     const favoriteAware = async (intent: Parameters<typeof controller.moveItems>[0]) => {
       await controller.moveItems(intent);
@@ -593,13 +612,34 @@ async function start() {
         controller.focusNativeTab(nativeId);
         return true;
       }, contentFractions(), native.map(tab => !hasNavigationBar(tab)));
-      if (!current.switching) app.toggleAttribute('hydra-empty', !ids.some(id => current.native.some(tab => tab.local && tab.id === id)));
+      if (!current.switching) app.toggleAttribute('hydra-empty', !ids.some(id => current.native.some(tab => tab.id === id)));
       app.toggleAttribute('hydra-split', panes().length > 1);
       if (ids.some(id => {const tab = displayedState().tabs.find(tab => tab.id === id); return tab && !matchIntegrationTab(tab.url) && !appIdFromUrl(tab.url) && !current.native.some(row => row.id === id);})) {
         void controller.ensureVisibleTabs(ids).catch(report);
       }
     });
     createEffect(() => app.toggleAttribute('hydra-subtabs', showSubtabs()));
+    // A visible page open in another window shows a placeholder here. Tell the
+    // other windows what this one renders and wants, and take pages they let go.
+    const renderedElsewhere = (id: string) => selection().native.some(tab => tab.id === id && !tab.local);
+    createEffect(() => {
+      embeddedRevision();
+      const ids = visibleIds(), native = selection().native;
+      const cards = [...embeddedPresence];
+      presence.update({
+        shown: [...ids.filter(id => native.some(tab => tab.id === id && tab.local)), ...cards.filter(([, state]) => state === 'shown').map(([id]) => id)],
+        wanted: [...ids.filter(renderedElsewhere), ...cards.filter(([, state]) => state === 'wanted').map(([id]) => id)],
+      });
+    });
+    const [presenceRevision, setPresenceRevision] = createSignal(0);
+    const onPresence = () => setPresenceRevision(value => value + 1);
+    presence.changes.addEventListener('change', onPresence);
+    onCleanup(() => presence.changes.removeEventListener('change', onPresence));
+    createEffect(() => {
+      presenceRevision();
+      const waiting = visibleIds().filter(renderedElsewhere);
+      if (waiting.length && !drag.active()) void controller.claimVisible(waiting).catch(report);
+    });
     // Cmd+B or the title bar button collapses the sidebar; it then peeks in from the left edge.
     let sidebarPanel!: HTMLDivElement, sidebarEdge!: HTMLDivElement;
     const sidebar = createSidebarCollapse({canHide: () => !drag.active()
@@ -675,14 +715,14 @@ async function start() {
         // Conversations are native pages (ui/agent-page.tsx), embedded like web pages without an address bar.
         if (session) return <WhiteboardBrowser bare card={() => ({id: win().id, content: win().url}) as never} active={() => true} onNavigate={() => {}}
           onTitle={value => {const title = agentPageTitle(value, win().url); if (title && title !== win().title) patchFloating(win().id, {title: title.slice(0, 500)});}}
-          search={searchAddresses} api={api.tabs} changes={api.changes} ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>;
+          search={searchAddresses} api={api.tabs} changes={api.changes} ensure={(id, url, claim) => controller.ensureEmbeddedTab(id, url, {claim})} presence={cardPresence} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>;
         if (app) return <div class="app-host"><div class="app-view">{keptApp(appFloatingKey(win().id, app), {id: app, get route() {return parseAppUrl(win().url)?.route;},
           onRoute: route => {const next = appUrl(app, route); if (next !== win().url) patchFloating(win().id, {url: next});}, openLink})}</div></div>;
         if (key.startsWith('hydra:')) return <div classList={{'integration-host': !boardIdFromUrl(url)}}>{views.tab(url)}</div>;
         return <WhiteboardBrowser card={() => ({id: win().id, content: win().url}) as never} active={() => true}
           onNavigate={next => {if (next !== win().url) patchFloating(win().id, {url: next});}}
           onTitle={title => {if (title !== win().title) patchFloating(win().id, {title: title.slice(0, 500)});}}
-          search={searchAddresses} api={api.tabs} changes={api.changes} ensure={controller.ensureEmbeddedTab} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>;
+          search={searchAddresses} api={api.tabs} changes={api.changes} ensure={(id, url, claim) => controller.ensureEmbeddedTab(id, url, {claim})} presence={cardPresence} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>;
       }}</Show>;
     };
     function edit(mode: 'create' | 'rename', workspace = current()) {
@@ -735,11 +775,17 @@ async function start() {
         const views = makeIntegrationViews(() => tabId);
         const internal = () => row() && (matchIntegrationTab(row()!.url) || appIdFromUrl(row()!.url));
         const index = () => visibleIds().indexOf(tabId);
-        return <Show when={internal()}><div class="pane-internal" classList={{'pane-follows': index() > 0}} style={{left: `calc(var(--hydra-sidebar) + (100% - var(--hydra-sidebar)) * ${paneOffsets(contentFractions())[index()] ?? 0})`, width: `calc((100% - var(--hydra-sidebar)) * ${contentFractions()[index()] ?? 0})`}}
+        const placement = () => ({left: `calc(var(--hydra-sidebar) + (100% - var(--hydra-sidebar)) * ${paneOffsets(contentFractions())[index()] ?? 0})`, width: `calc((100% - var(--hydra-sidebar)) * ${contentFractions()[index()] ?? 0})`});
+        return <>
+        <Show when={!internal() && renderedElsewhere(tabId)}><div class="pane-internal pane-elsewhere" classList={{'pane-follows': index() > 0}} style={placement()}
+          onPointerDown={() => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}}>
+          <TabElsewhere bring={() => controller.claimTab(tabId).catch(report)}/>
+        </div></Show>
+        <Show when={internal()}><div class="pane-internal" classList={{'pane-follows': index() > 0}} style={placement()}
           ref={element => element.addEventListener('pointerdown', () => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}, true)} onFocusIn={() => {if (selection().selectedId !== tabId) act(() => controller.selectTab(tabId));}}>
           <Show when={row() && matchIntegrationTab(row()!.url) && row()!.url} keyed>{url => <div classList={{"integration-host": !boardIdFromUrl(url)}}>{views.tab(url)}</div>}</Show>
           <Show when={appTab(tabId)?.id} keyed>{id => <div class="app-host"><Show when={browserControl.get(tabId)}>{control => <div class="app-agent-control"><AgentControlPill control={control()} stop={() => act(() => browserControl.release(tabId))}/></div>}</Show><div class="app-view">{keptApp(appTabKey(tabId, id), appTabProps(tabId, id))}</div></div>}</Show>
-        </div></Show>;
+        </div></Show></>;
       }}</For>
       <Show when={contentPanes().length > 1 && !drag.active()}><PaneResizer host={app} fractions={contentFractions()} resize={resizePanes}/></Show>
       {/* The sidebar follows the pane content: window-drag regions combine in document order (later wins), so its header beats full-window no-drag content such as whiteboards while it peeks. */}

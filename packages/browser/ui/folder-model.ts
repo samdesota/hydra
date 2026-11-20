@@ -31,7 +31,7 @@ export type TabPlacement = z.infer<typeof tabPlacementInput>;
 export const moveIntentInput = z.discriminatedUnion('kind', [
   z.object({kind: z.literal('split'), id: z.uuid(), direction: z.enum(['left', 'right']).optional()}),
   z.object({kind: z.literal('pane'), ids: z.array(z.uuid()).min(1), parentId: z.uuid(), pane: z.number().int().nonnegative(), beforeId: z.uuid().nullable()}),
-  z.object({kind: z.literal('move'), ids: z.array(z.uuid()).min(1), workspaceId: z.uuid(), containerId: z.uuid().nullable(), beforeId: z.uuid().nullable(), temporary: z.boolean().optional()}),
+  z.object({kind: z.literal('move'), ids: z.array(z.uuid()).min(1), workspaceId: z.uuid(), containerId: z.uuid().nullable(), beforeId: z.uuid().nullable(), temporary: z.boolean().optional(), windowId: z.string().min(1).max(64).optional()}),
   z.object({kind: z.literal('promote'), id: z.uuid(), parentId: z.uuid()}),
   ...favoriteIntents,
 ]);

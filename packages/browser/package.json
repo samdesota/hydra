@@ -33,6 +33,7 @@
     "test:navigation": "node tools/navigation-smoke.mjs",
     "test:tab-reorder": "node tools/tab-reorder-smoke.mjs",
     "test:tab-lifecycle": "node tools/tab-lifecycle-smoke.mjs",
+    "test:multi-window": "node tools/multi-window-smoke.mjs",
     "test:app-keepalive": "node tools/app-keepalive-smoke.mjs",
     "test:browser": "node tools/workspace-smoke.mjs",
     "design": "node tools/design-system.mjs",

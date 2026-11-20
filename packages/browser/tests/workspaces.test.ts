@@ -108,6 +108,43 @@ test('live favicons follow native tab identity and updates without persisting im
   }
 });
 
+test('a page moved from another window is usable once its move resolves', async () => {
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  }});
+  const repository = await openRepository(persistence().storage);
+  const id = crypto.randomUUID();
+  let moved = false;
+  let live: ReturnType<BrowserApi['tabs']['list']> = [];
+  const api: BrowserApi = {changes: new EventTarget(), tabs: {
+    list: () => live, create: async () => {throw new Error('Unexpected create');},
+    activate: async () => {}, close: async () => {}, navigate: async () => {},
+  }};
+  const controller = await createController(repository, api, {
+    snapshot: async () => [{id, nativeId: '17:2', local: moved, active: false, url: 'https://example.com/', title: 'Page'}],
+    bind: async () => true, activate: async () => true,
+    // The tab strip reports the new tab after the move's reply, as Chromium may.
+    moveHere: async () => {
+      moved = true;
+      setTimeout(() => {live = [{id: '17:2', isActive: false}]; api.changes.dispatchEvent(new Event('change'));}, 20);
+      return '17:2';
+    },
+  }, error => {throw error;}, () => false, {id: 'here', shouldClaim: () => true, live: () => true, isAdopter: () => false});
+  try {
+    assert.equal(await controller.ensureEmbeddedTab(id, 'https://example.com/', {claim: true}), '17:2');
+    assert.ok(api.tabs.list().some(tab => tab.id === '17:2'), 'the tab API must know the moved tab');
+    await controller.idle();
+  } finally {
+    controller.dispose();
+    await repository.close();
+    if (previousStorage) Object.defineProperty(globalThis, 'sessionStorage', previousStorage);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});
+
 function persistence() {
   let snapshot: Snapshot | undefined;
   let tail: Promise<unknown> = Promise.resolve();
@@ -131,7 +168,7 @@ test('legacy profiles acquire preferences without losing workspace or tab data',
   assert.deepEqual(repository.snapshot().preferences, []);
   await repository.client.dispatch('setSidebarWidth', 300);
   assert.deepEqual(repository.snapshot().workspaces, [work]);
-  assert.deepEqual(repository.snapshot().tabs, [{...tab, parentTabId: null, temporary: null}]);
+  assert.deepEqual(repository.snapshot().tabs, [{...tab, parentTabId: null, temporary: null, windowId: null}]);
   assert.equal(repository.snapshot().version, 9);
   assert.equal(repository.snapshot().revision, 8);
   await repository.close();
@@ -185,7 +222,7 @@ test('workspace and duplicate-URL tab identities survive reopen', async () => {
   rows.forEach(row => row.title = 'Updated');
   await repository.close();
   const reopened = await openRepository(storage);
-  assert.deepEqual(reopened.snapshot().tabs, rows.map(row => ({...row, parentTabId: null, temporary: null})));
+  assert.deepEqual(reopened.snapshot().tabs, rows.map(row => ({...row, parentTabId: null, temporary: null, windowId: null})));
   assert.equal(reopened.snapshot().workspaces[0].name, 'Renamed');
   await reopened.close();
 });
@@ -900,10 +937,10 @@ test('reordering persists first, middle and last positions without changing tab 
   await move(0, null);
   await move(1, 1);
   assert.deepEqual(order(), expected, 'no-op drops retain order');
-  assert.deepEqual(repository.snapshot().tabs.find(tab => tab.id === unrelated.id), {...unrelated, parentTabId: null, temporary: null});
+  assert.deepEqual(repository.snapshot().tabs.find(tab => tab.id === unrelated.id), {...unrelated, parentTabId: null, temporary: null, windowId: null});
   for (const row of rows) {
     const saved = repository.snapshot().tabs.find(tab => tab.id === row.id)!;
-    assert.deepEqual({...saved, position: row.position}, {...row, parentTabId: null, temporary: null});
+    assert.deepEqual({...saved, position: row.position}, {...row, parentTabId: null, temporary: null, windowId: null});
   }
   await repository.close();
   repository = await openRepository(disk.storage);
@@ -2165,4 +2202,71 @@ test('early v9 profiles without bookmark folders still open', async () => {
   await repository.client.dispatch('addBookmark', {url: 'https://c.example/', title: 'C'});
   assert.equal(repository.snapshot().bookmarks.length, 3);
   await repository.close();
+});
+
+test('a page stays with the window showing it and goes to the most recently focused window that wants it', async () => {
+  const {shouldClaim, isAdopter} = await import('../ui/window-presence');
+  const window = (id: string, values: Partial<{startedAt: number; focusedAt: number; shown: string[]; wanted: string[]}> = {}) =>
+    ({id, startedAt: 1, focusedAt: 1, shown: [], wanted: [], ...values});
+  // The owner shows the page: nobody takes it.
+  assert.equal(shouldClaim({self: window('b', {wanted: ['t']}), others: [window('a', {shown: ['t']})]}, 't'), false);
+  // The owner stopped showing it: the only window that wants it takes it.
+  assert.equal(shouldClaim({self: window('b', {wanted: ['t']}), others: [window('a')]}, 't'), true);
+  // Two windows want it: only the most recently focused one takes it.
+  const c = window('c', {focusedAt: 5, wanted: ['t']}), b = window('b', {focusedAt: 3, wanted: ['t']});
+  assert.equal(shouldClaim({self: b, others: [c]}, 't'), false);
+  assert.equal(shouldClaim({self: c, others: [b]}, 't'), true);
+  // The oldest live window adopts a closed window's temporary tabs.
+  assert.equal(isAdopter({self: window('b', {startedAt: 2}), others: [window('a', {startedAt: 1})]}), false);
+  assert.equal(isAdopter({self: window('a', {startedAt: 1}), others: [window('b', {startedAt: 2})]}), true);
+});
+
+test('window presence announces what each window shows and forgets closed windows', async () => {
+  const {createWindowPresence, PRESENCE_SETTLE} = await import('../ui/window-presence');
+  let time = 1000;
+  const now = () => time;
+  const peers: {onmessage: ((event: MessageEvent) => void) | null}[] = [];
+  const channel = () => {
+    const self = {onmessage: null as ((event: MessageEvent) => void) | null, close() {},
+      postMessage(data: unknown) {for (const peer of peers) if (peer !== self) queueMicrotask(() => peer.onmessage?.({data} as MessageEvent));}};
+    peers.push(self); return self;
+  };
+  const a = createWindowPresence({id: 'a', channel: channel(), now, heartbeat: 60_000});
+  const b = createWindowPresence({id: 'b', channel: channel(), now, heartbeat: 60_000});
+  try {
+    a.update({shown: ['t']}); b.update({wanted: ['t']});
+    await new Promise(resolve => setTimeout(resolve, 0));
+    time += PRESENCE_SETTLE;
+    assert.equal(b.shouldClaim('t'), false, 'b took a page a shows');
+    a.update({shown: []});
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(b.shouldClaim('t'), true, 'b did not take a page a let go');
+    // A page being moved counts as shown before it arrives.
+    a.announce('t');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(b.shouldClaim('t'), false);
+    assert.equal(b.live('a'), true);
+    a.dispose();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(b.live('a'), false, 'a closed window stays live');
+  } finally {a.dispose(); b.dispose();}
+});
+
+test('temporary tabs keep the window they were opened or dropped in', async () => {
+  const {planMove} = await import('../ui/move-plan');
+  const {listedInWindow} = await import('../ui/model');
+  const workspace = {id: crypto.randomUUID(), name: 'W', position: 'a', emoji: '', hue: 250};
+  const parent = {id: crypto.randomUUID(), workspaceId: workspace.id, url: 'https://a.example/', title: 'A', position: 'a', temporary: 1, windowId: 'window-a'};
+  const child = {id: crypto.randomUUID(), workspaceId: workspace.id, url: 'https://b.example/', title: 'B', position: 'b', parentTabId: parent.id, temporary: 1, windowId: 'window-a'};
+  const kept = {id: crypto.randomUUID(), workspaceId: workspace.id, url: 'https://c.example/', title: 'C', position: 'c', temporary: 0};
+  const state = {tabs: [parent, child, kept], folders: [], folderTabs: [], workspaces: [workspace], favorites: []};
+  assert.equal(listedInWindow(parent, 'window-b'), false);
+  assert.equal(listedInWindow(kept, 'window-b'), true, 'kept tabs are shared');
+  assert.equal(listedInWindow({temporary: 1, windowId: null}, 'window-b'), true, 'unowned tabs are listed until adopted');
+  // Dropping a kept tab into the temporary section gives it to the window it was dropped in.
+  const dropped = planMove(state, {kind: 'move', ids: [kept.id], workspaceId: workspace.id, containerId: null, beforeId: null, temporary: true, windowId: 'window-b'});
+  assert.equal(dropped.tabs.find(tab => tab.id === kept.id)!.windowId, 'window-b');
+  // A promoted subtab keeps its stack's window.
+  const promoted = planMove(state, {kind: 'promote', id: child.id, parentId: parent.id});
+  assert.equal(promoted.tabs.find(tab => tab.id === child.id)!.windowId, 'window-a');
 });

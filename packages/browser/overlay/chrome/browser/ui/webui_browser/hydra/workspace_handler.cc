@@ -40,6 +40,8 @@
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/browser_apis/tab_strip/types/node_id.h"
@@ -221,6 +223,8 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
         &WorkspaceHandler::Bind, base::Unretained(this)));
     web_ui()->RegisterMessageCallback("hydraActivateTab", base::BindRepeating(
         &WorkspaceHandler::Activate, base::Unretained(this)));
+    web_ui()->RegisterMessageCallback("hydraMoveTabHere", base::BindRepeating(
+        &WorkspaceHandler::MoveHere, base::Unretained(this)));
   }
  private:
   void SetWhiteboardLinks(const base::ListValue& args) {
@@ -450,6 +454,35 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
       found = true;
     });
     ResolveJavascriptCallback(args[0], base::Value(found));
+  }
+  // Moves the live tab with this Hydra identity from another window of the
+  // profile into this one, keeping its page state. It is appended without
+  // activation; the shell decides what to show. Resolves the tab's id here.
+  void MoveHere(const base::ListValue& args) {
+    if (args.size() != 2 || !args[0].is_string() || !args[1].is_string()) return;
+    AllowJavascript();
+    const std::string& id = args[1].GetString();
+    BrowserWindowInterface* source = nullptr;
+    int index = -1;
+    std::string local;
+    EachTab([&](BrowserWindowInterface* window, TabStripModel* model, int i) {
+      if (GetTabIdentity(model->GetWebContentsAt(i)) != id) return;
+      if (window == browser_) {local = TabId(model->GetTabAtIndex(i)); return;}
+      source = window; index = i;
+    });
+    if (!local.empty()) {ResolveJavascriptCallback(args[0], base::Value(local)); return;}
+    if (!source) {
+      RejectJavascriptCallback(args[0], base::Value("Tab is not open in another window"));
+      return;
+    }
+    std::unique_ptr<tabs::TabModel> tab =
+        source->GetTabStripModel()->DetachTabAtForInsertion(index);
+    TabStripModel* target = browser_->GetTabStripModel();
+    const int inserted = target->InsertDetachedTabAt(target->count(), std::move(tab),
+                                                     AddTabTypes::ADD_NONE);
+    auto* moved = target->GetTabAtIndex(inserted);
+    Save(moved->GetContents());
+    ResolveJavascriptCallback(args[0], base::Value(TabId(moved)));
   }
   raw_ptr<BrowserWindowInterface> browser_;
   base::WeakPtrFactory<WorkspaceHandler> weak_factory_{this};

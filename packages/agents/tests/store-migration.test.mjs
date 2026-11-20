@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, writeFile, readFile, rm} from 'node:fs/promises';
+import {mkdtemp, mkdir, writeFile, readFile, readdir, rm} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {hydb, text, integer, json, index} from '@438d/hydb';
@@ -44,8 +44,12 @@ test('upgrades the pre-whiteboard database, preserving conversations and payload
   await mkdir(path.join(directory,'payloads'));
   await writeFile(path.join(directory,'payloads/payload'), 'saved tool payload');
   await writeFile(path.join(directory,'payloads/checkpoint-session'), '["provider checkpoint"]');
+  const legacy = await readFile(path.join(directory, 'db/hydb.data'));
   for (let reopen=0; reopen<2; reopen++) {
     const store=await openStore(directory);
+    // The file database moves to LMDB on first open; the original stays for rollback.
+    assert.deepEqual((await readdir(path.join(directory, 'db'))).filter(name => name !== 'hydb.data.checkpoint').sort(), ['hydb.data', 'lmdb']);
+    assert.ok(legacy.equals(await readFile(path.join(directory, 'db/hydb.data'))));
     try {
       assert.deepEqual(await store.get(sessions,session.id), session);
       assert.deepEqual(await store.listTurns(session.id), [turn]);

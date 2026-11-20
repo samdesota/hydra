@@ -57,6 +57,27 @@ conversations or save pending whiteboard edits through the worker
 (`server/agent-page.mjs`). Tabs saved by earlier builds as `hydra-agent://<id>`
 are rewritten on startup.
 
+## Storage
+
+Sessions, turns, work and events live in HyDB's LMDB engine under
+`<profile>/Agents/db/lmdb`, with a 500-commit history window collected every ten
+minutes. A legacy `db/hydb.data` is migrated on first open (stop Hydra first; it
+can take minutes for large profiles) and kept for rollback until removed by hand.
+Payloads and attachments stay in sibling directories. Whiteboards
+(`Agents/whiteboards/lmdb`) and installed apps (`Agents/apps/instances/<id>/db/lmdb`)
+follow the same layout.
+
+To avoid a slow first launch, migrate a profile ahead of time with Hydra closed:
+
+```sh
+node packages/agents/tools/migrate-storage.mjs --profile .local/profile
+```
+
+It clones each `hydb.data` (copy-on-write) with SHA-256 checksums into
+`.local/backups/lmdb-cutover-<time>/` before migrating, and skips databases that
+are already LMDB. `--dry-run <scratch>` migrates clones in `<scratch>` instead and
+can run while Hydra is open.
+
 ## Browser-owned execution
 
 The native `hydraAgentRequest` bridge lazily starts one Node worker per profile.

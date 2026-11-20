@@ -1,5 +1,5 @@
 import {hydb, text, integer, json, index} from '@438d/hydb';
-import {openNodeStorage, ddl, defineMigration} from '@438d/hydb/node';
+import {openStorage, ddl, defineMigration} from '@438d/hydb/node';
 import {z} from 'zod';
 import {mkdir, readFile, writeFile, rename, open, rm, stat, appendFile} from 'node:fs/promises';
 import path from 'node:path';
@@ -33,8 +33,8 @@ export const turnAttachments = hydb.table('agentTurnAttachments', {id: text().pr
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024, MAX_ATTACHMENTS = 10;
 const ATTACHMENT_PAGE = 256 * 1024;
 export const attachmentFileName = name => name.replace(/[\u0000-\u001f\u007f/\\:]/g, '_').replace(/^\.+/, '').trim().slice(0, 200) || 'file';
-const schema = hydb.schema({sessions, turns, work, events, sessionBoards, connections, sessionConnections, sessionApprovals, turnAttachments});
-const migrations = [defineMigration({id: '0001-session-boards', steps: [ddl.addTable(sessionBoards)]}),
+export const schema = hydb.schema({sessions, turns, work, events, sessionBoards, connections, sessionConnections, sessionApprovals, turnAttachments});
+export const migrations = [defineMigration({id: '0001-session-boards', steps: [ddl.addTable(sessionBoards)]}),
   defineMigration({id: '0002-connectors', steps: [ddl.addTable(connections), ddl.addTable(sessionConnections)]}),
   defineMigration({id: '0003-session-approvals', steps: [ddl.addTable(sessionApprovals)]}),
   defineMigration({id: '0004-turn-attachments', steps: [ddl.addTable(turnAttachments)]}),
@@ -54,7 +54,11 @@ export async function openStore(directory) {
   // Uploads never span a worker restart, so anything staged earlier was abandoned.
   await rm(staging, {recursive: true, force: true});
   await mkdir(staging, {recursive: true, mode: 0o700});
-  const storage = await openNodeStorage({schema, directory: path.join(directory, 'db'), migrations});
+  // LMDB with a bounded history window. A legacy file database in db/ is
+  // migrated on first open and its hydb.data is kept for rollback.
+  const storage = await openStorage({schema, directory: path.join(directory, 'db'), migrations, gcIntervalMs: 10 * 60_000,
+    onGarbageCollection: ({error}) => {if (error) console.error('[agents] Storage garbage collection failed:', error);},
+    onLegacyMigration: report => console.log(`[agents] Migrated ${report.import.commits} commits to LMDB`)});
   const database = await hydb.database({schema, storage});
   // Listeners learn which sessions gained events once those events are committed,
   // so conversation pages can read them without polling.

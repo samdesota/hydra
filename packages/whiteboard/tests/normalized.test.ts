@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {mkdtemp, rm} from 'node:fs/promises';
 import {hydb, id, text, storageMutation} from '@438d/hydb';
-import {openNodeStorage, data, deriveMigrationFingerprints, describeSchema} from '@438d/hydb/node';
+import {openNodeStorage, openStorage, data, deriveMigrationFingerprints, describeSchema} from '@438d/hydb/node';
 import {boards, placements, assets, groups, receipts, schema} from '../src/schema';
 import {emptyBoard, type Board, type Card} from '../src/model';
 import {migrations} from '../server/migrations';
@@ -73,7 +73,7 @@ test('one large-board edit writes and synchronizes one placement; deletions reta
     assert.equal(removed.changed.length, 1, 'Only board membership changes alongside the deletion');
     assert.deepEqual((await sync(store, removed.cursor)).changed, []);
   } finally {await store.close();}
-  const storage = await openNodeStorage({schema, directory, migrations});
+  const storage = await openStorage({schema, directory, migrations});
   try {
     const head = await storage.snapshot(), last = head.sequence;
     await head.close();

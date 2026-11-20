@@ -52,7 +52,7 @@ export function codexAdapter(connect = codexTransport, options) {
         }
         const thread = entry.thread;
         yield {type: 'resume', id: thread.id};
-        const {turn} = await client.request('turn/start', {threadId: thread.id, summary: 'auto', input: [{type: 'text', text: whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt},
+        const {turn} = await client.request('turn/start', {threadId: thread.id, summary: 'auto', ...(session.effort ? {effort: session.effort} : {}), input: [{type: 'text', text: whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt},
           ...attachments.filter(file => imageTypes.includes(file.mimeType)).map(file => ({type: 'localImage', path: file.path}))]});
         for await (const message of client.messages()) {
           signal.throwIfAborted();

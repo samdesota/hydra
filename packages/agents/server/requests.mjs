@@ -4,7 +4,7 @@ import path from 'node:path';
 import {createModelSettings} from './model-settings.mjs';
 import {configuredSpelling} from './spelling-provider.mjs';
 import {createSpellingJobs} from './spelling.mjs';
-import {sessions, turns, work, sessionApprovals, turnAttachments} from './store.mjs';
+import {sessions, turns, work, sessionApprovals, sessionEfforts, turnAttachments} from './store.mjs';
 import {attachmentThumbnail} from './image-preview.mjs';
 import {hydb} from '@438d/hydb';
 import {z} from 'zod';
@@ -16,7 +16,7 @@ import {discoverProviders} from './providers.mjs';
 // a future authenticated remote transport can implement the same requests.
 export function createRequests(store, service, epubLibrary, modelSettings = createModelSettings(store.directory)) {
   const spelling = createSpellingJobs(configuredSpelling(modelSettings));
-  const publicSession = async ({resumeId, ...session}) => ({...session, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user'});
+  const publicSession = async ({resumeId, ...session}) => ({...session, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user', effort: (await store.get(sessionEfforts, session.id))?.effort || ''});
   return async function request({path: route, body}) {
     if (typeof route !== 'string' || route.length > 8192 || !route.startsWith('/')) throw new Error('Invalid agent request.');
     const url = new URL(route, 'https://agent.invalid');
@@ -36,7 +36,12 @@ export function createRequests(store, service, epubLibrary, modelSettings = crea
     if (parts[0] === 'epubs' && epubLibrary) return epubLibrary.request(parts.slice(1), body, url);
     if (url.pathname === '/providers' && body === undefined) return discoverProviders();
     // Conversation pages may only reach /providers routes, so the agent model preference lives here too.
-    if (url.pathname === '/providers/preference' && body === undefined) return (await modelSettings.get()).agents;
+    // Reading returns the model preference and the last picked effort. Writing saves only the effort:
+    // the last model is recorded when a session starts, and the pinned default is set in Settings.
+    if (url.pathname === '/providers/preference') {
+      if (body !== undefined) await modelSettings.rememberAgentEffort(body);
+      return {...(await modelSettings.get()).agents, effort: await modelSettings.agentEffort()};
+    }
     if (url.pathname === '/config' && body === undefined) return {hostId: 'local', providers: Object.entries(service.adapters).map(([id, adapter]) => ({id, capabilities: adapter.capabilities}))};
     if (url.pathname === '/folders' && body === undefined) {
       const folder = await realpath(url.searchParams.get('path') || homedir());
@@ -64,6 +69,7 @@ export function createRequests(store, service, epubLibrary, modelSettings = crea
     if (parts.length === 2 && body === undefined) return {session: await publicSession(session), turns: await store.listTurns(session.id, number('before') || undefined)};
     if (parts[2] === 'title' && parts.length === 3 && body !== undefined) return service.rename(session.id, body);
     if (parts[2] === 'model' && parts.length === 3 && body !== undefined) return service.configureModel(session.id, body);
+    if (parts[2] === 'effort' && parts.length === 3 && body !== undefined) return service.configureEffort(session.id, body);
     if (parts[2] === 'approval-mode' && parts.length === 3 && body !== undefined) return service.configureApprovals(session.id, body);
     if (parts[2] === 'accounts' && service.connectors) {
       if (body === undefined) return service.connectors.getGrants(session.id);

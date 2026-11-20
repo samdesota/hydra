@@ -1,15 +1,16 @@
 import {For, Show, createSignal, onMount} from 'solid-js';
 import {Button, Field, Input} from '../../browser/ui/design-system';
 import {MenuSelect} from '../../browser/ui/design-system/menu-select';
-import {fetchProviders, modelKey, readCachedProviders, type AgentModel, type AgentModelPreference} from './providers';
+import {ModelEffortSelect, effortFor} from './effort';
+import {fetchProviders, modelKey, readCachedProviders, type AgentDefault, type AgentModelPreference} from './providers';
 export type ModelConnection = {provider: string; name: string; connected: boolean; models: {id: string; name: string}[]};
 export type ModelSettingsValue = {spelling: {provider: string; model: string}; apps: {provider: string; model: string}; agents: AgentModelPreference; connections: ModelConnection[]};
 // Options for a model picker: every model of every connected provider.
 export function modelOptions(connections: ModelConnection[]) {
   return connections.filter(connection => connection.connected).flatMap(connection => connection.models.map(model => ({value: JSON.stringify([connection.provider, model.id]), label: model.name, description: model.id === model.name ? undefined : model.id, group: connection.name})));
 }
-// The model new agents start with: the last started agent's model, or a manual choice.
-export function AgentModelSettings(props: {settings: ModelSettingsValue; busy: boolean; select(value: {default: AgentModel | null}): void}) {
+// The model new agents start with: the last started agent's model, or a manual choice with its effort.
+export function AgentModelSettings(props: {settings: ModelSettingsValue; busy: boolean; select(value: {default: AgentDefault | null}): void}) {
   const [providers, setProviders] = createSignal(readCachedProviders());
   onMount(() => void fetchProviders().then(setProviders, () => {}));
   const chosen = () => props.settings.agents.default;
@@ -18,15 +19,23 @@ export function AgentModelSettings(props: {settings: ModelSettingsValue; busy: b
     // Keep a manual choice visible even if its provider is not connected right now.
     const current = chosen();
     if (current && !models.some(option => option.value === modelKey(current.provider, current.model))) models.unshift({value: modelKey(current.provider, current.model), label: current.model, group: 'Unavailable'});
-    return [{value: 'last', label: 'Last used', description: 'The model of the most recently started agent'}, ...models];
+    return [{value: 'last', label: 'Last used', group: 'Automatic'}, ...models];
   };
+  const catalogModel = (choice?: {provider: string; model: string} | null) => choice ? providers().find(provider => provider.id === choice.provider)?.models.find(model => model.id === choice.model) : undefined;
+  const pin = (provider: string, model: string, effort: string) => props.select({default: {provider, model, ...(effort ? {effort} : {})}});
   return <section aria-label="Agent model" class="apps-model-settings">
     <h3>Agents</h3><p class="settings-description">Choose the model new agents start with.</p>
-    <div class="formatting-model-row"><div><strong>Default new agent model</strong><p class="settings-note">Last used follows the most recently started agent. You can still pick another model before sending.</p></div>
-      <MenuSelect label="Default new agent model" disabled={props.busy} value={chosen() ? modelKey(chosen()!.provider, chosen()!.model) : 'last'}
-        options={options()}
-        onChange={value => {if (value === 'last') {props.select({default: null}); return;} const [provider, model] = JSON.parse(value); props.select({default: {provider, model}});}}
-        searchPlaceholder="Search models…"/>
+    <div class="formatting-model-row"><div><strong>Default new agent model</strong><p class="settings-note">Last used follows the most recently started agent and the last effort picked. A chosen model also sets the effort new agents start with. You can still change both before sending.</p></div>
+      <ModelEffortSelect label="Default new agent model" disabled={props.busy} value={chosen() ? modelKey(chosen()!.provider, chosen()!.model) : 'last'}
+        options={options()} model={catalogModel(chosen())} effort={chosen()?.effort || ''}
+        onModel={value => {
+          if (value === 'last') {props.select({default: null}); return;}
+          const [provider, model] = JSON.parse(value);
+          // Keep the pinned effort when the new model supports it; otherwise use its default.
+          pin(provider, model, effortFor(catalogModel({provider, model}), chosen()?.effort || ''));
+        }}
+        onEffort={effort => {const current = chosen(); if (current) pin(current.provider, current.model, effort);}}
+        hasEfforts={value => {if (value === 'last') return false; const [provider, model] = JSON.parse(value); return !!catalogModel({provider, model})?.efforts?.length;}}/>
     </div>
   </section>;
 }

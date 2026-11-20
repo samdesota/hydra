@@ -7,9 +7,10 @@ import {Show, createSignal, onMount} from 'solid-js';
 import {AccountsDialog} from './accounts';
 import {api} from './client';
 import {FolderControls} from './folder-controls';
-import {fetchAgentModelPreference, fetchProviders, preferredModel, readCachedProviders, type AgentModelPreference} from './providers';
+import {fetchAgentModelPreference, fetchProviders, preferredEffort, preferredModel, readCachedProviders, type AgentModelPreference} from './providers';
 import {Icon} from '../../browser/ui/design-system/icons';
 import {MenuSelect} from '../../browser/ui/design-system/menu-select';
+import {ModelEffortSelect, effortFor, rememberEffort} from './effort';
 import type {Session, WhiteboardContext} from './types';
 export function Setup(props: {id: string; open: (id: string) => void; created: (session: Session) => void; whiteboard?: WhiteboardContext; beforeSend?: () => Promise<void>}) {
   const [approvalMode, setApprovalMode] = createSignal<ApprovalModeValue>(readApprovalPreference());
@@ -25,8 +26,12 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
   const [error, setError] = createSignal(''), [busy, setBusy] = createSignal(false), [recent, setRecent] = createSignal<Session[]>([]);
   const choices = () => providers().flatMap(p => p.models.map(m => ({...m, provider: p.id, key: JSON.stringify([p.id, m.id])})));
   const selected = () => choices().find(m => m.key === selection());
+  // The remembered effort, narrowed to what the selected model supports.
+  const [wantedEffort, setWantedEffort] = createSignal('');
+  let effortTouched = false;
+  const effort = () => effortFor(selected(), wantedEffort());
   // Follow the saved preference until the user picks a model here.
-  const applyPreferredModel = () => {if (!modelTouched || !selected()) setSelection(preferredModel(providers(), modelPreference()));};
+  const applyPreferredModel = () => {if (!modelTouched || !selected()) setSelection(preferredModel(providers(), modelPreference())); if (!effortTouched) setWantedEffort(preferredEffort(providers(), modelPreference()));};
   let requestId = crypto.randomUUID(), previousAttempt = '';
   const attachments = composerAttachments(message => setError(message));
   const drop = attachmentEvents(attachments, busy);
@@ -43,7 +48,7 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
   async function submit(event: Event) {
     event.preventDefault(); const choice = selected(); if (busy() || !ready() || !choice) return;
     setBusy(true); setError('');
-    const values = {approvalsReviewer: ['codex', 'anthropic'].includes(choice.provider) ? approvalMode() : 'user', provider: choice.provider, model: choice.id, folders: folders(), connectionIds: connectionIds(), prompt: prompt(), attachments: attachments.payload()};
+    const values = {approvalsReviewer: ['codex', 'anthropic'].includes(choice.provider) ? approvalMode() : 'user', provider: choice.provider, model: choice.id, effort: effort(), folders: folders(), connectionIds: connectionIds(), prompt: prompt(), attachments: attachments.payload()};
     const signature = JSON.stringify(values);
     if (previousAttempt && previousAttempt !== signature) requestId = crypto.randomUUID();
     previousAttempt = signature;
@@ -67,8 +72,9 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
       <SpellingTextarea aria-label="First prompt" placeholder="Ask anything…" value={prompt()} onInput={e => setPrompt(e.currentTarget.value)} required={!attachments.items.length} rows={2}
         onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit(e);}}/>
         <ComposerBar integrations={{count: connectionIds().length, open: () => setIntegrations(true)}} status="⌘ Enter to send"
-          model={<MenuSelect label="Model" value={selection()} disabled={loading()} placeholder={loading() ? 'Checking connections…' : 'No models connected'}
-            options={providers().flatMap(provider => provider.models.map(model => ({value: JSON.stringify([provider.id, model.id]), label: model.name, group: provider.name})))} onChange={value => {modelTouched = true; setSelection(value);}}
+          model={<ModelEffortSelect label="Model" value={selection()} disabled={loading()} placeholder={loading() ? 'Checking connections…' : 'No models connected'}
+            options={providers().flatMap(provider => provider.models.map(model => ({value: JSON.stringify([provider.id, model.id]), label: model.name, group: provider.name})))} onModel={value => {modelTouched = true; setSelection(value);}}
+            model={selected()} effort={effort()} onEffort={value => {effortTouched = true; setWantedEffort(value); rememberEffort(value);}}
             action={{label: 'Connect providers', icon: 'plus', onSelect: () => setConnections(true)}}/>}
           approval={['codex', 'anthropic'].includes(selected()?.provider || '') ? {value: approvalMode(), disabled: busy(), onChange: value => {setApprovalMode(value); writeApprovalPreference(value);}} : undefined}
           context={<FolderControls folders={folders()} recent={recent().flatMap(session => session.folders)} attachments={attachments} disabled={busy()} onChange={setFolders}/>}>

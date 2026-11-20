@@ -195,6 +195,29 @@ test('the model changes between turns and reaches the adapter', async t => {
   await assert.rejects(service.configureModel(request.sessionId, {model: 'third'}), /Wait/);
   service.cancel(request.sessionId); await settled(store, next.id);
 });
+test('the effort is set at creation, changes between turns and reaches the adapter', async t => {
+  const seen = [], ready = Promise.withResolvers();
+  const {store, service, input} = await fixture(t, async function* ({session, signal}) {
+    seen.push(session.effort);
+    if (seen.length === 3) {ready.resolve(); await new Promise(resolve => signal.addEventListener('abort', resolve, {once: true})); signal.throwIfAborted();}
+    yield {type: 'final', text: 'Done'};
+  });
+  const request = {...input(), effort: 'high'}, api = createRequests(store, service);
+  await service.create(request); await settled(store, request.id);
+  assert.equal((await api({path: `/sessions/${request.sessionId}`})).session.effort, 'high');
+  await api({path: `/sessions/${request.sessionId}/effort`, body: {effort: 'low'}});
+  assert.equal((await api({path: `/sessions/${request.sessionId}`})).session.effort, 'low');
+  const second = {id: randomUUID(), prompt: 'Again'}; await service.send(request.sessionId, second); await settled(store, second.id);
+  // Empty returns to the provider's default.
+  await api({path: `/sessions/${request.sessionId}/effort`, body: {effort: ''}});
+  await assert.rejects(service.configureEffort(request.sessionId, {effort: 'High; drop'}));
+  const third = {id: randomUUID(), prompt: 'Once more'}; await service.send(request.sessionId, third); await ready.promise;
+  assert.deepEqual(seen, ['high', 'low', '']);
+  await assert.rejects(service.configureEffort(request.sessionId, {effort: 'medium'}), /Wait/);
+  service.cancel(request.sessionId); await settled(store, third.id);
+  const plain = input(); await service.create(plain); await settled(store, plain.id);
+  assert.equal((await api({path: `/sessions/${plain.sessionId}`})).session.effort, '');
+});
 test('last used agent model is the model of the last started agent, not later changes', async t => {
   const {store, service, input} = await fixture(t, async function* () {yield {type: 'final', text: 'Done'};});
   const api = createRequests(store, service);
@@ -211,8 +234,20 @@ test('last used agent model is the model of the last started agent, not later ch
   await api({path: '/sessions', body: next}); await settled(store, next.id);
   assert.deepEqual((await api({path: '/model-settings'})).agents, {default: {provider: 'codex', model: 'pinned'}, last: {provider: 'codex', model: 'third'}});
   // Conversation pages read the same preference through the /providers route they are allowed to reach.
-  assert.deepEqual(await api({path: '/providers/preference'}), {default: {provider: 'codex', model: 'pinned'}, last: {provider: 'codex', model: 'third'}});
+  assert.deepEqual(await api({path: '/providers/preference'}), {default: {provider: 'codex', model: 'pinned'}, last: {provider: 'codex', model: 'third'}, effort: ''});
+  // A pinned default can carry an effort; an empty effort is not stored.
+  assert.deepEqual((await api({path: '/agent-model-settings', body: {default: {provider: 'codex', model: 'pinned', effort: 'high'}}})).agents.default, {provider: 'codex', model: 'pinned', effort: 'high'});
+  assert.deepEqual((await api({path: '/agent-model-settings', body: {default: {provider: 'codex', model: 'pinned', effort: ''}}})).agents.default, {provider: 'codex', model: 'pinned'});
+  await assert.rejects(api({path: '/agent-model-settings', body: {default: {provider: 'codex', model: 'pinned', effort: 'High!'}}}));
   assert.equal((await api({path: '/agent-model-settings', body: {default: null}})).agents.default, null);
+  // The last picked effort is shared by every composer; empty clears it.
+  // Writing the preference saves only the effort; the model fields are unchanged.
+  assert.equal((await api({path: '/providers/preference', body: {effort: 'high'}})).effort, 'high');
+  assert.deepEqual(await api({path: '/providers/preference'}), {default: null, last: {provider: 'codex', model: 'third'}, effort: 'high'});
+  await assert.rejects(api({path: '/providers/preference', body: {effort: 'HIGH!'}}));
+  await assert.rejects(api({path: '/providers/preference', body: {default: null}}));
+  assert.equal((await api({path: '/providers/preference', body: {effort: ''}})).effort, '');
+  assert.equal('effort' in (await api({path: '/model-settings'})).agents, false);
 });
 test('automatic review history persists terminal outcomes and aborts unfinished reviews on stop', async t => {
   const ready = Promise.withResolvers();

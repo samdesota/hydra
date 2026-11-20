@@ -12,6 +12,7 @@ import {Icon} from '../../browser/ui/design-system/icons';
 import {Setup} from './setup';
 import {fetchProviders, readCachedProviders} from './providers';
 import {MenuSelect} from '../../browser/ui/design-system/menu-select';
+import {ModelEffortSelect, effortFor, rememberEffort} from './effort';
 import {TurnView} from './turn';
 import {ApprovalGroup} from './approval-group';
 import {readDraft, writeDraft} from './draft';
@@ -23,7 +24,7 @@ const providerNames: Record<string, string> = {codex: 'Codex', anthropic: 'Claud
 const basename = (folder: string) => folder.split('/').filter(Boolean).at(-1) || folder;
 function Conversation(props: {id: string; title: (title: string) => void; embedded?: boolean; beforeSend?: () => Promise<void>}) {
   const [state, setState] = createStore<{session?: Session; turns: Turn[]; work: Record<string, Work[]>}>({turns: [], work: {}});
-  const [changingMode, setChangingMode] = createSignal(false), [changingModel, setChangingModel] = createSignal(false);
+  const [changingMode, setChangingMode] = createSignal(false), [changingModel, setChangingModel] = createSignal(false), [changingEffort, setChangingEffort] = createSignal(false);
   const [providers, setProviders] = createSignal(readCachedProviders());
   // Only the conversation's own provider: switching between Codex and Claude
   // would lose the provider's history. Keep the current model listed even if
@@ -34,6 +35,7 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
     const options = models.map(model => ({value: model.id, label: model.name}));
     return session.model && !options.some(option => option.value === session.model) ? [{value: session.model, label: session.model}, ...options] : options;
   };
+  const catalogModel = (model = state.session?.model) => providers().find(provider => provider.id === state.session?.provider)?.models.find(entry => entry.id === model);
   const [error, setError] = createSignal('');
   const [prompt, updatePrompt] = createSignal(readDraft(props.id)), [sending, setSending] = createSignal(false), [older, setOlder] = createSignal(false);
   function setPrompt(value: string) {updatePrompt(value); writeDraft(props.id, value);}
@@ -156,7 +158,19 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
     try {
       await api(`/sessions/${props.id}/model`, {model});
       setState('session', 'model', model);
+      // Keep the effort when the new model supports it; otherwise use its default.
+      const current = state.session?.effort || '', next = effortFor(catalogModel(model), current);
+      if (next !== current) {await api(`/sessions/${props.id}/effort`, {effort: next}); setState('session', 'effort', next);}
     } catch (error) {setError(String(error));} finally {setChangingModel(false);}
+  }
+  async function changeEffort(effort: string) {
+    if (active() || changingEffort() || effort === (state.session?.effort || '')) return;
+    setChangingEffort(true); setError('');
+    try {
+      await api(`/sessions/${props.id}/effort`, {effort});
+      setState('session', 'effort', effort);
+      rememberEffort(effort);
+    } catch (error) {setError(String(error));} finally {setChangingEffort(false);}
   }
   async function stop() {try {await api(`/sessions/${props.id}/cancel`, {});} catch (error) {setError(String(error));}}
   const contentResize = new ResizeObserver(follow);
@@ -175,7 +189,8 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
       onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e);}}/>
       <ComposerBar integrations={{count: accountIds().length, open: () => setIntegrations(true)}} status={active() ? 'Agent is working' : '⌘ Enter to send'}
         model={<Show when={modelOptions().length} fallback={<span class="pill" title={`${providerNames[state.session?.provider || ''] || state.session?.provider || 'Agent'} model`}>{state.session?.model || 'Default model'}</span>}>
-          <MenuSelect label="Model" value={state.session?.model || ''} placeholder="Default model" disabled={active() || sending() || changingModel()} options={modelOptions()} onChange={value => void changeModel(value)}/>
+          <ModelEffortSelect label="Model" value={state.session?.model || ''} placeholder="Default model" disabled={active() || sending() || changingModel() || changingEffort()} options={modelOptions()} onModel={value => void changeModel(value)}
+            model={catalogModel()} effort={state.session?.effort || ''} onEffort={value => void changeEffort(value)}/>
         </Show>}
         approval={['codex', 'anthropic'].includes(state.session?.provider || '') ? {value: state.session?.approvalsReviewer || 'user', disabled: active() || sending() || changingMode(), onChange: changeApprovalMode} : undefined}
         context={<><Show when={state.session?.folders.length}><div class="pill-group" role="group" aria-label="Working folders">

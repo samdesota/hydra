@@ -210,6 +210,8 @@ test('last used agent model is the model of the last started agent, not later ch
   const next = {...input(), model: 'third'};
   await api({path: '/sessions', body: next}); await settled(store, next.id);
   assert.deepEqual((await api({path: '/model-settings'})).agents, {default: {provider: 'codex', model: 'pinned'}, last: {provider: 'codex', model: 'third'}});
+  // Conversation pages read the same preference through the /providers route they are allowed to reach.
+  assert.deepEqual(await api({path: '/providers/preference'}), {default: {provider: 'codex', model: 'pinned'}, last: {provider: 'codex', model: 'third'}});
   assert.equal((await api({path: '/agent-model-settings', body: {default: null}})).agents.default, null);
 });
 test('automatic review history persists terminal outcomes and aborts unfinished reviews on stop', async t => {

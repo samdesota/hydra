@@ -162,7 +162,7 @@
 .wb-group-overview-title { position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content; padding: .25em .5em; text-wrap: balance; font-size: 18px; font-weight: 600; line-height: 1.2; letter-spacing: -.01em; text-align: center; color: var(--wb-text); text-shadow: 0 0 6px var(--wb-bg), 0 0 2px var(--wb-bg); pointer-events: auto; cursor: grab; user-select: none; }
 .wb-group-overview-title > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: break-word; }
 
-/* Saving status must not shift action buttons underneath the pointer. */
+/* Save-failure status must not shift action buttons underneath the pointer. */
 .wb-toolbar-end { position: relative; }
 .wb-toolbar-end > .wb-status[role="status"] { position: absolute; right: 0; top: calc(100% + 6px); padding: 2px 6px; border-radius: 5px; background: var(--wb-surface); }
 

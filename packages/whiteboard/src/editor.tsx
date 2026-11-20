@@ -261,6 +261,9 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   let cancelPan: (() => void) | undefined;
   onCleanup(() => {cancelPan?.(); saveViewport();});
   let viewport!: HTMLDivElement;
+  // Debounced text edits not yet handed to the repository still count as saving.
+  const [queuedSaves, setQueuedSaves] = createSignal(0);
+  const saveState = () => props.status === 'Saved locally' && queuedSaves() ? 'Saving…' : props.status;
   let imageTrigger: HTMLButtonElement | null = null;
   let upload!: HTMLInputElement;
   let menu!: HTMLDivElement;
@@ -365,7 +368,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   }
   return <WhiteboardLinks openTab={props.openLink} place={!props.readonly && props.browser ? (url, point) => {
     setMenuPosition(worldPoint({clientX: point.x, clientY: point.y} as MouseEvent)); beginPlacement('browser', url);
-  } : undefined}><section class="wb" classList={{'wb-overview': overview()}} on:copy={copySelection} on:paste={pasteSelection} onKeyDown={shortcuts} aria-label="Whiteboard" data-save-state={props.status}>
+  } : undefined}><section class="wb" classList={{'wb-overview': overview()}} on:copy={copySelection} on:paste={pasteSelection} onKeyDown={shortcuts} aria-label="Whiteboard" data-save-state={saveState()} on:wb-save-pending={(event: CustomEvent<boolean>) => setQueuedSaves(count => Math.max(0, count + (event.detail ? 1 : -1)))}>
     <header class="wb-toolbar" inert={!!expandedAsset() || !!fullscreen()}>
       <div class="wb-identity">
         <Show when={!props.readonly && props.icon} fallback={<Show when={props.board.emoji}><span class="wb-emoji">{props.board.emoji}</span></Show>}>{render => render()({value: () => props.board.emoji || '', onChange: emoji => {void change({type: 'setEmoji', id: props.board.id, emoji});}})}</Show>
@@ -376,7 +379,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
         if (file && imageCard && !isPdf(file)) void insertImages(imageCard, [file]); else if (file) props.onImage?.(file, imagePosition || center());
         event.currentTarget.value = '';
       }}/></Show>
-      <div class="wb-toolbar-end"><Show when={!props.readonly && selectedIds().length}><span class="wb-status">{selectedIds().length} selected</span><Show when={selectedGroups().length}><button onClick={() => {for (const group of selectedGroups()) void change({type: 'removeGroup', id: props.board.id, groupId: group.id});}}>Ungroup</button></Show></Show><div class="wb-zoom" role="group" aria-label="Canvas zoom"><button aria-label="Zoom out" onClick={() => zoomTo(zoom() / 1.2)}>−</button><button aria-label="Reset view" onClick={() => batch(() => {setZoom(1); setPan({x: 0, y: 0});})}>{Math.round(zoom() * 100)}%</button><button aria-label="Zoom in" onClick={() => zoomTo(zoom() * 1.2)}>＋</button></div><Show when={props.readonly || (props.status && props.status !== 'Saved locally')}><span class="wb-status" role="status">{props.readonly ? 'Read only' : props.status}</span></Show><button onClick={exportBoard}>Export</button></div>
+      <div class="wb-toolbar-end"><Show when={!props.readonly && selectedIds().length}><span class="wb-status">{selectedIds().length} selected</span><Show when={selectedGroups().length}><button onClick={() => {for (const group of selectedGroups()) void change({type: 'removeGroup', id: props.board.id, groupId: group.id});}}>Ungroup</button></Show></Show><div class="wb-zoom" role="group" aria-label="Canvas zoom"><button aria-label="Zoom out" onClick={() => zoomTo(zoom() / 1.2)}>−</button><button aria-label="Reset view" onClick={() => batch(() => {setZoom(1); setPan({x: 0, y: 0});})}>{Math.round(zoom() * 100)}%</button><button aria-label="Zoom in" onClick={() => zoomTo(zoom() * 1.2)}>＋</button></div><Show when={props.readonly || props.status === 'Not saved'}><span class="wb-status" role="status">{props.readonly ? 'Read only' : props.status}</span></Show><button onClick={exportBoard}>Export</button></div>
     </header>
     <div ref={viewport} class="wb-viewport" tabindex="-1" classList={{'wb-placing': !!placing()}} onKeyDown={event => {
         if (!placing()) return;

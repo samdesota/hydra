@@ -38,6 +38,9 @@ function applyOutsideText(view: EditorView, text: string) {
 }
 const outsideText = 'wb-outside-text';
 
+const SAVE_DELAY = 200;
+const SAVE_PENDING = 'wb-save-pending'; // Handled by the board's `on:wb-save-pending`.
+
 export function RichMarkdown(props: {text: string; onChange: (text: string) => void | Promise<void>; onImageDrag?: ImageDrag; onError?: (error: unknown) => void; onReady?: (controls: MarkdownControls | undefined) => void; resolveImage: ImageResolver; onImages?: (files: File[]) => void}) {
   let host!: HTMLDivElement;
   let dropLine!: HTMLDivElement;
@@ -47,6 +50,27 @@ export function RichMarkdown(props: {text: string; onChange: (text: string) => v
   // Saved text arrives after the editor may have moved on. Recognize those echoes
   // so they are not mistaken for agent edits and undo newer typing.
   const sent: string[] = [];
+  // Typing saves once input pauses rather than on every keystroke.
+  let queued: string | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Tell the board a save is queued, so its save state stays truthful while the debounce waits.
+  // The board is captured while attached, so a card unmounting mid-debounce still settles its count.
+  let board: Element | undefined;
+  const queue = (text: string | undefined) => {
+    if ((queued === undefined) !== (text === undefined)) {
+      if (text !== undefined) board = host.closest('.wb') || host;
+      board?.dispatchEvent(new CustomEvent(SAVE_PENDING, {bubbles: true, composed: true, detail: text !== undefined}));
+    }
+    queued = text;
+  };
+  const cancel = () => {clearTimeout(timer); timer = undefined; queue(undefined);};
+  const flush = () => {
+    const text = queued;
+    cancel();
+    if (text === undefined) return saved;
+    sent.push(text); saved = Promise.resolve(props.onChange(text)); void saved.catch(error => props.onError?.(error));
+    return saved;
+  };
   onMount(() => {
     view = new EditorView(host, {
       state: EditorState.create({doc: parseEditorMarkdown(props.text), plugins: [
@@ -67,11 +91,11 @@ export function RichMarkdown(props: {text: string; onChange: (text: string) => v
       attributes: {class: 'wb-markdown wb-rich-editor', spellcheck: 'true', role: 'textbox', 'aria-label': 'Markdown card', 'aria-multiline': 'true', 'data-placeholder': 'Write a thought…'},
       dispatchTransaction(transaction) {
         view!.updateState(view!.state.apply(transaction));
-        if (transaction.docChanged && !transaction.getMeta(outsideText)) {local = serializer.serialize(view!.state.doc); sent.push(local); saved = Promise.resolve(props.onChange(local)); void saved.catch(error => props.onError?.(error));}
+        if (transaction.docChanged && !transaction.getMeta(outsideText)) {local = serializer.serialize(view!.state.doc); queue(local); clearTimeout(timer); timer = setTimeout(flush, SAVE_DELAY);}
       },
       clipboardTextSerializer: slice => serializer.serialize(schema.nodes.doc.create(null, slice.content)),
       // Read plain Markdown from the clipboard without parsing arbitrary HTML in Hydra's privileged shell.
-      handleDOMEvents: {paste(editor, event) {
+      handleDOMEvents: {blur() {void flush(); return false;}, paste(editor, event) {
         const images = [...event.clipboardData?.files || []].filter(file => file.type.startsWith('image/'));
         if (images.length && props.onImages) {event.preventDefault(); props.onImages(images); return true;}
         const text = event.clipboardData?.getData('text/plain');
@@ -113,7 +137,7 @@ export function RichMarkdown(props: {text: string; onChange: (text: string) => v
     }, insertImages(images, at) {
       view!.dispatch(insertImages(view!.state, images, at));
       view!.focus();
-      return saved;
+      return flush();
     }, previewDrop(point) {
       dropLine.hidden = !point;
       if (!point) return;
@@ -142,9 +166,10 @@ export function RichMarkdown(props: {text: string; onChange: (text: string) => v
     const echo = sent.indexOf(text);
     if (echo >= 0) {sent.splice(0, echo + 1); return;}
     if (!view || view.composing) return;
-    sent.length = 0; local = text;
+    // An outside edit replaces the document, so unsaved typing it overwrites is dropped.
+    cancel(); sent.length = 0; local = text;
     applyOutsideText(view, text);
   });
-  onCleanup(() => {props.onReady?.(undefined); view?.destroy();});
+  onCleanup(() => {void flush(); props.onReady?.(undefined); view?.destroy();});
   return <div class="wb-rich-host" ref={host}><div class="wb-drop-line" ref={dropLine} hidden/></div>;
 }

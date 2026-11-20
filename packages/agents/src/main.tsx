@@ -17,6 +17,7 @@ import {ApprovalGroup} from './approval-group';
 import {readDraft, writeDraft} from './draft';
 import {ComposerAttachmentList, attachmentEvents, composerAttachments} from './attachments';
 import type {Session, Turn, Work, WhiteboardContext} from './types';
+import {scrollFollower, type ScrollFollower} from './scroll-follow';
 
 const providerNames: Record<string, string> = {codex: 'Codex', anthropic: 'Claude', open: 'Ollama'};
 const basename = (folder: string) => folder.split('/').filter(Boolean).at(-1) || folder;
@@ -49,9 +50,19 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
   const abort = new AbortController();
   let container!: HTMLDivElement;
   const scrollRoot = () => (props.embedded ? container?.querySelector('.transcript') : container?.closest('.agent-host')) as HTMLElement | null;
-  let pinned = true;
-  const trackScroll = () => {pinned = (scrollRoot()?.scrollHeight || 0) - (scrollRoot()?.clientHeight || 0) - (scrollRoot()?.scrollTop || 0) < 100;};
-  const follow = () => {if (pinned) requestAnimationFrame(() => scrollRoot()?.scrollTo(0, scrollRoot()!.scrollHeight));};
+  let scroller: ScrollFollower | undefined;
+  const follow = () => scroller?.follow();
+  const [moreBelow, setMoreBelow] = createSignal(false);
+  // A new turn follows only the first stretch of its response, then holds so the
+  // reader starts at its top; the "…" control jumps to the latest output.
+  const followTurn = (id: string) => scroller?.followTurn(() => {
+    const turn = container.querySelector(`.turn[data-turn-id="${CSS.escape(id)}"]`);
+    if (!turn) return undefined;
+    // The response begins below the prompt and its attachments.
+    const prompt = [...turn.querySelectorAll('.user-message, .turn-attachments')].at(-1);
+    const start = prompt ? prompt.getBoundingClientRect().bottom : turn.getBoundingClientRect().top;
+    return turn.getBoundingClientRect().bottom - start;
+  });
   let cursor = 0, retry: ReturnType<typeof setTimeout> | undefined, requestId = crypto.randomUUID(), previousPrompt = '';
   const active = () => state.turns.some(turn => turn.status === 'running');
   function mergeTurns(incoming: Turn[]) {
@@ -78,7 +89,9 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
       await watch(props.id, cursor, abort.signal, event => {
         if (event.sequence <= cursor) return;
         if (event.type === 'turn') {
+          const started = !state.turns.some(turn => turn.id === event.turn.id);
           mergeTurns([event.turn]);
+          if (started) followTurn(event.turn.id);
           if (event.turn.status !== 'running' && event.turn.status !== 'cancelled') {
             setState('work', event.turn.id, []); pages.delete(event.turn.id); setMoreWork(event.turn.id, false);
           }
@@ -100,7 +113,10 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
       for (const turn of snapshot.turns.filter(t => t.status === 'running')) {
         do {await loadWork(turn.id, pages.has(turn.id));} while (moreWork[turn.id] && !workErrors[turn.id] && !abort.signal.aborted);
       }
-      follow(); void stream();
+      // An opened conversation shows its latest output, or the start of the turn still being written.
+      const running = state.turns.filter(turn => turn.status === 'running').at(-1);
+      if (running) followTurn(running.id); else follow();
+      void stream();
     } catch (error) {setError(String(error));}
   }
   async function loadOlder() {
@@ -120,7 +136,9 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
       await props.beforeSend?.();
       const turn = await api<Turn>(`/sessions/${props.id}/turns`, {id: requestId, prompt: sentPrompt, attachments: sentAttachments});
       attachments.sent(sentAttachments.map(file => file.id));
-      mergeTurns([turn]); if (prompt() === sentPrompt) setPrompt(''); requestId = crypto.randomUUID(); previousPrompt = '';
+      const started = !state.turns.some(row => row.id === turn.id);
+      mergeTurns([turn]); if (started) followTurn(turn.id);
+      if (prompt() === sentPrompt) setPrompt(''); requestId = crypto.randomUUID(); previousPrompt = '';
     } catch (error) {setError(String(error));} finally {setSending(false);}
   }
   async function changeApprovalMode(approvalsReviewer: ApprovalModeValue) {
@@ -142,15 +160,17 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
   }
   async function stop() {try {await api(`/sessions/${props.id}/cancel`, {});} catch (error) {setError(String(error));}}
   const contentResize = new ResizeObserver(follow);
-  onMount(() => {void fetchProviders().then(setProviders, () => {}); scrollRoot()?.addEventListener('scroll', trackScroll, {passive: true}); contentResize.observe(container.querySelector('.transcript-content')!); void load();});
-  onCleanup(() => {abort.abort(); clearTimeout(retry); contentResize.disconnect(); scrollRoot()?.removeEventListener('scroll', trackScroll);});
+  onMount(() => {void fetchProviders().then(setProviders, () => {}); const root = scrollRoot(); if (root) scroller = scrollFollower(root, {moreBelow: setMoreBelow}); contentResize.observe(container.querySelector('.transcript-content')!); void load();});
+  onCleanup(() => {abort.abort(); clearTimeout(retry); contentResize.disconnect(); scroller?.dispose();});
   return <div class="conversation" ref={container}>
     <main class="transcript"><div class="transcript-content"><Show when={older()}><button class="subtle" onClick={loadOlder}>Load earlier turns</button></Show>
       <For each={state.turns}>{turn => <TurnView turn={turn} sessionId={props.id} work={state.work[turn.id] || []}
         load={() => loadWork(turn.id, !!pages.has(turn.id) && !!moreWork[turn.id])} more={!!moreWork[turn.id]} error={workErrors[turn.id] || ''}/>}</For>
       <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
     </div></main>
-    <footer><Show when={pendingApprovals().length} fallback={<form class="composer" classList={{'is-dragging': drop.dragging()}} onSubmit={send} onPaste={drop.onPaste} onDragOver={drop.onDragOver} onDragLeave={drop.onDragLeave} onDrop={drop.onDrop}>
+    <footer><Show when={active() && moreBelow()}>
+      <button type="button" class="more-below" aria-label="Scroll to latest output" title="Scroll to latest output" onClick={() => scroller?.toBottom()}>…</button>
+    </Show><Show when={pendingApprovals().length} fallback={<form class="composer" classList={{'is-dragging': drop.dragging()}} onSubmit={send} onPaste={drop.onPaste} onDragOver={drop.onDragOver} onDragLeave={drop.onDragLeave} onDrop={drop.onDrop}>
       <ComposerAttachmentList attachments={attachments}/><SpellingTextarea aria-label="Message agent" placeholder="Follow up with your agent…" rows={2} value={prompt()} onInput={e => setPrompt(e.currentTarget.value)}
       onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e);}}/>
       <ComposerBar integrations={{count: accountIds().length, open: () => setIntegrations(true)}} status={active() ? 'Agent is working' : '⌘ Enter to send'}

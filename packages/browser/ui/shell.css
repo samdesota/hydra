@@ -216,6 +216,8 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .item-drag-ghost { position: absolute; left: 0; top: 0; pointer-events: none; border-radius: 5px; overflow: hidden; background: var(--ds-surface); box-shadow: 0 8px 24px #0005, 0 0 0 1px var(--ds-border-strong); will-change: transform; }
 .item-drag-ghost > * { margin: 0 !important; width: 100%; max-width: none; }
 .item-drag-ghost .subtab { height: 36px; min-width: 0; border: 0; }
+/* Over a whiteboard the dragged tab becomes a card there. */
+.item-drag-ghost[data-outside] { box-shadow: 0 8px 24px #0005, 0 0 0 1px var(--ds-accent); }
 .item-drag-source { opacity: .22; }
 [data-item-drop] { background: var(--ds-accent-soft) !important; outline: 1px solid var(--ds-accent); outline-offset: -1px; }
 .item-drag-hint { position: absolute; padding: 5px 8px; border: 1px solid var(--ds-border); border-radius: 4px; background: var(--ds-surface-raised); color: var(--ds-text); font-size: 12px; pointer-events: none; }

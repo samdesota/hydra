@@ -296,6 +296,13 @@ export async function createController(
     if (failed?.status === 'rejected' && native.some(tab => targets.has(tab.id))) throw failed.reason;
   }
   const closeTab = (id: string) => requestCloseTabs([id]);
+  function newTabRow(url: string, title: string, parentTabId: string | null, {permanent = false, inSourcePane = false} = {}): SavedTab {
+    const state = repository.snapshot(), source = state.tabs.find(tab => tab.id === parentTabId);
+    const parent = source && state.tabs.find(tab => tab.id === stackId(source));
+    const temporary = parent ? isTemporary(parent) : !permanent;
+    return {id: crypto.randomUUID(), workspaceId: parent?.workspaceId || workspaceId, url, title, parentTabId: parent?.id || null, ...(source ? {pane: inSourcePane ? paneId(source) : destinationPane(state.tabs, source.id)} : {}), temporary: temporary ? 1 : 0,
+      windowId: parent ? parent.windowId ?? null : temporary ? me : null, position: nextPosition([...state.tabs, ...state.folders])};
+  }
   await reconcile();
   const onNativeChange = () => { void queued(reconcile).catch(report); };
   api.changes.addEventListener('change', onNativeChange);
@@ -419,15 +426,37 @@ export async function createController(
       const existing = (await bridge.snapshot()).find(tab => tab.id === id && tab.local);
       if (existing) await api.tabs.close(existing.nativeId);
     }),
+    // A whiteboard card takes over a sidebar tab's live page, keeping its state
+    // and history: the page gets the card's identity and the tab row goes away.
+    // The caller registers `cardId` as embedded first. Resolves false when the
+    // tab has no live page, which leaves the row for the caller to close.
+    embedTab: (tabId: string, cardId: string) => queued(async () => {
+      const instance = (await bridge.snapshot()).find(tab => tab.id === tabId);
+      if (!instance) return false;
+      if (!instance.local) throw new Error('This tab is open in another window. Move it from there.');
+      if (!await bridge.bind(instance.nativeId, cardId)) throw new Error('Could not move the tab onto the whiteboard');
+      await reconcile([tabId]);
+      return true;
+    }),
+    // The reverse: a card's live page becomes a regular tab (placed like
+    // createTab). Resolves the new row, or undefined when the card has no live
+    // page here; the caller then opens its URL instead.
+    adoptEmbeddedTab: (cardId: string, url: string, title: string, parentTabId: string | null = null) => queued(async () => {
+      const instance = (await bridge.snapshot()).find(tab => tab.id === cardId && tab.local);
+      if (!instance) return undefined;
+      const row = newTabRow(instance.url || url, instance.title || title, parentTabId);
+      // Save the row before binding so a reconcile in between cannot list the page as a new tab.
+      await repository.client.dispatch('putTabs', [row]);
+      if (!await bridge.bind(instance.nativeId, row.id)) {
+        await repository.client.dispatch('removeTabs', [row.id]);
+        throw new Error('Could not open the card as a tab');
+      }
+      return {row, nativeId: instance.nativeId};
+    }),
     // New tabs open in the temporary section; `permanent` (whiteboards) skips it.
     // Subtabs share their parent's section; pane plus buttons explicitly stay in the source pane.
     createTab: (url = 'chrome://newtab/', title = 'New tab', parentTabId: string | null = null, {permanent = false, inSourcePane = false} = {}) => queued(async () => {
-      const state = repository.snapshot(), source = state.tabs.find(tab => tab.id === parentTabId);
-      const parent = source && state.tabs.find(tab => tab.id === stackId(source));
-      parentTabId = parent?.id || null;
-      const temporary = parent ? isTemporary(parent) : !permanent;
-      const row: SavedTab = {id: crypto.randomUUID(), workspaceId: parent?.workspaceId || workspaceId, url, title, parentTabId, ...(source ? {pane: inSourcePane ? paneId(source) : destinationPane(state.tabs, source.id)} : {}), temporary: temporary ? 1 : 0,
-        windowId: parent ? parent.windowId ?? null : temporary ? me : null, position: nextPosition([...state.tabs, ...state.folders])};
+      const row = newTabRow(url, title, parentTabId, {permanent, inSourcePane});
       opening.add(row.id); emit();
       try {
         await repository.client.dispatch('putTabs', [row]);

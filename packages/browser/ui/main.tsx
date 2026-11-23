@@ -7,7 +7,7 @@ import {createTabAttention} from './tab-attention';
 import {createAgentActivity} from './agent-activity';
 import {createIntegrationViews} from './integrations';
 import {matchIntegrationTab} from '../../integrations/src/bundled';
-import {createCardDrag, type PlacedCard} from '../../integrations/src/card-drag';
+import {createCardDrag, type CardDragItem, type CardDropPoint, type PlacedCard} from '../../integrations/src/card-drag';
 import type {IntegrationHost} from '../../integrations/src/ui';
 import {WhiteboardPicker} from './whiteboard-picker';
 import {AppFrame, type AppEvents, type AppFrameControl} from '../../app-kit/src/frame';
@@ -26,7 +26,7 @@ import {createItemDrag} from './item-drag';
 import {ItemMoveDialog} from './item-move-dialog';
 import {checkSpelling} from '../../agents/src/spelling';
 import {foldersQuery, folderTabsQuery} from './folder-model';
-import {boardIdFromUrl, boardUrl} from '../../whiteboard/src/model';
+import {boardIdFromUrl, boardUrl, type Card} from '../../whiteboard/src/model';
 import {WhiteboardBrowser} from './whiteboard-browser';
 import {WhiteboardEditor} from '../../whiteboard/src/editor';
 import {setTrackpadFingers, trackpadFingers} from '../../whiteboard/src/trackpad-mode';
@@ -35,7 +35,7 @@ import {openBrowserPersistence as openWhiteboardPersistence} from '../../whitebo
 import {AGENT_PAGE_TITLE, agentIdFromUrl, agentPageTitle, agentTabUrl, migrateAgentUrl} from '../../agents/src/tabs';
 import {api as agentApi, configureAgentTransport, browserAgentTransport} from '../../agents/src/client';
 import {linkDescription, linkPage} from '../../agents/src/link-preview';
-import type {LinkPreviewHost} from '../../whiteboard/src/link-card';
+import {BROWSER_SIZE, type LinkPreviewHost} from '../../whiteboard/src/link-card';
 import {For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount, type Accessor} from 'solid-js';
 import {render} from 'solid-js/web';
 import {createGatewayQuery} from '@438d/hyapp/solid';
@@ -448,6 +448,59 @@ async function start() {
         x: existing.length ? Math.max(...existing.map(card => card.x + card.width)) + 40 : 60, y: 60}});
       if (!repository.snapshot().tabs.some(tab => tab.url === boardUrl(id))) await controller.createTab(boardUrl(id), whiteboards.title(id) || 'Whiteboard', null, {permanent: !boardId});
     }
+    // Tabs dragged from the sidebar or a subtab bar become whiteboard cards.
+    // The sidebar drag covers the window with its own layer, so look beneath it.
+    const boardAt = (point: CardDropPoint) => cardDrag.targetAt(point, element => !!element.closest('.item-drag-layer'));
+    function cardForTab(tab: SavedTab): Omit<CardDragItem, 'title'> | undefined {
+      const session = agentIdFromUrl(tab.url);
+      if (session) return {kind: 'conversation', sessionId: session, content: '', width: 520, height: 600};
+      if (appIdFromUrl(tab.url)) return {kind: 'app', content: tab.url, width: 720, height: 480};
+      // Whiteboards, books and other Hydra pages stay tabs.
+      if (matchIntegrationTab(tab.url)) return undefined;
+      try {if (['http:', 'https:', 'about:', 'chrome:', 'chrome-extension:'].includes(new URL(tab.url).protocol)) return {kind: 'browser', content: tab.url, ...BROWSER_SIZE};}
+      catch {/* Not a page a card can show. */}
+    }
+    const draggableTab = (ids: string[]) => {
+      const tab = ids.length === 1 ? repository.snapshot().tabs.find(row => row.id === ids[0]) : undefined;
+      return tab && cardForTab(tab) ? tab : undefined;
+    };
+    // Cards whose page moved in live from a tab. Blocking autoplay on a loaded
+    // page reloads it, so these keep the page as the user left it.
+    const movedPages = new Set<string>();
+    async function dropTabOnBoard(tabId: string, point: CardDropPoint) {
+      const tab = repository.snapshot().tabs.find(row => row.id === tabId), card = tab && cardForTab(tab), target = boardAt(point);
+      if (!tab || !card || !target) return;
+      const item: CardDragItem = {...card, id: crypto.randomUUID(), title: tab.title};
+      // Apps and conversations reopen in their card from their address.
+      if (card.kind !== 'browser') {await target.drop(item, point); await controller.closeTab(tabId); return;}
+      // A web page moves live: its native tab takes the card's identity before the card asks for it.
+      browserCards.add(item.id!); movedPages.add(item.id!);
+      const moved = await controller.embedTab(tabId, item.id!);
+      try {await target.drop(item, point);}
+      catch (error) {
+        const restored = moved && await controller.adoptEmbeddedTab(item.id!, tab.url, tab.title, tab.parentTabId);
+        if (restored) await controller.selectTab(restored.row.id);
+        throw error;
+      }
+      if (!moved) await controller.closeTab(tabId);
+    }
+    // A card opens as a regular tab beside the board's tab. Moving takes it off the board, and a live web page keeps its state;
+    // otherwise the card stays and the tab loads a fresh copy.
+    async function openCardAsTab(card: Card, boardId: string, parentTabId: string | null, move: boolean) {
+      const remove = () => move ? whiteboards.change({type: 'removeCard', id: boardId, cardId: card.id}) : undefined;
+      if (card.kind === 'conversation' && card.sessionId) {await openAgent(card.sessionId, parentTabId); await remove(); return;}
+      if (card.kind === 'app') {await controller.createTab(card.content, installedApp(card.content)?.manifest.name || 'App', parentTabId); await remove(); return;}
+      if (card.kind !== 'browser') return;
+      if (!move) {await controller.createTab(card.content, 'New tab', parentTabId); return;}
+      const adopted = await controller.adoptEmbeddedTab(card.id, card.content, 'New tab', parentTabId);
+      if (!adopted) {await controller.createTab(card.content, 'New tab', parentTabId); await remove(); return;}
+      // Removing the card parks its page; then return it to the tab layout, which skips embedded pages.
+      await remove();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const view = api.tabs.surface(adopted.nativeId);
+      if (view) {api.tabs.park(adopted.nativeId); delete view.dataset.hydraEmbedded; view.inert = false; view.removeAttribute('style');}
+      await controller.selectTab(adopted.row.id);
+    }
     const integrationHost: IntegrationHost = {cardDrag, boards: boardChoices, placeCard,
       BoardPicker: props => <WhiteboardPicker {...props} boards={boardChoices()}/>};
     // Book reader contrast, font and size live in the profile's HyDB preferences row.
@@ -478,9 +531,10 @@ async function start() {
         open={(url, title) => controller.createTab(url, title || 'New tab', source())}/>,
       whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor cardDrag={cardDrag} contributions={cardContributions} manageApp={manageApp} appIcon={url => <TabIcon url={url}/>} chooseApp={() => {setManageAppId(''); setAppsOpen(true);}} app={props => keptApp(appCardKey(props.cardId, props.url), {id: appIdFromUrl(props.url)!, get route() {return parseAppUrl(props.url)?.route;}, onName: props.onName,
         onRoute: route => props.onNavigate(appUrl(appIdFromUrl(props.url)!, route)), openLink: url => act(() => controller.createTab(url, 'New tab', source()))})} checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={id} repository={whiteboards} linkPreview={agentWorker ? linkPreview : undefined} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
-        ensure={(id, url, claim) => controller.ensureEmbeddedTab(id, url, {blockAutoplay: true, claim})} presence={cardPresence} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <WhiteboardBrowser bare card={() => ({id: card.id, content: agentTabUrl(card.sessionId!, {boardId, cardId: card.id})}) as never} active={() => true} onNavigate={() => {}}
+        ensure={(id, url, claim) => controller.ensureEmbeddedTab(id, url, {blockAutoplay: !movedPages.has(id), claim})} presence={cardPresence} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <WhiteboardBrowser bare card={() => ({id: card.id, content: agentTabUrl(card.sessionId!, {boardId, cardId: card.id})}) as never} active={() => true} onNavigate={() => {}}
           onTitle={value => {const title = agentPageTitle(value, agentTabUrl(card.sessionId!)); if (title && whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}
-          search={searchAddresses} api={api.tabs} changes={api.changes} ensure={(id, url, claim) => controller.ensureEmbeddedTab(id, url, {claim})} presence={cardPresence} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}/></div>,
+          search={searchAddresses} api={api.tabs} changes={api.changes} ensure={(id, url, claim) => controller.ensureEmbeddedTab(id, url, {claim})} presence={cardPresence} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}
+          openAsTab={(card, move) => act(() => openCardAsTab(card, id, source() || null, move))}/></div>,
     });
     const integrationViews = makeIntegrationViews(() => selection().selectedId);
     // Global shortcuts work from pages and apps too (ui/shortcuts.ts).
@@ -572,7 +626,8 @@ async function start() {
       await controller.moveItems(intent);
       if (intent.kind === 'favorite' && intent.extension) void extensions.pinForIcon(favoriteExtensionId({id: intent.id})).catch(report);
     };
-    const drag = createItemDrag({root:()=>app.shadowRoot!,state:moveState,workspace:()=>selection().workspaceId,commit:favoriteAware,report});
+    const drag = createItemDrag({root:()=>app.shadowRoot!,state:moveState,workspace:()=>selection().workspaceId,commit:favoriteAware,report,
+      outside: {target: (ids, x, y) => draggableTab(ids) ? boardAt({clientX: x, clientY: y})?.element : undefined, drop: (ids, x, y) => dropTabOnBoard(ids[0]!, {clientX: x, clientY: y})}});
     const displayedState = () => drag.preview() || moveState();
     // Favorites belong to one workspace; tab favorites leave that workspace's list.
     const workspaceFavorites = (state = displayedState()) => (state.favorites || []).filter(row => row.workspaceId === selection().workspaceId);

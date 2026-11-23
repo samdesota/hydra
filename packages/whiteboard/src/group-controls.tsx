@@ -27,7 +27,7 @@ export function GroupDeleteDialog(props: {title: string; onClose(): void; onRemo
   </dialog>;
 }
 
-export function CardMenu(props: {spelling?: SpellingTarget; checkSpelling?: SpellingCheck; onCorrect?: (value: string) => void; target: {id: string; x: number; y: number}; grouped: boolean; column?: TableContext; onColumn?: (action: ColumnAction) => void; onRow?: (action: RowAction) => void; onInsert?: (value: MarkdownInsertion) => void; onImage?: () => void; convert?: {label: string; run(): void}; onClose(): void; onAction(remove: boolean): void}) {
+export function CardMenu(props: {spelling?: SpellingTarget; checkSpelling?: SpellingCheck; onCorrect?: (value: string) => void; target: {id: string; x: number; y: number}; grouped: boolean; column?: TableContext; onColumn?: (action: ColumnAction) => void; onRow?: (action: RowAction) => void; onInsert?: (value: MarkdownInsertion) => void; onImage?: () => void; convert?: {label: string; run(): void}; tabActions?: {label: string; run(): void}[]; onClose(): void; onAction(remove: boolean): void}) {
   let menu!: HTMLDivElement;
   const [table, setTable] = createSignal(false);
   const elements: [MarkdownElement, string][] = [['paragraph', 'Paragraph'], ['heading', 'Heading 1'], ['subheading', 'Heading 2'], ['bullet_list', 'Bulleted list'], ['ordered_list', 'Numbered list'], ['blockquote', 'Quote'], ['code_block', 'Code block'], ['horizontal_rule', 'Divider']];
@@ -58,7 +58,9 @@ export function CardMenu(props: {spelling?: SpellingTarget; checkSpelling?: Spel
       <Show when={props.onImage}><button role="menuitem" onClick={() => props.onImage?.()}>Image…</button></Show>
       <hr/>
     </Show>
-    <Show when={props.convert}>{convert => <><button role="menuitem" onClick={() => {convert().run(); props.onClose();}}>{convert().label}</button><hr/></>}</Show>
+    <For each={props.tabActions}>{item => <button role="menuitem" onClick={() => {props.onClose(); item.run();}}>{item.label}</button>}</For>
+    <Show when={props.convert}>{convert => <button role="menuitem" onClick={() => {convert().run(); props.onClose();}}>{convert().label}</button>}</Show>
+    <Show when={props.tabActions?.length || props.convert}><hr/></Show>
     <button role="menuitem" onClick={() => action(false)}>Delete card</button>
     <Show when={props.grouped}><button role="menuitem" onClick={() => action(true)}>Remove from group</button></Show>
     </>}><TablePicker onInsert={(columns, rows) => props.onInsert?.({element: 'table', columns, rows})} onBack={() => {setTable(false); menu.querySelector<HTMLButtonElement>('[aria-haspopup]')?.focus();}}/></Show>

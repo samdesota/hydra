@@ -13,7 +13,9 @@ const OUTDENT=INDENT/2;
 const inside=(b:Box,x:number,y:number)=>x>=b.left && x<=b.right && y>=b.top && y<=b.bottom;
 const structure=(state:MoveState)=>JSON.stringify([state.tabs.map(t=>[t.id,t.workspaceId,t.parentTabId,t.position,t.pane,t.panePosition,t.temporary===1]),state.folders.map(f=>[f.id,f.workspaceId,f.position]),state.folderTabs,(state.favorites||[]).map(f=>[f.id,f.position])]);
 export type ItemDrag = ReturnType<typeof createItemDrag>;
-export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<MoveState>; workspace:Accessor<string>; commit:(intent:MoveIntent)=>Promise<void>; report:(error:unknown)=>void}) {
+// A surface outside the tab lists that accepts dragged items (a whiteboard takes a tab as a card).
+export type OutsideDrop={target:(ids:string[],x:number,y:number)=>HTMLElement|undefined; drop:(ids:string[],x:number,y:number)=>Promise<void>};
+export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<MoveState>; workspace:Accessor<string>; commit:(intent:MoveIntent)=>Promise<void>; report:(error:unknown)=>void; outside?:OutsideDrop}) {
   const [preview,setPreview]=createSignal<MoveState|null>(null);
   const [active,setActive]=createSignal(false), [pending,setPending]=createSignal(false);
   const [moving,setMoving]=createSignal<string[]>([]), [announcement,setAnnouncement]=createSignal('');
@@ -26,6 +28,8 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
   let paneTargets: {box:Box; parentId:string; pane:number; slots:Slot[]}[] = [];
   let pointer:{id:number;x:number;y:number;startX:number;startY:number;offsetX:number;offsetY:number;height:number;startLeft:number;source:HTMLElement}|undefined;
   let layer:HTMLDivElement|undefined, ghost:HTMLDivElement|undefined, hint:HTMLDivElement|undefined;
+  let outside:HTMLElement|undefined;
+  const setOutside=(element:HTMLElement|undefined)=>{if(element===outside)return;if(outside)delete outside.dataset.cardDrop;outside=element;if(element)element.dataset.cardDrop='over';ghost?.toggleAttribute('data-outside',!!element);};
   let marked:HTMLElement|undefined, frame=0, suppress=false, hoverId='', hoverSince=0, lastTarget='', focusId='';
   let initialExpanded=new Set<string>(), initialWorkspace='';
   const setOpen=(id:string,open:boolean)=>setExpanded(old=>{const next=new Set(old);open?next.add(id):next.delete(id);return next;});
@@ -67,7 +71,7 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
     row?.querySelector<HTMLElement>('.tab-select,.folder-name,[role="tab"]')?.focus({preventScroll:true});
   });}
   function cleanup(cancelled=false) {
-    const old=pointer;pointer=undefined;cancelAnimationFrame(frame);clearMarks();
+    const old=pointer;pointer=undefined;cancelAnimationFrame(frame);clearMarks();setOutside(undefined);
     if(old && layer?.hasPointerCapture(old.id))layer.releasePointerCapture(old.id);
     layer?.remove();layer=ghost=hint=undefined;
     animate(()=>{setPreview(null);setMoving([]);if(cancelled)setExpanded(initialExpanded);});
@@ -216,7 +220,11 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
       // it pushes the list down, and the layout must stay put for the rest of the drag.
       if(list&&pointer.y<list.top&&pointer.x>=list.left&&pointer.x<=list.right){setRevealFavorites(true);measure();}
     }
-    clearMarks();const next=candidate();project(next?.intent);
+    clearMarks();
+    // Over an outside surface the lists keep their order; the drop belongs to that surface.
+    setOutside(options.outside?.target(ids,pointer.x,pointer.y));
+    if(outside){project(undefined);return;}
+    const next=candidate();project(next?.intent);
     if(!target||!next)return;
     if(next.center&&next.slot){marked=elements().find(row=>row.dataset.dragSurface===next.slot!.surface&&row.dataset.dragId===next.slot!.id);marked?.setAttribute('data-item-drop','');}
     if(target.kind==='pane'&&hint&&next.slot){const b=next.slot.box;hint.textContent='';hint.className='item-drag-hint pane-drop-line';hint.style.cssText=`left:${next.after?b.right:b.left}px;top:${b.top}px;height:${b.height}px`;hint.hidden=false;}
@@ -257,7 +265,14 @@ export function createItemDrag(options:{root:()=>ShadowRoot; state:Accessor<Move
     }catch(error){options.report(error);setKeyboardError(String(error instanceof Error?error.message:error));cleanup(true);setAnnouncement('Move failed. Original order restored.');}
     finally{setPending(false);}
   }
-  async function finish(event:PointerEvent){if(!pointer||pointer.id!==event.pointerId||pending())return;if(!active()){pointer=undefined;return;}pointer.x=event.clientX;pointer.y=event.clientY;update();if(target)await commit();else cancel();}
+  async function dropOutside(){
+    const {x,y}=pointer!;
+    setPending(true);cancelAnimationFrame(frame);
+    try{await options.outside!.drop(ids,x,y);cleanup();setAnnouncement('Moved onto the whiteboard.');}
+    catch(error){options.report(error);cleanup(true);setAnnouncement('Move failed. Original order restored.');}
+    finally{setPending(false);}
+  }
+  async function finish(event:PointerEvent){if(!pointer||pointer.id!==event.pointerId||pending())return;if(!active()){pointer=undefined;return;}pointer.x=event.clientX;pointer.y=event.clientY;update();if(outside)await dropOutside();else if(target)await commit();else cancel();}
   function openKeyboard(id:string,selected:string[]=[id]){if(pending())return;if(active())return;begin(selected.includes(id)?selected:[id],id);setActive(true);setKeyboard({ids,focusId:id});setAnnouncement('Choose a destination and position. Enter moves; Escape cancels.');}
   function keyboardPreview(intent:MoveIntent){try{planMove(options.state(),intent);setKeyboardError('');project(intent);}catch(error){setKeyboardError(String(error instanceof Error?error.message:error));project(undefined);}}
   const key=(event:KeyboardEvent)=>{

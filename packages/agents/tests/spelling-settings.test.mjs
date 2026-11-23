@@ -25,6 +25,36 @@ test('direct providers use the selected endpoint/model/key and validate spelling
   await assert.rejects(configuredSpelling(config, async () => ({ok: true, json: async () => ({choices: [{message: {content: '{"corrections":["change entire sentence"]}'}}]})}))({}, new AbortController().signal));
 });
 
+test('OpenRouter models with mandatory reasoning retry with a minimal budget', async () => {
+  const config = {read: async () => ({spelling: {provider: 'openrouter', model: 'google/gemini-3.5-flash'}, keys: {openrouter: 'test-key'}})};
+  const signal = new AbortController().signal, logs = [];
+  const error = (status, message) => ({ok: false, status, text: async () => JSON.stringify({error: {message, code: status}})});
+  const reasonings = [];
+  const suggest = configuredSpelling(config, async (url, options) => {
+    const {reasoning} = JSON.parse(options.body);
+    reasonings.push(reasoning);
+    if (reasoning.enabled === false) return error(400, 'Reasoning is mandatory for this endpoint and cannot be disabled.');
+    return {ok: true, json: async () => ({choices: [{message: {content: '{"corrections":["volunteer"]}'}}]})};
+  }, undefined, line => logs.push(line));
+  assert.deepEqual(await suggest({word: 'volenteer', context: 'park'}, signal), {corrections: ['volunteer']});
+  assert.deepEqual(reasonings, [{enabled: false}, {effort: 'minimal'}]);
+  assert.deepEqual(logs, []);
+
+  // Other failures are not retried, keep their codes, and log the provider's message.
+  for (const [status, code] of [[400, 'unavailable'], [401, 'api_authentication'], [403, 'api_authentication']]) {
+    let calls = 0;
+    const failing = configuredSpelling(config, async () => {calls++; return error(status, 'Bad model');}, undefined, line => logs.push(line));
+    await assert.rejects(failing({word: 'x', context: ''}, signal), {code});
+    assert.equal(calls, 1);
+  }
+  assert.match(logs[0], /openrouter\/google\/gemini-3\.5-flash failed: 400 Bad model/);
+
+  // An empty reply (e.g. reasoning consumed the budget) is unavailable, not a parse crash.
+  const empty = configuredSpelling(config, async () => ({ok: true, json: async () => ({choices: [{message: {content: null}, finish_reason: 'length'}]})}), undefined, line => logs.push(line));
+  await assert.rejects(empty({word: 'x', context: ''}, signal), {code: 'unavailable'});
+  assert.match(logs.at(-1), /no content \(finish_reason: length\)/);
+});
+
 
 test('shared connections validate keys, persist catalogs, and restrict feature selections', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'model-settings-'));

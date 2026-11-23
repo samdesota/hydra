@@ -1013,6 +1013,67 @@ test('embedded browsers bind before reconciliation and never replace the selecte
   }
 });
 
+test('a live tab moves into a whiteboard card and back without reloading', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  }});
+  const repository = await openRepository(persistence().storage);
+  const owned = new Set<string>(), errors: unknown[] = [];
+  let rows: NativeTab[] = [], creates = 0;
+  const changes = new EventTarget();
+  const api: BrowserApi = {changes, tabs: {
+    list: () => rows.map(row => ({id: row.nativeId, isActive: row.active})),
+    create: async (url = 'about:blank') => {
+      const row = {id: crypto.randomUUID(), nativeId: `native:${++creates}`, local: true, active: true, url, title: 'Browser'};
+      rows.push(row); changes.dispatchEvent(new Event('change')); return {id: row.nativeId};
+    },
+    activate: async () => {}, navigate: async () => {},
+    close: async id => {rows = rows.filter(row => row.nativeId !== id); changes.dispatchEvent(new Event('change'));},
+  }};
+  const bridge = {snapshot: async () => structuredClone(rows), activate: async () => true,
+    bind: async (nativeId: string, id: string) => {rows.find(row => row.nativeId === nativeId)!.id = id; return true;}};
+  const controller = await createController(repository, api, bridge, error => errors.push(error), id => owned.has(id));
+  try {
+    const board = await controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Board');
+    const page = await controller.createTab('https://video.example/watch', 'Video', board.id);
+    await controller.idle();
+    const nativeId = rows.find(row => row.id === page.id)!.nativeId;
+    rows.find(row => row.id === page.id)!.title = 'Live video';
+    // Dropped on the board: the page takes the card's identity and its row leaves the sidebar.
+    const cardId = crypto.randomUUID(); owned.add(cardId);
+    assert.equal(await controller.embedTab(page.id, cardId), true);
+    assert.deepEqual(repository.snapshot().tabs.map(tab => tab.id), [board.id]);
+    assert.equal(await controller.ensureEmbeddedTab(cardId, 'https://video.example/watch'), nativeId);
+    assert.equal(creates, 1, 'the card shows the same live page');
+    // Opened as a tab: the live page becomes a subtab of the board under a new identity.
+    const adopted = await controller.adoptEmbeddedTab(cardId, 'https://video.example/watch', 'New tab', board.id);
+    assert.ok(adopted);
+    assert.equal(adopted.nativeId, nativeId);
+    assert.equal(rows.find(row => row.nativeId === nativeId)!.id, adopted.row.id);
+    await controller.closeEmbeddedTab(cardId);
+    await controller.selectTab(adopted.row.id);
+    const saved = repository.snapshot().tabs.find(tab => tab.id === adopted.row.id)!;
+    assert.equal(saved.parentTabId, board.id);
+    assert.equal(saved.title, 'Live video');
+    assert.equal(controller.state().selectedId, adopted.row.id);
+    assert.equal(creates, 1);
+    assert.equal(rows.length, 1, 'closing the departed card leaves the page open');
+    // A card with no live page has nothing to adopt, and a tab with no live page reports it.
+    assert.equal(await controller.adoptEmbeddedTab(crypto.randomUUID(), 'https://example.com/', 'Example'), undefined);
+    const unloaded = {id: crypto.randomUUID(), workspaceId: board.workspaceId, url: 'https://example.com/', title: 'Unloaded', position: 'z', parentTabId: null, temporary: 0 as const, windowId: null};
+    await repository.client.dispatch('putTabs', [unloaded]);
+    assert.equal(await controller.embedTab(unloaded.id, crypto.randomUUID()), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    controller.dispose(); await repository.close();
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});
+
 test('whiteboard cards block autoplay before their page loads', async () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
   const values = new Map<string, string>();

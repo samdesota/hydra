@@ -34,6 +34,8 @@ export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
   bare?: boolean;
 }) {
   let host!: HTMLDivElement;
+  // A card keeps its identity; read it once, since the card is gone by cleanup when it was removed.
+  const cardId = props.card().id;
   const links = useContext(WhiteboardLinkContext);
   let routing = false;
   let listener: unknown;
@@ -126,7 +128,7 @@ export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
     props.changes.removeEventListener('change', refresh);
     props.changes.removeEventListener('change', retry);
     props.presence?.changes.removeEventListener('change', retry);
-    props.presence?.mark(props.card().id, null);
+    props.presence?.mark(cardId, null);
     // Park before Solid removes the card. Switching boards retains the live
     // page, form values and history without detaching the native connector.
     if (bound) props.api.park(bound);

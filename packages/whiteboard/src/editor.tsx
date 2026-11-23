@@ -1,6 +1,6 @@
 import {boardClipboardType, copyCards, readBoardClipboard, type BoardClipboard} from './clipboard';
 import type {IntegrationCardRenderer} from '../../integrations/src/ui';
-import type {CardDrag, PlacedCard} from '../../integrations/src/card-drag';
+import type {CardDrag, CardDragItem, PlacedCard} from '../../integrations/src/card-drag';
 import type {SpellingCheck, SpellingTarget} from './spelling';
 import {newMindmap} from './mindmap';
 import type {TableContext} from './markdown-table';
@@ -38,7 +38,11 @@ export type CardContribution = {id: string; title: string; card: () => {kind: 'a
 export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; resolveFile?: FileResolver; readFileRange?: FileRangeReader; fileUrl?: FileUrlResolver; readonly?: boolean; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; chooseApp?: () => void; previewSource?: (code: string) => string;
   contributions?: () => CardContribution[]; onContribution?: (item: CardContribution, position: {x: number; y: number}) => void;
   // Integration cards dragged from anywhere in the host, dropped at a board position.
-  cardDrag?: CardDrag; onPlaceCard?: (card: PlacedCard, position: {x: number; y: number}) => void;
+  // Tabs dragged from the shell arrive the same way, as browser, app or conversation cards.
+  cardDrag?: CardDrag; onPlaceCard?: (card: CardDragItem | PlacedCard, position: {x: number; y: number}) => Promise<void> | void;
+  // Browser, app and conversation cards can leave the board as regular tabs.
+  // `move` takes the card off the board; otherwise the tab is a new copy and the card stays.
+  onOpenAsTab?: (card: Card, move: boolean) => void;
   initialViewport?: Viewport; onViewportChange?: (viewport: Viewport) => void;
   onPasteSelection?: (value: BoardClipboard, position: {x: number; y: number}) => Promise<string[]>;
   onChange?: (change: Change) => Promise<void>;
@@ -276,9 +280,9 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   onMount(() => {
     if (!props.cardDrag || props.readonly) return;
     onCleanup(props.cardDrag.register({element: viewport, drop: (card, point) => {
-      if (fullscreen()) return;
+      if (fullscreen()) throw new Error('Leave full screen to place cards on this whiteboard.');
       const at = worldPoint(point as MouseEvent);
-      props.onPlaceCard?.(card, {x: Math.round(at.x - card.width / 2), y: Math.round(at.y - 24)});
+      return props.onPlaceCard?.(card, {x: Math.round(at.x - card.width / 2), y: Math.round(at.y - 24)});
     }}));
   });
   const center = () => ({x: (viewport.clientWidth / 2 - pan().x) / zoom() - 170, y: (viewport.clientHeight / 2 - pan().y) / zoom() - 140});
@@ -343,6 +347,11 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
     if (!props.onConvert || !card) return;
     if (card.kind === 'link' && props.browser) return {label: 'Open as web pane', run: () => props.onConvert!(id)};
     if (card.kind === 'browser' && pastedUrl(card.content)) return {label: 'Convert to web link', run: () => props.onConvert!(id)};
+  }
+  function tabActions(id: string) {
+    const card = props.board.cards.find(card => card.id === id), open = props.onOpenAsTab;
+    if (!open || !card || !['browser', 'app', 'conversation'].includes(card.kind)) return;
+    return [{label: 'Move to tab', run: () => open(card, true)}, {label: 'Open as new tab', run: () => open(card, false)}];
   }
   const markdownCard = (event: Event) => {
     const id = (event.target as HTMLElement).closest<HTMLElement>('.wb-card')?.dataset.cardId;
@@ -461,7 +470,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
           onExpand={() => {imageTrigger = viewport.querySelector(`[data-card-id="${id}"] [aria-label="Expand image"]`); setExpanded(id);}} onPatch={patch => props.onPatch!(id, patch)} onDelete={() => props.onChange ? removeSelection(id) : props.onDelete?.(id)} report={props.report}
           onPlace={props.onPlaceCard && !props.readonly ? card => {
             const source = props.board.cards.find(item => item.id === id); if (!source) return;
-            props.onPlaceCard!(card, {x: source.x + source.width + 40, y: source.y});
+            void Promise.resolve(props.onPlaceCard!(card, {x: source.x + source.width + 40, y: source.y})).catch(() => {});
           } : undefined}/>}</For>
         <Show when={extractedImage()}>{card => <div class="wb-placement" style={{left: `${card().x}px`, top: `${card().y}px`, width: `${card().width}px`, height: `${card().height}px`}}><FileImage asset={props.board.assets.find(asset => asset.id === card().assetId)} resolveFile={props.resolveFile} alt={card().content}/></div>}</Show>
         <Show when={marquee()}>{rect => <div class="wb-marquee" style={{left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px`}}/>}</Show>
@@ -492,7 +501,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       const group = props.board.groups?.find(group => group.id === id());
       if (group) await change(all ? {type: 'removeCards', id: props.board.id, cardIds: group.cardIds} : {type: 'removeGroup', id: props.board.id, groupId: group.id});
     }}/>}</Show>
-    <Show when={cardMenu()} keyed>{target => <CardMenu target={target} spelling={target.spelling} checkSpelling={props.checkSpelling} onCorrect={value => {markdownEditors.get(target.id)?.correct(target.spelling!, value); setCardMenu(undefined);}} column={target.column} onRow={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeRow(action);}} onColumn={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeColumn(action);}} onInsert={markdownEditors.has(target.id) ? value => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.insert(value);} : undefined} onImage={markdownEditors.has(target.id) ? () => {setCardMenu(undefined); imageCard = target.id; upload.click();} : undefined} convert={convertAction(target.id)} grouped={!!props.board.groups?.some(group => group.cardIds.includes(target.id))} onClose={() => {setCardMenu(undefined); viewport.focus({preventScroll: true});}} onAction={remove => {
+    <Show when={cardMenu()} keyed>{target => <CardMenu target={target} spelling={target.spelling} checkSpelling={props.checkSpelling} onCorrect={value => {markdownEditors.get(target.id)?.correct(target.spelling!, value); setCardMenu(undefined);}} column={target.column} onRow={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeRow(action);}} onColumn={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeColumn(action);}} onInsert={markdownEditors.has(target.id) ? value => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.insert(value);} : undefined} onImage={markdownEditors.has(target.id) ? () => {setCardMenu(undefined); imageCard = target.id; upload.click();} : undefined} convert={convertAction(target.id)} tabActions={tabActions(target.id)} grouped={!!props.board.groups?.some(group => group.cardIds.includes(target.id))} onClose={() => {setCardMenu(undefined); viewport.focus({preventScroll: true});}} onAction={remove => {
       void change(remove ? {type: 'removeFromGroup', id: props.board.id, cardId: target.id} : {type: 'removeCard', id: props.board.id, cardId: target.id});
     }}/>}</Show>
     <Show when={linkPrompt()} keyed>{target => <LinkPrompt x={target.x} y={target.y} onAdd={url => props.onAddLink?.(url, target.position)}
@@ -501,7 +510,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   </section></WhiteboardLinks>;
 }
 
-export function WhiteboardEditor(props: {id: string; repository: Repository; checkSpelling?: SpellingCheck; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; chooseApp?: () => void; previewSource?: (code: string) => string; openLink?: (url: string) => void; contributions?: () => CardContribution[]; cardDrag?: CardDrag; linkPreview?: LinkPreviewHost}) {
+export function WhiteboardEditor(props: {id: string; repository: Repository; checkSpelling?: SpellingCheck; icon?: IconRenderer; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; chooseApp?: () => void; previewSource?: (code: string) => string; openLink?: (url: string) => void; contributions?: () => CardContribution[]; cardDrag?: CardDrag; linkPreview?: LinkPreviewHost; openAsTab?: (card: Card, move: boolean) => void}) {
   const [revision, setRevision] = createSignal(0);
   const [pending, setPending] = createSignal(0);
   const [error, setError] = createSignal('');
@@ -594,7 +603,10 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; che
   }
   return <><Show when={board()} fallback={<div class="wb-missing">{storageError() || 'This whiteboard could not be found.'}<Show when={storageError()}><button onClick={() => {void props.repository.refresh().catch(report);}}>Retry storage connection</button></Show></div>}>{value =>
     <Whiteboard chooseApp={props.chooseApp} contributions={props.contributions} cardDrag={props.cardDrag}
-      onPlaceCard={(card, position) => {void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), kind: 'integration', content: card.content, width: card.width, height: card.height, ...position}}).catch(() => {});}} onContribution={(item, position) => {void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), ...item.card(), ...position}}).catch(() => {});}} checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} readFileRange={(assetId, offset, length) => props.repository.readFileRange(props.id, assetId, offset, length)} fileUrl={props.repository.native ? assetId => props.repository.fileUrl(props.id, assetId) : undefined} conversation={props.conversation} browser={props.browser} integration={props.integration} app={props.app} appIcon={props.appIcon} manageApp={props.manageApp} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onAddLink={(url, position) => void addLink(url, position)} onConvert={id => void convert(id)} linkLoading={id => loadingLinks().has(id)} onImage={image} uploadImage={upload} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
+      onPlaceCard={(card, position) => {
+        const item = card as CardDragItem;
+        return change({type: 'putCard', id: props.id, card: {id: item.id || crypto.randomUUID(), kind: item.kind || 'integration', content: card.content, width: card.width, height: card.height, ...(item.sessionId ? {sessionId: item.sessionId} : {}), ...position}});
+      }} onOpenAsTab={props.openAsTab} onContribution={(item, position) => {void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), ...item.card(), ...position}}).catch(() => {});}} checkSpelling={props.checkSpelling} icon={props.icon} openLink={props.openLink} board={value()} resolveFile={assetId => props.repository.readFile(props.id, assetId)} readFileRange={(assetId, offset, length) => props.repository.readFileRange(props.id, assetId, offset, length)} fileUrl={props.repository.native ? assetId => props.repository.fileUrl(props.id, assetId) : undefined} conversation={props.conversation} browser={props.browser} integration={props.integration} app={props.app} appIcon={props.appIcon} manageApp={props.manageApp} initialViewport={viewportStore.read(props.id)} onViewportChange={view => viewportStore.write(props.id, view)} previewSource={props.previewSource} onAdd={add} onAddLink={(url, position) => void addLink(url, position)} onConvert={id => void convert(id)} linkLoading={id => loadingLinks().has(id)} onImage={image} uploadImage={upload} report={report} status={error() || storageError() ? 'Not saved' : pending() ? 'Saving…' : 'Saved locally'}
       onPasteSelection={async (value, position) => {
         setError(''); setPending(count => count + 1);
         try {return await props.repository.pasteSelection(props.id, value, position);}

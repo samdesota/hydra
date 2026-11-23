@@ -10,7 +10,9 @@ import {createSignal, type Accessor} from 'solid-js';
 // pointer phases with `frameCardDrag`; the trusted integration code builds the
 // card, so a frame can only ever drag what its integration allows.
 export type PlacedCard = {content: string; width: number; height: number};
-export type CardDragItem = PlacedCard & {title: string; preview?: string};
+export type CardDragItem = PlacedCard & {title: string; preview?: string;
+  /** Shell-owned cards (a browser tab dragged onto a board) carry their kind and identity; integrations omit them. */
+  kind?: 'integration' | 'browser' | 'app' | 'conversation'; id?: string; sessionId?: string};
 export type CardDropPoint = {clientX: number; clientY: number};
 export type CardDropTarget = {element: HTMLElement; drop: (item: CardDragItem, point: CardDropPoint) => unknown};
 export type CardDragSession = {move: (point: CardDropPoint) => void; end: (point: CardDropPoint) => boolean; cancel: () => void};
@@ -19,19 +21,20 @@ export type CardDrag = {
   register: (target: CardDropTarget) => () => void;
   begin: (item: CardDragItem, point: CardDropPoint) => CardDragSession;
   active: Accessor<CardDragItem | undefined>;
-  /** The target under a point, honoring anything stacked above it. */
-  targetAt: (point: CardDropPoint) => CardDropTarget | undefined;
+  /** The target under a point, honoring anything stacked above it except what `ignore` skips (another drag's layer). */
+  targetAt: (point: CardDropPoint, ignore?: (element: Element) => boolean) => CardDropTarget | undefined;
 };
 
 export function createCardDrag(options: {layer: () => HTMLElement}): CardDrag {
   const targets: CardDropTarget[] = [];
   const [active, setActive] = createSignal<CardDragItem>();
   let current: {finish: () => void} | undefined;
-  function targetAt(point: CardDropPoint) {
+  function targetAt(point: CardDropPoint, ignore?: (element: Element) => boolean) {
     // Later registrations are newer surfaces; the hit test settles overlaps.
     for (const target of [...targets].reverse()) {
       const root = target.element.getRootNode() as Document | ShadowRoot;
-      const hit = root.elementFromPoint?.(point.clientX, point.clientY);
+      const hit = ignore ? root.elementsFromPoint?.(point.clientX, point.clientY).find(element => !ignore(element))
+        : root.elementFromPoint?.(point.clientX, point.clientY);
       if (hit && target.element.contains(hit)) return target;
     }
   }

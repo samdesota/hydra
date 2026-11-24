@@ -118,7 +118,7 @@ export async function createService(store, adapters, readBoard = async () => und
         remove: assetId => boardFiles.removeFile(binding, session.id, assetId),
         workspace: await realpath(workspace),
       }) : undefined;
-      if (whiteboard) whiteboard.overview += '\nWritable session workspace (also authorized for local imports): ' + JSON.stringify(await realpath(workspace));
+      if (whiteboard) whiteboard.guidance += '\nWritable session workspace (also authorized for local imports): ' + JSON.stringify(await realpath(workspace));
       if (whiteboard && session.provider === 'anthropic') {bridge = await openWhiteboardMcp(whiteboard); whiteboard.mcp = bridge.config;}
       const contexts = integrationRegistry.all().map(integration => integration.context?.(session.id, abort.signal, {folders: [...new Set([...folders, cwd])], binding, workspace})).filter(Boolean);
       const toolsets = await sessionToolsets(contexts, {signal: abort.signal, checkpoint: value => store.checkpoint(session.id + '-toolsets', value)});
@@ -131,7 +131,8 @@ export async function createService(store, adapters, readBoard = async () => und
       // Folder instruction files (AGENTS.md, CLAUDE.md) load natively.
       const hydraSystem = hydraSystemPrompt + (runtimeSession.managedWorkspace
         ? '\nThis conversation has no project folder; it runs in a managed Hydra workspace. Instructions from ancestor repositories do not apply.' + (whiteboard ? '' : '\n' + appBuildingGuidance)
-        : session.provider === 'anthropic' ? await agentsFallback(cwd) : '');
+        : session.provider === 'anthropic' ? await agentsFallback(cwd) : '')
+        + (whiteboard ? '\n\n' + whiteboard.guidance : '');
       // Integrations may describe live state the agent should start from, e.g. its tab layout.
       const briefings = (await Promise.all(contexts.map(context => context.briefing?.()))).filter(Boolean);
       if (briefings.length) prompt += '\n\n' + briefings.join('\n\n');

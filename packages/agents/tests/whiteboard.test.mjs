@@ -26,6 +26,10 @@ const parse = result => JSON.parse(result.content[0].text);
 test('whiteboard tools read fresh scoped content, spatial references, pagination and actual images', async () => {
   const f = fixture(), context = await whiteboardContext(f.read, f.binding, f.sessionId);
   assert.match(context.overview, /Launch ideas/);
+  // Tool guidance is stable system context; each message carries only the board snapshot.
+  assert.doesNotMatch(context.overview, /create_whiteboard_card|load_toolset/);
+  assert.match(context.guidance, /Do not create cards just to format a response/);
+  assert.match(context.guidance, /load_toolset/);
   const index = parse(await context.call('read_whiteboard'));
   assert.equal(index.cards.find(c => c.id === f.note.id).relative, 'above');
   assert.equal(index.cards.find(c => c.id === f.image.id).relative, 'right');

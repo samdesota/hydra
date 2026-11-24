@@ -23,11 +23,11 @@ for (const attached of [false, true]) test(`whiteboard workspace supports local 
   const workspace = path.join(store.directory, 'empty', sessionId);
   const outside = path.join(directory, 'outside.png'); await writeFile(outside, png);
   let runs = 0, digest;
-  const adapters = {codex: {async *run({session, cwd, whiteboard}) {
+  const adapters = {codex: {async *run({session, cwd, whiteboard, system}) {
     runs++;
     assert.deepEqual(session.folders, [...folders, workspace]);
     assert.equal(cwd, attached ? selected : workspace);
-    assert.ok(whiteboard.overview.includes(JSON.stringify(workspace)));
+    assert.ok(system.includes(JSON.stringify(workspace)));
     const filename = path.join(workspace, 'original.png');
     if (runs === 1) {
       await writeFile(filename, png);

@@ -393,6 +393,7 @@ kbd { font: inherit; font-size: 10px; border: 1px solid var(--ds-border); border
 .chip.more { flex: none; min-width: 0; font-family: inherit; }
 .step-issue { flex: none; font-size: 12px; color: var(--ds-danger); }
 .step-issue.is-stopped { color: var(--ds-warning); }
+.step-issue.is-failed { display: inline-flex; color: var(--ds-text-secondary); }
 .step-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 2px 0 8px 18px; }
 .step-thought { max-width: 64ch; padding: 2px 0 6px; color: var(--ds-text-secondary); font-size: 13px; }
 .step-thought .markdown { line-height: 1.65; }

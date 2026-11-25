@@ -323,7 +323,8 @@ try {
   assert.equal(await evaluate("return root.querySelectorAll('.work-summary, .thinking, .streaming-response').length;"), 0);
   assert.equal(await requestCount('/work/'),1);assert.equal(await requestCount('/payload/'),0);await screenshot('04-expanded-work');
   assert.equal(await evaluate("return root.querySelectorAll('.activity-text.is-active').length;"), 0);
-  assert.equal(await evaluate("return root.querySelector('.work-timeline > .step:last-child .step-issue').textContent;"), '1 failed');
+  assert.equal(await evaluate("const issue = root.querySelector('.work-timeline > .step:last-child .step-issue.is-failed'); return [issue.textContent, issue.title, !!issue.querySelector('svg.error-icon')].join('|');"), '|1 failed|true');
+  assert.ok(await evaluate("return root.querySelector('.work-timeline > .step:last-child .step-heading').getAttribute('aria-label').includes('1 failed');"));
   await click('.work-timeline > .step:last-child .step-heading');
   await screenshot('05-individual-command-calls');
   await click('.tool-heading');await until('tool output',()=>evaluate("return root.querySelector('.tool-output pre')?.textContent.includes('Tool output loads');"));

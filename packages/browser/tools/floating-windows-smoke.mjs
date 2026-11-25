@@ -21,6 +21,7 @@ const server = createServer((request, response) => {
   response.setHeader('Content-Type', 'text/html');
   const page = request.url === '/float' ? ['Floating notes', '#e9f3ea', 'A page that floats above everything.']
     : request.url === '/other' ? ['Second tab', '#eef0f8', 'Switching here hides windows pinned elsewhere.']
+    : request.url === '/pinned' ? ['Board notes', '#f8eef2', 'A page pinned to a whiteboard tab.']
     : ['Research article', '#f6f4ef', 'The page you are reading underneath.'];
   response.end(`<title>${page[0]}</title><style>body{font:18px system-ui;margin:40px;background:${page[1]};color:#253545}h1{font-weight:600}p{max-width:46em;line-height:1.6}</style><h1>${page[0]}</h1><p>${page[2]}</p>${'<p>Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.</p>'.repeat(6)}`);
 });
@@ -87,7 +88,8 @@ async function launch(url) {
   await until('floating launcher', () => evaluate(`${popup}?.open && ${popup}.classList.contains('floating')`));
   await evaluate(`(() => {const input = ${popup}.querySelector('textarea'); input.value = ${JSON.stringify(url)}; input.dispatchEvent(new Event('input', {bubbles: true, composed: true}));})()`);
   await until('launcher result', () => evaluate(`${popup}.querySelector('[role="option"][aria-selected="true"] strong')?.textContent === ${JSON.stringify(url)}`));
-  await evaluate(`${popup}.querySelector('[role="option"][aria-selected="true"]').click()`);
+  // The agent composer's model menu also has a selected option; click the result.
+  await evaluate(`[...${popup}.querySelectorAll('[role="option"][aria-selected="true"]')].find(row => row.querySelector('strong')?.textContent === ${JSON.stringify(url)}).click()`);
   await until('launcher closed', () => evaluate(`!${popup}`));
 }
 
@@ -353,6 +355,56 @@ try {
     assert.ok(await floatPage(), 'the floating page was closed');
     assert.equal(await evaluate(`${root}.querySelector('.floating-window')?.textContent.includes('This browser was closed')`), false);
     await screenshot('07-window-after-restart');
+  });
+
+  await check('a web window pinned to a whiteboard tab moves and closes from its own controls', async () => {
+    // A window removed while its content still reads it used to throw during
+    // cleanup, which left every window stuck on screen, unmovable and unclosable.
+    await evaluate(`(() => {window.__shellErrors = [];
+      addEventListener('error', event => window.__shellErrors.push(String(event.message)));
+      addEventListener('unhandledrejection', event => window.__shellErrors.push(String(event.reason?.stack || event.reason)));})()`);
+    const board = await evaluate('hydra.workspaces.state().selectedId');
+    assert.match(await evaluate(`hydra.database.snapshot().tabs.find(tab => tab.id === ${JSON.stringify(board)}).url`), /whiteboard/);
+    await evaluate(`window.dispatchEvent(new CustomEvent('hydra-shortcut', {detail: 'new-floating-window'}))`);
+    await launch(origin + '/pinned');
+    const row = await until('pinned to the board', async () => (await windows()).find(item => item.url === origin + '/pinned' && item.pinnedTabId === board));
+    const win = `[data-floating-id="${row.id}"]`;
+    await until('board window shows', () => evaluate(`!!${root}.querySelector('${win} .wb-browser-surface')`));
+    // Switching away and back remounts the pinned window.
+    await evaluate(`hydra.workspaces.selectTab(${JSON.stringify(other)})`);
+    await until('hidden with its board', () => evaluate(`!${root}.querySelector('${win}')`));
+    await evaluate(`hydra.workspaces.selectTab(${JSON.stringify(board)})`);
+    await until('back with its board', () => evaluate(`!!${root}.querySelector('${win} .wb-browser-surface')`));
+    const start = await point(`${win} .floating-grip`);
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...start}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, ...start}, shell);
+    for (let step = 1; step <= 4; step++) await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', button: 'left', buttons: 1, x: start.x - step * 30, y: start.y + step * 20}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', button: 'left', clickCount: 1, x: start.x - 120, y: start.y + 80}, shell);
+    await until('moved', async () => {const saved = (await windows()).find(item => item.id === row.id); return saved.x === row.x - 120 && saved.y === row.y + 80;});
+    await screenshot('07b-window-pinned-to-whiteboard');
+    await click(`${win} [aria-label="Close window"]`);
+    await until('closed', async () => !(await windows()).some(item => item.id === row.id));
+    await until('removed from the screen', () => evaluate(`!${root}.querySelector('${win}')`));
+    // A whiteboard floating on the board's tab closes the same way.
+    await evaluate(`window.dispatchEvent(new CustomEvent('hydra-shortcut', {detail: 'new-floating-window'}))`);
+    await until('floating launcher', () => evaluate(`${popup}?.open && ${popup}.classList.contains('floating')`));
+    await evaluate(`[...${popup}.querySelectorAll('[role="option"]')].find(row => row.textContent.includes('New whiteboard')).click()`);
+    await until('launcher closed', () => evaluate(`!${popup}`));
+    const sketch = await until('floating whiteboard', async () => (await windows()).find(item => item.url.includes('whiteboard') && item.pinnedTabId === board));
+    await until('floating whiteboard shows', () => evaluate(`!!${root}.querySelector('[data-floating-id="${sketch.id}"] .wb-viewport')`));
+    await click(`[data-floating-id="${sketch.id}"] [aria-label="Close window"]`);
+    await until('whiteboard window closed', async () => !(await windows()).some(item => item.id === sketch.id));
+    await until('whiteboard window removed from the screen', () => evaluate(`!${root}.querySelector('[data-floating-id="${sketch.id}"]')`));
+    // The remaining window still moves after the close.
+    const rest = (await windows()).find(item => item.url === origin + '/float');
+    const grip = await point(`[data-floating-id="${rest.id}"] .floating-grip`);
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...grip}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, ...grip}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', button: 'left', buttons: 1, x: grip.x + 40, y: grip.y + 30}, shell);
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', button: 'left', clickCount: 1, x: grip.x + 40, y: grip.y + 30}, shell);
+    await until('other window moved', async () => {const saved = (await windows()).find(item => item.id === rest.id); return saved.x === rest.x + 40 && saved.y === rest.y + 30;});
+    await screenshot('07c-after-closing-pinned-window');
+    assert.deepEqual(await evaluate('window.__shellErrors'), []);
   });
 
   await check('a window pinned to a tab closes with it and leaves the taskbar', async () => {

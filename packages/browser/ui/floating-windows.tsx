@@ -133,7 +133,10 @@ export function FloatingLayer(props: FloatingLayerProps) {
         stacking would move nodes when a window is raised, and a moved node is
         detached: embedded pages drop their surface and scroll positions reset. */}
     <For each={props.open.map(row => row.id).sort()}>{id => {
-      const row = () => byId(id)!;
+      // A closed window's content still reads its row while it unmounts (cleanups,
+      // late listeners). Keep the last saved row: an error there aborts Solid's
+      // teardown and leaves every window stuck on screen, unable to move or close.
+      const row = createMemo<FloatingWindow>(last => byId(id) ?? last!);
       return <Show when={byId(id)}>
         <section class="floating-window" role="dialog" aria-label={props.title(row())} data-floating-id={id}
           classList={{pinned: !!row().pinnedTabId, dragging: gesture()?.windowId === id, compact: !!props.compact?.(row())}}

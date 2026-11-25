@@ -12,6 +12,7 @@ import {sessions, sessionQuery, runQuery, tasks} from '../src/model.ts';
 import {prepareWorktree} from './worktrees.mjs';
 import {cleanedMessage} from './cleanup.mjs';
 import {repoRoot, packageRoot} from './paths.mjs';
+import {taskInboxDirectory} from './task-request.mjs';
 
 const startInput = z.object({id: z.uuid(), taskId: z.uuid(), revision: z.number().int().positive(), provider: z.enum(['codex', 'claude']).default('codex')});
 const active = state => ['starting', 'running'].includes(state);
@@ -81,7 +82,7 @@ export async function createSessionService(store, directory, {launch = spawn, re
         const session = (await rows()).find(row => row.id === id);
         if (session && session.completedTurn !== turnId) await patch(id, {completedTurn: turnId});
       }).catch(console.error);
-    }, {provider: entry.snapshot.provider || 'codex', directory: path.join(folder, id + '.claude'), threadId: entry.snapshot.threadId || id, writableRoots: entry.inbox ? [entry.inbox] : [], ...(resume ? {resume} : {})});
+    }, {provider: entry.snapshot.provider || 'codex', directory: path.join(folder, id + '.claude'), threadId: entry.snapshot.threadId || id, taskInbox: taskInboxDirectory(directory, id), writableRoots: entry.inbox ? [entry.inbox] : [], ...(resume ? {resume} : {})});
   }
   const service = {
     start(input) {

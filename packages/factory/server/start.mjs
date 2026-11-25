@@ -9,6 +9,7 @@ import {codexExecutable} from './codex-executable.mjs';
 import {createSessionService} from './sessions.mjs';
 import {createActionService} from './actions.mjs';
 import {createCleanupService} from './cleanup.mjs';
+import {createTaskInbox} from './task-inbox.mjs';
 import {dataDirectory} from './paths.mjs';
 
 export async function start(dispose = async () => {}) {
@@ -23,13 +24,14 @@ export async function start(dispose = async () => {}) {
     await rm(lock, {recursive: true}); await mkdir(lock);
   }
   await writeFile(path.join(lock, 'pid'), String(process.pid));
-  let store, sessionService, reviewService, actionService, cleanupService;
+  let store, sessionService, reviewService, actionService, cleanupService, taskInbox;
   try {
     store = await openStore(dataDirectory);
     reviewService = await createReviewService(store, dataDirectory, {executable: await codexExecutable(), startPaused: true, onMerged: taskId => sessionService.merged(taskId)});
     sessionService = await createSessionService(store, dataDirectory, {reviewService});
     reviewService.start();
     actionService = createActionService(store);
+    taskInbox = createTaskInbox(store, dataDirectory);
     cleanupService = createCleanupService(store, dataDirectory, {busy: async (task, sessions) => sessions.some(session => actionService.running(session.id))});
     const server = createFactoryServer(store, {captureService: createCaptureService(store, dataDirectory), sessionService, reviewService, actionService});
     await new Promise((resolve, reject) => {server.once('error', reject); server.listen(Number(process.env.FACTORY_PORT || 4310), '127.0.0.1', resolve);});
@@ -40,6 +42,7 @@ export async function start(dispose = async () => {}) {
       if (stopping) return; stopping = true;
       server.disconnectTerminals();
       await cleanupService.close();
+      await taskInbox.close();
       await actionService.close();
       await sessionService.close();
       await reviewService.close();
@@ -48,6 +51,6 @@ export async function start(dispose = async () => {}) {
     };
     for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => void stop());
     return server;
-  } catch (error) {await cleanupService?.close(); await actionService?.close(); await sessionService?.close(); await reviewService?.close(); await store?.close(); await rm(lock, {recursive: true}); await dispose(); throw error;}
+  } catch (error) {await cleanupService?.close(); await taskInbox?.close(); await actionService?.close(); await sessionService?.close(); await reviewService?.close(); await store?.close(); await rm(lock, {recursive: true}); await dispose(); throw error;}
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await start();

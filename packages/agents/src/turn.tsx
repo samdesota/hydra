@@ -8,6 +8,9 @@ import {Chevron} from './chevron';
 import {TurnAttachments} from './attachments';
 import {activitySummary, callLabel, callTargets, diffStat, stepTitle, thoughtBody, timeline, toolState, type Call, type Step} from './tool-activity';
 
+function ErrorIcon() {
+  return <svg class="error-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.3"/><path d="M8 4.7v3.8"/><circle cx="8" cy="11.1" r=".8" fill="currentColor" stroke="none"/></svg>;
+}
 function DiffStat(props: {added: number; removed: number}) {
   return <span class="diffstat" aria-label={`${props.added} lines added, ${props.removed} removed`}><span class="added">+{props.added}</span><span class="removed">−{props.removed}</span></span>;
 }
@@ -76,7 +79,7 @@ function StepView(props: {step: Step; sessionId: string; running: boolean; live:
         <Show when={chips().length}><span class="step-targets" aria-hidden="true"><For each={chips().slice(0, 3)}>{chip => <span class="chip">{chip}</span>}</For><Show when={chips().length > 3}><span class="chip more">+{chips().length - 3}</span></Show></span></Show>
       </span>
       <Show when={stat()}>{value => <DiffStat {...value()}/>}</Show>
-      <Show when={failed()}><small class="step-issue">{failed()} failed</small></Show>
+      <Show when={failed()}><span class="step-issue is-failed" title={`${failed()} failed`}><ErrorIcon/></span></Show>
       <Show when={stopped()}><small class="step-issue is-stopped">Stopped</small></Show>
     </button>
     <Show when={open()}><div class="step-body"><For each={props.step.parts.map(part => part.id)}>{id => {

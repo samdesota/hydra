@@ -5,11 +5,13 @@ export const providerName = provider => provider === 'claude' ? 'Claude' : 'Code
 export const providerExecutable = provider => provider === 'claude' ? Promise.resolve(process.env.FACTORY_CLAUDE_BIN || 'claude') : codexExecutable();
 // Planning exposes only read tools. In particular, plan mode alone is not a
 // write boundary: Claude can otherwise ask to exit it or run shell commands.
-export const claudeReadArgs = ['--tools', 'Read,Glob,Grep,WebFetch,WebSearch,Skill,AskUserQuestion', '--disallowedTools', 'mcp__*,ExitPlanMode,EnterPlanMode', '--strict-mcp-config'];
+// With Factory's task tool configured (--mcp-config), MCP stays enabled and the
+// runtime's planning hook denies every MCP tool except mcp__factory__create_task.
+export const claudeReadArgs = (taskTool = false) => ['--tools', 'Read,Glob,Grep,WebFetch,WebSearch,Skill,AskUserQuestion', '--disallowedTools', `${taskTool ? '' : 'mcp__*,'}ExitPlanMode,EnterPlanMode`, '--strict-mcp-config'];
 export function sessionArgs({provider = 'codex', runtimeArgs = [], cwd, kind = 'plan', threadId, sessionId, inbox, images = [], prompt}) {
   if (provider === 'claude') {
     const args = [...runtimeArgs, '--permission-mode', kind === 'plan' ? 'plan' : 'auto'];
-    if (kind === 'plan') args.push(...claudeReadArgs);
+    if (kind === 'plan') args.push(...claudeReadArgs(runtimeArgs.includes('--mcp-config')));
     if (threadId) args.push('--resume', threadId); else args.push('--session-id', sessionId);
     if (inbox) args.push('--add-dir', inbox);
     if (images.length) prompt = `${prompt}\n\nInspect these attached screenshots using Read:\n${images.join('\n')}`;

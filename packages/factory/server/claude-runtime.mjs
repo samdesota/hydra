@@ -2,6 +2,7 @@ import {mkdir, readFile, writeFile, open} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {packageRoot} from './paths.mjs';
+import {taskToolPath} from './task-request.mjs';
 const quote = text => `'${text.replaceAll("'", "'\\''")}'`;
 
 export function claudeEvent(state, event) {
@@ -29,10 +30,10 @@ export function claudeConversation(raw) {
     return text ? [`${item.type}: ${text}`] : [];
   }).join('\n\n');
 }
-export async function createClaudeRuntime(executable, cwd, onActivity, onImplement, onCompleted, {directory, threadId}) {
+export async function createClaudeRuntime(executable, cwd, onActivity, onImplement, onCompleted, {directory, threadId, taskInbox, resume}) {
   if (!directory || !threadId) throw new Error('Claude session identity is missing.');
   await mkdir(directory, {recursive: true, mode: 0o700});
-  const events = path.join(directory, 'events.jsonl'), settings = path.join(directory, 'settings.json'), plugin = path.join(directory, 'plugin');
+  const events = path.join(directory, 'events.jsonl'), settings = path.join(directory, 'settings.json'), plugin = path.join(directory, 'plugin'), mcp = path.join(directory, 'mcp.json');
   await mkdir(path.join(plugin, '.claude-plugin'), {recursive: true});
   await mkdir(path.join(plugin, 'skills/implement'), {recursive: true});
   await writeFile(path.join(plugin, '.claude-plugin/plugin.json'), JSON.stringify({name: 'factory', version: '1.0.0'}));
@@ -44,6 +45,15 @@ export async function createClaudeRuntime(executable, cwd, onActivity, onImpleme
   // instead of sending that retry to auto mode's classifier. This grants no
   // permission itself, and planning still has no Bash tool.
   const permissions = {ask: ['Bash(dangerouslyDisableSandbox:true)']};
+  const args = ['--settings', settings, '--plugin-dir', plugin];
+  if (taskInbox) {
+    // Factory's own MCP server lets the agent create board tasks. Planning can't
+    // blanket-disallow mcp__* without hiding it, so a hook denies every other MCP tool.
+    await writeFile(mcp, JSON.stringify({mcpServers: {factory: {type: 'stdio', command: process.execPath, args: [taskToolPath, taskInbox]}}}), {mode: 0o600});
+    args.push('--mcp-config', mcp);
+    permissions.allow = ['mcp__factory__create_task'];
+    if ((resume?.kind || 'plan') === 'plan') hooks.PreToolUse.unshift({matcher: 'mcp__.*', hooks: [{type: 'command', command: [process.execPath, fileURLToPath(new URL('./claude-mcp-guard.mjs', import.meta.url))].map(quote).join(' '), timeout: 10}]});
+  }
   await writeFile(settings, JSON.stringify({hooks, permissions}), {mode: 0o600});
   let state = {}, offset = 0, buffer = '', closed = false, polling, publishedActivity;
   function publishActivity(activity = state.activity || 'unknown') {
@@ -97,7 +107,7 @@ export async function createClaudeRuntime(executable, cwd, onActivity, onImpleme
   await syncEvents();
   publishActivity();
   const timer = setInterval(() => {if (!polling) polling = poll().catch(() => {if (!closed) publishActivity('unknown');}).finally(() => {polling = undefined;});}, 200);
-  return {args: ['--settings', settings, '--plugin-dir', plugin],
+  return {args,
     async close() {closed = true; clearInterval(timer); await polling;},
     async planningContext(id) {
       await polling; await syncEvents();

@@ -4,6 +4,7 @@ import path from 'node:path';
 import {packageRoot} from './paths.mjs';
 import {implementationRequest} from './implementation-request.mjs';
 import {codexPermissions} from './providers.mjs';
+import {taskToolPath} from './task-request.mjs';
 
 export function completedTurn(thread) {
   const turn = thread.turns?.at(-1);
@@ -23,11 +24,14 @@ export function agentActivity(status) {
 export const trustArgs = cwd => ['-c', `projects={${JSON.stringify(cwd)}={trust_level="trusted"}}`];
 // The --remote TUI cannot take --add-dir, so extra writable roots (the run inbox) are server config.
 export const writableRootArgs = roots => roots.length ? ['-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`] : [];
+// Factory's task tool, auto-approved so read-only planning (approval: never) can use it.
+// MCP servers run outside the command sandbox. JSON strings are valid TOML strings.
+export const taskToolArgs = inbox => inbox ? ['-c', `mcp_servers.factory={command=${JSON.stringify(process.execPath)}, args=${JSON.stringify([taskToolPath, inbox])}, default_tools_approval_mode="approve"}`] : [];
 
 // Each terminal and its observer share a private Codex app-server. Reading another
 // app-server's persisted threads cannot tell us whether those agents are working.
-export async function createAgentRuntime(executable, cwd, onActivity, onImplement = () => {}, onCompleted = () => {}, {writableRoots = [], resume} = {}) {
-  const child = spawn(executable, ['app-server', ...trustArgs(cwd), ...writableRootArgs(writableRoots), '--listen', 'ws://127.0.0.1:0'], {cwd, stdio: ['ignore', 'pipe', 'pipe']});
+export async function createAgentRuntime(executable, cwd, onActivity, onImplement = () => {}, onCompleted = () => {}, {writableRoots = [], resume, taskInbox} = {}) {
+  const child = spawn(executable, ['app-server', ...trustArgs(cwd), ...writableRootArgs(writableRoots), ...taskToolArgs(taskInbox), '--listen', 'ws://127.0.0.1:0'], {cwd, stdio: ['ignore', 'pipe', 'pipe']});
   let socket, timer, inspectedIdle, closed = false, sequence = 0, polling = false;
   const pending = new Map();
   function unavailable() {if (!closed) onActivity('unknown');}

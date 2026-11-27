@@ -1,5 +1,6 @@
 import {readdir, realpath} from 'node:fs/promises';
 import {homedir} from 'node:os';
+import {responseImage} from './response-images.mjs';
 import path from 'node:path';
 import {createModelSettings} from './model-settings.mjs';
 import {configuredSpelling} from './spelling-provider.mjs';
@@ -15,6 +16,10 @@ import {discoverProviders} from './providers.mjs';
 // Host-neutral request contract. Local transport is a private browser-owned pipe;
 // a future authenticated remote transport can implement the same requests.
 export function createRequests(store, service, epubLibrary, modelSettings = createModelSettings(store.directory)) {
+  // Folders a response image may come from: the conversation's own folders,
+  // its managed workspace, its attachments, and Codex's generated images.
+  const imageRoots = async session => [...session.folders, path.join(store.directory, 'empty', session.id), ...await store.attachmentDirectories(session.id),
+    ...session.provider === 'codex' ? [path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'generated_images')] : []];
   const spelling = createSpellingJobs(configuredSpelling(modelSettings));
   const publicSession = async ({resumeId, ...session}) => ({...session, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user', effort: (await store.get(sessionEfforts, session.id))?.effort || ''});
   return async function request({path: route, body}) {
@@ -91,6 +96,7 @@ export function createRequests(store, service, epubLibrary, modelSettings = crea
       if (parts[4] === 'thumbnail' && parts.length === 5) return attachmentThumbnail(store.attachmentPath(file));
       if (parts.length === 4) return store.readAttachment(file, number('offset'));
     }
+    if (parts[2] === 'images' && parts.length === 3 && body !== undefined) return responseImage(body?.src, await imageRoots(session));
     if (parts[2] === 'payload' && body === undefined) {
       const item = await store.get(work, parts[3]);
       if (!item || item.sessionId !== session.id || !item.payload) throw new Error('Tool payload not found.');

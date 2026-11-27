@@ -176,6 +176,32 @@ images are also sent as image input: to Codex as `localImage`, and to Claude and
 Ollama as bounded viewing copies (`imagePreview`). `node packages/agents/tests/browser.mjs
 --attachments` covers the composer, lightbox, sending, paste and reloading history.
 
+## Images in responses
+
+Agents show images with Markdown, `![alt](src)`. `src` may be an https URL, an
+absolute path (or `file:` URL), or a `data:image/*` URL.
+
+- **Web images** (http or https) are shown through `chrome://image/?url=…`,
+  Chromium's `SanitizedImageSource`, registered by the agent page
+  (`hydra/agent_page.cc`). WebUI renderers may not request web URLs themselves (a
+  plain `<img src="https://…">` gets the renderer killed). The browser process
+  fetches the image with its own network stack and no cookies, then serves a copy
+  decoded and re-encoded in the sandboxed image decoder. Sites see an ordinary
+  browser request, so bot protection that blocks server-side fetches lets them
+  through. The worker never fetches web images. URLs over 2,000 characters fall
+  back to their alt text.
+- **Local files** are read by the worker (`/sessions/:id/images`,
+  `server/response-images.mjs`) and shown as `data:` URLs. They must resolve,
+  symlinks included, inside the conversation's folders, its managed workspace, its
+  attachments, or Codex's `$CODEX_HOME/generated_images` (Codex sessions only), and
+  sniff as PNG, JPEG, GIF or WebP (never SVG) within 10 MB. Large images are
+  downscaled for display.
+
+Images that fail to load fall back to their alt text (linked for web images).
+Clicking an image opens the attachment lightbox.
+`node packages/browser/tools/agent-images-smoke.mjs` covers rendering; it needs a
+native build that includes the CSP change.
+
 ## Transport and history contract
 
 `AgentTransport.request(path, body?)` is the frontend execution boundary. The

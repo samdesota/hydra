@@ -12,9 +12,11 @@
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/webui/sanitized_image/sanitized_image_source.h"
 #include "chrome/browser/ui/webui_browser/hydra/agent_worker.h"
 #include "chrome/browser/ui/webui_browser/hydra/dev_resources.h"
 #include "chrome/grit/webui_browser_resources.h"
+#include "content/public/browser/url_data_source.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
@@ -102,9 +104,16 @@ AgentPageUI::AgentPageUI(content::WebUI* web_ui)
   source->OverrideContentSecurityPolicy(
       network::mojom::CSPDirectiveName::TrustedTypes,
       std::string(webui::kDefaultTrustedTypesPolicies) + " hydra-shell;");
+  // Agents show web images in responses with Markdown. WebUI renderers cannot
+  // request web URLs, so the page uses chrome://image/?url=..., which fetches
+  // through the browser's network stack without cookies and serves a decoded,
+  // re-encoded copy from the sandboxed image decoder.
+  content::URLDataSource::Add(
+      Profile::FromWebUI(web_ui),
+      std::make_unique<SanitizedImageSource>(Profile::FromWebUI(web_ui)));
   source->OverrideContentSecurityPolicy(
       network::mojom::CSPDirectiveName::ImgSrc,
-      "img-src 'self' chrome://resources data: blob:;");
+      "img-src 'self' chrome://resources chrome://image data: blob:;");
   ConfigureAgentPageDevResources(source);
 }
 

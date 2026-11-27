@@ -6,6 +6,7 @@ import {Markdown} from './markdown';
 import {AgentResponse} from './response';
 import {Chevron} from './chevron';
 import {TurnAttachments} from './attachments';
+import {ResponseImageContext, sessionImageLoader} from './response-image';
 import {activitySummary, callLabel, callTargets, diffStat, stepTitle, thoughtBody, timeline, toolState, type Call, type Step} from './tool-activity';
 
 function ErrorIcon() {
@@ -115,7 +116,8 @@ export function TurnView(props: {turn: Turn; sessionId: string; work: Work[]; lo
   });
   const entries = createMemo(() => timeline(props.work.filter(item => item.itemId !== props.turn.finalItemId && item.kind !== 'answer' && item.kind !== 'approval')));
   const seconds = () => Math.max(1, Math.round(((props.turn.endedAt || Date.now()) - props.turn.startedAt) / 1000));
-  return <article class="turn" data-turn-id={props.turn.id}>
+  const images = {sessionId: props.sessionId, load: sessionImageLoader(props.sessionId)};
+  return <ResponseImageContext.Provider value={images}><article class="turn" data-turn-id={props.turn.id}>
     <Show when={props.turn.attachments?.length}><TurnAttachments sessionId={props.sessionId} files={props.turn.attachments!}/></Show>
     <Show when={props.turn.prompt}><div class="user-message">{props.turn.prompt}</div></Show>
     <button type="button" class="work-heading" aria-expanded={expanded()} onClick={() => setExpanded(!expanded())}>
@@ -141,5 +143,5 @@ export function TurnView(props: {turn: Turn; sessionId: string; work: Work[]; lo
     <Show when={props.turn.final}><div class="final-response"><AgentResponse text={props.turn.final}/></div></Show>
     <Show when={props.turn.status === 'cancelled'}><p class="turn-interrupted" role="status">You interrupted the agent</p></Show>
     <Show when={props.turn.error && props.turn.status !== 'cancelled'}><p class="turn-error" role="status">{props.turn.status}: {props.turn.error}</p></Show>
-  </article>;
+  </article></ResponseImageContext.Provider>;
 }

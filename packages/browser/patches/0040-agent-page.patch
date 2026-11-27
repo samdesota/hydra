@@ -52,3 +52,10 @@
      "hydra/app_preview_host.cc",
      "hydra/app_preview_host.h",
      "hydra/workspace_handler.cc",
+@@ -159,5 +160,6 @@
+     "//chrome/browser/ui/web_applications",
+     "//chrome/browser/ui/webui:favicon_source",
++    "//chrome/browser/ui/webui/sanitized_image:sanitized_image_source",
+     "//chrome/browser/ui/webui/searchbox",
+     "//chrome/browser/ui/webui/util",
+     "//chrome/browser/ui/webui/webui_toolbar:impl",

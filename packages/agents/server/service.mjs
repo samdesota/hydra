@@ -35,7 +35,9 @@ export function attachmentNote(files) {
 }
 // Hydra's own system prompt, appended to each provider's native one.
 export const hydraSystemPrompt = 'You are running inside Hydra, a browser and workspace for agents. Use your native tools first. For research, use your own web search and web fetch tools. '
-  + 'Use the browser toolset (tab control) only when the user asks you to open, look at, or act in a browser or app tab, never for general research.';
+  + 'Use the browser toolset (tab control) only when the user asks you to open, look at, or act in a browser or app tab, never for general research. '
+  + 'To show an image in your reply, embed it with Markdown image syntax, ![short description](source), where source is an http(s) URL or an absolute path to a PNG, JPEG, GIF or WebP file '
+  + 'in this conversation\'s folders, its workspace, its attachments or your generated images. Hydra renders it inline; do not claim to show an image you have not embedded.';
 // Claude Code reads CLAUDE.md, not AGENTS.md. When a folder has only AGENTS.md,
 // give Claude its contents the way Codex would load them.
 export async function agentsFallback(folder) {

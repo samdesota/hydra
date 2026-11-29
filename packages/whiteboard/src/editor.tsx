@@ -24,7 +24,7 @@ import {For, Show, batch, createEffect, createMemo, createSignal, onCleanup, onM
 import {BoardCard, type CardPatch} from './card';
 import {sampleCode, serializeBoard, type Asset, type Board, type Card, type Group} from './model';
 import type {Repository} from './repository';
-import {defaultViewport, fitViewport, transformViewport, viewportStore, type Viewport} from './viewport';
+import {CENTER_SHORTCUT, defaultViewport, fitContent, isCenterShortcut, fitViewport, transformViewport, viewportStore, type Viewport} from './viewport';
 
 export type IconRenderer = (props: {value: Accessor<string>; onChange: (emoji: string) => void}) => JSX.Element;
 export type ConversationRenderer = (card: Card, boardId: string) => JSX.Element;
@@ -57,6 +57,15 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
     if (fullscreen()) return;
     cancelPan?.();
     const view = fitViewport(rect, viewport.clientWidth, viewport.clientHeight);
+    batch(() => {setZoom(view.zoom); setPan(view.pan);});
+  }
+  // Brings every card back into view, for example after panning into empty canvas.
+  function centerContent() {
+    if (fullscreen()) return;
+    const cards = props.board.cards.map(card => bounds()[card.id] || displayedCard(card));
+    const view = fitContent([...cards, ...(props.board.groups || []).map(groupRect)], viewport.clientWidth, viewport.clientHeight);
+    if (!view) return;
+    cancelPan?.();
     batch(() => {setZoom(view.zoom); setPan(view.pan);});
   }
   const commandHeld = commandShield();
@@ -232,6 +241,9 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
     }).catch(error => props.report?.(error));
   }
   function shortcuts(event: KeyboardEvent) {
+    if (isCenterShortcut(event) && !fullscreen() && !expanded() && !(event.target as HTMLElement).closest('input,textarea,select,[contenteditable],iframe,.wb-conversation-content,.wb-browser-content')) {
+      event.preventDefault(); centerContent(); return;
+    }
     if (fullscreen() || props.readonly || deleteGroup() || cardMenu() || expanded() || placing() || (event.target as HTMLElement).closest('input,textarea,select,[contenteditable],iframe,.wb-conversation-content,.wb-browser-content')) return;
     // Chromium may suppress the native Copy command when there is no text
     // selection (for example, a conversation selected on the canvas).
@@ -496,6 +508,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       <Show when={props.chooseApp}><button role="menuitem" onClick={() => {menu.hidePopover(); props.chooseApp?.();}}>New app</button></Show>
       <Show when={props.conversation}><button role="menuitem" onClick={() => {menu.hidePopover(); beginPlacement('conversation');}}>New conversation</button></Show>
       <For each={props.onContribution ? props.contributions?.() ?? [] : []}>{item => <button role="menuitem" data-contribution={item.id} onClick={() => {menu.hidePopover(); props.onContribution!(item, menuPosition());}}>{item.title}</button>}</For>
+      <Show when={props.board.cards.length}><hr/><button role="menuitem" aria-keyshortcuts="Shift+1" onClick={() => {menu.hidePopover(); centerContent(); viewport.focus({preventScroll: true});}}>Center content<kbd>{CENTER_SHORTCUT}</kbd></button></Show>
     </div></Show>
     <Show when={deleteGroup()}>{id => <GroupDeleteDialog title={props.board.groups?.find(group => group.id === id())?.title || 'Group'} onClose={() => {setDeleteGroup(undefined); viewport.focus({preventScroll: true});}} onRemove={async all => {
       const group = props.board.groups?.find(group => group.id === id());

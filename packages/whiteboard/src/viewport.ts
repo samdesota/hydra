@@ -5,6 +5,19 @@ export function fitViewport(rect: Rect, width: number, height: number): Viewport
   return {zoom, pan: {x: width / 2 - (rect.x + rect.width / 2) * zoom, y: height / 2 - (rect.y + rect.height / 2) * zoom}};
 }
 
+// Fit the union of every card and group frame; empty boards have nothing to center.
+export function fitContent(rects: Rect[], width: number, height: number): Viewport | undefined {
+  if (!rects.length) return;
+  const x = Math.min(...rects.map(rect => rect.x)), y = Math.min(...rects.map(rect => rect.y));
+  const right = Math.max(...rects.map(rect => rect.x + rect.width)), bottom = Math.max(...rects.map(rect => rect.y + rect.height));
+  return fitViewport({x, y, width: right - x, height: bottom - y}, width, height);
+}
+
+// Shift-1 is the common canvas "fit all" key; match the physical key so layouts that type another symbol still work.
+export const CENTER_SHORTCUT = '⇧1';
+export const isCenterShortcut = (event: Pick<KeyboardEvent, 'code' | 'shiftKey' | 'metaKey' | 'ctrlKey' | 'altKey'>) =>
+  event.code === 'Digit1' && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
+
 export type Viewport = {pan: {x: number; y: number}; zoom: number};
 type Point = {x: number; y: number};
 

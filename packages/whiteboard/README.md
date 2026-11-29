@@ -16,6 +16,9 @@ Markdown cards use ProseMirror for inline rich-text editing and save automatical
 Heading/list prefixes and bold, italic and code delimiters format as you type;
 Command/Ctrl-B and -I toggle formatting, and Command/Ctrl-Z undoes edits.
 Drag empty canvas to select intersecting cards; Shift extends the selection.
+Press **Shift-1** to zoom and pan so every card is in view, for example after
+scrolling into empty canvas. The same **Center content** action appears in the
+canvas right-click menu.
 Drag any selected card to move the selection, or press Delete/Backspace to remove it.
 Use **Command/Ctrl-C** and **Command/Ctrl-V** to duplicate selected cards or paste
 an entire selection into another whiteboard in the same Hydra profile. Copies

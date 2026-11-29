@@ -290,3 +290,4 @@
 .wb-link-error { color: var(--ds-danger, #d33); font-size: 12px; }
 .wb-link-prompt > div { display: flex; gap: 6px; justify-content: flex-end; }
 .wb-link-prompt button[type=submit] { background: var(--ds-accent, #7659e8); color: white; }
+.wb-context-menu kbd { float: right; font: inherit; color: var(--wb-muted); }

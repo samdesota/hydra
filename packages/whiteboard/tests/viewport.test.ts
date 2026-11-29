@@ -66,3 +66,18 @@ test('combined transform follows a moving anchor and pans at both zoom limits', 
     assert.ok(Math.abs((anchor.y + move.y - next.pan.y) / next.zoom - (anchor.y - view.pan.y) / view.zoom) < 1e-9);
   }
 });
+
+test('center content fits every card and group, and ignores empty boards', async () => {
+  const {fitContent} = await import('../src/viewport');
+  assert.equal(fitContent([], 1000, 800), undefined);
+  assert.deepEqual(fitContent([{x: 5000, y: 4000, width: 200, height: 100}, {x: 5300, y: 4100, width: 100, height: 200}], 1000, 800),
+    fitViewport({x: 5000, y: 4000, width: 400, height: 300}, 1000, 800));
+});
+
+test('center shortcut matches physical Shift-1 only', async () => {
+  const {isCenterShortcut} = await import('../src/viewport');
+  const key = {code: 'Digit1', shiftKey: true, metaKey: false, ctrlKey: false, altKey: false};
+  assert.ok(isCenterShortcut(key));
+  for (const change of [{shiftKey: false}, {metaKey: true}, {ctrlKey: true}, {altKey: true}, {code: 'Digit2'}])
+    assert.ok(!isCenterShortcut({...key, ...change}));
+});

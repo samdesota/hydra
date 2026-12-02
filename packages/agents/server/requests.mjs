@@ -13,6 +13,18 @@ import {z} from 'zod';
 const uploadInput = z.object({id: z.uuid(), offset: z.number().int().nonnegative(), data: z.string().max(400000).regex(/^[A-Za-z0-9+/]*=*$/)}).strict();
 import {discoverProviders} from './providers.mjs';
 
+// Routes are matched on their parsed pathname, so refuse any route that URL parsing
+// would rewrite (percent-encoded or backslash dot segments, `./`, `../`): a caller's
+// allowlist only checks the raw route it sends.
+export function canonicalRoute(route) {
+  if (typeof route !== 'string' || route.length > 8192 || !route.startsWith('/') || route.startsWith('//')) throw new Error('Invalid agent request.');
+  const query = route.indexOf('?');
+  if (/[%\\]/.test(query < 0 ? route : route.slice(0, query))) throw new Error('Invalid agent request.');
+  const url = new URL(route, 'https://agent.invalid');
+  if (url.pathname + url.search !== route) throw new Error('Invalid agent request.');
+  return url;
+}
+
 // Host-neutral request contract. Local transport is a private browser-owned pipe;
 // a future authenticated remote transport can implement the same requests.
 export function createRequests(store, service, epubLibrary, modelSettings = createModelSettings(store.directory)) {
@@ -23,8 +35,7 @@ export function createRequests(store, service, epubLibrary, modelSettings = crea
   const spelling = createSpellingJobs(configuredSpelling(modelSettings));
   const publicSession = async ({resumeId, ...session}) => ({...session, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user', effort: (await store.get(sessionEfforts, session.id))?.effort || ''});
   return async function request({path: route, body}) {
-    if (typeof route !== 'string' || route.length > 8192 || !route.startsWith('/')) throw new Error('Invalid agent request.');
-    const url = new URL(route, 'https://agent.invalid');
+    const url = canonicalRoute(route);
     const parts = url.pathname.split('/').filter(Boolean);
     const number = name => {
       const value = Number(url.searchParams.get(name) || 0);

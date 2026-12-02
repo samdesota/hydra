@@ -38,8 +38,11 @@ async function shot(name) {
   const {data} = await cdp.send('Page.captureScreenshot', {format: 'png'}, shell);
   const file = path.join(artifacts, name + '.png'); await writeFile(file, Buffer.from(data, 'base64')); screenshots.push(file);
 }
+const previews = async () => (await cdp.send('Target.getTargets')).targetInfos.filter(t => t.type === 'iframe' && t.url.startsWith('chrome-untrusted://hydra-whiteboard-preview'));
+// The attachment widget's frame loads the files bootstrap; other code cards carry their HTML.
+const isWidget = t => decodeURIComponent(t.url).includes('hydra-widget-files');
 async function frame() {
-  const target = await until('widget target', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'iframe' && t.url.startsWith('chrome-untrusted://hydra-whiteboard-preview')));
+  const target = await until('widget target', async () => (await previews()).find(isWidget));
   return cdp.attach(target.targetId);
 }
 try {
@@ -89,13 +92,36 @@ try {
   widget = await frame();
   await until('replacement visible', async () => {try {return await cdp.evaluate(widget, "document.querySelector('#status')?.textContent.startsWith('21 original')");} catch {widget = await frame(); return false;}});
   await shot('03-replaced-attachment');
+  // A code card may replace itself on its own host, but cannot navigate onto the networked hydra-app host.
+  const probeId = crypto.randomUUID();
+  await evaluate(`hydra.whiteboards.client.dispatch('change',{type:'putCard',id:${JSON.stringify(fixture.boardId)},card:{id:${JSON.stringify(probeId)},kind:'code',content:'<p>navigation probe</p>',x:980,y:420,width:360,height:200}})`);
+  const probeFrame = marker => until(marker, async () => (await previews()).find(t => decodeURIComponent(t.url).includes(marker)));
+  let probe = await cdp.attach((await probeFrame('navigation probe')).targetId);
+  const navigate = url => cdp.evaluate(probe, `setTimeout(() => {location.href = ${JSON.stringify(url)};}); true`);
+  await navigate('chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent('<p>same-host navigation</p>'));
+  probe = await cdp.attach((await probeFrame('same-host navigation')).targetId);
+  await until('same-host document', () => cdp.evaluate(probe, "document.body?.innerText.includes('same-host navigation') ?? false"));
+  await navigate('chrome-untrusted://hydra-app/?' + encodeURIComponent('<p>escaped to hydra-app</p>'));
+  // A blocked navigation commits an error page that keeps the attempted URL, so check the document itself.
+  const attempted = await until('hydra-app navigation settled', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => decodeURIComponent(t.url).includes('escaped to hydra-app')));
+  const landed = await cdp.attach(attempted.targetId);
+  const href = await until('settled document', () => cdp.evaluate(landed, "document.readyState === 'complete' && location.href"));
+  assert.ok(!href.startsWith('chrome-untrusted://hydra-app/'), 'code card navigated onto hydra-app: ' + href);
+  assert.equal(await cdp.evaluate(landed, "document.body?.innerText.includes('escaped to hydra-app') ?? false"), false);
+  await shot('04-blocked-hydra-app-navigation');
+  // A reloaded widget frame is treated as navigated away and never receives the attachments again.
+  await cdp.evaluate(widget, 'setTimeout(() => location.reload()); true');
+  const navigatedAway = `${root}.querySelector('[data-card-id="${fixture.widgetId}"] [role=alert]')?.textContent.includes('navigated away')`;
+  await until('reloaded widget navigated away', () => evaluate(navigatedAway));
+  await until('reloaded widget frame removed', async () => !(await previews()).some(isWidget));
+  await shot('05-widget-navigated-away');
   await stop(); await start();
   await evaluate(`hydra.workspaces.createTab('hydra-whiteboard://${fixture.boardId}')`);
   widget = await frame();
   await until('files survive restart', () => cdp.evaluate(widget, "document.body.dataset.ready === 'true' && document.images[0]?.naturalWidth === 1200"));
   assert.equal(await evaluate(`hydra.whiteboards.readFile('${fixture.boardId}','${fixture.assetId}')`), fixture.original);
-  await shot('04-restored-files');
-  await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed:true,screenshots,checks:['20 original-resolution images','dynamic relative image','CSS relative image','attached script and JSON fetch','blocked external and missing-file reads','sandbox parent isolation','direct image and expanded viewer','atomic manifest replacement','restart and byte equality']},null,2));
+  await shot('06-restored-files');
+  await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({passed:true,screenshots,checks:['20 original-resolution images','dynamic relative image','CSS relative image','attached script and JSON fetch','blocked external and missing-file reads','sandbox parent isolation','direct image and expanded viewer','atomic manifest replacement','restart and byte equality','same-host navigation allowed','hydra-app navigation blocked','reloaded widget not re-sent files']},null,2));
   console.log('PASS: image files and widget attachments', artifacts);
 } catch (error) {await shot('failure').catch(()=>{}); throw error;}
 finally {await stop(); log.end(); events.end(); console.log('Screenshots:', screenshots);}

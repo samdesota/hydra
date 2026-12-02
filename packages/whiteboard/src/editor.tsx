@@ -22,7 +22,7 @@ import {trackpadFingers} from './trackpad-mode';
 import {commandShield} from './command-shield';
 import {For, Show, batch, createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor, type JSX} from 'solid-js';
 import {BoardCard, type CardPatch} from './card';
-import {sampleCode, serializeBoard, type Asset, type Board, type Card, type Group} from './model';
+import {NOTE_LINE_HEIGHT, sampleCode, serializeBoard, type Asset, type Board, type Card, type Group} from './model';
 import type {Repository} from './repository';
 import {CENTER_SHORTCUT, defaultViewport, fitContent, isCenterShortcut, fitViewport, transformViewport, viewportStore, type Viewport} from './viewport';
 
@@ -365,6 +365,13 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
     if (!open || !card || !['browser', 'app', 'conversation'].includes(card.kind)) return;
     return [{label: 'Move to tab', run: () => open(card, true)}, {label: 'Open as new tab', run: () => open(card, false)}];
   }
+  // A fixed-size note can go back to fitting its text, keeping its current width as the maximum.
+  function cardActions(id: string) {
+    const card = props.board.cards.find(card => card.id === id), actions = tabActions(id) || [];
+    if (card?.kind === 'markdown' && !card.autoSize && props.onPatch)
+      actions.push({label: 'Auto size', run: () => void props.onPatch!(id, {autoSize: true}).catch(() => {})});
+    return actions.length ? actions : undefined;
+  }
   const markdownCard = (event: Event) => {
     const id = (event.target as HTMLElement).closest<HTMLElement>('.wb-card')?.dataset.cardId;
     return id && markdownEditors.has(id) ? id : undefined;
@@ -514,7 +521,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       const group = props.board.groups?.find(group => group.id === id());
       if (group) await change(all ? {type: 'removeCards', id: props.board.id, cardIds: group.cardIds} : {type: 'removeGroup', id: props.board.id, groupId: group.id});
     }}/>}</Show>
-    <Show when={cardMenu()} keyed>{target => <CardMenu target={target} spelling={target.spelling} checkSpelling={props.checkSpelling} onCorrect={value => {markdownEditors.get(target.id)?.correct(target.spelling!, value); setCardMenu(undefined);}} column={target.column} onRow={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeRow(action);}} onColumn={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeColumn(action);}} onInsert={markdownEditors.has(target.id) ? value => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.insert(value);} : undefined} onImage={markdownEditors.has(target.id) ? () => {setCardMenu(undefined); imageCard = target.id; upload.click();} : undefined} convert={convertAction(target.id)} tabActions={tabActions(target.id)} grouped={!!props.board.groups?.some(group => group.cardIds.includes(target.id))} onClose={() => {setCardMenu(undefined); viewport.focus({preventScroll: true});}} onAction={remove => {
+    <Show when={cardMenu()} keyed>{target => <CardMenu target={target} spelling={target.spelling} checkSpelling={props.checkSpelling} onCorrect={value => {markdownEditors.get(target.id)?.correct(target.spelling!, value); setCardMenu(undefined);}} column={target.column} onRow={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeRow(action);}} onColumn={action => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.changeColumn(action);}} onInsert={markdownEditors.has(target.id) ? value => {const editor = markdownEditors.get(target.id); setCardMenu(undefined); editor?.insert(value);} : undefined} onImage={markdownEditors.has(target.id) ? () => {setCardMenu(undefined); imageCard = target.id; upload.click();} : undefined} convert={convertAction(target.id)} tabActions={cardActions(target.id)} grouped={!!props.board.groups?.some(group => group.cardIds.includes(target.id))} onClose={() => {setCardMenu(undefined); viewport.focus({preventScroll: true});}} onAction={remove => {
       void change(remove ? {type: 'removeFromGroup', id: props.board.id, cardId: target.id} : {type: 'removeCard', id: props.board.id, cardId: target.id});
     }}/>}</Show>
     <Show when={linkPrompt()} keyed>{target => <LinkPrompt x={target.x} y={target.y} onAdd={url => props.onAddLink?.(url, target.position)}
@@ -539,7 +546,7 @@ export function WhiteboardEditor(props: {id: string; repository: Repository; che
     finally { setPending(value => value - 1); }
   }
   function add(kind: Card['kind'], position: Placement, url?: string) {
-    void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), kind, width: 340, height: 300, ...position, ...(kind === 'conversation' ? {sessionId: crypto.randomUUID()} : {}),
+    void change({type: 'putCard', id: props.id, card: {id: crypto.randomUUID(), kind, width: 340, height: 300, ...kind === 'markdown' && position.height === undefined ? {height: NOTE_LINE_HEIGHT, autoSize: true} : {}, ...position, ...(kind === 'conversation' ? {sessionId: crypto.randomUUID()} : {}),
       content: kind === 'mindmap' ? JSON.stringify(newMindmap()) : kind === 'code' ? sampleCode : kind === 'browser' ? url || 'about:blank' : ''}}).catch(() => {});
   }
   async function upload(file: File, pdf = false) {

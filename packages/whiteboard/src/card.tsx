@@ -18,9 +18,9 @@ import type {MarkdownControls} from './markdown-insert';
 import type {ImageDrag} from './markdown-image-view';
 import {RichMarkdown} from './rich-markdown';
 import {Markdown} from './markdown';
-import {resizeCard, type Board, type Card} from './model';
+import {AUTO_MIN_WIDTH, resizeCard, type Board, type Card} from './model';
 
-export type CardPatch = Partial<Pick<Card, 'x' | 'y' | 'width' | 'height' | 'content'>>;
+export type CardPatch = Partial<Pick<Card, 'x' | 'y' | 'width' | 'height' | 'content' | 'autoSize'>>;
 export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileResolver; readFileRange?: FileRangeReader; fileUrl?: FileUrlResolver; onMarkdownImages?: (files: File[]) => void; zoom: number; readonly?: boolean; conversation?: ConversationRenderer; browser?: BrowserRenderer; integration?: IntegrationCardRenderer; app?: AppRenderer; appIcon?: (url: string) => JSX.Element; manageApp?: (url: string) => void; previewSource?: (code: string) => string;
   fullscreen?: boolean; obscured?: boolean; onFullscreen?: () => void; onExitFullscreen?: () => void; onCenter?: () => void;
   onMarkdownImageDrag?: ImageDrag;
@@ -110,6 +110,21 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
   onMount(() => document.addEventListener('pointerdown', deactivateOutside, true));
   onCleanup(() => document.removeEventListener('pointerdown', deactivateOutside, true));
   const card = () => ({...props.card, ...geometry()});
+  const autoSize = () => card().kind === 'markdown' && !!card().autoSize && !editing();
+  // Auto-size notes fit their text: at least AUTO_MIN_WIDTH wide, at most their saved width (wrapping
+  // beyond it), and as tall as their content. A manual resize fixes the note at its chosen size.
+  const [natural, setNatural] = createSignal<{width: number; height: number}>();
+  const resized = (size: {width: number; height: number}): CardPatch => props.card.autoSize ? {...size, autoSize: false} : size;
+  onMount(() => {
+    const observer = new ResizeObserver(() => {if (autoSize()) setNatural({width: article.offsetWidth, height: article.offsetHeight});});
+    observer.observe(article);
+    onCleanup(() => observer.disconnect());
+  });
+  // The fitted height is saved with content so other views and agents see the grown note.
+  const fittedHeight = (): CardPatch => {
+    const height = natural()?.height;
+    return autoSize() && height && Math.abs(height - props.card.height) >= 1 ? {height: resizeCard('markdown', 0, height).height} : {};
+  };
   const resolveMarkdownImage = async (assetId: string) => {
     const asset = props.board.assets.find(asset => asset.id === assetId);
     try {return asset?.data || (asset && await props.resolveFile?.(asset.id)) || undefined;}
@@ -119,6 +134,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
     const current = card();
     if (current.kind === 'mindmap') return layoutMindmap(parseMindmap(current.content));
     if (current.kind === 'integration' && fitted() && !props.fullscreen) return {width: current.width, height: fitted()!};
+    if (autoSize() && natural()) return natural()!;
     if (props.card.kind !== 'image' || editing()) return {width: current.width, height: current.height};
     const width = Math.min(current.width, current.height * imageRatio());
     return {width, height: width / imageRatio()};
@@ -132,7 +148,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
     const start = {...props.card, ...displaySize()}, x = origin.x, y = origin.y;
     const move = (e: PointerEvent) => {
       const dx = (e.clientX - x) / props.zoom, dy = (e.clientY - y) / props.zoom;
-      setGeometry(resize ? resizeCard(props.card.kind, start.width + dx, start.height + dy)
+      setGeometry(resize ? resized(resizeCard(props.card.kind, start.width + dx, start.height + dy))
         : {x: start.x + dx, y: start.y + dy});
     };
     const end = async (commit: boolean) => {
@@ -200,7 +216,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
     catch (error) { props.report?.(error); }
     finally { setSaving(false); }
   }
-  return <article ref={article} popover={props.fullscreen ? "manual" : undefined} inert={props.obscured} class="wb-card" classList={{'wb-fullscreen': !!props.fullscreen, 'wb-app-card': props.card.kind === 'app', 'wb-integration-card': props.card.kind === 'integration', 'wb-pdf-card': props.card.kind === 'pdf', 'wb-mindmap-card': props.card.kind === 'mindmap', 'wb-selected': !!props.selected, 'wb-grouped-card': !!props.grouped, 'wb-browser-card': props.card.kind === 'browser', 'wb-link-card': props.card.kind === 'link', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
+  return <article ref={article} popover={props.fullscreen ? "manual" : undefined} inert={props.obscured} class="wb-card" classList={{'wb-fullscreen': !!props.fullscreen, 'wb-app-card': props.card.kind === 'app', 'wb-integration-card': props.card.kind === 'integration', 'wb-pdf-card': props.card.kind === 'pdf', 'wb-mindmap-card': props.card.kind === 'mindmap', 'wb-selected': !!props.selected, 'wb-grouped-card': !!props.grouped, 'wb-browser-card': props.card.kind === 'browser', 'wb-link-card': props.card.kind === 'link', 'wb-conversation-card': props.card.kind === 'conversation', 'wb-text-active': textActive(), 'wb-markdown-card': props.card.kind === 'markdown', 'wb-auto-size': autoSize(), 'wb-readonly': !!props.readonly, 'wb-image-card': props.card.kind === 'image' && !editing()}} tabindex={props.readonly ? undefined : 0}
     data-active={conversationActive() || browserActive()} on:pointerdown={startDrag}
     onDblClick={event => {
       const target = (article.getRootNode() as Document | ShadowRoot).elementFromPoint(event.clientX, event.clientY);
@@ -224,7 +240,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
       const direction = directions[event.key]; if (!direction) return;
       event.preventDefault(); const step = event.shiftKey ? 50 : 10;
       props.onPatch?.({x: props.card.x + direction[0] * step, y: props.card.y + direction[1] * step}).catch(props.report);
-    }} data-card-id={props.card.id} style={{left: `${card().x}px`, top: `${card().y}px`, width: `${displaySize().width}px`, height: `${displaySize().height}px`}}>
+    }} data-card-id={props.card.id} style={{left: `${card().x}px`, top: `${card().y}px`, width: autoSize() ? undefined : `${displaySize().width}px`, height: autoSize() ? undefined : `${displaySize().height}px`, '--wb-max-width': `${Math.max(AUTO_MIN_WIDTH, card().width)}px`}}>
     <Show when={props.card.kind !== 'integration' && (!props.readonly || props.card.kind === 'image')}><div class="wb-card-top" aria-label="Drag card">
       <Show when={props.card.kind === 'browser'}><span class="wb-browser-drag" title="Drag browser"/></Show>
       <div class="wb-card-controls" role="group" aria-label="Card controls">
@@ -260,7 +276,7 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
           const before = layoutMindmap(parseMindmap(props.card.content)), after = layoutMindmap(tree);
           await props.onPatch?.({content: JSON.stringify(tree), x: props.card.x + (before.width - after.width) / 2, y: props.card.y + (before.height - after.height) / 2}).catch(props.report);
         }}/></Show>
-        <Show when={props.card.kind === 'markdown'}><Show when={!props.readonly} fallback={<Markdown text={props.card.content} resolveImage={resolveMarkdownImage}/>}><RichMarkdown onImageDrag={props.onMarkdownImageDrag} onError={props.report} resolveImage={resolveMarkdownImage} onImages={props.onMarkdownImages} onReady={controls => {activateMarkdown = controls?.activate; props.onMarkdownReady?.(controls);}} text={props.card.content} onChange={content => props.onPatch?.({content})}/></Show></Show>
+        <Show when={props.card.kind === 'markdown'}><Show when={!props.readonly} fallback={<Markdown text={props.card.content} resolveImage={resolveMarkdownImage}/>}><RichMarkdown onImageDrag={props.onMarkdownImageDrag} onError={props.report} resolveImage={resolveMarkdownImage} onImages={props.onMarkdownImages} onReady={controls => {activateMarkdown = controls?.activate; props.onMarkdownReady?.(controls);}} text={props.card.content} onChange={content => props.onPatch?.({content, ...fittedHeight()})}/></Show></Show>
         <Show when={props.card.kind === 'image'}><FileImage asset={props.board.assets.find(asset => asset.id === props.card.assetId)} resolveFile={props.resolveFile} alt={props.card.content} onRatio={setImageRatio}/></Show>
         {/* Keyed on the asset: replacing the file remounts the reader, and a stale reader never saves into the new document. */}
         <Show when={props.card.kind === 'pdf' && props.card.assetId} keyed>{assetId => <PdfView asset={props.board.assets.find(asset => asset.id === assetId)} readRange={props.readFileRange} fileUrl={props.fileUrl}
@@ -280,8 +296,8 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
     <Show when={!props.readonly && !props.fullscreen && props.card.kind !== 'mindmap'}><button class="wb-resize" aria-label="Resize card" on:pointerdown={event => gesture(event, true)}
       onKeyDown={event => {
         if (!['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-        event.preventDefault(); props.onPatch?.(resizeCard(props.card.kind, props.card.width + (event.key === 'ArrowRight' ? 20 : event.key === 'ArrowLeft' ? -20 : 0),
-          props.card.height + (event.key === 'ArrowDown' ? 20 : event.key === 'ArrowUp' ? -20 : 0))).catch(props.report);
+        event.preventDefault(); props.onPatch?.(resized(resizeCard(props.card.kind, (autoSize() ? displaySize().width : props.card.width) + (event.key === 'ArrowRight' ? 20 : event.key === 'ArrowLeft' ? -20 : 0),
+          (autoSize() ? displaySize().height : props.card.height) + (event.key === 'ArrowDown' ? 20 : event.key === 'ArrowUp' ? -20 : 0)))).catch(props.report);
       }}>◢</button></Show>
   </article>;
 }

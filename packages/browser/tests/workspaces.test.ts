@@ -1463,6 +1463,26 @@ test('sidebar stack selection restores recent members while explicit selection s
   });
 });
 
+test('closing a subtab selects the last focused remaining member of its stack', async () => {
+  await withCloseFixture(async f => {
+    const [parent, first, second, outside] = f.ids;
+    const children = f.repository.snapshot().tabs.filter(tab => [first, second].includes(tab.id));
+    await f.repository.client.dispatch('putTabs', children.map(tab => ({...tab, parentTabId: parent})));
+    await f.controller.selectTab(outside);
+    await f.controller.selectTab(second);
+    await f.controller.selectTab(parent);
+    await f.controller.selectTab(outside);
+    await f.controller.selectTab(first);
+    await f.controller.closeTab(first);
+    assert.equal(f.controller.state().selectedId, parent, 'parent was the stack member focused most recently');
+    const third = await f.controller.createTab(`hydra-whiteboard://${crypto.randomUUID()}`, 'Third', parent);
+    await f.controller.selectTab(second);
+    await f.controller.selectTab(third.id);
+    await f.controller.closeTab(third.id);
+    assert.equal(f.controller.state().selectedId, second, 'last focused sibling beats the parent');
+  });
+});
+
 test('subtab selection survives restart and parent closure respects cancellation', async () => {
   await withCloseFixture(async fixture => {
     const {controller, repository, ids} = fixture;

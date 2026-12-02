@@ -224,9 +224,12 @@ export async function createController(
       lastActive = active?.id || '';
       const remaining = savedTabs.filter(tab => tab.workspaceId === workspaceId && listed(tab));
       const samePane = selectedRow && stackPanes(state.tabs, selectedBefore).length > 1 ? remaining.filter(tab => stackId(tab) === stackId(selectedRow) && paneId(tab) === paneId(selectedRow)) : [];
-      const paneFallback = (history[workspaceId] || []).map(id => samePane.find(tab => tab.id === id)).find(Boolean) || samePane[0];
+      const recentIn = (tabs: SavedTab[]) => (history[workspaceId] || []).map(id => tabs.find(tab => tab.id === id)).find(Boolean);
+      const paneFallback = recentIn(samePane) || samePane[0];
+      // Closing a stack member returns to the stack's last focused remaining member.
+      const stackFallback = selectedRow ? recentIn(remaining.filter(tab => stackId(tab) === stackId(selectedRow))) : undefined;
       const target = remaining.find(tab => tab.id === selectedBefore) || (removed.includes(selectedBefore)
-        ? paneFallback || remaining.find(tab => tab.id === parentBefore) || (history[workspaceId] || []).map(id => remaining.find(tab => tab.id === id)).find(Boolean) || remaining[0]
+        ? paneFallback || stackFallback || remaining.find(tab => tab.id === parentBefore) || recentIn(remaining) || remaining[0]
         : undefined);
       // A native fallback can finish closing between this snapshot and select.
       // Never recreate it just because the second snapshot no longer finds it.

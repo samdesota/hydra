@@ -1,4 +1,4 @@
-import {Show, createResource} from 'solid-js';
+import {Show, createResource, createSignal} from 'solid-js';
 import {previewUrl, type Board, type Card} from './model';
 import type {FileResolver} from './files';
 import {withPreviewLinks} from './preview-links';
@@ -109,9 +109,22 @@ export function Widget(props: {card: Card; board: Board; resolveFile?: FileResol
     }
     return {code, files};
   });
-  return <Show when={!snapshot.error} fallback={<div role="alert">{String(snapshot.error?.message || snapshot.error)}</div>}>
-    <Show when={snapshot()} keyed>{value => <iframe title="Interactive code preview" sandbox="allow-scripts" referrerpolicy="no-referrer"
-      src={(props.previewSource || previewUrl)(Object.keys(value.files).length ? widgetBootstrap : value.code)}
-      onLoad={event => {if (Object.keys(value.files).length) event.currentTarget.contentWindow?.postMessage({type: 'hydra-widget-files', ...value}, '*');}}/>}</Show>
+  // The snapshot whose frame navigated away; a new snapshot loads a new frame.
+  const [navigated, setNavigated] = createSignal<object>();
+  const away = () => !!navigated() && navigated() === snapshot();
+  return <Show when={!snapshot.error && !away()} fallback={<div role="alert">{away() ? 'The preview navigated away. Edit the card to reload it.' : String(snapshot.error?.message || snapshot.error)}</div>}>
+    <Show when={snapshot()} keyed>{value => {
+      // Each frame gets this snapshot once, on its first load. The bootstrap's
+      // document.open/close fires a second load. Any later load is a reload or
+      // a navigation by the card's own code, which must not receive the files.
+      let loads = 0;
+      return <iframe title="Interactive code preview" sandbox="allow-scripts" referrerpolicy="no-referrer"
+        src={(props.previewSource || previewUrl)(Object.keys(value.files).length ? widgetBootstrap : value.code)}
+        onLoad={event => {
+          if (!Object.keys(value.files).length) return;
+          if (++loads === 1) event.currentTarget.contentWindow?.postMessage({type: 'hydra-widget-files', ...value}, '*');
+          else if (loads > 2) setNavigated(value);
+        }}/>;
+    }}</Show>
   </Show>;
 }

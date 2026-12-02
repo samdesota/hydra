@@ -1,0 +1,33 @@
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1012,6 +1012,8 @@ source_set("core") {
+     "chrome_content_browser_client_binder_policies.h",
+     "chrome_content_browser_client_navigation_throttles.cc",
+     "chrome_content_browser_client_navigation_throttles.h",
++    "ui/webui_browser/hydra/untrusted_navigation_throttle.cc",
++    "ui/webui_browser/hydra/untrusted_navigation_throttle.h",
+     "chrome_content_browser_client_receiver_bindings.cc",
+     "chrome_resource_bundle_helper.cc",
+     "chrome_resource_bundle_helper.h",
+diff --git a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
+--- a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
++++ b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
+@@ -46,6 +46,7 @@
+ #include "chrome/browser/ui/login/login_navigation_throttle.h"
+ #include "chrome/browser/ui/passwords/password_manager_navigation_throttle.h"
+ #include "chrome/browser/ui/passwords/well_known_change_password_navigation_throttle.h"
++#include "chrome/browser/ui/webui_browser/hydra/untrusted_navigation_throttle.h"
+ #include "chrome/browser/ui/web_applications/navigation_capturing_redirection_throttle.h"
+ #include "chrome/common/chrome_features.h"
+ #include "chrome/common/chrome_switches.h"
+@@ -291,6 +292,9 @@ void MaybeCreateAndAddVisitedLinkNavigationThrottle(
+ void CreateAndAddChromeThrottlesForNavigation(
+     content::NavigationThrottleRegistry& registry) {
+   content::NavigationHandle& handle = registry.GetNavigationHandle();
++  // Before the Top Chrome profile early return: the Hydra shell embeds these
++  // frames, and only it may choose what they render.
++  hydra::UntrustedNavigationThrottle::MaybeCreateAndAdd(registry);
+   // TopChromeWebUIProfile only hosts Top Chrome WebUIs, and does not have the
+   // keyed services and prefs that the throttles below depend on. Like the
+   // initial WebUI navigation, skip them.

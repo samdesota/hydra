@@ -30,12 +30,24 @@ namespace {
 constexpr char kHost[] = "hydra-agent";
 
 // Conversation routes only (packages/agents/src). Layout, browser control,
-// apps, modules and whiteboards stay with the shell.
+// apps, modules and whiteboards stay with the shell. Prefixes match whole
+// segments, and the path part may not contain `%` or `\`, which the worker's
+// URL parsing would turn into dot segments (`/sessions/%2e%2e/config`).
 bool Allowed(std::string_view path) {
+  static constexpr auto kSegments = std::to_array<std::string_view>(
+      {"/sessions", "/accounts", "/providers", "/spelling"});
   static constexpr auto kPrefixes = std::to_array<std::string_view>(
-      {"/sessions", "/accounts", "/attachments/", "/providers", "/spelling",
-       "/folders?", "/agent-page/"});
-  if (path.find("..") != std::string_view::npos) return false;
+      {"/attachments/", "/folders?", "/agent-page/"});
+  const std::string_view route = path.substr(0, path.find('?'));
+  if (route.find("..") != std::string_view::npos ||
+      route.find_first_of("%\\") != std::string_view::npos) {
+    return false;
+  }
+  for (std::string_view segment : kSegments) {
+    if (!path.starts_with(segment)) continue;
+    std::string_view rest = path.substr(segment.size());
+    if (rest.empty() || rest[0] == '/' || rest[0] == '?') return true;
+  }
   for (std::string_view prefix : kPrefixes) {
     if (path.starts_with(prefix)) return true;
   }

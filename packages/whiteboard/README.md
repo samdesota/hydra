@@ -264,7 +264,9 @@ cards, including their positions and sizes; conversation cards cannot be mutated
 Writes revalidate the conversation binding transactionally, persist through the
 shared store, and appear through normal frontend synchronization. Reads include offscreen cards
 and retrieve current saved content. Large indexes/text are paginated; other
-conversation cards expose titles only, not private transcripts. Images require
+conversation cards expose titles; agents can read another conversation's
+transcript on the same board (user messages and final answers, no tool activity)
+with `read_whiteboard_conversation`. Images require
 a vision-capable model. No filesystem folder is required for board access.
 
 ## Data and publication boundary

@@ -9,7 +9,7 @@ export type Call = {item: Work; category: Category; label: string; details: Deta
 const activities: [RegExp, Category][] = [
   [/^(web_?search|web_run)$/i, 'web'],
   [/^(web_?fetch)$/i, 'fetch'],
-  [/^(read_whiteboard|read_whiteboard_card|view_whiteboard_image)$/i, 'board-read'],
+  [/^(read_whiteboard|read_whiteboard_card|read_whiteboard_conversation|view_whiteboard_image)$/i, 'board-read'],
   [/^((create|update|delete)_whiteboard_card|add_whiteboard_markdown_image)$/i, 'board-edit'],
   [/^(read|read_file|readfile|glob|grep|ls|search_files|list_files|list_directory)$/i, 'explore'],
   [/^(edit|write|multiedit|notebookedit|write_file|edit_file|apply_patch|fileChange)$/i, 'edit'],

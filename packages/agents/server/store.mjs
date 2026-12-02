@@ -155,6 +155,8 @@ export async function openStore(directory) {
     listSessions: () => database.fetch(hydb.query(sessions).orderBy(r => r.createdAt.desc()).limit(100).many()),
     listTurns: async (id, before = Number.MAX_SAFE_INTEGER) => withAttachments(await database.fetch(hydb.query(turns)
       .where(r => r.sessionId.eq(id).and(r.number.lt(before))).orderBy(r => r.number.desc()).limit(30).many())),
+    // Every turn of a session, oldest first, for transcript reads.
+    sessionTurns: id => database.fetch(hydb.query(turns).where(r => r.sessionId.eq(id)).orderBy(r => r.number.asc()).many()),
     listWork: (id, after = 0) => database.fetch(hydb.query(work)
       .where(r => r.turnId.eq(id).and(r.position.gt(after))).orderBy(r => r.position.asc()).limit(100).many()),
     listEvents: (id, after) => database.fetch(hydb.query(events)

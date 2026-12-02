@@ -119,6 +119,11 @@ export async function createService(store, adapters, readBoard = async () => und
         readCards: boardFiles.readCards && (ids => boardFiles.readCards(binding.boardId, ids)),
         remove: assetId => boardFiles.removeFile(binding, session.id, assetId),
         workspace: await realpath(workspace),
+      }, async targetId => {
+        // Only conversations bound to this same board are readable.
+        if ((await store.get(sessionBoards, targetId))?.boardId !== binding.boardId) return undefined;
+        const target = await store.get(sessions, targetId);
+        return target && {title: target.title, turns: await store.sessionTurns(targetId)};
       }) : undefined;
       if (whiteboard) whiteboard.guidance += '\nWritable session workspace (also authorized for local imports): ' + JSON.stringify(await realpath(workspace));
       if (whiteboard && session.provider === 'anthropic') {bridge = await openWhiteboardMcp(whiteboard); whiteboard.mcp = bridge.config;}

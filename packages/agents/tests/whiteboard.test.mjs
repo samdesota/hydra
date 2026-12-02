@@ -58,7 +58,7 @@ test('stdio MCP exposes scoped text and image tools and loses access after turn 
   t.after(() => {child.kill(); lines.close();});
   try {
     assert.ok((await request('initialize', {protocolVersion: '2024-11-05'})).result.capabilities.tools);
-    assert.equal((await request('tools/list')).result.tools.length, 12);
+    assert.equal((await request('tools/list')).result.tools.length, 13);
     const result = await request('tools/call', {name: 'read_whiteboard_card', arguments: {id: f.note.id}});
     assert.equal(parse(result.result).content, 'Launch on Friday');
     assert.equal((await request('tools/call', {name: 'view_whiteboard_image', arguments: {id: f.image.id}})).result.content[1].type, 'image');
@@ -119,7 +119,7 @@ test('all adapters supply board context and mutation tools with no filesystem fo
   assert.equal((await claude.options.canUseTool('mcp__hydra_whiteboard__unknown_tool', {})).behavior, 'deny');
   let count = 0;
   await Array.fromAsync(openAdapter('http://fixture', async (_url, options) => {
-    const body = JSON.parse(options.body); assert.equal(body.tools.length, 12);
+    const body = JSON.parse(options.body); assert.equal(body.tools.length, 13);
     if (++count === 1) {assert.match(body.messages.at(-1).content, /Launch ideas/); return new Response(JSON.stringify({message: {tool_calls: [{function: {name: 'view_whiteboard_image', arguments: {id: f.image.id}}}]}, done: true}) + '\n');}
     if (count === 2) {
       assert.deepEqual(body.messages.at(-1).images, ['iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=']);
@@ -181,4 +181,49 @@ test('mindmap agent reads report automatic bounds and the editable tree', async 
   assert.equal(card.width, 700); assert.equal(card.height, 300);
   assert.equal(index.cards.find(c => c.id === f.note.id).width, 700);
   assert.equal(card.content, f.note.content);
+});
+
+test('agents read transcripts of other conversations on the same board only', async t => {
+  const f = fixture(), directory = await mkdtemp('/tmp/hydra-board-transcript-');
+  const store = await openStore(directory);
+  const other = {...f.self, id: randomUUID(), sessionId: randomUUID(), x: 800, content: 'Brain harmonics'};
+  const foreignBoard = {id: randomUUID(), title: 'Elsewhere', cards: [{...f.self, id: randomUUID(), sessionId: randomUUID()}], assets: []};
+  // A card on this board that points at a session bound to another board.
+  const forged = {...foreignBoard.cards[0], id: randomUUID(), x: 1600};
+  const unstarted = {...f.self, id: randomUUID(), sessionId: undefined, x: 2400, content: 'Draft'};
+  f.board.cards.push(other, forged, unstarted);
+  const read = async id => id === f.board.id ? structuredClone(f.board) : id === foreignBoard.id ? structuredClone(foreignBoard) : undefined;
+  const results = [];
+  const adapters = {open: {async *run({prompt, whiteboard}) {
+    if (prompt.startsWith('Read ')) {
+      const id = prompt.slice(5);
+      try {results.push(parse(await whiteboard.call('read_whiteboard_conversation', {id})));} catch (error) {results.push(error.message);}
+      yield {type: 'final', text: 'done'}; return;
+    }
+    yield {type: 'final', text: 'Answer: ' + 'x'.repeat(13000)};
+  }}};
+  const service = await createService(store, adapters, read);
+  t.after(async () => {await service.close(); await store.close(); await rm(directory, {recursive: true, force: true});});
+  async function settled(id) {for (let i = 0; i < 200; i++) {const turn = await store.get(turns, id); if (turn?.status !== 'running') return turn; await new Promise(r => setTimeout(r, 10));} throw new Error('Timed out');}
+  async function run(sessionId, cardId, boardId, prompt) {
+    const id = randomUUID();
+    await service.create({sessionId, id, provider: 'open', model: 'fixture', folders: [], prompt, whiteboard: {boardId, cardId}});
+    assert.equal((await settled(id)).status, 'completed');
+  }
+  await run(other.sessionId, other.id, f.board.id, 'What is new in brain harmonics?');
+  await run(foreignBoard.cards[0].sessionId, foreignBoard.cards[0].id, foreignBoard.id, 'Secret elsewhere');
+  for (const id of [other.id, forged.id, unstarted.id, f.note.id, f.self.id]) await run(f.sessionId, f.self.id, f.board.id, 'Read ' + id);
+  const [transcript, foreign, empty, note, own] = results;
+  assert.equal(transcript.turnCount, 1);
+  assert.match(transcript.content, /^## Turn 1\n\nUser:\nWhat is new in brain harmonics\?\n\nAssistant:\nAnswer: x/);
+  assert.equal(transcript.nextOffset, 12000);
+  assert.match(foreign, /not attached to this whiteboard/);
+  assert.deepEqual([empty.turnCount, empty.content, empty.title], [0, '', 'Draft']);
+  assert.match(note, /not a conversation/);
+  assert.match(own, /your own conversation/);
+  // Pages continue from nextOffset through the direct context API.
+  const context = await whiteboardContext(read, {boardId: f.board.id, cardId: f.self.id}, f.sessionId, undefined, undefined,
+    async id => id === other.sessionId ? {title: 'Brain harmonics', turns: await store.sessionTurns(id)} : undefined);
+  const rest = parse(await context.call('read_whiteboard_conversation', {id: other.id, offset: 12000}));
+  assert.equal(rest.nextOffset, null); assert.ok(rest.content.length > 0);
 });

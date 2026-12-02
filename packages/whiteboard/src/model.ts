@@ -20,6 +20,8 @@ const cardFields = z.object({
   width: z.number().nonnegative().max(2400), height: z.number().nonnegative().max(2400),
   sessionId: z.uuid().optional(),
   content: z.string().max(200_000), assetId: z.uuid().optional(), files: fileManifest.optional(),
+  // Markdown notes fit their content (up to their saved width) until the user resizes them.
+  autoSize: z.boolean().optional(),
 });
 export const cardPatchSchema = cardFields.omit({id: true, kind: true, assetId: true, sessionId: true}).partial();
 export const cardSchema = cardFields.refine(card => card.kind === 'markdown' || (card.width >= 220 && card.height >= 160),
@@ -35,6 +37,10 @@ export function resizeCard(kind: Card['kind'], width: number, height: number) {
   return {width: Math.max(kind === 'markdown' ? 0 : 220, Math.min(2400, width)),
     height: Math.max(kind === 'markdown' ? 0 : 160, Math.min(2400, height))};
 }
+// A new note starts one line tall: line height plus padding and borders.
+export const NOTE_LINE_HEIGHT = 42;
+// Auto-size notes never shrink narrower than this; their saved width is the maximum.
+export const AUTO_MIN_WIDTH = 100;
 // Portable assets, never profile-specific file paths or temporary blob URLs.
 export const inlineAssetSchema = z.object({id: z.uuid(), name: z.string().max(300),
   data: z.string().max(7_000_000).regex(/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$/)});

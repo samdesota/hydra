@@ -116,11 +116,27 @@ try {
     markdownId = (await board()).cards[0].id;
     const selector = `[data-card-id="${markdownId}"]`;
     await until('inline editor focused', () => cdp.evaluate(shell, `${element(selector + ' [contenteditable]')} === ${root}.activeElement`));
+    // New notes start one line tall and grow with their content.
+    const cardHeight = () => cdp.evaluate(shell, `${element(selector)}.offsetHeight`);
+    const cardWidth = () => cdp.evaluate(shell, `${element(selector)}.offsetWidth`);
+    const empty = await cardHeight(), emptyWidth = await cardWidth();
+    assert.equal((await board()).cards[0].autoSize, true);
+    assert.ok(empty <= 46, `new note is one line tall (${empty}px)`);
+    assert.ok(emptyWidth >= 100 && emptyWidth <= 160, `new note fits its placeholder (${emptyWidth}px)`);
+    await screenshot('new-note');
     for (const text of ['#', ' ', 'Launch ideas']) await cdp.send('Input.insertText', {text}, shell);
     assert.equal(await cdp.evaluate(shell, `${element(selector + ' h1')}.textContent`), 'Launch ideas');
     await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13},shell);
     for (const text of ['A calm place to ', '**think together*', '*', '.']) await cdp.send('Input.insertText', {text}, shell);
     assert.equal(await cdp.evaluate(shell, `${element(selector + ' strong')}.textContent`), 'think together');
+    assert.ok(await cardHeight() > empty + 30, 'note grows with its content');
+    const grownWidth = await cardWidth();
+    assert.ok(grownWidth > emptyWidth && grownWidth < 340, `single lines widen the note (${grownWidth}px)`);
+    await saved();
+    await until('grown height saved', async () => Math.abs((await board()).cards[0].height - await cardHeight()) < 1);
+    await screenshot('grown-note');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',...await point(selector)},shell);
+    await screenshot('grown-note-hover');
     await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13},shell);
     await cdp.send('Input.insertText', {text:'<script>window.whiteboardXss = true</script>'},shell);
     await cdp.evaluate(shell, `${element('.wb-viewport')}.focus()`); await saved();
@@ -143,7 +159,48 @@ try {
     assert.equal(Math.round((await board()).cards[0].x - before.x), -290);
     await drag(selector + ' .wb-resize', 30, 80); await saved();
     await until('resize persisted', async () => (await board()).cards[0].height > before.height);
+    assert.equal((await board()).cards[0].autoSize, false, 'manual resize fixes the note size');
     await screenshot('markdown-card');
+    // A manually resized note keeps its size: more content scrolls instead of growing it.
+    const spot = await cdp.evaluate(shell, `(() => {const r=${element('.wb-viewport')}.getBoundingClientRect();return {x:r.x+60,y:r.y+r.height-300};})()`);
+    for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type,button:'left',clickCount,...spot},shell);
+    await until('second note', async () => (await board()).cards.length === 2);
+    const noteId = (await board()).cards[1].id, note = `[data-card-id="${noteId}"]`;
+    const noteHeight = () => cdp.evaluate(shell, `${element(note)}.offsetHeight`);
+    await cdp.evaluate(shell, `${element('.wb-viewport')}.focus()`);
+    await drag(note + ' .wb-resize', 160, 40); await saved();
+    const fixed = (await board()).cards[1];
+    assert.equal(fixed.autoSize, false);
+    await click(note + ' [contenteditable]');
+    for (let line = 0; line < 8; line++) {
+      if (line) await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13},shell);
+      await cdp.send('Input.insertText', {text:`Line ${line + 1}`},shell);
+    }
+    assert.equal(await noteHeight(), fixed.height);
+    await cdp.evaluate(shell, `${element('.wb-viewport')}.focus()`); await saved();
+    assert.equal((await board()).cards[1].height, fixed.height);
+    await screenshot('resized-note-fixed');
+    // Auto size from the card menu fits the text again, capped at the current width.
+    const notePoint = await point(note);
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'right', clickCount: 1, ...notePoint}, shell);
+    await until('card menu', () => cdp.evaluate(shell, `[...${root}.querySelectorAll('.wb-context-menu button')].some(button => button.textContent === 'Auto size')`));
+    await screenshot('auto-size-menu');
+    await cdp.evaluate(shell, `[...${root}.querySelectorAll('.wb-context-menu button')].find(button => button.textContent === 'Auto size').click()`);
+    await until('auto size saved', async () => (await board()).cards[1].autoSize === true);
+    await until('note fits its lines', async () => await noteHeight() > fixed.height + 60);
+    assert.ok(await cdp.evaluate(shell, `${element(note)}.offsetWidth`) < fixed.width, 'short lines narrow the note');
+    await click(note + ' [contenteditable]');
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'End',code:'End',windowsVirtualKeyCode:35,modifiers:4},shell);
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13},shell);
+    const beforeLong = await noteHeight();
+    await cdp.send('Input.insertText', {text:'A much longer line that wraps once it reaches the width the note had when it was auto sized.'},shell);
+    assert.equal(await cdp.evaluate(shell, `${element(note)}.offsetWidth`), fixed.width, 'width is capped at the auto-sized width');
+    assert.ok(await noteHeight() > beforeLong + 30, 'long lines wrap and grow the note');
+    await cdp.evaluate(shell, `${element('.wb-viewport')}.focus()`); await saved();
+    await screenshot('auto-sized-note');
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',...await point(note + ' .wb-card-top')},shell);
+    await click(note + ' [aria-label="Delete card"]');
+    await until('second note removed', async () => (await board()).cards.length === 1); await saved();
   });
   await check('image upload stores original bytes outside board JSON', async () => {
     // Feed a real raster fixture through the upload input, including FileReader.
@@ -197,7 +254,7 @@ try {
     for (const type of ['mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent',{type,button:'right',clickCount:1,...menuPoint},shell);
     await until('card menu', () => cdp.evaluate(shell, `${element('.wb-context-menu')}.matches(':popover-open')`));
     await screenshot('card-context-menu');
-    await click('.wb-context-menu button:nth-child(3)');
+    await click('.wb-context-menu button:nth-child(4)');
     await until('code saved', async () => (await board()).cards.some(card => card.kind === 'code'));
     codeId = (await board()).cards.find(card => card.kind === 'code').id;
     const selector = `[data-card-id="${codeId}"]`;
@@ -438,7 +495,7 @@ try {
     const previous = (await board()).cards.find(card => card.id === markdownId);
     await drag(selector + ' .wb-card-top', 70, 20, true);
     assert.deepEqual((await board()).cards.find(card => card.id === markdownId), previous, 'Escape cancels without writing');
-    assert.equal(await cdp.evaluate(shell, `${root}.querySelectorAll('[popover]:popover-open').length`), 0);
+    assert.equal(await cdp.evaluate(shell, `${root}.querySelectorAll('[popover]:popover-open:not(.floating-layer,.floating-shield)').length`), 0);
     await click('[aria-label="Zoom in"]');
     assert.equal(await cdp.evaluate(shell, `${element('[aria-label="Reset view"]')}.textContent`), '120%');
     await drag(selector + ' .wb-card-top', 24, 12);
@@ -464,7 +521,12 @@ try {
     await click(selector + ' .wb-rich-editor p');
     assert.equal(await cdp.evaluate(shell, `${element(selector)}.classList.contains('wb-text-active')`), true);
     const focused = await card();
-    await drag(selector + ' .wb-rich-editor p', 65, 0);
+    // Drag across text that starts near the paragraph's left edge, not from its center.
+    const textStart = await cdp.evaluate(shell, `(() => {const r=${element(selector + ' .wb-rich-editor p')}.getBoundingClientRect(); return {x:r.x+10,y:r.y+r.height/2};})()`);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',...textStart},shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',clickCount:1,...textStart},shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',button:'left',buttons:1,x:textStart.x+65,y:textStart.y},shell);
+    await cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',clickCount:1,x:textStart.x+65,y:textStart.y},shell);
     assert.equal((await card()).x, focused.x);
     assert.ok(await cdp.evaluate(shell, `(${root}.getSelection?.() || window.getSelection()).toString().length > 0`), 'drag selects text');
     await drag(selector + ' .wb-card-top', 15, 10);

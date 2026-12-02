@@ -181,6 +181,19 @@ test('small and zero-size notes persist through patches and backend restart', as
   }
 });
 
+test('auto-size notes keep the flag until a manual resize fixes their size', async t => {
+  const f = await fixture(t), repo = await f.open(), board = f.source.boards[0], cardId = board.cards[0].id;
+  await repo.change({type: 'patchCard', id: board.id, cardId, patch: {autoSize: true, height: 38}});
+  await repo.change({type: 'patchCard', id: board.id, cardId, patch: {content: 'Line one\n\nLine two', height: 64}});
+  await f.restart();
+  let restored = (await f.open()).get(board.id)!.cards[0];
+  assert.equal(restored.autoSize, true); assert.equal(restored.height, 64);
+  await (await f.open()).change({type: 'patchCard', id: board.id, cardId, patch: {width: 280, height: 120, autoSize: false}});
+  await f.restart();
+  restored = (await f.open()).get(board.id)!.cards[0];
+  assert.equal(restored.autoSize, false); assert.equal(restored.height, 120);
+});
+
 test('agent CRUD is scoped, durable, synchronized and preserves unrelated user edits', async t => {
   const value = snapshot(), board = value.boards[0];
   const self = {...card(), kind: 'conversation' as const, sessionId: crypto.randomUUID()};

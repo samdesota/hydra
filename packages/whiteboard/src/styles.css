@@ -76,7 +76,16 @@
 .wb-card-top { position: absolute; left: 0; right: 0; top: 0; height: 28px; z-index: 2; cursor: grab; }
 .wb-card-controls { position: absolute; right: 5px; top: 2px; display: flex; color: var(--wb-muted); }
 .wb-card-controls button { background: transparent; border: 0; box-shadow: none; }
-.wb-card-content .wb-markdown { padding-top: 28px; }
+/* Notes are compact: the drag strip covers only the top padding, and the wider right padding keeps the hover controls and resize handle clear of the text. */
+.wb-card-content .wb-markdown { padding: 10px 24px 10px 14px; }
+.wb-card-content .wb-markdown > :last-child { margin-bottom: 0; }
+.wb-markdown-card > .wb-card-top { height: 10px; }
+.wb-markdown-card .wb-card-controls { top: 0; right: 2px; }
+.wb-markdown-card .wb-card-controls button { padding: 0 6px; line-height: 20px; }
+.wb-card.wb-auto-size { width: max-content; min-width: 100px; max-width: var(--wb-max-width); }
+.wb-auto-size > .wb-card-content { flex: none; overflow: visible; }
+/* Leave room for the placeholder while the note is empty. */
+.wb-card.wb-auto-size:has(.wb-rich-editor > p:only-child > br:only-child) { min-width: min(150px, var(--wb-max-width)); }
 .wb-card:active { cursor: grabbing; }
 .wb-card[tabindex]:focus-visible { outline: 2px solid var(--ds-accent, #7659e8); }
 

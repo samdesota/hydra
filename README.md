@@ -30,12 +30,6 @@ Start a conversation in its own tab or drop one onto a whiteboard. Agents run wi
 
 Ask an agent to build an app and it appears as an app tab or a whiteboard card. There is no localhost server to run. Apps use Hydra's UI kit and theme, keep their data in an isolated local database, and can be edited further by an agent. → [App Kit](packages/app-kit/README.md)
 
-### Factory: how Hydra is built
-
-![The Factory task board with tasks from To Do to Done](docs/images/factory.png)
-
-Factory is the local task board used to develop Hydra. Each task moves from planning to implementation to review: an agent plans it in a conversation, implements it in its own git worktree with screenshots as evidence, and a separate agent writes a walkthrough of the change before it is merged. → [Factory](packages/factory/README.md)
-
 ## Packages
 
 An npm-workspaces monorepo. Each package declares its own dependencies; npm manages them through one root lockfile.

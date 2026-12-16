@@ -37,6 +37,7 @@
     "test:app-keepalive": "node tools/app-keepalive-smoke.mjs",
     "test:browser": "node tools/workspace-smoke.mjs",
     "design": "node tools/design-system.mjs",
+    "docs:screenshots": "node tools/readme-screenshots.mjs",
     "design:build": "node tools/design-system.mjs --build",
     "test:templates": "node --test tests/solid-trusted.test.mjs",
     "test:harness": "node --test tests/browser-watchdog.test.mjs",

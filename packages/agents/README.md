@@ -332,8 +332,13 @@ debugging port. Its `Hydra.listTabs` method maps Hydra tab UUIDs to page target 
 Each conversation's Playwright connects to its own relay (`server/browser-relay.mjs`)
 on a loopback WebSocket with an unguessable path. The relay uses a separate
 browser session, shows only granted pages, releases every other page immediately,
-never pauses the user's new tabs, and refuses or ignores profile-wide operations
-(cookies, downloads, permissions, windows, closing) and focus changes. Popups from
+never pauses the user's new tabs, and ignores focus changes. Browser and page
+sessions accept only allowlisted DevTools methods, so profile-wide operations
+(cookies, downloads, permissions, windows, closing), request interception
+(`Fetch.*`) and local file access are refused, and pages can only be sent to
+http(s) URLs and `about:blank`, including through history. A new browser tool or
+Playwright upgrade may need another method: the worker logs `relay refused` with
+its name; add it to `pageAllowed` only if it stays within the page. Popups from
 a controlled page join the same grant; new tabs Playwright asks for open beside the
 conversation via the shell.
 

@@ -88,6 +88,52 @@ test('Claude automatic review uses auto mode and reports classifier denials', as
   assert.equal(options.permissionMode, 'auto');
   assert.equal(events[0].text, 'Automatic review denied Bash: Deletes files');
 });
+const idle = {type: 'system', subtype: 'session_state_changed', state: 'idle'};
+const says = (id, text, parent) => ({type: 'assistant', parent_tool_use_id: parent || null, message: {id, content: [{type: 'text', text}]}});
+test('Claude keeps the turn and its input open until background subagents report back', async () => {
+  let inputClosed = false, closedEarly, options;
+  const adapter = anthropicAdapter(value => (async function* () {
+    options = value.options;
+    const input = value.prompt[Symbol.asyncIterator]();
+    assert.equal((await input.next()).value.message.content[0].text, 'Hello');
+    const end = input.next().then(() => {inputClosed = true;});
+    yield says('m1', 'Waiting for the agents.');
+    yield {type: 'result', subtype: 'success', result: 'Waiting for the agents.'};
+    yield {type: 'assistant', parent_tool_use_id: 'agent', message: {id: 's1', content: [{type: 'tool_use', id: 'sub', name: 'Read', input: {file_path: '/x'}}]}};
+    yield says('s2', 'Kiwi', 'agent');
+    yield {type: 'system', subtype: 'task_notification', task_id: 'a', status: 'completed'};
+    await new Promise(resolve => setTimeout(resolve, 5)); closedEarly = inputClosed;
+    yield says('m2', 'The agent chose kiwi.');
+    yield {type: 'result', subtype: 'success', result: 'The agent chose kiwi.'};
+    yield idle;
+    await end;
+  })());
+  const events = await Array.fromAsync(adapter.run(context()));
+  assert.equal(options.env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS, '1');
+  assert.equal(closedEarly, false);
+  assert.deepEqual(events.filter(e => e.type === 'final'), [{type: 'final', text: 'The agent chose kiwi.', itemId: 'm2-0'}]);
+  assert.equal(events.at(-1).type, 'final');
+  // The interim reply stays the visible answer until the follow-up replaces it.
+  const at = events.findIndex(e => e.id === 's2-0');
+  assert.deepEqual(events.slice(0, at).filter(e => e.id === 'm1-0').map(e => e.kind), ['answer']);
+  assert.equal(events.findLast(e => e.id === 'm1-0').kind, 'commentary');
+  assert.equal(events[at].kind, 'commentary');
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(inputClosed, true);
+});
+test('Stopping while Claude waits for subagents aborts the session without a final response', async () => {
+  const stop = new AbortController(); let providerSignal;
+  const adapter = anthropicAdapter(({options}) => (async function* () {
+    providerSignal = options.abortController.signal;
+    yield {type: 'result', subtype: 'success', result: 'Waiting.'};
+    setTimeout(() => stop.abort(), 5);
+    await new Promise((_, reject) => providerSignal.addEventListener('abort', () => reject(new Error('Aborted'))));
+  })());
+  const events = [];
+  await assert.rejects((async () => {for await (const event of adapter.run({...context(), signal: stop.signal})) events.push(event);})(), /Aborted/);
+  assert.equal(providerSignal.aborted, true);
+  assert.equal(events.some(e => e.type === 'final'), false);
+});
 test('open-model file tools reject no-folder, traversal and symlinks outside the workspace', async t => {
   const root = await realpath(await mkdtemp('/tmp/hydra-agent-files-')); t.after(() => rm(root, {recursive: true, force: true}));
   await mkdir(root + '/workspace'); await mkdir(root + '/outside'); await symlink(root + '/outside', root + '/workspace/link');

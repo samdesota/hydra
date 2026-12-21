@@ -12,6 +12,9 @@ class HTMLTextAreaElement;
 class CORE_EXPORT HydraSpelling {
   STATIC_ONLY(HydraSpelling);
  public:
+  // Installs the methods below for Hydra's own pages. Call before the window's
+  // Document bindings are created.
+  static void EnableForHydraPages(Document&);
   static bool hydraHasSpellingMarker(Document&, Range*);
   static Vector<unsigned> hydraTextAreaSpellingAtPoint(Document&, HTMLTextAreaElement*, double, double);
 };

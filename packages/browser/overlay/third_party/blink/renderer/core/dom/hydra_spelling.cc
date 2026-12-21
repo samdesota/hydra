@@ -1,5 +1,6 @@
 #include "third_party/blink/renderer/core/dom/hydra_spelling.h"
 
+#include "third_party/blink/renderer/core/context_features/context_feature_settings.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/range.h"
 #include "third_party/blink/renderer/core/dom/text.h"
@@ -21,6 +22,14 @@ bool IsHydraPage(const Document& document) {
           document.Url().Host() == "hydra-agent");
 }
 }  // namespace
+void HydraSpelling::EnableForHydraPages(Document& document) {
+  if (!IsHydraPage(document) || !document.GetExecutionContext())
+    return;
+  ContextFeatureSettings::From(
+      document.GetExecutionContext(),
+      ContextFeatureSettings::CreationMode::kCreateIfNotExists)
+      ->EnableHydraSpelling();
+}
 bool HydraSpelling::hydraHasSpellingMarker(Document& document, Range* range) {
   // Never expose internal markers to embedded websites or another document.
   if (!IsHydraPage(document) || !range ||

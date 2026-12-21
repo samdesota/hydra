@@ -29,6 +29,7 @@
 #include "base/time/time.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/webui_browser/hydra/agent_devtools.h"
+#include "chrome/browser/ui/webui_browser/hydra/buildflags.h"
 
 namespace hydra {
 // One worker per browser profile, independent of tabs and shell reloads. All
@@ -72,16 +73,21 @@ class AgentWorker {
     return poll(&descriptor, 1, 30000) > 0 && (descriptor.revents & events);
   }
   bool Start() {
+    base::FilePath runtime;
+#if BUILDFLAG(HYDRA_DEV_UI)
+    // These switches choose which `node` and `worker.mjs` run, so release
+    // builds only ever start the signed runtime inside the app bundle.
     const auto* command = base::CommandLine::ForCurrentProcess();
-    base::FilePath runtime = command->GetSwitchValuePath("hydra-agent-runtime");
+    runtime = command->GetSwitchValuePath("hydra-agent-runtime");
     if (runtime.empty()) {
       const auto ui = command->GetSwitchValuePath("hydra-ui-dir");
       if (!ui.empty()) runtime = ui.DirName().AppendASCII("agents-worker");
-      else {
-        base::FilePath executable;
-        if (!base::PathService::Get(base::DIR_EXE, &executable)) return false;
-        runtime = executable.DirName().AppendASCII("Resources/hydra-agents");
-      }
+    }
+#endif
+    if (runtime.empty()) {
+      base::FilePath executable;
+      if (!base::PathService::Get(base::DIR_EXE, &executable)) return false;
+      runtime = executable.DirName().AppendASCII("Resources/hydra-agents");
     }
     const auto node = runtime.AppendASCII("node");
     const auto script = runtime.AppendASCII("worker.mjs");

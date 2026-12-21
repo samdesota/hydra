@@ -1,3 +1,13 @@
+--- a/chrome/browser/ui/webui/BUILD.gn
++++ b/chrome/browser/ui/webui/BUILD.gn
+@@ -659,6 +659,7 @@
+     "//chrome/browser/ui/webui/download_internals",
+     "//chrome/browser/ui/webui/flags",
+     "//chrome/browser/ui/webui/version",
++    "//chrome/browser/ui/webui_browser/hydra:buildflags",
+     "//chrome/common",
+     "//chrome/common:constants",
+     "//components/commerce/core:commerce_constants",
 --- a/chrome/browser/ui/webui/chrome_web_ui_controller_factory.cc
 +++ b/chrome/browser/ui/webui/chrome_web_ui_controller_factory.cc
 @@ -9,6 +9,7 @@
@@ -8,11 +18,19 @@
  #include "base/feature_list.h"
  #include "base/functional/bind.h"
  #include "base/location.h"
-@@ -341,6 +342,17 @@
+@@ -26,6 +27,7 @@
+ #include "chrome/browser/ui/webui/download_internals/download_internals_ui.h"
+ #include "chrome/browser/ui/webui/flags/flags_ui.h"
+ #include "chrome/browser/ui/webui/version/version_ui.h"
++#include "chrome/browser/ui/webui_browser/hydra/buildflags.h"
+ #include "chrome/common/buildflags.h"
+ #include "chrome/common/pref_names.h"
+ #include "chrome/common/url_constants.h"
+@@ -341,6 +343,17 @@
  // static
  bool ChromeWebUIControllerFactory::IsWebUIAllowedToMakeNetworkRequests(
      const url::Origin& origin) {
-+#if !defined(OFFICIAL_BUILD)
++#if BUILDFLAG(HYDRA_DEV_UI)
 +  // Hydra's capture widget connects only to the local Factory service.
 +  // The development WebUI CSP constrains the network origin to port 4310.
 +  if (origin.scheme() == "chrome" && origin.host() == "webui-browser") {

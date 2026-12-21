@@ -40,7 +40,7 @@ python3 tools/hydra.py build
 python3 tools/hydra.py run --dev
 ```
 
-`--dev` compiles Solid TSX and bundles the npm dependencies and loads it under the trusted WebUI origin. Run `python3 tools/hydra.py ui` after editing, then `node tools/reload-ui.mjs` to reload the shell without compiling C++. `node tools/ui.mjs --watch` automates transpilation. Omit `--dev` to use packaged resources. The development loader is excluded from official builds and accepts only the four named Hydra resources.
+`--dev` compiles Solid TSX and bundles the npm dependencies and loads it under the trusted WebUI origin. Run `python3 tools/hydra.py ui` after editing, then `node tools/reload-ui.mjs` to reload the shell without compiling C++. `node tools/ui.mjs --watch` automates transpilation. Omit `--dev` to use packaged resources. The development loader accepts only the named Hydra resources and is compiled only when the `hydra_dev_ui` GN flag is on; see [Development build flag](#development-build-flag).
 
 Build output, profiles, and Chromium source live in ignored `.local/` at the monorepo root. The Chromium checkout itself is stored outside the repository, in `~/.hydra/chromium` (override with `HYDRA_CHROMIUM_DIR`), and `.local/chromium` links to it. Chromium's TypeScript build resolves packages from every parent `node_modules` folder, so a checkout inside the repository would compile against Hydra's npm dependencies. `bootstrap` creates the link; run `python3 tools/hydra.py relocate` once to move an older in-repository checkout (an instant rename on the same volume). `sync`, `configure`, and `build` refuse a checkout with a `node_modules` folder above it. Commands and browser diagnostics go to root `.logs/`. These locations stay the same when running commands from this package. Normal launches use a dedicated Hydra profile and request Chromium session restoration.
 
@@ -86,9 +86,15 @@ The trusted shell exposes `window.hydra`. `hydra.tabs` can list, create, activat
 
 The upstream `cr-tab-webview` element is our initial embedded-tab component. Its DOM node stays attached while CSS controls its position and visibility. Menus use ordinary HTML dialogs above the embedded surfaces.
 
+## Development build flag
+
+The GN flag `hydra_dev_ui` compiles the native development paths: `--hydra-ui-dir` (shell resources from disk, the local Factory connection and the `hydraTestExternalLink` test handler) and `--hydra-agent-runtime` (which `node` and `worker.mjs` run). It defaults to on, and to off when `is_official_build = true`. With it off, Hydra ignores both switches and uses only the UI and agent runtime inside the app bundle.
+
+`config/args.gn` leaves it on, and one native build serves development, Factory tasks and the everyday app. The everyday launcher passes both switches, so **everyday builds include these paths**, and anyone who controls the app's launch arguments can use them. A build for distribution must turn the flag off: set `is_official_build = true` or `hydra_dev_ui = false`.
+
 ## Development task capture
 
-Run `npm run factory` from the repository root alongside Hydra in `--dev` mode. **Hyper+T** (Control+Option+Shift+Command+T) opens the macOS screenshot picker, then asks for a description. Factory generates a task using your signed-in Codex CLI and saves the screenshot with it. See [Factory setup](../factory/README.md#capture-widget). The development network permission is restricted by CSP to `http://127.0.0.1:4310` and is disabled in official builds.
+Run `npm run factory` from the repository root alongside Hydra in `--dev` mode. **Hyper+T** (Control+Option+Shift+Command+T) opens the macOS screenshot picker, then asks for a description. Factory generates a task using your signed-in Codex CLI and saves the screenshot with it. See [Factory setup](../factory/README.md#capture-widget). The development network permission is restricted by CSP to `http://127.0.0.1:4310` and is compiled only with [`hydra_dev_ui`](#development-build-flag).
 
 After rebuilding the native changes, relaunch Hydra once. Widget-only changes can use the usual UI reload. With Factory running, `FACTORY_SMOKE=1 npm run test:browser` also checks the real shell-to-Factory connection.
 

@@ -7,7 +7,8 @@ Keep each patch limited to one purpose. Implement Hydra behavior in `overlay/` w
 | 0028 | Keep terminated main frames dead during SurfaceEmbed reattachment so navigation can replace them safely. |
 | 0027 | Forward shell file inputs to Chromium’s native file chooser (including EPUB imports). |
 | 0001 | Register Hydra JS/CSS and select its shell entry point. |
-| 0002 | Register the development resource loader and call it during WebUI setup. |
+| 0002 | Register the development resource loader and call it during WebUI setup. Its disk loading compiles only with the `hydra_dev_ui` GN flag (`hydra/BUILD.gn`). |
+| 0011 | Let the shell reach the local Factory service when `--hydra-ui-dir` is set. Compiles only with `hydra_dev_ui`. |
 | 0003 | Support the WebView structure and action title of extension side panels. |
 | 0004 | Register bounded shell-renderer recovery without recreating tabs. |
 | 0005 | Let SurfaceEmbed control visibility of attached tabs, including inactive split panes. |

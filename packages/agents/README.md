@@ -90,7 +90,8 @@ and provider resume IDs. Requests run off the UI thread.
 
 `npm run ui` prepares `.local/agents-worker` alongside the shell bundle. The
 native bridge locates it from `--hydra-ui-dir`; the normal browser launcher also
-passes `--hydra-agent-runtime`. Building the `chrome` target packages the worker,
+passes `--hydra-agent-runtime`. Builds with `hydra_dev_ui = false` ignore both
+switches and use only the packaged worker. Building the `chrome` target packages the worker,
 Node executable and dependencies into `Contents/Resources/hydra-agents` before
 signing. A native rebuild/restart is required when introducing the bridge; a
 shell-only reload cannot add a new native message handler. The UI checks the

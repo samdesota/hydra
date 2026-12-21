@@ -4,7 +4,7 @@ import {hyapp, type GatewayClientTransport, type GatewayCommandRequest} from '@4
 import {applyChange, contentTables, schema, principal, writePolicies, clientCommands, snapshotSchema, type Change, type Snapshot} from './schema';
 import {type Asset, type Board} from './model';
 import {boardRpc, type BoardTransport} from './bridge';
-import {STAGE_PIECE_BYTES, type NativeFiles} from './files';
+import {STAGE_PIECE_BYTES, type FileUrl, type NativeFiles} from './files';
 import {assembleBoard, boardRecords, recordKey, saveBoard, type ContentRecord, type RecordSync, type SyncCursor} from './records';
 export {snapshotSchema, type Snapshot, type Change} from './schema';
 export interface LegacyPersistence {
@@ -22,7 +22,6 @@ const emptySnapshot = (): Snapshot => ({version: 1, revision: 0, boards: []});
 // sync may already include a sent command, and applying it twice would be
 // wrong for relative edits such as moves.
 export async function openRepository(transport: BoardTransport, legacy: LegacyPersistence, pollMs = 500, native?: NativeFiles) {
-  const fileUrls = new Map<string, Promise<string>>();
   const rpc = boardRpc(transport);
   const database = await hydb.database({schema, storage: await memoryStorage({schema})});
   const confirmed = new Map<string, ContentRecord>(), confirmedBoards = new Map<string, Board>(), pending = new Map<string, Change>();
@@ -183,12 +182,13 @@ export async function openRepository(transport: BoardTransport, legacy: LegacyPe
     },
     native: !!native,
     // Stored files only: the browser reads them from disk by content address.
-    async fileUrl(boardId: string, assetId: string) {
+    // Every call issues a separate URL, so releasing one never affects another reader.
+    async fileUrl(boardId: string, assetId: string): Promise<FileUrl | undefined> {
       const asset = current.get(boardId)?.assets.find(value => value.id === assetId);
       if (!native || !asset || !('sha256' in asset)) return undefined;
-      const key = `${boardId}/${asset.sha256}`;
-      if (!fileUrls.has(key)) fileUrls.set(key, native.url(boardId, asset.sha256, asset.byteSize).catch(error => {fileUrls.delete(key); throw error;}));
-      return fileUrls.get(key);
+      const url = await native.url(boardId, asset.sha256, asset.byteSize);
+      let released = false;
+      return {url, release() {if (!released) {released = true; native.releaseUrl?.(url);}}};
     },
     // Streams raw bytes to the browser's staging area, then imports the staged file.
     async uploadBlob(boardId: string, name: string, file: Blob) {

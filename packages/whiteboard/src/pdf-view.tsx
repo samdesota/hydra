@@ -2,7 +2,7 @@
 import {createEffect, createSignal, on, onCleanup, Show, untrack} from 'solid-js';
 import {runtime, worker} from 'hydra:pdf-runtime';
 import type {Asset} from './model';
-import {MAX_RANGE_BYTES, type FileRangeReader, type FileUrlResolver} from './files';
+import {MAX_RANGE_BYTES, type FileRangeReader, type FileUrl, type FileUrlResolver} from './files';
 import {clampPdfZoom, MAX_PDF_ZOOM, MIN_PDF_ZOOM, parsePdfPosition, pdfPositionContent, pdfPositionSchema} from './pdf-position';
 import {pdfFrameSource, type PdfFindResult, type PdfFrameMessage, type PdfHostMessage} from './pdf-protocol';
 
@@ -29,7 +29,9 @@ export function PdfView(props: {asset?: Asset; readRange?: FileRangeReader; file
   const [query, setQuery] = createSignal('');
   const [result, setResult] = createSignal<PdfFindResult>({current: 0, total: 0, done: true});
   let findInput: HTMLInputElement | undefined, pageInput: HTMLInputElement | undefined, findTimer: ReturnType<typeof setTimeout> | undefined;
-  let frame!: HTMLIFrameElement, port: MessagePort | undefined, disposed = false, connected = false;
+  let frame!: HTMLIFrameElement, port: MessagePort | undefined, disposed = false, connected = false, stopped = false;
+  // This reader's own file URL; it stops working once the reader is gone.
+  let file: FileUrl | undefined;
   // The saved position is read once. Saving must not feed back into restoration.
   const initial = untrack(() => {try {return parsePdfPosition(props.initial);} catch {return {page: 1, offset: 0};}});
   let latest = pdfPositionContent(initial), saved = latest, timer: ReturnType<typeof setTimeout> | undefined;
@@ -60,8 +62,9 @@ export function PdfView(props: {asset?: Asset; readRange?: FileRangeReader; file
     if (!('byteSize' in asset)) {setError('PDF file is unavailable'); return;}
     connected = true;
     // Without a file URL the frame falls back to asking this host for ranges.
-    const url = await untrack(() => props.fileUrl)?.(asset.id).catch(cause => {props.report?.(cause); return undefined;});
-    if (disposed) return;
+    const issued = await untrack(() => props.fileUrl)?.(asset.id).catch(cause => {props.report?.(cause); return undefined;});
+    if (disposed || stopped) {issued?.release(); return;}
+    file = issued;
     const channel = new MessageChannel(); port = channel.port1;
     port.onmessage = ({data}: MessageEvent<PdfFrameMessage>) => {
       if (disposed || !data || typeof data !== 'object') return;
@@ -91,7 +94,7 @@ export function PdfView(props: {asset?: Asset; readRange?: FileRangeReader; file
       }
     };
     frame.contentWindow?.postMessage({type: 'hydra-pdf-connect', runtime, worker, length: asset.byteSize, name: asset.name, position: initial,
-      zoom: untrack(() => props.zoom), background: background(), url}, '*', [channel.port2]);
+      zoom: untrack(() => props.zoom), background: background(), url: file?.url}, '*', [channel.port2]);
   }
   createEffect(on(() => props.zoom, value => post({type: 'zoom', value}), {defer: true}));
   const zoomBy = (factor: number) => post({type: 'scale', value: clampPdfZoom(scale() * factor)});
@@ -139,7 +142,7 @@ export function PdfView(props: {asset?: Asset; readRange?: FileRangeReader; file
   onCleanup(() => {
     clearTimeout(findTimer);
     if (timer) save();
-    disposed = true; theme.disconnect(); port?.close();
+    disposed = true; theme.disconnect(); port?.close(); file?.release();
   });
   return <div class="wb-pdf" onKeyDown={hostKey}>
     <div class="wb-pdf-bar"><span title={props.asset?.name}>{props.asset?.name || 'PDF'}</span></div>
@@ -179,7 +182,7 @@ export function PdfView(props: {asset?: Asset; readRange?: FileRangeReader; file
     <iframe ref={frame} class="wb-pdf-frame" classList={{'wb-pdf-frame-hidden': !!error()}} title={`PDF: ${props.asset?.name || 'document'}`}
       sandbox="allow-scripts" referrerpolicy="no-referrer" src={pdfFrameSource(native)} onLoad={() => {
         // A reload means the frame navigated; it must not be reconnected.
-        if (connected) {setError('The PDF reader stopped. Reopen the board to try again.'); return;}
+        if (connected) {stopped = true; port?.close(); file?.release(); setError('The PDF reader stopped. Reopen the board to try again.'); return;}
         void connect();
       }}/>
   </div>;

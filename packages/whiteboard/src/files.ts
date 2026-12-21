@@ -27,10 +27,14 @@ export const MAX_RANGE_BYTES = 1024 * 1024;
 export const fileRangeSchema = z.object({boardId: z.uuid(), assetId: z.uuid(), offset: z.number().int().nonnegative(), length: z.number().int().positive().max(MAX_RANGE_BYTES)}).strict();
 export type FileRangeReader = (assetId: string, offset: number, length: number) => Promise<Uint8Array>;
 // A capability URL that serves `?offset=&length=` byte ranges directly from the browser.
-export type FileUrlResolver = (assetId: string) => Promise<string | undefined>;
+// A URL for one reader. Release it when that reader closes; it then stops working.
+export interface FileUrl {url: string; release(): void}
+export type FileUrlResolver = (assetId: string) => Promise<FileUrl | undefined>;
 // Native byte channel (Hydra's browser process). Without it, files travel as base64 board RPC.
 export interface NativeFiles {
   url(boardId: string, sha256: string, byteSize: number): Promise<string>;
+  // Missing on older native builds, whose URLs last until the browser quits.
+  releaseUrl?(url: string): void;
   stage(uploadId: string, offset: number, data: ArrayBuffer): Promise<void>;
 }
 export const STAGE_PIECE_BYTES = 4 * 1024 * 1024;

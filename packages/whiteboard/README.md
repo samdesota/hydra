@@ -185,8 +185,13 @@ JSON or the agent worker (`overlay/.../hydra/dev_resources.cc` and
 
 - *Reads.* The shell asks for a capability URL for one stored file
   (`hydraBoardFileUrl`). `chrome-untrusted://hydra-files/<token>?offset=&length=`
-  reads that slice (at most 4 MiB) straight from the content-addressed store;
-  WebUI data sources see only the URL, so ranges travel in the query. The reader
+  reads that slice (at most 4 MiB) straight from the content-addressed store.
+  Each open reader gets its own URL, which works only in the profile that issued
+  it and is revoked when the card closes, its frame reloads, or the shell
+  reloads, closes or crashes. There is no timed expiry, because pdf.js keeps
+  requesting ranges for as long as the card is open.
+  WebUI data sources see only the URL, so ranges travel in the query. Only
+  sandboxed (`null`-origin) frames may read the response. The reader
   frame uses the dedicated `chrome-untrusted://hydra-pdf` host, whose only
   allowed connection is `hydra-files`, and fetches 1 MiB pieces itself.
 - *Uploads.* Dropped and chosen files are sent as 4 MiB `ArrayBuffer` pieces
@@ -373,6 +378,9 @@ the existing workspace commands.
 - `npm run ui`
 - `npm run test:whiteboard --workspace=@hydra/browser`
 - `node packages/browser/tools/whiteboard-files-smoke.mjs` (from repository root)
+- `npm run test:whiteboard-pdf --workspace=@hydra/browser`
+- `npm run test:whiteboard-file-urls --workspace=@hydra/browser` (file URL revocation
+  and profile isolation; needs a native build with `hydraReleaseBoardFiles`)
 - `npm run test:whiteboard-selection --workspace=@hydra/browser`
 - `npm run test:whiteboard-migration --workspace=@hydra/browser`
 - `npm run test:whiteboard-conversations --workspace=@hydra/browser`

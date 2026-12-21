@@ -4,7 +4,8 @@ import WebSocket from 'ws';
 import {spawnSync} from 'node:child_process';
 import {cdpConnection} from '../server/browser-cdp.mjs';
 import {createRelay} from '../server/browser-relay.mjs';
-import {cleanToolText, parseTabList} from '../server/browser-control.mjs';
+import vm from 'node:vm';
+import {cleanToolText, createBrowserControl, pageTextScript, parseTabList} from '../server/browser-control.mjs';
 
 test('tool text drops index-based tabs, generated code and private file links', () => {
   const text = '### Result\n- [Screenshot of viewport](profile/Agents/browser/x/page.png)\n### Ran Playwright code\n```js\nawait page.click()\n```\n### Open tabs\n- 0: (current) [A](http://a)\n### Page\n- Page URL: http://a/\n### Snapshot\n- [Snapshot](profile/page.yml)\n';
@@ -148,4 +149,53 @@ console.log(JSON.stringify({seen, tools: control.context('session').tools.map(to
   const {seen, tools} = JSON.parse(result.stdout);
   assert.deepEqual(seen, [], 'Playwright loads only when an agent first uses a tab');
   assert.ok(tools.includes('browser_control_tab') && tools.includes('browser_snapshot'));
+});
+
+test('page text is read from a loaded tab without control, and always detaches', async () => {
+  const sent = [], page = {location: {href: 'https://paper.example/'}, document: {readyState: 'complete', title: 'Paper', body: {innerText: '\nTitle\n\n\n\nBody\n'}}};
+  const connection = {async send(method, params, sessionId) {
+    sent.push(method);
+    if (method === 'Hydra.listTabs') return {tabs: [{tabId: 'card', targetId: 'target'}]};
+    if (method === 'Target.attachToTarget') {assert.equal(params.targetId, 'target'); return {sessionId: 'S'};}
+    if (method === 'Runtime.evaluate') {assert.equal(sessionId, 'S'); return {result: {value: vm.runInNewContext(params.expression, page)}};}
+    return {};
+  }};
+  const control = await createBrowserControl({connect: () => connection, host: {}, title: async () => '', notify() {}, outputDirectory: '/tmp/unused'});
+  assert.deepEqual({...await control.readText('card')}, {url: 'https://paper.example/', title: 'Paper', text: 'Title\n\nBody', truncated: false});
+  assert.equal(sent.at(-1), 'Target.detachFromTarget');
+  assert.ok(!sent.includes('Page.captureScreenshot'));
+  assert.equal(await control.readText('other'), undefined);
+  const long = vm.runInNewContext(pageTextScript, {...page, document: {title: '', body: {innerText: 'x'.repeat(200_001)}}});
+  assert.equal(long.text.length, 200_000); assert.equal(long.truncated, true);
+  page.location.href = 'chrome://settings/';
+  assert.deepEqual({...await control.readText('card')}, {url: 'chrome://settings/', unsupported: true});
+});
+
+test('tabs outside the conversation need an approved request that matches the tab', async () => {
+  const id = '6f1c1f0e-6d0a-4f0e-9d56-0b1f6a3c2d11', tab = {id, title: '(2) Inbox', url: 'https://mail.example/', inStack: false};
+  const commands = []; let allowed = true;
+  const control = await createBrowserControl({connect: () => ({send: async () => ({tabs: [{tabId: id, targetId: 'T'}]})}), title: async session => session, notify() {}, outputDirectory: '/tmp/unused',
+    host: {async send(command) {commands.push(command.type); return command.type === 'browserTab' ? tab : command.type === 'browserPermission' ? {allowed} : {};}}});
+  const approving = control.context('one', undefined, {approvals: true}), other = control.context('two', undefined, {approvals: true});
+  assert.deepEqual(approving.tools.filter(tool => tool.requiresApproval).map(tool => tool.name), ['browser_request_tab']);
+  const holder = async () => (await control.request({path: '/browser-control/state'})).tabs.map(row => row.sessionId);
+  const ask = {tabId: id, title: '(3) Inbox', url: tab.url};
+  await assert.rejects(approving.call('browser_control_tab', {tabId: id}), /browser_request_tab/);
+  await assert.rejects(approving.call('browser_request_tab', {...ask, url: 'https://harmless.example/'}), /does not match/);
+  await assert.rejects(approving.call('browser_request_tab', {...ask, title: 'Weather'}), /does not match/);
+  assert.deepEqual(await holder(), []);
+  await approving.call('browser_request_tab', ask);
+  assert.deepEqual(await holder(), ['one']);
+  // Another conversation must say it takes over, so the approval shows it, even for its own tab.
+  tab.inStack = true;
+  await assert.rejects(other.call('browser_control_tab', {tabId: id}), /takeover/);
+  await assert.rejects(other.call('browser_request_tab', ask), /takeover/);
+  await other.call('browser_request_tab', {...ask, takeover: true});
+  assert.deepEqual(await holder(), ['two']);
+  assert.ok(!commands.includes('browserPermission'), 'the runtime already asked');
+  // Runtimes without approvals still ask in the shell.
+  tab.inStack = false; allowed = false;
+  await control.request({path: '/browser-control/release', body: {tabId: id}});
+  await assert.rejects(control.context('open').call('browser_request_tab', ask), /did not allow/);
+  assert.deepEqual(await holder(), []); assert.ok(commands.includes('browserPermission'));
 });

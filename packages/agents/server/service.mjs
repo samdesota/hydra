@@ -48,7 +48,7 @@ export async function agentsFallback(folder) {
 }
 const sessionInput = promptInput.extend({sessionId: z.uuid(), provider: z.enum(['codex', 'anthropic', 'open']),
   approvalsReviewer: z.enum(['user', 'auto_review']).default('user'), model: z.string().trim().max(200), effort: effort.default(''), connectionIds: z.array(z.uuid()).max(16).default([]), folders: z.array(z.string().min(1).max(4096)).max(16), whiteboard: z.object({boardId: z.uuid(), cardId: z.uuid()}).strict().optional()});
-export async function createService(store, adapters, readBoard = async () => undefined, mutateCard, boardFiles, connectors, localIntegrations = [], titles) {
+export async function createService(store, adapters, readBoard = async () => undefined, mutateCard, boardFiles, connectors, localIntegrations = [], titles, readPage) {
   const integrationRegistry = createIntegrationRegistry([...(connectors ? [connectors] : []), ...localIntegrations]);
   const notifications = new EventEmitter(); notifications.setMaxListeners(0);
   const running = new Map();
@@ -124,10 +124,10 @@ export async function createService(store, adapters, readBoard = async () => und
         if ((await store.get(sessionBoards, targetId))?.boardId !== binding.boardId) return undefined;
         const target = await store.get(sessions, targetId);
         return target && {title: target.title, turns: await store.sessionTurns(targetId)};
-      }) : undefined;
+      }, readPage) : undefined;
       if (whiteboard) whiteboard.guidance += '\nWritable session workspace (also authorized for local imports): ' + JSON.stringify(await realpath(workspace));
       if (whiteboard && session.provider === 'anthropic') {bridge = await openWhiteboardMcp(whiteboard); whiteboard.mcp = bridge.config;}
-      const contexts = integrationRegistry.all().map(integration => integration.context?.(session.id, abort.signal, {folders: [...new Set([...folders, cwd])], binding, workspace})).filter(Boolean);
+      const contexts = integrationRegistry.all().map(integration => integration.context?.(session.id, abort.signal, {folders: [...new Set([...folders, cwd])], binding, workspace, approvals: !!adapters[session.provider]?.capabilities?.approvals})).filter(Boolean);
       const toolsets = await sessionToolsets(contexts, {signal: abort.signal, checkpoint: value => store.checkpoint(session.id + '-toolsets', value)});
       // Default profile workspaces are not projects. Only explicitly placed
       // workspace instructions apply, even when a dev profile is under a repo.

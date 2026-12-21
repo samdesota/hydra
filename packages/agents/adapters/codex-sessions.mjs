@@ -34,7 +34,7 @@ export function codexSessions(connect, {idleMs = IDLE_MS, maxIdle = MAX_IDLE} = 
             let integrationMcp = integrations.mcp;
             if (!integrationMcp) {entry.connectorBridge = await openWhiteboardMcp(integrations); integrationMcp = entry.connectorBridge.config;}
             for (const [name, value] of Object.entries({...integrationMcp, enabled: true, required: true, enabled_tools: integrations.tools.map(tool => tool.name)})) config[`mcp_servers.hydra_integrations.${name}`] = value;
-            for (const tool of integrations.tools) config[`mcp_servers.hydra_integrations.tools.${tool.name}.approval_mode`] = 'approve';
+            for (const tool of integrations.tools) config[`mcp_servers.hydra_integrations.tools.${tool.name}.approval_mode`] = tool.requiresApproval ? 'prompt' : 'approve';
           }
           const lifetime = new AbortController();
           entry.client = await connect({signal: lifetime.signal, config});

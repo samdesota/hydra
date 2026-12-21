@@ -38,7 +38,7 @@ await writeFile(executable, `#!${process.execPath}
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {readFileSync, existsSync} from 'node:fs';
-import {writeFile, appendFile} from 'node:fs/promises';
+import {writeFile, appendFile, readFile} from 'node:fs/promises';
 if (process.argv.includes('app-server')) {
   const {fixtureServer} = await import(${JSON.stringify(path.join(repoRoot, 'packages/agents/tests/codex-fixture-server.mjs'))});
   await fixtureServer(); process.exit(0);
@@ -73,6 +73,15 @@ if (stage === '') {
   finish('Loading app tools.');
 } else {
   const steps = {prompt};
+  // The provider runtime asks before a gated tool reaches Hydra; emulate that here.
+  const requestTab = async args => {
+    const file = ${JSON.stringify(resultFile)} + '.' + args.tabId + '.decision';
+    emit({approval: {id: 'request-' + args.tabId, server: 'hydra_integrations', tool: 'browser_request_tab', args, file}});
+    while (!existsSync(file)) await new Promise(resolve => setTimeout(resolve, 50));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    return await readFile(file, 'utf8') === 'accept' ? call('browser_request_tab', args) : {declined: true};
+  };
+
   const ref = (text, label) => text.split('\\n').find(line => line.includes(label))?.match(/\\[ref=([^\\]]+)\\]/)?.[1];
   const layout = JSON.parse((await call('read_tab_layout')).text);
   const app = layout.panes.flatMap(p => p.tabs).find(t => t.url.startsWith('hydra-app://'));
@@ -92,7 +101,7 @@ if (stage === '') {
   const tabs = JSON.parse((await call('browser_list_tabs')).text).tabs;
   steps.tabs = tabs;
   const hidden = tabs.find(t => t.kind === 'app' && t.id !== app.id);
-  steps.hiddenControl = await call('browser_control_tab', {tabId: hidden.id});
+  steps.hiddenControl = await requestTab({tabId: hidden.id, title: hidden.title, url: hidden.url});
   steps.hiddenSnapshot = (await call('browser_snapshot', {tabId: hidden.id})).text;
   steps.hiddenScreenshot = await call('browser_take_screenshot', {tabId: hidden.id, type: 'png'});
   await writeFile(${JSON.stringify(resultFile)}, JSON.stringify(steps));
@@ -125,6 +134,16 @@ async function click(expression) {
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point}, shell);
   for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, ...point}, shell);
 }
+// The approval card lives in the conversation's own page, not the shell.
+async function approvalCard() {
+  const target = await until('conversation page', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url.startsWith(`chrome://hydra-agent/${sessionId}`)));
+  const page = await cdp.attach(target.targetId);
+  await cdp.send('Page.reload', {}, page); // It opened before this harness created the session.
+  await until('approval in the conversation', () => cdp.evaluate(page, "!!document.querySelector('.approval-group [data-action=approve]:not(:disabled)')"), 60000);
+  assert.equal(await evaluate(`!!${root}.querySelector('dialog.ds-dialog[open] .agent-permission')`), false, 'no separate dialog');
+  return {text: await cdp.evaluate(page, "document.querySelector('.approval-group').innerText"),
+    decide: action => cdp.evaluate(page, `document.querySelector('.approval-group [data-action=${action}]').click()`)};
+}
 try {
   const portFile = await until('debugging port', () => {if (launchError) throw launchError; return readFile(path.join(profile, 'DevToolsActivePort'), 'utf8');}, 30000);
   const [port, endpoint] = portFile.trim().split('\n');
@@ -141,17 +160,17 @@ try {
   const tab = await evaluate(`hydra.workspaces.createTab('chrome://hydra-agent/${sessionId}', 'Agent session')`);
   await evaluate(`hydra.workspaces.openInPane(${JSON.stringify(appLink)}, 'Notebook', ${JSON.stringify(tab.id)}, 'right')`);
   await evaluate(`(async () => {const state = hydra.database.snapshot(); await hydra.database.client.dispatch('putTabs', [{id: crypto.randomUUID(), workspaceId: state.tabs[0].workspaceId, url: ${JSON.stringify(appLink + '/files')}, title: 'Notebook files', parentTabId: null, temporary: 0, position: state.tabs.map(row => row.position).sort().at(-1) + 'z'}]);})()`);
-  await until('app beside the conversation', () => evaluate(`!!${root}.querySelector('.app-host .app-toolbar')`), 30000);
+  await until('app beside the conversation', () => evaluate(`!!${root}.querySelector('.app-host .app-view iframe')`), 30000);
   const created = await agent('/sessions', {id: turnId, sessionId, provider: 'codex', model: 'fixture', folders: [], prompt: 'Add a note in the notebook app, then check it was saved'});
   assert.ok(!created.error, created.error);
 
   await until('agent is operating the app tab', async () => (await controlled()).some(row => row.acting), 90000);
-  await until('app toolbar shows control', () => evaluate(`!!${root}.querySelector('.app-toolbar .agent-control-pill')`), 30000);
+  await until('app toolbar shows control', () => evaluate(`!!${root}.querySelector('.app-agent-control .agent-control-pill')`), 30000);
   await screenshot('agent-acting-in-app');
-  await until('permission prompt for the unopened app tab', () => evaluate(`!!${root}.querySelector('dialog.ds-dialog[open] .agent-permission')`), 60000);
-  assert.match(await evaluate(`${root}.querySelector('dialog.ds-dialog[open]').innerText`), /Notebook files/);
-  await screenshot('app-permission-prompt');
-  await click(`[...${root}.querySelectorAll('dialog.ds-dialog[open] button')].find(b => b.textContent.trim() === 'Allow')`);
+  const approval = await approvalCard();
+  assert.match(approval.text, /Notebook files/);
+  await screenshot('app-tab-approval');
+  await approval.decide('approve');
   await until('turn finished', async () => (await agent(`/sessions/${sessionId}`)).result.turns.at(-1)?.status === 'completed', 60000);
 
   const result = JSON.parse(await readFile(resultFile, 'utf8'));
@@ -189,9 +208,9 @@ try {
   // Stop in the app toolbar returns control to the user.
   await until('idle', async () => !(await controlled()).some(row => row.acting));
   await screenshot('app-controlled-idle');
-  await click(`${root}.querySelector('.app-toolbar .agent-control-stop')`);
+  await click(`${root}.querySelector('.app-agent-control .agent-control-stop')`);
   await until('stop released the app tab', async () => (await controlled()).length === 1);
-  await until('toolbar cleared', () => evaluate(`!${root}.querySelector('.app-toolbar .agent-control-pill')`));
+  await until('toolbar cleared', () => evaluate(`!${root}.querySelector('.app-agent-control .agent-control-pill')`));
   await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({status: 'passed', checks: ['app tab controlled from the conversation stack',
     'snapshot refs, in-app navigate, type and click save a note', 'visible app tab screenshot', 'frontend console', 'apps_eval reads the saved note and calls a server function',
     'unopened app tab starts off screen after permission', 'off-screen screenshot from the hidden renderer', 'app toolbar control pill and Stop', 'legacy package upgraded to the current bootstrap on launch']}, null, 2));

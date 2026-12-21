@@ -38,7 +38,8 @@ export function createIntegrationRegistry<T extends {manifest: IntegrationManife
   }};
 }
 export type ToolContext = {
-  tools: {name: string; description: string; inputSchema: object}[];
+  /** `requiresApproval` tools are not pre-approved: each call follows the conversation's approval mode. */
+  tools: {name: string; description: string; inputSchema: object; requiresApproval?: boolean}[];
   call: (name: string, input: unknown) => Promise<unknown>;
 };
 // Preserve connector discovery handles and turn-scoped authorization. Local

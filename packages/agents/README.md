@@ -311,9 +311,14 @@ listed or approved; Approve all does not authorize future requests.
 
 Agents can operate the user's web tabs through the `browser` toolset
 (`server/browser-control.mjs`). `browser_control_tab({tabId})` grants control:
-tabs in the conversation's own stack (IDs from `read_tab_layout`) are granted
-immediately; any other tab (from `browser_list_tabs`) shows a permission prompt in
-the shell and the call waits for the answer. The page tools are
+tabs in the conversation's own stack (IDs from `read_tab_layout`) and browser cards
+on the conversation's own whiteboard (the card ID is the tab ID) are granted
+immediately. Any other tab, or one another conversation controls, needs
+`browser_request_tab({tabId, title, url, takeover?})`. That tool is marked
+`requiresApproval`, so unlike other Hydra tools it is not pre-approved: Codex and
+Claude ask in the conversation, or send it to their reviewer under Automatic review.
+Hydra then refuses the call unless the title and URL that were approved match the
+tab. Open models have no approvals, so for them the shell shows a dialog. The page tools are
 [Playwright MCP](https://github.com/microsoft/playwright-mcp)'s
 (`browser_snapshot`, `browser_click`, `browser_type`, `browser_fill_form`,
 `browser_navigate`, `browser_take_screenshot`, …), each with a required `tabId`.
@@ -337,7 +342,13 @@ The shell (`browser/ui/agent-browser.ts`) answers the worker's `browserTabs`,
 tab-layout queue, and reads `/browser-control/state` when the worker emits
 `{browserControl: true}`. Controlled tabs show a badge in the sidebar and a pill in
 their toolbar (pulsing while an agent acts) whose **Stop** posts
-`/browser-control/release`.
+`/browser-control/release`. Controlled browser cards show the pill in the card's toolbar.
+
+Reading a browser card's text needs no control: `read_whiteboard_browser_page` evaluates
+one read-only script in the live page (`readText`), without Playwright. It reads only
+browser cards on the conversation's own board, and only `http(s)` pages that are loaded.
+`npm run test:whiteboard-agent-pages --workspace=@hydra/browser` covers reading,
+controlling and stopping a card end to end.
 
 App tabs (`hydra-app://…`) are not browser pages: each app runs in a sandboxed
 frame inside the shell, so Playwright cannot reach it. `browser_control_tab` grants
@@ -361,7 +372,8 @@ After upgrading `@playwright/mcp`, regenerate it with
 `node packages/agents/tools/browser-tools.mjs` (a test fails while it is stale).
 
 `node --test tests/browser-control.test.mjs` covers the relay's scoping against a
-fake Chromium. `npm run test:agent-browser --workspace=@hydra/browser` runs a
+fake Chromium. `node tests/tab-approval-live.mjs codex|claude ask|auto [--deny]` checks
+the approval gate against the installed, authenticated runtime (it uses model credits). `npm run test:agent-browser --workspace=@hydra/browser` runs a
 fixture agent end to end in headless Hydra; it needs a native build that includes
 `agent_devtools.h`.
 

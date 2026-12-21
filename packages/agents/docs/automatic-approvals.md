@@ -25,6 +25,13 @@ approval. Classifier denials (`permission_denied` messages) appear in the
 conversation as notes. Auto mode depends on the model and account; where it is
 unavailable, Claude Code's own behavior applies.
 
+## Hydra tools
+
+Hydra pre-approves its integration tools, so they never reach the reviewer, except
+tools marked `requiresApproval` (`browser_request_tab`, which asks for a tab outside
+the conversation). Codex runs those with `approval_mode: 'prompt'`; for Claude they are
+left out of `allowedTools`. Both then follow the conversation's approval mode.
+
 ## Decisions
 
 The native reviewer sees the exact action and retained conversation context.

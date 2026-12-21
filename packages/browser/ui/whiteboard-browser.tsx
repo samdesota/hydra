@@ -4,7 +4,7 @@ import {sendWithPromise, addWebUiListener, removeWebUiListener} from 'chrome://r
 import {AddressBar} from './address-bar';
 import {BrowserControls} from './browser-controls';
 import type {AddressSearch} from './address-results';
-import {createSignal, onCleanup, onMount, Show, useContext} from 'solid-js';
+import {createSignal, onCleanup, onMount, Show, useContext, type JSX} from 'solid-js';
 import type {BrowserRenderer} from '../../whiteboard/src/editor';
 import {type NavigationApi} from './navigation';
 import {TabElsewhere} from './tab-elsewhere';
@@ -32,6 +32,8 @@ export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
   onTitle?: (title: string) => void;
   /** Hydra's own pages (agent conversations) show no navigation controls. */
   bare?: boolean;
+  /** Shown in the toolbar when an agent controls this page. */
+  control?: JSX.Element;
 }) {
   let host!: HTMLDivElement;
   // A card keeps its identity; read it once, since the card is gone by cleanup when it was removed.
@@ -145,6 +147,7 @@ export function WhiteboardBrowser(props: Parameters<BrowserRenderer>[0] & {
       <BrowserControls history={history()} disabled={!nativeId()} navigate={action => void navigate(action)}/>
       <AddressBar display="title-url" identity={nativeId()} url={page().url} title={page().title} label="Browser address" disabled={!nativeId()}
         search={props.search} navigate={url => props.api.navigate(nativeId(), url)}/>
+      {props.control}
     </nav></Show>
     <div ref={host} class="wb-browser-surface" tabindex="-1">
       <Show when={elsewhere()}><TabElsewhere compact bring={() => start(true)}/></Show>

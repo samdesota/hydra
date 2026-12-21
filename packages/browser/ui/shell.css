@@ -139,7 +139,7 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .tab-reorder-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .wb-browser { height: 100%; display: flex; flex-direction: column; position: relative; }
 .wb-browser-navigation { height: 38px; flex-shrink: 0; display: flex; align-items: center; gap: 2px; padding: 3px 60px 3px 12px; border-bottom: 1px solid var(--wb-border); }
-.wb .wb-browser-navigation button:not(.ds-icon-button) { padding: 2px 7px; font-size: 16px; }
+.wb .wb-browser-navigation button:not(.ds-icon-button, .agent-control-stop) { padding: 2px 7px; font-size: 16px; }
 .wb-browser-surface { flex: 1; min-height: 0; position: relative; overflow: hidden; background: white; }
 /* Agent conversation pages (chrome://hydra-agent) paint their own pane color. */
 .wb-browser-bare .wb-browser-surface { background: var(--ds-pane); }
@@ -489,6 +489,11 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .agent-control-pill { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 26px; margin: 0 8px 0 4px; padding: 0 3px 0 9px; border-radius: 999px; background: var(--ds-lilac); color: var(--ds-on-lilac); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .agent-control-pill.acting .agent-control-icon { animation: agent-control-pulse 1400ms ease-in-out infinite; }
 .agent-control-stop { height: 20px; padding: 0 9px; border: 0; border-radius: 999px; background: var(--ds-surface); color: var(--ds-text); font: inherit; font-weight: 500; cursor: pointer; }
+/* Browser cards are narrow: the pointer icon and Stop, explained by the tooltip. */
+.wb-browser-navigation .agent-control-pill { margin: 0; padding-left: 7px; }
+.wb-browser-navigation .agent-control-label { display: none; }
+.wb .wb-browser-navigation .agent-control-stop { height: 20px; padding: 0 9px; border: 0; border-radius: 999px; background: var(--ds-surface); color: var(--ds-text); font: inherit; font-weight: 500; }
+.wb .wb-browser-navigation .agent-control-stop:hover { background: var(--ds-surface-hover); }
 .agent-control-stop:hover { background: var(--ds-surface-hover); }
 .agent-control-stop:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: 1px; }
 .agent-permission-title { display: inline-flex; align-items: center; gap: 8px; }

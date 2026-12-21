@@ -29,7 +29,10 @@ export const controllableUrl = (url: string) => /^(https?:|about:blank$)/.test(u
 
 export interface PermissionRequest {agent: string; previous?: string; tab: {title: string; url: string}}
 
-/** One permission question at a time; later requests wait their turn. */
+/**
+ * Shell dialog for models whose runtime has no approvals (open models); Codex and
+ * Claude ask in the conversation. One question at a time; later requests wait.
+ */
 export function createPermissionQueue() {
   const [current, setCurrent] = createSignal<PermissionRequest & {answer: (allowed: boolean) => void}>();
   let tail = Promise.resolve();
@@ -53,6 +56,13 @@ export function shellToken() {
   return document.documentElement.dataset.hydraShell ||= crypto.randomUUID();
 }
 
+/** Whiteboard browser cards: each owns a live page whose tab ID is the card ID. */
+export interface BoardPages {
+  boards(): readonly {title: string; cards: readonly {id: string; kind: string; content: string; sessionId?: string}[]}[];
+  /** Loads the card's page if it is not running; the page need not be on screen. */
+  load(cardId: string, url: string): Promise<void>;
+}
+
 interface Controller {
   ensureVisibleTabs(ids: string[]): Promise<void>;
   openInPane(url: string, title: string, sourceId: string, placement?: PanePlacement, options?: {focus?: boolean}): Promise<SavedTab | undefined>;
@@ -61,7 +71,7 @@ interface Controller {
 const isAppTab = (url: string) => !!appIdFromUrl(url);
 
 export function agentBrowserCommands(controller: Controller, tabs: () => SavedTab[], workspaces: () => Workspace[], ask: (request: PermissionRequest) => Promise<boolean>, apps?: AppTabs,
-  floating: () => FloatingWindow[] = () => []) {
+  floating: () => FloatingWindow[] = () => [], pages?: BoardPages) {
   const conversation = (sessionId: string) => tabs().find(tab => agentIdFromUrl(tab.url) === sessionId);
   const stack = (sessionId: string) => {
     // A floating conversation pinned to a tab works beside that tab's stack.
@@ -72,6 +82,20 @@ export function agentBrowserCommands(controller: Controller, tabs: () => SavedTa
   const describe = (tab: SavedTab, members: Set<string>) => ({id: tab.id, title: tab.title, url: tab.url,
     workspace: workspaces().find(row => row.id === tab.workspaceId)?.name || '', inStack: members.has(tab.id),
     ...(isAppTab(tab.url) ? {kind: 'app', installationId: appIdFromUrl(tab.url)} : {})});
+  // Cards on the conversation's own board count as beside it, like its tab stack.
+  const describeCard = (board: ReturnType<BoardPages['boards']>[number], card: {id: string; content: string}, sessionId: string) => ({
+    id: card.id, title: URL.parse(card.content)?.hostname || card.content, url: card.content, whiteboard: board.title, kind: 'whiteboard-card',
+    inStack: board.cards.some(row => row.kind === 'conversation' && row.sessionId === sessionId)});
+  const findCard = (id: string) => {
+    for (const board of pages?.boards() || []) {
+      const card = board.cards.find(row => row.id === id && row.kind === 'browser');
+      if (card) return {board, card};
+    }
+  };
+  const describeId = (id: string, sessionId: string) => {
+    const found = findCard(id);
+    return found ? describeCard(found.board, found.card, sessionId) : describe(find(id), stack(sessionId));
+  };
   const find = (id: string) => {
     const tab = tabs().find(row => row.id === id);
     if (!tab) throw new Error('That tab no longer exists. Call browser_list_tabs for current tabs.');
@@ -80,14 +104,22 @@ export function agentBrowserCommands(controller: Controller, tabs: () => SavedTa
   return async function run(command: BrowserCommand) {
     if (command.type === 'browserTabs') {
       const members = stack(command.sessionId);
-      return {tabs: tabs().filter(tab => controllableUrl(tab.url) || (apps && isAppTab(tab.url))).slice(0, 300).map(tab => describe(tab, members))};
+      const cards = (pages?.boards() || []).flatMap(board => board.cards.filter(card => card.kind === 'browser' && controllableUrl(card.content))
+        .map(card => describeCard(board, card, command.sessionId))).filter(card => card.inStack);
+      return {tabs: [...cards, ...tabs().filter(tab => controllableUrl(tab.url) || (apps && isAppTab(tab.url))).map(tab => describe(tab, members))].slice(0, 300)};
     }
-    if (command.type === 'browserTab') return describe(find(command.tabId), stack(command.sessionId));
+    if (command.type === 'browserTab') return describeId(command.tabId, command.sessionId);
     if (command.type === 'browserPermission') {
-      const tab = find(command.tabId);
+      const tab = describeId(command.tabId, command.sessionId);
       return {allowed: await ask({agent: command.agent, previous: command.previous, tab: {title: tab.title || 'Untitled tab', url: tab.url}})};
     }
     if (command.type === 'browserLoad') {
+      const card = findCard(command.tabId)?.card;
+      if (card) {
+        if (!controllableUrl(card.content)) throw new Error('Only web pages and app tabs can be controlled.');
+        await pages!.load(card.id, card.content);
+        return {};
+      }
       const url = find(command.tabId).url;
       if (apps && isAppTab(url)) {await apps.control(command.tabId); return {};}
       if (!controllableUrl(url)) throw new Error('Only web pages and app tabs can be controlled.');

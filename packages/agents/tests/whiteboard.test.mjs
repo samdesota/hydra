@@ -58,7 +58,7 @@ test('stdio MCP exposes scoped text and image tools and loses access after turn 
   t.after(() => {child.kill(); lines.close();});
   try {
     assert.ok((await request('initialize', {protocolVersion: '2024-11-05'})).result.capabilities.tools);
-    assert.equal((await request('tools/list')).result.tools.length, 13);
+    assert.equal((await request('tools/list')).result.tools.length, 14);
     const result = await request('tools/call', {name: 'read_whiteboard_card', arguments: {id: f.note.id}});
     assert.equal(parse(result.result).content, 'Launch on Friday');
     assert.equal((await request('tools/call', {name: 'view_whiteboard_image', arguments: {id: f.image.id}})).result.content[1].type, 'image');
@@ -119,7 +119,7 @@ test('all adapters supply board context and mutation tools with no filesystem fo
   assert.equal((await claude.options.canUseTool('mcp__hydra_whiteboard__unknown_tool', {})).behavior, 'deny');
   let count = 0;
   await Array.fromAsync(openAdapter('http://fixture', async (_url, options) => {
-    const body = JSON.parse(options.body); assert.equal(body.tools.length, 13);
+    const body = JSON.parse(options.body); assert.equal(body.tools.length, 14);
     if (++count === 1) {assert.match(body.messages.at(-1).content, /Launch ideas/); return new Response(JSON.stringify({message: {tool_calls: [{function: {name: 'view_whiteboard_image', arguments: {id: f.image.id}}}]}, done: true}) + '\n');}
     if (count === 2) {
       assert.deepEqual(body.messages.at(-1).images, ['iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=']);
@@ -226,4 +226,30 @@ test('agents read transcripts of other conversations on the same board only', as
     async id => id === other.sessionId ? {title: 'Brain harmonics', turns: await store.sessionTurns(id)} : undefined);
   const rest = parse(await context.call('read_whiteboard_conversation', {id: other.id, offset: 12000}));
   assert.equal(rest.nextOffset, null); assert.ok(rest.content.length > 0);
+});
+
+test('agents read the live page text of browser cards on their board', async () => {
+  const f = fixture(), card = {...f.note, id: randomUUID(), kind: 'browser', content: 'https://example.com/paper', width: 640, height: 480};
+  f.board.cards.push(card);
+  let page = {url: 'https://example.com/paper#abstract', title: 'Paper', text: 'Abstract ' + 'x'.repeat(13000), truncated: false};
+  const asked = [];
+  const context = await whiteboardContext(f.read, f.binding, f.sessionId, undefined, undefined, undefined, async id => {asked.push(id); return page;});
+  const read = async args => parse(await context.call('read_whiteboard_browser_page', args));
+  const first = await read({id: card.id});
+  assert.match(first.content, /^Abstract/);
+  assert.deepEqual([first.url, first.title, first.loaded, first.nextOffset], [page.url, 'Paper', true, 12000]);
+  const rest = await read({id: card.id, offset: 12000});
+  assert.equal(first.content + rest.content, page.text); assert.equal(rest.nextOffset, null);
+  assert.match(parse(await context.call('read_whiteboard_card', {id: card.id})).note, /read_whiteboard_browser_page/);
+  page = {url: card.content, title: '', text: '', truncated: false};
+  assert.match((await read({id: card.id})).note, /no readable text/);
+  page = undefined;
+  const unloaded = await read({id: card.id});
+  assert.equal(unloaded.loaded, false); assert.equal(unloaded.url, card.content); assert.match(unloaded.note, /not loaded/);
+  page = {url: 'chrome://settings/', unsupported: true};
+  await assert.rejects(read({id: card.id}), /Only web pages/);
+  const count = asked.length;
+  await assert.rejects(read({id: f.note.id}), /not a browser pane/);
+  await assert.rejects(read({id: randomUUID()}), /not found/);
+  assert.equal(asked.length, count, 'pages outside this board are never read');
 });

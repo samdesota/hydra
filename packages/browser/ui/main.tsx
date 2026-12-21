@@ -238,7 +238,14 @@ async function start() {
     const floatingRows = () => repository.snapshot().floatingWindows;
     const layoutCommands = agentLayoutCommands(controller, () => repository.snapshot().tabs, floatingRows);
     const browserCommands = agentBrowserCommands(controller, () => repository.snapshot().tabs, () => repository.snapshot().workspaces, browserPermissions.ask,
-      {control: tabId => appTabs ? appTabs.control(tabId) : appTabsUnavailable(), navigate: (tabId, route) => appTabs ? appTabs.navigate(tabId, route) : appTabsUnavailable()}, floatingRows);
+      {control: tabId => appTabs ? appTabs.control(tabId) : appTabsUnavailable(), navigate: (tabId, route) => appTabs ? appTabs.navigate(tabId, route) : appTabsUnavailable()}, floatingRows, {
+        boards: whiteboards.snapshot,
+        // A page that is already live (here, parked, or in another window) stays as it is.
+        async load(cardId, url) {
+          const native = await sendWithPromise('hydraNativeTabs') as NativeTab[];
+          if (!native.some(tab => tab.id === cardId)) await controller.ensureEmbeddedTab(cardId, url, {blockAutoplay: true});
+        },
+      });
     startAgentLayoutHost((path, body) => agentTransport.request(path, body), appEvents, command => isPageCommand(command) ? pageCommands(command) : isBrowserCommand(command) ? browserCommands(command) : layoutCommands(command));
   }
   // One shortcut table per window, mirrored into the native one (patch 0036).
@@ -530,8 +537,8 @@ async function start() {
       bookmarks: () => <BookmarksPage bookmarks={bookmarkRows.data() || []} folders={bookmarkFolderRows.data() || []} dispatch={repository.client.dispatch}
         open={(url, title) => controller.createTab(url, title || 'New tab', source())}/>,
       whiteboard: id => <div class="whiteboard-host"><WhiteboardEditor cardDrag={cardDrag} contributions={cardContributions} manageApp={manageApp} appIcon={url => <TabIcon url={url}/>} chooseApp={() => {setManageAppId(''); setAppsOpen(true);}} app={props => keptApp(appCardKey(props.cardId, props.url), {id: appIdFromUrl(props.url)!, get route() {return parseAppUrl(props.url)?.route;}, onName: props.onName,
-        onRoute: route => props.onNavigate(appUrl(appIdFromUrl(props.url)!, route)), openLink: url => act(() => controller.createTab(url, 'New tab', source()))})} checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={id} repository={whiteboards} linkPreview={agentWorker ? linkPreview : undefined} browser={props => <WhiteboardBrowser {...props} search={searchAddresses} api={api.tabs} changes={api.changes}
-        ensure={(id, url, claim) => controller.ensureEmbeddedTab(id, url, {blockAutoplay: !movedPages.has(id), claim})} presence={cardPresence} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} conversation={(card, boardId) => <WhiteboardBrowser bare card={() => ({id: card.id, content: agentTabUrl(card.sessionId!, {boardId, cardId: card.id})}) as never} active={() => true} onNavigate={() => {}}
+        onRoute: route => props.onNavigate(appUrl(appIdFromUrl(props.url)!, route)), openLink: url => act(() => controller.createTab(url, 'New tab', source()))})} checkSpelling={checkSpelling} integration={integrationViews.card} icon={props => <WhiteboardIconPicker value={props.value()} onChange={props.onChange}/>} openLink={url => act(() => controller.createTab(url, 'New tab', source()))} id={id} repository={whiteboards} linkPreview={agentWorker ? linkPreview : undefined} browser={props => {const cardId = props.card().id; return <WhiteboardBrowser {...props} control={browserControl.get(cardId) && <AgentControlPill control={browserControl.get(cardId)!} stop={() => act(() => browserControl.release(cardId))}/>} search={searchAddresses} api={api.tabs} changes={api.changes}
+        ensure={(id, url, claim) => controller.ensureEmbeddedTab(id, url, {blockAutoplay: !movedPages.has(id), claim})} presence={cardPresence} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>;}} conversation={(card, boardId) => <WhiteboardBrowser bare card={() => ({id: card.id, content: agentTabUrl(card.sessionId!, {boardId, cardId: card.id})}) as never} active={() => true} onNavigate={() => {}}
           onTitle={value => {const title = agentPageTitle(value, agentTabUrl(card.sessionId!)); if (title && whiteboards.get(boardId)?.cards.find(item => item.id === card.id)?.content !== title) void whiteboards.change({type: 'patchCard', id: boardId, cardId: card.id, patch: {content: title}}).catch(() => {});}}
           search={searchAddresses} api={api.tabs} changes={api.changes} ensure={(id, url, claim) => controller.ensureEmbeddedTab(id, url, {claim})} presence={cardPresence} snapshot={() => sendWithPromise('hydraNativeTabs') as Promise<NativeTab[]>}/>} previewSource={code => 'chrome-untrusted://hydra-whiteboard-preview/?' + encodeURIComponent(code)}
           openAsTab={(card, move) => act(() => openCardAsTab(card, id, source() || null, move))}/></div>,

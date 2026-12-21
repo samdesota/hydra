@@ -89,19 +89,20 @@ test('grants persist with session creation and can be removed through request bo
   assert.deepEqual(await request({path: `/sessions/${sessionId}/accounts`}), []);
   await assert.rejects(request({path: `/sessions/${randomUUID()}/accounts`, body: {connectionIds: [f.connectionId]}}), /not found/);
 });
-test('all model adapters expose generic integration tools without read approval', async () => {
-  const integrations = {tools: [{name: 'list_integrations', description: 'List accounts', inputSchema: {type: 'object'}}], mcp: {command: '/node', args: ['/bridge']}, call: async () => ({content: [{type: 'text', text: '[]'}]})};
+test('all model adapters expose generic integration tools without read approval, except gated ones', async () => {
+  const integrations = {tools: [{name: 'list_integrations', description: 'List accounts', inputSchema: {type: 'object'}}, {name: 'browser_request_tab', description: 'Ask', inputSchema: {type: 'object'}, requiresApproval: true}], mcp: {command: '/node', args: ['/bridge']}, call: async () => ({content: [{type: 'text', text: '[]'}]})};
   const input = {session: {model: 'fixture', folders: [], resumeId: ''}, prompt: 'Find accounts', cwd: '/tmp', signal: new AbortController().signal, integrations};
   let config, claude;
   await Array.fromAsync(codexAdapter(options => {config = options.config; return {request: async () => ({thread: {id: 't'}, turn: {id: 'u'}}), notify() {}, close() {}, async *messages() {yield {method: 'turn/completed', params: {turn: {id: 'u', status: 'completed'}}};}};}).run(input));
   assert.equal(config['mcp_servers.hydra_integrations.tools.list_integrations.approval_mode'], 'approve');
-  assert.deepEqual(config['mcp_servers.hydra_integrations.enabled_tools'], ['list_integrations']);
+  assert.deepEqual(config['mcp_servers.hydra_integrations.enabled_tools'], ['list_integrations', 'browser_request_tab']);
+  assert.equal(config['mcp_servers.hydra_integrations.tools.browser_request_tab.approval_mode'], 'prompt');
   await Array.fromAsync(anthropicAdapter(options => {claude = options; return (async function* () {yield {type: 'result', subtype: 'success', result: 'Done'};})();}).run(input));
   assert.equal((await claude.options.canUseTool('mcp__hydra_integrations__list_integrations', {})).behavior, 'allow');
   assert.equal((await claude.options.canUseTool('mcp__hydra_integrations__send', {})).behavior, 'deny');
   let count = 0;
   const events = await Array.fromAsync(openAdapter('http://fixture', async (_url, options) => {
-    const body = JSON.parse(options.body); assert.deepEqual(body.tools.map(t => t.function.name), ['list_integrations']);
+    const body = JSON.parse(options.body); assert.deepEqual(body.tools.map(t => t.function.name), ['list_integrations', 'browser_request_tab']);
     return new Response(JSON.stringify({message: ++count === 1 ? {tool_calls: [{function: {name: 'list_integrations', arguments: {}}}]} : {content: 'Done'}, done: true}) + '\n');
   }).run({...input, checkpoint: async value => value || []}));
   assert.equal(events.some(event => event.type === 'approval'), false); assert.equal(count, 2);

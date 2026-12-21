@@ -5,7 +5,7 @@ import {createInterface} from 'node:readline';
 export async function fixtureServer() {
   const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
   let awaiting, child, developer, threadId = 'fixture-thread', counter = 0;
-  const children = new Set(), batch = new Map();
+  const children = new Set(), batch = new Map(), scripted = new Map();
   let accepted = 0, denied = 0;
   function batchRequest(index) {
     const id = `batch-${index}`; batch.set(id, index);
@@ -16,6 +16,13 @@ export async function fixtureServer() {
   process.on('SIGTERM', () => {for (const child of children) child.kill(); process.exit(0);});
   for await (const line of createInterface({input: process.stdin})) {
     const request = JSON.parse(line);
+    // A scripted turn asked for approval ({approval}); hand it the decision in a file.
+    if (!request.method && scripted.has(request.id)) {
+      const file = scripted.get(request.id); scripted.delete(request.id);
+      emit({method: 'serverRequest/resolved', params: {threadId, requestId: request.id}});
+      await (await import('node:fs/promises')).writeFile(file, request.result.action);
+      continue;
+    }
     if (!request.method && batch.has(request.id)) {
       batch.delete(request.id); request.result.action === 'accept' ? accepted++ : denied++;
       emit({method: 'serverRequest/resolved', params: {threadId, requestId: request.id}});
@@ -103,6 +110,12 @@ export async function fixtureServer() {
       createInterface({input: child.stdout}).on('line', line => {
         const event = JSON.parse(line);
         if (event.method) {emit({method:event.method, params:{threadId,turnId,...event.params}}); return;}
+        if (event.approval) {
+          const {id, server, tool, args, file} = event.approval; scripted.set(id, file);
+          emit({id, method: 'mcpServer/elicitation/request', params: {threadId, turnId, serverName: server, mode: 'form', message: `Allow the ${server} MCP server to run tool "${tool}"?`,
+            requestedSchema: {type: 'object', properties: {}}, _meta: {codex_approval_kind: 'mcp_tool_call', tool_params: args}}});
+          return;
+        }
         if (event.item) {
           const item = {...event.item, type: {agent_message: 'agentMessage', command_execution: 'commandExecution', mcp_tool_call: 'mcpToolCall', file_change: 'fileChange'}[event.item.type] || event.item.type};
           if (item.type === 'reasoning') item.summary = [item.text];

@@ -266,7 +266,9 @@ shared store, and appear through normal frontend synchronization. Reads include 
 and retrieve current saved content. Large indexes/text are paginated; other
 conversation cards expose titles; agents can read another conversation's
 transcript on the same board (user messages and final answers, no tool activity)
-with `read_whiteboard_conversation`. Images require
+with `read_whiteboard_conversation`, and the visible text of a loaded browser card's page
+with `read_whiteboard_browser_page`. To see or operate that page, an agent controls it
+with the browser toolset, using the card ID as the tab ID. Images require
 a vision-capable model. No filesystem folder is required for board access.
 
 ## Data and publication boundary

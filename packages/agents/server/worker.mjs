@@ -77,7 +77,7 @@ const browserControl = await createBrowserControl({
 const connectors = await createConnectors(store);
 const epubLibrary = await openAgentEpubLibrary(path.join(directory, 'epubs'));
 const appTools = createAppTools({directory: path.join(directory, 'apps'), kitDirectory: fileURLToPath(new URL('./app-kit', import.meta.url)), apps, readBoard: boardStore.readBoard, mutateCard: boardStore.mutateCard, viewImage: imagePreview});
-service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard, boardStore, connectors, [epubLibrary, appTools, createTabLayout(layoutHost), browserControl], process.env.HYDRA_AGENT_TITLES === 'off' ? undefined : configuredTitles(modelSettings));
+service = await createService(store, adapters, boardStore.readBoard, boardStore.mutateCard, boardStore, connectors, [epubLibrary, appTools, createTabLayout(layoutHost), browserControl], process.env.HYDRA_AGENT_TITLES === 'off' ? undefined : configuredTitles(modelSettings), browserControl.readText);
 const request = createRequests(store, service, epubLibrary, modelSettings);
 // Whiteboard web link cards: page details, thumbnail and a brief AI description.
 const linkPreview = createLinkPreview({inspect: (tabId, viewport) => browserControl.inspectTab(tabId, tabScript, viewport), describe: configuredDescriptions(modelSettings)});

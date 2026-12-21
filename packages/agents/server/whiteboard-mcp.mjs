@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 // Deactivating revokes access until the next turn supplies a fresh context.
 export async function openWhiteboardMcp(context) {
   let active = context;
-  const tools = context.tools;
+  const tools = context.tools.map(({requiresApproval: _requiresApproval, ...tool}) => tool);
   const directory = await mkdtemp(path.join(tmpdir(), 'hydra-wb-'));
   const socketPath = path.join(directory, 'rpc'), token = randomUUID(), connections = new Set();
   const server = net.createServer(socket => {

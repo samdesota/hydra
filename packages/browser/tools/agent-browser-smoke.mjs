@@ -2,7 +2,7 @@
 // bridge, scoping relay, Playwright MCP and shell. Codex is a deterministic
 // fixture: it loads the browser toolset, controls a tab beside it by the ID
 // from read_tab_layout, fills a form, then asks for a tab outside its stack,
-// which the user allows in the shell. Requires a native build with the agent
+// which the user approves in the conversation. Requires a native build with the agent
 // DevTools socket (agent_devtools.h).
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -35,7 +35,7 @@ await writeFile(executable, `#!${process.execPath}
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {existsSync} from 'node:fs';
-import {writeFile, appendFile} from 'node:fs/promises';
+import {writeFile, appendFile, readFile} from 'node:fs/promises';
 if (process.argv.includes('app-server')) {
   const {fixtureServer} = await import(${JSON.stringify(path.join(repoRoot, 'packages/agents/tests/codex-fixture-server.mjs'))});
   await fixtureServer(); process.exit(0);
@@ -57,6 +57,15 @@ if (!existsSync(${JSON.stringify(stateFile)})) {
   finish('Loading browser tools.');
 } else {
   const steps = {prompt};
+  // The provider runtime asks before a gated tool reaches Hydra; emulate that here.
+  const requestTab = async args => {
+    const file = ${JSON.stringify(resultFile)} + '.' + args.tabId + '.decision';
+    emit({approval: {id: 'request-' + args.tabId, server: 'hydra_integrations', tool: 'browser_request_tab', args, file}});
+    while (!existsSync(file)) await new Promise(resolve => setTimeout(resolve, 50));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    return await readFile(file, 'utf8') === 'accept' ? call('browser_request_tab', args) : {declined: true};
+  };
+
   const layout = JSON.parse((await call('read_tab_layout')).text);
   const signup = layout.panes.flatMap(p => p.tabs).find(t => t.url === ${JSON.stringify(signupUrl)});
   steps.control = await call('browser_control_tab', {tabId: signup.id});
@@ -72,7 +81,8 @@ if (!existsSync(${JSON.stringify(stateFile)})) {
   steps.tabs = tabs;
   const notes = tabs.find(t => t.url === ${JSON.stringify(notesUrl)}), secret = tabs.find(t => t.url === ${JSON.stringify(privateUrl)});
   steps.uncontrolled = await call('browser_snapshot', {tabId: secret.id});
-  steps.notesControl = await call('browser_control_tab', {tabId: notes.id});
+  steps.notesDirect = await call('browser_control_tab', {tabId: notes.id});
+  steps.notesControl = await requestTab({tabId: notes.id, title: notes.title, url: notes.url});
   steps.notes = (await call('browser_snapshot', {tabId: notes.id})).text;
   await writeFile(${JSON.stringify(resultFile)}, JSON.stringify(steps));
   emit({type: 'item.completed', item: {id: 'tool', type: 'mcp_tool_call', server: 'hydra_integrations', tool: 'browser_click', arguments: {tabId: signup.id}, result: steps.click, status: 'completed'}});
@@ -105,6 +115,16 @@ async function click(expression) {
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point}, shell);
   for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, ...point}, shell);
 }
+// The approval card lives in the conversation's own page, not the shell.
+async function approvalCard() {
+  const target = await until('conversation page', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url.startsWith(`chrome://hydra-agent/${sessionId}`)));
+  const page = await cdp.attach(target.targetId);
+  await cdp.send('Page.reload', {}, page); // It opened before this harness created the session.
+  await until('approval in the conversation', () => cdp.evaluate(page, "!!document.querySelector('.approval-group [data-action=approve]:not(:disabled)')"), 60000);
+  assert.equal(await evaluate(`!!${root}.querySelector('dialog.ds-dialog[open] .agent-permission')`), false, 'no separate dialog');
+  return {text: await cdp.evaluate(page, "document.querySelector('.approval-group').innerText"),
+    decide: action => cdp.evaluate(page, `document.querySelector('.approval-group [data-action=${action}]').click()`)};
+}
 try {
   const portFile = await until('debugging port', () => {if (launchError) throw launchError; return readFile(path.join(profile, 'DevToolsActivePort'), 'utf8');}, 30000);
   const [port, endpoint] = portFile.trim().split('\n');
@@ -127,11 +147,10 @@ try {
   await until('agent is operating the signup tab', async () => (await controlled()).some(row => row.tabId === signup.id && row.acting), 60000);
   await until('toolbar shows control', () => evaluate(`!!${root}.querySelector('.navigation-bar.agent-controlled .agent-control-pill.acting')`));
   await screenshot('agent-acting-in-pane');
-  await until('permission prompt for a tab outside the stack', () => evaluate(`!!${root}.querySelector('dialog.ds-dialog[open] .agent-permission')`), 30000);
-  const prompt = await evaluate(`${root}.querySelector('dialog.ds-dialog[open]').innerText`);
-  assert.match(prompt, /Release notes/);
-  await screenshot('permission-prompt');
-  await click(`[...${root}.querySelectorAll('dialog.ds-dialog[open] button')].find(b => b.textContent.trim() === 'Allow')`);
+  const approval = await approvalCard();
+  assert.match(approval.text, /Let the agent control this tab\?[\s\S]*Release notes/); assert.ok(approval.text.includes(notesUrl));
+  await screenshot('tab-approval');
+  await approval.decide('approve');
   await until('turn finished', async () => (await agent(`/sessions/${sessionId}`)).result.turns.at(-1)?.status === 'completed', 30000);
 
   const result = JSON.parse(await readFile(resultFile, 'utf8'));
@@ -144,6 +163,7 @@ try {
   assert.doesNotMatch(result.snapshot, /### (Open tabs|Ran Playwright code)/);
   assert.ok(result.tabs.find(t => t.url === signupUrl).inStack && !result.tabs.find(t => t.url === notesUrl).inStack);
   assert.ok(result.uncontrolled.error && /do not control/.test(result.uncontrolled.text), 'tabs without a grant are refused');
+  assert.ok(result.notesDirect.error && /browser_request_tab/.test(result.notesDirect.text), 'tabs elsewhere cannot skip approval');
   assert.ok(!result.notesControl.error, result.notesControl.text);
   assert.match(result.notes, /offline mode/);
   const state = await controlled();

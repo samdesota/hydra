@@ -1,6 +1,7 @@
 import {claudeToolText} from './tool-text.mjs';
 import {imageBlocks} from './attachments.mjs';
 import {randomUUID} from 'node:crypto';
+import {tabRequestDisplay, tabRequestTool} from './tab-approval.mjs';
 
 // Claude asks before tools its permission mode does not allow. Show the request
 // as a Hydra approval; AskUserQuestion becomes a question the user answers.
@@ -15,7 +16,7 @@ export function claudeApproval(name, input, {title, description, decisionReason,
   const label = command || title || name;
   return {title: 'Approval required', details,
     display: {title: name === 'Bash' ? 'Run this command?' : title || `Allow ${name}?`, subtitle: description || decisionReason || 'Agent request', label},
-    preview: command || JSON.stringify(input || {}), bulk: {approve: {decision: 'Approve'}, deny: {decision: 'Deny'}},
+    preview: command || JSON.stringify(input || {}), ...(name === `mcp__hydra_integrations__${tabRequestTool}` ? tabRequestDisplay(input) : {}), bulk: {approve: {decision: 'Approve'}, deny: {decision: 'Deny'}},
     questions: [{id: 'decision', question: title || `Allow ${name}?`,
       options: [{label: 'Approve', description: 'Allow this request only.'}, {label: 'Deny', description: 'Do not allow this request.'}]}],
     response: (answers, value) => answers.decision === 'Approve' ? {behavior: 'allow', updatedInput: value} : {behavior: 'deny', message: 'The user declined this action.'}};
@@ -51,7 +52,9 @@ export function anthropicAdapter(query, fork = async (...args) => (await import(
           ...images.map(image => ({type: 'image', source: {type: 'base64', media_type: image.mimeType, data: image.data}}))]}};
         await inputClosed;
       })();
-      const hydraTools = [...(whiteboard?.tools.map(tool => `mcp__hydra_whiteboard__${tool.name}`) || []), ...(integrations?.tools.map(tool => `mcp__hydra_integrations__${tool.name}`) || [])];
+      const hydraTools = [...(whiteboard?.tools.map(tool => `mcp__hydra_whiteboard__${tool.name}`) || []), ...(integrations?.tools.filter(tool => !tool.requiresApproval).map(tool => `mcp__hydra_integrations__${tool.name}`) || [])];
+      // These follow the conversation's approval mode, like Claude's own tools.
+      const gatedTools = (integrations?.tools || []).filter(tool => tool.requiresApproval).map(tool => `mcp__hydra_integrations__${tool.name}`);
       const stream = query({prompt: input, options: {cwd, additionalDirectories: [...session.folders.slice(1), ...readableFolders],
         model: session.model || undefined, resume: session.resumeId || undefined, ...(session.effort ? {effort: session.effort} : {}),
         abortController, includePartialMessages: true,
@@ -70,7 +73,7 @@ export function anthropicAdapter(query, fork = async (...args) => (await import(
         permissionMode: session.approvalsReviewer === 'auto_review' ? 'auto' : 'acceptEdits',
         canUseTool: async (name, value, options) => {
           if (hydraTools.includes(name)) return {behavior: 'allow', updatedInput: value};
-          if (name.startsWith('mcp__hydra_')) return {behavior: 'deny', message: 'This Hydra tool is not available in this conversation.'};
+          if (name.startsWith('mcp__hydra_') && !gatedTools.includes(name)) return {behavior: 'deny', message: 'This Hydra tool is not available in this conversation.'};
           if (closed) return {behavior: 'deny', message: 'This turn has ended.'};
           const approval = claudeApproval(name, value, options);
           const id = `approval-${options.toolUseID || randomUUID()}`;

@@ -174,3 +174,17 @@ test('custom loop executes a model tool request before the final answer', async 
   assert.equal(output.at(-1).text, 'Saved.');
   assert.equal(await readFile(root + '/hello.txt', 'utf8'), 'Hello');
 });
+
+test('Claude asks for tools that require approval, showing the tab', async () => {
+  const integrations = {mcp: {command: '/node', args: []}, tools: [{name: 'browser_control_tab'}, {name: 'browser_request_tab', requiresApproval: true}]}, name = 'mcp__hydra_integrations__browser_request_tab';
+  const input = {tabId: 'x', title: 'Inbox', url: 'https://mail.example/', takeover: true}; let options, decision;
+  const adapter = anthropicAdapter(value => (async function* () {
+    options = value.options; decision = await options.canUseTool(name, input, {signal: new AbortController().signal, toolUseID: 't'});
+    yield {type: 'result', subtype: 'success', result: 'Done'};
+  })());
+  let payload;
+  for await (const event of adapter.run({...context(), integrations})) if (event.type === 'approval') {payload = event.payload; await event.respond({decision: 'Approve'});}
+  assert.deepEqual(options.allowedTools, ['mcp__hydra_integrations__browser_control_tab']);
+  assert.match(payload.preview, /Inbox\nhttps:\/\/mail.example\/\nTakes control away/);
+  assert.deepEqual(decision, {behavior: 'allow', updatedInput: input});
+});

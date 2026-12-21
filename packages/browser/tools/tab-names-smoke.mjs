@@ -144,7 +144,7 @@ try {
   const fixture = path.join(artifacts, 'app');
   await cp(path.join(repoRoot, 'packages/app-kit/starter'), fixture, {recursive:true});
   const {output:bundle} = await buildApp(fixture);
-  const app = await evaluate(`hydra.apps.request({type:'install',directory:${JSON.stringify(bundle)}})`);
+  const app = await evaluate(`hydra.apps.request({type:'install', consent: true,directory:${JSON.stringify(bundle)}})`);
   const appTab = await evaluate(`hydra.workspaces.createTab(${JSON.stringify('hydra-app://' + app.id)}, 'App')`);
   await rename(label(appTab.id), 'Research notebook');
   await until('underlying app renamed', () => evaluate(`hydra.apps.request({type:'list'}).then(apps=>apps.find(a=>a.id===${JSON.stringify(app.id)})?.manifest.name==='Research notebook')`));

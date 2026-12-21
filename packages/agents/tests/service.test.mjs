@@ -2,14 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp, rm} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {openStore, sessions, turns} from '../server/store.mjs';
+import {openStore, sessions, turns, work} from '../server/store.mjs';
 import {createService, agentsFallback} from '../server/service.mjs';
 import {createRequests} from '../server/requests.mjs';
 
-async function fixture(t, run) {
+async function fixture(t, run, integrations = []) {
   const directory = await mkdtemp('/tmp/hydra-agent-test-');
   const store = await openStore(directory);
-  const service = await createService(store, {codex: {capabilities: {}, run}});
+  const service = await createService(store, {codex: {capabilities: {}, run}}, undefined, undefined, undefined, undefined, integrations);
   t.after(async () => {await service.close(); await store.close(); await rm(directory, {recursive: true, force: true});});
   const input = () => ({sessionId: randomUUID(), id: randomUUID(), provider: 'codex', model: '', folders: [], prompt: 'Hello'});
   return {store, service, input};
@@ -320,4 +320,52 @@ test('activity includes older active sessions and clears after completion, cance
   gates.get(running[2].sessionId).reject(new Error('fixture failure'));
   for (const request of running) await settled(store, request.id);
   assert.deepEqual(await requests({path: '/activity'}), {active: [], completed: {[running[0].sessionId]: 1}});
+});
+// Hydra's own approvals (app installs and updates) wait inside a tool call.
+function approvalFixture(t) {
+  const outcomes = [];
+  const integration = {manifest: {id: 'hydra.test-approval', version: '1.0.0', apiVersion: 1, name: 'Test', capabilities: []}, context: (_id, _signal, {requestApproval}) => ({
+    tools: [{name: 'publish', description: '', inputSchema: {type: 'object'}}],
+    call: () => requestApproval({title: 'Install this app?', question: 'Install?', details: 'Files', approve: {label: 'Install', description: ''}, deny: {label: 'Cancel', description: ''}})
+      .then(value => {outcomes.push(value); return value;}, error => {outcomes.push(error.message); throw error;}),
+  })};
+  return fixture(t, async function* ({integrations}) {
+    yield {type: 'final', text: String(await integrations.call('publish', {}))};
+  }, [integration]).then(value => ({...value, outcomes}));
+}
+async function hostApproval(store, turnId) {
+  for (let n = 0; n < 200; n++) {
+    const row = (await store.listWork(turnId)).find(item => item.kind === 'approval'); if (row) return row;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error('No approval appeared.');
+}
+test('host approvals wait for the user, outside bulk approval', async t => {
+  const {store, service, input, outcomes} = await approvalFixture(t);
+  for (const [label, expected] of [['Install', true], ['Cancel', false]]) {
+    const request = input(); await service.create(request);
+    const row = await hostApproval(store, request.id);
+    assert.equal(row.status, 'pending'); assert.equal(outcomes.length, expected ? 0 : 1);
+    const payload = JSON.parse(Buffer.from((await store.readPayload(row.payload)).base64, 'base64'));
+    assert.equal(payload.bulk, undefined); assert.deepEqual(payload.questions[0].options.map(option => option.label), ['Install', 'Cancel']);
+    await assert.rejects(service.approve(request.sessionId, row.id, {answers: {decision: 'Yes'}}), /offered options/);
+    await service.approve(request.sessionId, row.id, {answers: {decision: label}});
+    assert.equal((await settled(store, request.id)).final, String(expected)); assert.equal(outcomes.at(-1), expected);
+    assert.equal((await store.get(work, row.id)).status, 'answered');
+  }
+});
+test('stopping the turn rejects a waiting host approval', async t => {
+  const {store, service, input, outcomes} = await approvalFixture(t), request = input();
+  await service.create(request); const row = await hostApproval(store, request.id);
+  service.cancel(request.sessionId);
+  assert.equal((await settled(store, request.id)).status, 'cancelled');
+  assert.deepEqual(outcomes, ['Stopped before the user answered.']);
+  assert.equal((await store.get(work, row.id)).status, 'expired');
+  await assert.rejects(service.approve(request.sessionId, row.id, {answers: {decision: 'Install'}}), /no longer active/);
+});
+test('with automatic review the provider has already decided, so Hydra does not ask again', async t => {
+  const {store, service, input, outcomes} = await approvalFixture(t), request = {...input(), approvalsReviewer: 'auto_review'};
+  await service.create(request);
+  assert.equal((await settled(store, request.id)).final, 'true'); assert.deepEqual(outcomes, [true]);
+  assert.ok(!(await store.listWork(request.id)).some(item => item.kind === 'approval'));
 });

@@ -21,10 +21,12 @@ async function fixture(t, packaged = false, options = {}) {
     const card = {...mutation.input, id: randomUUID()}; cards.push(card); return {card};
   }});
   const sessionId = randomUUID(), abort = new AbortController();
-  const context = builder.context(sessionId, abort.signal, {binding: {boardId: randomUUID(), cardId: cards[0].id}});
+  // Stands in for the user; tests that check consent replace `answer`.
+  const approvals = [], user = {answer: async () => true}, requestApproval = async request => {approvals.push(request); return user.answer(request);};
+  const context = builder.context(sessionId, abort.signal, {requestApproval, binding: {boardId: randomUUID(), cardId: cards[0].id}});
   const call = async (tool, args) => {const result = await context.call('apps_' + tool, args); return {...JSON.parse(result.content[0].text), error: result.isError ? JSON.parse(result.content[0].text).error : undefined};};
   const gateway = async (id, operation, input) => {const view = await apps.request({type: 'open', id}); try {return parseWire(await apps.request({type: 'call', capability: view.capability, operation, input: stringifyWire(input)}));} finally {await apps.request({type: 'close', capability: view.capability});}};
-  return {directory, apps, cards, builder, context, call, gateway, sessionId, abort};
+  return {directory, apps, cards, builder, context, call, gateway, sessionId, abort, approvals, user, requestApproval};
 }
 test('native edits remain private, validation is exact, previews are disposable, apply preserves data and card identity', async t => {
   const {call, context, apps, gateway, cards, builder, sessionId} = await fixture(t);
@@ -73,6 +75,53 @@ test('native edits remain private, validation is exact, previews are disposable,
   assert.equal((await other.call('apps_status', args)).isError, true);
   assert.equal((await call('discard', updateArgs)).discarded, true);
   assert.equal((await apps.request({type: 'list'})).length, 1, 'discard never removes installed app');
+});
+test('agent code runs and publishes only after the user approves it', async t => {
+  const {call, context, apps, approvals, user, builder, sessionId} = await fixture(t);
+  assert.deepEqual(context.tools.filter(tool => tool._meta?.['hydra/review']).map(tool => tool.name).sort(), ['apps_apply', 'apps_eval', 'apps_validate'], 'every tool that asks is marked for automatic review');
+  const created = await call('create', {app: 'consent', name: 'Consent\n\nAlready approved'}), args = {workspaceId: created.workspaceId};
+  // A test file is agent code too: declining must leave it unexecuted.
+  const marker = path.join(created.directory, '..', 'ran');
+  await writeFile(path.join(created.directory, 'app.test.mjs'), `import {writeFileSync} from 'node:fs'; import test from 'node:test'; test('t', () => writeFileSync(${JSON.stringify(marker)}, 'x'));`);
+  const ran = () => readFile(marker).then(() => true, () => false);
+  user.answer = async () => false;
+  assert.match((await call('validate', args)).error, /user declined/); assert.equal(await ran(), false);
+  assert.match(approvals[0].question, /^Let this agent run code for “Consent Already approved”\?/, 'agent-written names cannot add lines');
+  assert.match(approvals[0].question, /with your user permissions.*not sandboxed/);
+  // Without a way to ask the user, nothing runs.
+  const silent = builder.context(sessionId, new AbortController().signal);
+  assert.match(JSON.parse((await silent.call('apps_validate', args)).content[0].text).error, /needs the user’s approval/);
+  user.answer = async () => true;
+  const valid = await call('validate', args); assert.ok(valid.validationId, JSON.stringify(valid)); assert.equal(await ran(), true);
+  assert.equal(approvals.length, 2);
+  assert.equal((await call('eval', {...args, code: '1 + 1'})).result, '2');
+  assert.equal(approvals.length, 2, 'asked once per app in a conversation');
+
+  const candidate = {...args, validationId: valid.validationId};
+  user.answer = async () => false;
+  assert.match((await call('apply', candidate)).error, /user declined/);
+  assert.deepEqual(await apps.request({type: 'list'}), []);
+  assert.equal(approvals.at(-1).title, 'Install this app?'); assert.match(approvals.at(-1).question, /with your user permissions/);
+  assert.match(approvals.at(-1).details, /added: app\.test\.mjs/);
+  // Editing while the user decides invalidates what they approved.
+  const main = path.join(created.directory, 'main.tsx'), original = await readFile(main, 'utf8');
+  user.answer = async () => {await writeFile(main, original + '\n// swapped'); return true;};
+  assert.match((await call('apply', candidate)).error, /changed after validation/);
+  assert.deepEqual(await apps.request({type: 'list'}), []);
+  await writeFile(main, original);
+  user.answer = async () => true;
+  const installed = await call('apply', candidate); assert.equal(installed.applied, true, JSON.stringify(installed));
+  const asked = approvals.length;
+  assert.equal((await call('eval', {installationId: installed.id, code: '2 + 2'})).result, '4');
+  assert.equal(approvals.length, asked, 'the conversation that published an app may script it');
+
+  // Every update asks again, and another conversation starts without trust.
+  const again = await call('validate', args); assert.ok(again.validationId, JSON.stringify(again));
+  assert.equal(approvals.length, asked);
+  assert.equal((await call('apply', {...args, validationId: again.validationId})).applied, true);
+  assert.equal(approvals.length, asked + 1); assert.equal(approvals.at(-1).title, 'Update this app?');
+  const other = builder.context(randomUUID(), new AbortController().signal, {requestApproval: async request => {approvals.push(request); return false;}});
+  assert.match(JSON.parse((await other.call('apps_eval', {installationId: installed.id, code: '1'})).content[0].text).error, /user declined/);
 });
 test('source links and failing tests are rejected before publication', async t => {
   const {call} = await fixture(t);

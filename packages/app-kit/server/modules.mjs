@@ -17,7 +17,13 @@ export const registryIndexSchema = z.object({
 }).strict();
 const settingsSchema = z.object({repo: z.string().trim().min(1).max(4096), path: z.string().trim().max(1024)}).strict();
 const idInput = z.object({id: identifier}).strict();
-const autoUpdateInput = z.object({id: identifier, enabled: z.boolean()}).strict();
+// Module server code runs as the user: installing, updating and turning on
+// automatic updates each carry the user's explicit consent from the shell.
+const consentMessage = 'This runs module code with your user permissions. Approve it first.';
+const consent = z.literal(true, {error: consentMessage});
+const installInput = idInput.extend({consent}).strict();
+const autoUpdateInput = z.object({id: identifier, enabled: z.boolean(), consent: consent.optional()}).strict()
+  .refine(value => !value.enabled || value.consent, consentMessage);
 // Per-module choices that outlive installs, keyed by module id.
 const preferencesSchema = z.object({autoUpdate: z.record(identifier, z.boolean()).default({})}).strict();
 // How often installed modules are compared with the registry. Reading index.json
@@ -41,8 +47,8 @@ export function createModuleRegistry({directory, kitDirectory, apps, defaultRegi
   async function preferences() {
     return readFile(preferencesFile, 'utf8').then(text => preferencesSchema.parse(JSON.parse(text)), error => {if (error.code === 'ENOENT') return preferencesSchema.parse({}); throw error;});
   }
-  // Modules update automatically unless the user turned it off for that module.
-  const autoUpdateFor = (prefs, id) => prefs.autoUpdate[id] ?? true;
+  // Off unless the user approved automatic updates for that module.
+  const autoUpdateFor = (prefs, id) => prefs.autoUpdate[id] ?? false;
   async function writeJson(file, value) {
     await mkdir(path.dirname(file), {recursive: true});
     await writeFile(file + '.tmp', JSON.stringify(value)); await rename(file + '.tmp', file);
@@ -118,7 +124,7 @@ export function createModuleRegistry({directory, kitDirectory, apps, defaultRegi
       const built = await (build ?? defaultBuild)(frozen, signal);
       signal.throwIfAborted();
       const existing = await installedFor(id);
-      return await apps.request({type: 'install', directory: built.output, ...(existing ? {id: existing.id} : {})});
+      return await apps.request({type: 'install', consent: true, directory: built.output, ...(existing ? {id: existing.id} : {})});
     } finally {await rm(frozen, {recursive: true, force: true});}
   }
   async function remove(id) {
@@ -174,7 +180,8 @@ export function createModuleRegistry({directory, kitDirectory, apps, defaultRegi
   }
   return {
     catalog,
-    // Resolves when the job finishes (tests); requests return immediately.
+    // Resolves when the job finishes (tests); requests return immediately and
+    // check the user's consent.
     install: id => start('install', idInput.parse({id}).id),
     remove: id => start('remove', idInput.parse({id}).id),
     // Resolves when every update it started finishes (tests).
@@ -186,6 +193,9 @@ export function createModuleRegistry({directory, kitDirectory, apps, defaultRegi
         if (!path.isAbsolute(value.repo)) throw new Error('The registry repository must be an absolute path.');
         const repo = await stat(value.repo).catch(() => undefined);
         if (!repo?.isDirectory()) throw new Error('The registry repository folder does not exist.');
+        // Standing approval covers the registry it was given for, not a new source.
+        const previous = await settings();
+        if (previous?.repo !== value.repo || previous?.path !== value.path) await writeJson(preferencesFile, {...await preferences(), autoUpdate: {}});
         await writeJson(settingsFile, value);
         void checkForUpdates();
         return catalog();
@@ -198,8 +208,8 @@ export function createModuleRegistry({directory, kitDirectory, apps, defaultRegi
         return catalog();
       }
       if (route === '/modules/install' || route === '/modules/remove') {
-        const {id} = idInput.parse(body);
-        void start(route === '/modules/install' ? 'install' : 'remove', id);
+        const installing = route === '/modules/install', {id} = (installing ? installInput : idInput).parse(body);
+        void start(installing ? 'install' : 'remove', id);
         return catalog();
       }
       throw new Error('Unknown module request.');

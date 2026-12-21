@@ -78,8 +78,19 @@ test('modules install from a registry folder, update in place and uninstall with
   catalog = await registry.catalog();
   assert.deepEqual(catalog.modules[0].installed, {installationId: installed.installationId, version: '1.1.0'}, 'Updates keep the installation identity');
 
-  // Automatic updates are on by default: a new registry version installs in place.
+  // Automatic updates are off until the user approves them: a new version waits.
+  assert.equal(catalog.modules[0].autoUpdate, false);
+  await writeFile(path.join(source, 'app.json'), JSON.stringify({...manifest, version: '1.1.1'}));
+  await registry.checkForUpdates();
+  assert.equal((await registry.catalog()).modules[0].installed.version, '1.1.0');
+  await writeFile(path.join(source, 'app.json'), JSON.stringify({...manifest, version: '1.1.0'}));
+  await assert.rejects(registry.request('/modules/auto-update', {id: 'notes', enabled: true}), /user permissions/);
+  await assert.rejects(registry.request('/modules/install', {id: 'notes'}), /user permissions/);
+  assert.equal((await registry.catalog()).modules[0].job, undefined);
+  // Approved, a new registry version installs in place.
+  catalog = await registry.request('/modules/auto-update', {id: 'notes', enabled: true, consent: true});
   assert.equal(catalog.modules[0].autoUpdate, true);
+  await registry.checkForUpdates();
   await writeFile(path.join(source, 'app.json'), JSON.stringify({...manifest, version: '1.2.0'}));
   await registry.checkForUpdates();
   catalog = await registry.catalog();
@@ -101,7 +112,7 @@ test('modules install from a registry folder, update in place and uninstall with
   // retried for the same version; turning it back on retries.
   const working = await readFile(path.join(source, 'main.tsx'), 'utf8');
   await writeFile(path.join(source, 'main.tsx'), 'export const broken = ;');
-  await registry.request('/modules/auto-update', {id: 'notes', enabled: true});
+  await registry.request('/modules/auto-update', {id: 'notes', enabled: true, consent: true});
   await registry.checkForUpdates();
   catalog = await registry.catalog();
   assert.equal(catalog.modules[0].installed.version, '1.2.0');
@@ -115,6 +126,17 @@ test('modules install from a registry folder, update in place and uninstall with
   await registry.checkForUpdates();
   catalog = await registry.catalog();
   assert.equal(catalog.modules[0].installed.version, '1.3.1', 'A newer version is tried again');
+
+  // Approval covers one registry: the same module id from another source must ask.
+  const fork = path.join(directory, 'fork');
+  await cp(repo, fork, {recursive: true});
+  await writeFile(path.join(fork, 'registry/notes/app.json'), JSON.stringify({...manifest, version: '9.0.0'}));
+  assert.equal((await registry.request('/modules/registry', {repo, path: 'registry'})).modules[0].autoUpdate, true, 'saving the same registry keeps it');
+  catalog = await registry.request('/modules/registry', {repo: fork, path: 'registry'});
+  assert.equal(catalog.modules[0].autoUpdate, false);
+  await registry.checkForUpdates();
+  assert.equal((await registry.catalog()).modules[0].installed.version, '1.3.1');
+  await registry.request('/modules/registry', {repo, path: 'registry'});
 
   await registry.remove('notes');
   catalog = await registry.catalog();

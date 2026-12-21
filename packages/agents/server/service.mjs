@@ -127,7 +127,31 @@ export async function createService(store, adapters, readBoard = async () => und
       }, readPage) : undefined;
       if (whiteboard) whiteboard.guidance += '\nWritable session workspace (also authorized for local imports): ' + JSON.stringify(await realpath(workspace));
       if (whiteboard && session.provider === 'anthropic') {bridge = await openWhiteboardMcp(whiteboard); whiteboard.mcp = bridge.config;}
-      const contexts = integrationRegistry.all().map(integration => integration.context?.(session.id, abort.signal, {folders: [...new Set([...folders, cwd])], binding, workspace, approvals: !!adapters[session.provider]?.capabilities?.approvals})).filter(Boolean);
+      // Hydra's own approvals, for tools providers may otherwise call without
+      // asking. With automatic review the provider's reviewer already decided on
+      // this call before it got here (adapters/reviewed-tools.mjs), so the user is
+      // not asked again. Omitting `bulk` keeps these out of "Approve all".
+      const requestApproval = async ({title, question, details, approve, deny}) => {
+        if (runtimeSession.approvalsReviewer === 'auto_review') return true;
+        const itemId = `hydra-approval-${randomUUID()}`, key = `${turn.id}-${Buffer.from(itemId).toString('base64url')}`;
+        const decision = Promise.withResolvers(); decision.promise.catch(() => {});
+        const stop = () => decision.reject(new Error('Stopped before the user answered.'));
+        const payload = {title, details, questions: [{id: 'decision', question, options: [approve, deny]}]};
+        await serial(async () => {
+          abort.signal.throwIfAborted();
+          if ((await store.get(turns, turn.id))?.status !== 'running') throw new Error('This turn has ended.');
+          const payloadId = randomUUID(); await store.payload(payloadId, payload);
+          const current = await store.get(sessions, session.id);
+          const row = {id: key, sessionId: session.id, turnId: turn.id, itemId, position: current.cursor + 1, kind: 'approval', text: title, status: 'pending', payload: payloadId};
+          await store.transact(async tx => {await tx.insert(work, row); await publish(tx, session.id, {type: 'work', item: row});});
+          approvals.add(key, session.id, turn.id, {payload, respond: async answers => decision.resolve(answers.decision === approve.label), expire: stop}, abort.signal);
+          notifications.emit(session.id);
+        });
+        abort.signal.addEventListener('abort', stop, {once: true});
+        if (abort.signal.aborted) stop();
+        try {return await decision.promise;} finally {abort.signal.removeEventListener('abort', stop);}
+      };
+      const contexts = integrationRegistry.all().map(integration => integration.context?.(session.id, abort.signal, {requestApproval, folders: [...new Set([...folders, cwd])], binding, workspace, approvals: !!adapters[session.provider]?.capabilities?.approvals})).filter(Boolean);
       const toolsets = await sessionToolsets(contexts, {signal: abort.signal, checkpoint: value => store.checkpoint(session.id + '-toolsets', value)});
       // Default profile workspaces are not projects. Only explicitly placed
       // workspace instructions apply, even when a dev profile is under a repo.

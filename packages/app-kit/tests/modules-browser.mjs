@@ -2,7 +2,8 @@
 // Settings › Modules (registry: this checkout's `modules` folder), open a
 // terminal from the new-tab launcher and from a whiteboard's add-card menu,
 // restart Hydra and find the shell still running, publish a new version and
-// watch it update automatically under the open shell, then uninstall it.
+// turn on automatic updates and watch it update under the open shell, then
+// uninstall it. Installing and turning on automatic updates each ask for consent.
 //   HYDRA_TEST_BINARY=/path/to/Chromium npm run test:modules-browser --workspace=@hydra/app-kit
 import assert from 'node:assert/strict';
 import {createWriteStream} from 'node:fs';
@@ -69,6 +70,13 @@ async function openModulesSettings() {
   await until('settings', () => cdp.evaluate(shell, `${element('#hydra-settings')}.open`));
   await click(shell, element('#settings-tab-Modules'));
 }
+// Module code runs with the user's permissions, so the shell asks first.
+async function confirmConsent(name) {
+  await until('consent', () => cdp.evaluate(shell, `${element('#hydra-code-consent')}.open`));
+  assert.match(await cdp.evaluate(shell, `${element('#hydra-code-consent')}.textContent`), /runs code with your user permissions/);
+  await shot(name);
+  await click(shell, element('#hydra-code-consent .ds-button--primary'));
+}
 async function closeSettings() {
   await cdp.evaluate(shell, `${element('#hydra-settings')}.close()`);
 }
@@ -107,6 +115,7 @@ try {
   await until('terminal module listed', () => cdp.evaluate(shell, `!!${moduleRow('terminal')}`), 15000);
   await shot('01-modules-settings');
   await click(shell, `[...${moduleRow('terminal')}.querySelectorAll('button')].find(button => button.textContent === 'Install')`);
+  await confirmConsent('01b-install-consent');
   await until('installing', () => cdp.evaluate(shell, `${moduleRow('terminal')}.textContent.includes('Installing')`), 10000);
   await shot('02-installing');
   await until('installed', async () => {
@@ -187,12 +196,21 @@ try {
   const beforeUpdate = new Set((await terminalFrames()).map(t => t.targetId));
   await openModulesSettings();
   await until('module row', () => cdp.evaluate(shell, `!!${moduleRow('terminal')}`), 15000);
-  assert.equal(await cdp.evaluate(shell, `${moduleRow('terminal')}.querySelector('.module-auto-update input[type=checkbox]')?.checked`), true, 'automatic updates default to on');
   await cdp.evaluate(shell, `(() => {
     const [repo, folder] = ${element('#hydra-settings')}.querySelectorAll('.modules-registry input');
     for (const [input, value] of [[repo, ${JSON.stringify(published)}], [folder, 'modules']]) {input.value = value; input.dispatchEvent(new Event('input', {bubbles: true, composed: true}));}
   })()`);
   await click(shell, `[...${element('#hydra-settings')}.querySelectorAll('.modules-registry button')].find(button => button.textContent === 'Use registry')`);
+  const autoUpdate = `${moduleRow('terminal')}.querySelector('.module-auto-update input[type=checkbox]')`;
+  await until('new version offered', () => cdp.evaluate(shell, `${moduleRow('terminal')}?.textContent.includes(${JSON.stringify(next + ' available')})`), 15000);
+  assert.equal(await cdp.evaluate(shell, `${autoUpdate}.checked`), false, 'automatic updates default to off');
+  // Declining leaves the setting off.
+  await click(shell, autoUpdate);
+  await until('consent', () => cdp.evaluate(shell, `${element('#hydra-code-consent')}.open`));
+  await click(shell, element('.code-consent-actions button'));
+  await until('still off', () => cdp.evaluate(shell, `!${element('#hydra-code-consent')}.open && ${autoUpdate}?.checked === false`));
+  await click(shell, autoUpdate);
+  await confirmConsent('08b-auto-update-consent');
   await until('automatic update', async () => {
     const text = await cdp.evaluate(shell, `${moduleRow('terminal')}.textContent`);
     if (text.includes('failed')) throw new Error(text);

@@ -111,6 +111,7 @@ test('pooled connector bridge rejects idle calls and activates fresh turn contex
   const tools = [{name: 'list_integrations', inputSchema: {type: 'object'}}];
   const ctx = {...input(), integrations: {tools, call: async () => 'first-turn'}};
   let lease = await pool.acquire(ctx);
+  assert.ok(config['mcp_servers.hydra_integrations.tool_timeout_sec'] >= 3600, 'calls may wait for the user');
   const args = config['mcp_servers.hydra_integrations.args'];
   const call = () => new Promise((resolve, reject) => {
     const socket = net.createConnection(args[1]); let result = '';
@@ -148,4 +149,16 @@ test('Hydra system prompt is sent as developer instructions and a change starts 
   ctx.session.resumeId = 'thread'; ctx.system = 'HYDRA TWO'; await run(adapter, ctx);
   const starts = f.clients.flatMap(client => client.calls).filter(call => call.method.startsWith('thread/'));
   assert.deepEqual(starts.map(call => [call.method, call.params.developerInstructions]), [['thread/start', 'HYDRA ONE'], ['thread/resume', 'HYDRA TWO']]);
+});
+test('Codex reviews marked Hydra tools only with automatic review', async t => {
+  const f = runtime(); let config;
+  const pool = codexSessions(options => {config = options.config; return f.connect();}); t.after(() => pool.close());
+  const tools = [{name: 'apps_list'}, {name: 'apps_apply', _meta: {'hydra/review': 'Runs code.'}}];
+  for (const [approvalsReviewer, expected] of [['auto_review', 'prompt'], ['user', 'approve']]) {
+    const ctx = {...input(), integrations: {tools, call: async () => ''}}; ctx.session.approvalsReviewer = approvalsReviewer;
+    const lease = await pool.acquire(ctx);
+    assert.equal(config['mcp_servers.hydra_integrations.tools.apps_list.approval_mode'], 'approve');
+    assert.equal(config['mcp_servers.hydra_integrations.tools.apps_apply.approval_mode'], expected);
+    await lease.release(false);
+  }
 });

@@ -23,7 +23,7 @@ for (const layout of ['symlink', 'directory']) test(`cold restart repairs stale 
   const row = {id: '77bfe482-5f53-464c-8313-60d515a94a48', title: 'Saved before restart', body: 'Keep this data'};
   let installed;
   try {
-    installed = await service.request({type: 'install', directory: output});
+    installed = await service.request({type: 'install', consent: true, directory: output});
     const view = await service.request({type: 'open', id: installed.id});
     await service.request({type: 'call', capability: view.capability, operation: 'dispatch', input: stringifyWire({command: 'saveNote', input: row})});
   } finally {await service.close();}

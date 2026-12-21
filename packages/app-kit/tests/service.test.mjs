@@ -21,8 +21,10 @@ test('installed packages use bound revocable capabilities over the private chunk
   service = await createAppService(directory);
   const bridge = createBoardBridge(input => service.request(input), '/apps');
   const rpc = boardRpc({request: (route, body) => bridge({path: route, body})}, '/apps');
-  const a = await rpc({type: 'install', directory: output});
-  const b = await rpc({type: 'install', directory: output});
+  for (const extra of [{}, {consent: false}, {preview: true}]) await assert.rejects(rpc({type: 'install', directory: output, ...extra}), /user permissions/);
+  assert.deepEqual(await rpc({type: 'list'}), [], 'nothing installs without consent');
+  const a = await rpc({type: 'install', consent: true, directory: output});
+  const b = await rpc({type: 'install', consent: true, directory: output});
   assert.equal(appIdFromUrl(appUrl(a.id)), a.id);
   assert.equal(appIdFromUrl('http://127.0.0.1:4310'), undefined);
   const first = await rpc({type: 'open', id: a.id}), second = await rpc({type: 'open', id: b.id});
@@ -43,7 +45,7 @@ test('installed packages use bound revocable capabilities over the private chunk
   await rpc({type: 'close', capability: first.capability});
   await assert.rejects(call(first, 'fetch', {name: 'notes'}), /expired/);
   const reopened = await rpc({type: 'open', id: a.id});
-  await rpc({type: 'install', id: a.id, directory: output});
+  await rpc({type: 'install', consent: true, id: a.id, directory: output});
   await assert.rejects(call(reopened, 'fetch', {name: 'notes'}), /expired/);
   assert.deepEqual(await call(await rpc({type: 'open', id: a.id}), 'fetch', {name: 'notes'}), [row]);
   await service.close(); service = await createAppService(directory);
@@ -58,7 +60,7 @@ test('subscriptions push cross-view changes, coalesce idle notifications and rev
   const service = await createAppService(directory, event => {if (event.capability) events.push(event);});
   t.after(async () => {await service.close(); await rm(directory, {recursive: true, force: true});});
   const {output} = await buildApp(path.join(root, 'packages/app-kit/starter'));
-  const app = await service.request({type: 'install', directory: output});
+  const app = await service.request({type: 'install', consent: true, directory: output});
   const reader = await service.request({type: 'open', id: app.id});
   const writer = await service.request({type: 'open', id: app.id});
   const call = async (view, operation, input) => parseWire(await service.request({type: 'call', capability: view.capability, operation, input: stringifyWire(input)}));
@@ -92,7 +94,7 @@ test('subscriptions push cross-view changes, coalesce idle notifications and rev
   assert.equal(events.length, 0, 'closing a view unsubscribes its queries');
   await call(writer, 'subscribe', {subscription: 3, name: 'notes'});
   await waitFor(() => events.length === 1);
-  await service.request({type: 'install', id: app.id, directory: output});
+  await service.request({type: 'install', consent: true, id: app.id, directory: output});
   await assert.rejects(call(writer, 'subscription.read', {subscription: 3}), /expired/);
 });
 
@@ -102,13 +104,13 @@ test('failed publication restores the registry and pre-migration data, and journ
   let service = await createAppService(directory);
   t.after(async () => {await service.close(); await rm(directory, {recursive: true, force: true});});
   const built = await buildApp(path.join(root, 'packages/app-kit/starter'));
-  const app = await service.request({type: 'install', directory: built.output});
+  const app = await service.request({type: 'install', consent: true, directory: built.output});
   const instance = path.join(directory, 'instances', app.id);
   await writeFile(path.join(instance, 'sentinel'), 'before migration');
   const broken = path.join(directory, 'broken'); await cp(built.output, broken, {recursive: true});
   // Simulate a migration that partially changes persistent state then fails.
   await writeFile(path.join(broken, 'server.mjs'), `import {writeFile} from 'node:fs/promises'; await writeFile(${JSON.stringify(path.join(instance, 'sentinel'))}, 'partial migration'); throw new Error('migration failed');`);
-  await assert.rejects(service.request({type: 'install', id: app.id, expectedRevision: app.revision, directory: broken}), /migration failed/);
+  await assert.rejects(service.request({type: 'install', consent: true, id: app.id, expectedRevision: app.revision, directory: broken}), /migration failed/);
   assert.equal(await readFile(path.join(instance, 'sentinel'), 'utf8'), 'before migration');
   assert.equal((await service.request({type: 'list'}))[0].revision, app.revision);
   await service.request({type: 'open', id: app.id});
@@ -167,7 +169,7 @@ export default {...definition, functions: implementFunctions({
   },
   plain() {return 'ok';},
 })};`);
-  const app = await service.request({type: 'install', directory: built.output});
+  const app = await service.request({type: 'install', consent: true, directory: built.output});
   const view = await service.request({type: 'open', id: app.id});
   const call = async (operation, input, target = view) => parseWire(await service.request({type: 'call', capability: target.capability, operation, input: stringifyWire(input)}));
   const waitFor = async (condition, message = 'condition') => {
@@ -257,7 +259,7 @@ test('apps run Hydra’s current bootstrap; packages from before versioning are 
   let failing = false;
   const service = await createAppService(path.join(directory, 'profile'), () => {}, {bootstrap: async () => {if (failing) throw new Error('kit/bootstrap.js missing'); return '/* host bootstrap */';}});
   services.push(service);
-  const install = async bundle => (await service.request({type: 'install', directory: bundle})).id;
+  const install = async bundle => (await service.request({type: 'install', consent: true, directory: bundle})).id;
   const opened = async id => {const view = await service.request({type: 'open', id}); await service.request({type: 'close', capability: view.capability}); return view.bootstrap;};
   const legacyId = await install(legacy), currentId = await install(current), otherId = await install(other);
   assert.equal(await opened(legacyId), '/* host bootstrap */', 'a legacy app is upgraded on launch');

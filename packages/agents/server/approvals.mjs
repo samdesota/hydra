@@ -21,7 +21,7 @@ export function approvalRegistry(store, publish, notifications) {
     add(key, sessionId, turnId, event, signal) {pending.set(key, {sessionId, turnId, event, signal});},
     async resolve(key, status = 'resolved') {pending.delete(key); await update(key, status);},
     async clear(turnId) {
-      for (const [key, entry] of pending) if (entry.turnId === turnId) {pending.delete(key); await update(key, 'expired');}
+      for (const [key, entry] of pending) if (entry.turnId === turnId) {pending.delete(key); entry.event.expire?.(); await update(key, 'expired');}
       // Also clear persisted requests left behind by a worker restart.
       for (const row of await store.database.fetch(hydb.query(work).where(r => r.turnId.eq(turnId)).many())) {
         if (row.kind === 'approval' && row.status === 'pending') await update(row.id, 'expired');

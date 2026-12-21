@@ -218,6 +218,10 @@ opens it in a new Hydra browser tab. The app itself never navigates away.
    consistent copy of the existing database/assets. It returns a validation ID.
    Tests must leave source unchanged. Fix diagnostics in the working copy and
    validate again. No tests means none were run, not proof of behavior.
+   Validation and `apps_eval` execute app code, so they need approval, as does
+   every `apps_apply`. The user or their automatic reviewer decides during the
+   call: do not ask separately in chat. If it is declined, stop and say so; retry
+   only when the user asks.
 6. `apps_preview({workspaceId, validationId})` renders the candidate in Hydra's
    hidden preview renderer. The user never sees it and it is not placed on the
    whiteboard; each working copy keeps one preview that every validation updates

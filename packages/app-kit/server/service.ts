@@ -20,7 +20,9 @@ const recordSchema = z.object({id: identifier, manifest: manifestSchema, revisio
 const requestSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('list')}),
   z.object({type: z.literal('update'), id: identifier, name: z.string().trim().min(1).max(100).optional(), icon: appIconInput.optional()}).strict(),
-  z.object({type: z.literal('install'), directory: z.string().min(1), id: identifier.optional(), expectedRevision: z.uuid().optional(), preview: z.boolean().optional()}),
+  z.object({type: z.literal('install'), directory: z.string().min(1), id: identifier.optional(), expectedRevision: z.uuid().optional(), preview: z.boolean().optional(),
+    // The user agreed to run this code with their own permissions (see request()).
+    consent: z.literal(true).optional()}),
   z.object({type: z.literal('open'), id: identifier}),
   z.object({type: z.literal('remove'), id: identifier}).strict(),
   z.object({type: z.literal('close'), capability: z.uuid()}),
@@ -438,6 +440,10 @@ export async function createAppService(directory: string, notify: (event: AppEve
       // Renderer pulls are immediate and never wait behind long app installs.
       const type = (input as {type?: unknown})?.type;
       if (type === 'previewHost.next' || type === 'previewHost.result') return handle(input);
+      // App server code runs in this process as the user. Every install or update
+      // needs an explicit consent flag, which callers set only after the user
+      // approved it. Previews are host-only and never arrive here.
+      if (type === 'install' && (input as {consent?: unknown}).consent !== true) return Promise.reject(new Error('Installing or updating an app runs its code with your user permissions. Approve it first.'));
       return serial(() => handle(input));
     },
     /** Recent console output and errors recorded for an installation (live or preview). */

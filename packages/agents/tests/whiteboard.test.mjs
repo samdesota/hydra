@@ -82,6 +82,21 @@ test('stdio MCP exposes scoped text and image tools and loses access after turn 
   } finally {await bridge.close();}
   assert.equal((await request('tools/call', {name: 'read_whiteboard', arguments: {}})).result.isError, true);
 });
+test('a tool call may outlast the idle limit while the user decides, and the server stays responsive', async t => {
+  const answer = Promise.withResolvers(), order = [];
+  const bridge = await openWhiteboardMcp({tools: [], call: async name => {order.push(name); return name === 'slow' ? answer.promise : name;}}, {idleMs: 300});
+  const child = spawn(bridge.config.command, bridge.config.args, {stdio: ['pipe', 'pipe', 'inherit']});
+  const lines = readline.createInterface({input: child.stdout}), replies = new Map(), waiting = new Map();
+  lines.on('line', line => {const {id, result} = JSON.parse(line); replies.set(id, result); waiting.get(id)?.(result);});
+  const send = (id, method, name) => {child.stdin.write(JSON.stringify({jsonrpc: '2.0', id, method, params: {name}}) + '\n'); return new Promise(resolve => waiting.set(id, resolve));};
+  t.after(async () => {child.kill(); lines.close(); await bridge.close();});
+  const slow = send(1, 'tools/call', 'slow'), next = send(2, 'tools/call', 'next');
+  await send(3, 'ping');
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  assert.equal(replies.has(1), false); assert.deepEqual(order, ['slow'], 'calls stay in order');
+  answer.resolve('approved');
+  assert.equal(await slow, 'approved'); assert.equal(await next, 'next');
+});
 test('session binding survives restart, refreshes each turn, deduplicates and rejects reattachment', async t => {
   const f = fixture(), directory = await mkdtemp('/tmp/hydra-board-session-');
   let store = await openStore(directory), seen = [];

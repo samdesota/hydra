@@ -108,7 +108,7 @@ async function appSession(known) {
 try {
   await start();
   const appId = await evaluate(`(async () => {
-    await hydra.apps.request({type: 'install', directory: ${JSON.stringify(path.join(fixture, '.hydra'))}});
+    await hydra.apps.request({type: 'install', consent: true, directory: ${JSON.stringify(path.join(fixture, '.hydra'))}});
     return (await hydra.apps.request({type: 'list'})).find(app => app.manifest.name === 'keepalive')?.id;
   })()`);
   assert.ok(appId, 'fixture app installed');

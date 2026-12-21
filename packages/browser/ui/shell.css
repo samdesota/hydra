@@ -502,6 +502,11 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .agent-permission p strong { color: var(--ds-text); }
 .agent-permission-tab { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md); background: var(--ds-surface-muted); }
 .agent-permission-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ds-text-secondary); font-size: 12px; }
+.code-consent p { margin: 12px 0 0; line-height: 1.5; color: var(--ds-text-secondary); }
+.code-consent p strong { color: var(--ds-text); }
+.code-consent-source { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md); background: var(--ds-surface-muted); }
+.code-consent-source span { overflow-wrap: anywhere; color: var(--ds-text-secondary); font-size: 12px; }
+.code-consent-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .agent-permission-note { margin-top: 12px !important; }
 @keyframes agent-control-pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .tab-agent-control.acting, .agent-control-pill.acting .agent-control-icon { animation: none; } }

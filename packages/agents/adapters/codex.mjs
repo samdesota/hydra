@@ -4,6 +4,7 @@ import {autoReviewEvent} from './codex-auto-review.mjs';
 import {codexApproval} from './codex-approval.mjs';
 import {codexToolText} from './tool-text.mjs';
 import {imageTypes} from './attachments.mjs';
+import {reviewReason} from './reviewed-tools.mjs';
 
 export function codexAdapter(connect = codexTransport, options) {
   const pool = codexSessions(connect, options);
@@ -60,7 +61,7 @@ export function codexAdapter(connect = codexTransport, options) {
           if (params.threadId && params.threadId !== thread.id) continue;
           if (params.turnId && params.turnId !== turn.id) continue;
           if (message.id !== undefined) {
-            const approval = codexApproval(message, items.get(params.itemId));
+            const approval = codexApproval(message, items.get(params.itemId), reviewReason(integrations?.tools.find(tool => params.serverName === 'hydra_integrations' && params.message?.includes(`"${tool.name}"`))));
             if (!approval) throw new Error(`Hydra cannot display this Codex request (${method}). Stop this turn and continue in the Codex CLI for this request, or update Hydra to support it.`);
             const id = `approval-${String(message.id)}`;
             approvals.set(message.id, id);

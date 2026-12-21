@@ -44,6 +44,12 @@ test('Claude permission prompts round-trip through Hydra approvals and questions
   assert.equal(decisions[2].behavior, 'deny');
   assert.equal(events.at(-1).type, 'final');
 });
+test('Claude lets Hydra tools wait for the user', async () => {
+  let server;
+  const adapter = anthropicAdapter(({options}) => {server = options.mcpServers.hydra_integrations; return iterable([{type: 'result', subtype: 'success', result: 'Done'}]);});
+  await Array.fromAsync(adapter.run({...context(), integrations: {tools: [], mcp: {command: 'bridge', args: []}}}));
+  assert.equal(server.command, 'bridge'); assert.ok(server.timeout >= 60 * 60 * 1000);
+});
 test('Claude loads project settings and the Hydra appended prompt only for project folders', async () => {
   const seen = [];
   const adapter = anthropicAdapter(({options}) => {seen.push(options); return iterable([{type: 'result', subtype: 'success', result: 'Done'}]);});
@@ -87,6 +93,25 @@ test('Claude automatic review uses auto mode and reports classifier denials', as
   const events = await Array.fromAsync(adapter.run({...context(), session: {model: '', resumeId: '', folders: ['/repo'], approvalsReviewer: 'auto_review'}}));
   assert.equal(options.permissionMode, 'auto');
   assert.equal(events[0].text, 'Automatic review denied Bash: Deletes files');
+});
+test('Claude reviews marked Hydra tools in auto mode only, and asks the user when it cannot decide', async () => {
+  const tools = [{name: 'apps_list'}, {name: 'apps_apply', _meta: {'hydra/review': 'Runs code.'}}], apply = 'mcp__hydra_integrations__apps_apply';
+  for (const [approvalsReviewer, asks] of [['auto_review', true], ['user', false]]) {
+    let options, decision; const events = [];
+    const adapter = anthropicAdapter(value => (async function* () {
+      options = value.options;
+      decision = await options.canUseTool(apply, {}, {signal: new AbortController().signal, toolUseID: 'a'});
+      yield {type: 'result', subtype: 'success', result: 'Done'};
+    })());
+    for await (const event of adapter.run({...context(), integrations: {tools, mcp: {command: 'bridge', args: []}}, session: {model: '', resumeId: '', folders: [], approvalsReviewer}})) {
+      events.push(event); if (event.type === 'approval') await event.respond({decision: 'Deny'});
+    }
+    assert.ok(options.allowedTools.includes('mcp__hydra_integrations__apps_list'));
+    assert.equal(options.allowedTools.includes(apply), !asks);
+    const approval = events.find(event => event.type === 'approval');
+    assert.equal(Boolean(approval), asks); if (asks) assert.match(approval.payload.display.title, /apps_apply\? Runs code\./);
+    assert.equal(decision.behavior, asks ? 'deny' : 'allow');
+  }
 });
 const idle = {type: 'system', subtype: 'session_state_changed', state: 'idle'};
 const says = (id, text, parent) => ({type: 'assistant', parent_tool_use_id: parent || null, message: {id, content: [{type: 'text', text}]}});

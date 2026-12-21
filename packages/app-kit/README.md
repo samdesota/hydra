@@ -98,11 +98,11 @@ automatic restart/resume mechanism. Editing and testing do not publish changes.
 | `apps_add_components` | `{workspaceId, components?, overwrite?}` | Copy components (and the library files they import) from the app's kit registry; omit `components` to list them. |
 | `apps_checkout` | `{installationId}` or `{workspaceId}` | Check out versioned source or resume a working copy. |
 | `apps_status` | `{workspaceId}` | Report changed files, base revision, and validation freshness. |
-| `apps_validate` | `{workspaceId}` | Freeze, typecheck, build, run app tests, and check fresh/upgrade startup. |
+| `apps_validate` | `{workspaceId}` | Freeze, typecheck, build, run app tests, and check fresh/upgrade startup. Needs approval. |
 | `apps_preview` | `{workspaceId, validationId, operation?, input?, route?, width?, height?, theme?, target?, text?, key?}` | Render the candidate in Hydra’s hidden preview renderer (never shown; one stable preview per working copy): inspect, screenshot, click/type/press, or exercise its gateway, functions and streams. |
 | `apps_logs` | `{installationId \| workspaceId, target?, level?, since?, limit?}` | Recent console output and errors of a live app or a working copy’s preview; `target` is `frontend`, `backend` or `all`. |
-| `apps_eval` | `{installationId \| workspaceId, code, timeoutMs?, maxChars?, saveTo?}` | Runs JavaScript (an async body or one expression) against a live app's or preview's server with `db`, `hydb`, `tables`, `gateway`, `reads`, `call`, `assets`, `ai` and a captured `console` in scope; returns JSON, optionally saving the full result to an authorized folder. Agents ask before changing live data. |
-| `apps_apply` | `{workspaceId, validationId}` | Publish the unchanged validated candidate against its expected base. |
+| `apps_eval` | `{installationId \| workspaceId, code, timeoutMs?, maxChars?, saveTo?}` | Runs JavaScript (an async body or one expression) against a live app's or preview's server with `db`, `hydb`, `tables`, `gateway`, `reads`, `call`, `assets`, `ai` and a captured `console` in scope; returns JSON, optionally saving the full result to an authorized folder. Agents ask before changing live data. Needs approval. |
+| `apps_apply` | `{workspaceId, validationId}` | Publish the unchanged validated candidate against its expected base. Needs approval. |
 | `apps_discard` | `{workspaceId}` | Remove the copy/preview and revoke access; keep the installation. |
 
 Preview operations: `inspect` (default), `screenshot`, `click`, `type`, `press`, `fetch`,
@@ -368,6 +368,27 @@ authenticated remote hosting; network serving is not implemented.
 App **server modules are trusted local code**, executing with the user's OS
 permissions. Install only packages you trust. Renderer isolation does not sandbox
 server code. Installing arbitrary untrusted server modules is out of scope.
+
+### Consent to run code
+
+App code is installed, updated or run only after a decision that it may run with
+the user's permissions:
+
+- **Apps panel and Settings › Modules** show a confirmation. The app service and
+  module routes reject an install, update or automatic-update opt-in without
+  `consent: true`, which only that confirmation sends.
+- **Agents, Ask me mode** (and open models): `apps_apply` waits for the user on every
+  publish. `apps_validate` and `apps_eval` also execute app code, so they ask once per
+  app in each conversation, remembered in memory only. The working copy and base
+  revision are rechecked after the answer.
+- **Agents, Automatic review mode**: every call to those three tools goes to the
+  provider's reviewer instead, and Hydra does not ask as well. The user sees a prompt
+  only when the reviewer cannot decide or is unavailable. The tools are marked with
+  `_meta['hydra/review']`; see `agents/adapters/reviewed-tools.mjs`.
+- **Automatic module updates** are off until approved per module. Changing the
+  registry turns them off again.
+
+Consent is not isolation: approved code still shares the agent worker's process.
 
 Installs copy built code and versioned source into `<profile>/Agents/apps/packages/<revision>`.
 Registry records store stable installation IDs; data is separate under

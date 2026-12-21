@@ -136,6 +136,8 @@ try {
   await openAppPicker();
   await fill(shell, element('[aria-label="Built app directory"]'), output);
   await click(shell, element('#hydra-apps button[type=submit]'));
+  await until('consent', () => cdp.evaluate(shell, `${element('#hydra-code-consent')}.open`));
+  await click(shell, element('#hydra-code-consent .ds-button--primary'));
   await until('installed', () => cdp.evaluate(shell, `${element('.apps-panel ul')}?.textContent.includes('React Notebook')`));
   await click(shell, `${element('.apps-panel li')}.querySelector('button')`);
   let {session: frame, targetId: tabFrame} = await appFrame();
@@ -213,6 +215,8 @@ try {
   await openAppPicker();
   await fill(shell, element('[aria-label="Built app directory"]'), gallery.output);
   await click(shell, element('#hydra-apps button[type=submit]'));
+  await until('consent', () => cdp.evaluate(shell, `${element('#hydra-code-consent')}.open`));
+  await click(shell, element('#hydra-code-consent .ds-button--primary'));
   await until('gallery installed', () => cdp.evaluate(shell, `${element('.apps-panel ul')}?.textContent.includes('Component gallery')`));
   const before = (await appFrames()).map(target => target.targetId);
   await click(shell, `[...${root}.querySelectorAll('.apps-panel li')].find(item => item.textContent.includes('Component gallery')).querySelector('button')`);

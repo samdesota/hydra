@@ -155,7 +155,7 @@ try {
   // An app built with App Kit, running in its own tab with a few notes.
   const {buildApp} = await import('../../app-kit/tools/build.mjs');
   const {output: bundle} = await buildApp(path.join(repoRoot, 'packages/app-kit/starter'));
-  const installed = await evaluate(`hydra.apps.request({type: 'install', directory: ${json(bundle)}})`);
+  const installed = await evaluate(`hydra.apps.request({type: 'install', consent: true, directory: ${json(bundle)}})`);
   await evaluate(`hydra.workspaces.createTab('hydra-app://${installed.id}', 'Notebook')`);
   const app = await attach(t => t.type === 'iframe' && t.url.startsWith('chrome-untrusted://hydra-app/'), 'app page');
   await until('app ready', () => cdp.evaluate(app, "!!document.querySelector('[name=title]')"), 60000);

@@ -1,5 +1,7 @@
 import {createHash} from 'node:crypto';
 import {openWhiteboardMcp} from '../server/whiteboard-mcp.mjs';
+import {TOOL_WAIT_MS} from './tool-wait.mjs';
+import {providerApproves} from './reviewed-tools.mjs';
 
 const IDLE_MS = 15 * 60 * 1000, MAX_IDLE = 8;
 export function codexSessions(connect, {idleMs = IDLE_MS, maxIdle = MAX_IDLE} = {}) {
@@ -34,7 +36,8 @@ export function codexSessions(connect, {idleMs = IDLE_MS, maxIdle = MAX_IDLE} = 
             let integrationMcp = integrations.mcp;
             if (!integrationMcp) {entry.connectorBridge = await openWhiteboardMcp(integrations); integrationMcp = entry.connectorBridge.config;}
             for (const [name, value] of Object.entries({...integrationMcp, enabled: true, required: true, enabled_tools: integrations.tools.map(tool => tool.name)})) config[`mcp_servers.hydra_integrations.${name}`] = value;
-            for (const tool of integrations.tools) config[`mcp_servers.hydra_integrations.tools.${tool.name}.approval_mode`] = tool.requiresApproval ? 'prompt' : 'approve';
+            config['mcp_servers.hydra_integrations.tool_timeout_sec'] = TOOL_WAIT_MS / 1000;
+            for (const tool of integrations.tools) config[`mcp_servers.hydra_integrations.tools.${tool.name}.approval_mode`] = providerApproves(session, tool) ? 'prompt' : 'approve';
           }
           const lifetime = new AbortController();
           entry.client = await connect({signal: lifetime.signal, config});

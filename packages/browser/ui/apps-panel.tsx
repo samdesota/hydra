@@ -5,6 +5,7 @@ import {TabIcon} from './tab-icon';
 import {appUrl} from '../../app-kit/src/tabs';
 import type {AppIcon} from '../../app-kit/src/appearance';
 import type {AppManifest} from '../../app-kit/src/protocol';
+import {createCodeConsent} from './code-consent';
 import {Button, Dialog, Field, Input} from './design-system';
 export type Installed = {id: string; manifest: AppManifest; icon?: AppIcon};
 export function AppsPanel(props: {close: () => void; rpc: AppRpc; initialManageId?: string; onChange?: () => void; open: (app: Installed) => Promise<unknown>; place?: (app: Installed) => Promise<unknown>}) {
@@ -13,6 +14,16 @@ export function AppsPanel(props: {close: () => void; rpc: AppRpc; initialManageI
   const [directory, setDirectory] = createSignal(''), [updating, setUpdating] = createSignal('');
   const [error, setError] = createSignal(''), [busy, setBusy] = createSignal(false);
   const run = async (action: () => Promise<unknown>) => {setError(''); setBusy(true); try {await action();} catch (cause) {setError(String(cause instanceof Error ? cause.message : cause));} finally {setBusy(false);}};
+  const consent = createCodeConsent();
+  function requestInstall() {
+    const source = directory().trim(), id = updating(), name = apps()?.find(app => app.id === id)?.manifest.name;
+    consent.ask({title: id ? `Update ${name || 'app'}?` : 'Install this app?', confirm: id ? 'Update and run' : 'Install and run',
+      detail: <><strong>{id ? 'New code from' : 'App code from'}</strong><span>{source}</span></>,
+      run: () => void run(async () => {
+        await props.rpc({type: 'install', consent: true, directory: source, ...(id ? {id} : {})});
+        await refetch(); props.onChange?.(); setDirectory(''); setUpdating('');
+      })});
+  }
   const selected = () => apps()?.find(app => app.id === managing());
   return <Dialog id="hydra-apps" open onClose={props.close} title={<Show when={selected()} fallback="Apps">{app =>
     <span class="app-breadcrumb"><button type="button" aria-label="Back to apps" onClick={() => setManaging('')}>Apps</button><span aria-hidden="true">/</span><span aria-current="page">{app().manifest.name}</span></span>
@@ -27,10 +38,7 @@ export function AppsPanel(props: {close: () => void; rpc: AppRpc; initialManageI
       <Button variant="ghost" disabled={busy()} onClick={() => setManaging(app.id)}>Manage</Button>
       <Button variant="ghost" disabled={busy()} onClick={() => setUpdating(app.id)}>Update code</Button></div>
     </li>}</For></ul></Show></Show>
-    <form onSubmit={event => {event.preventDefault(); void run(async () => {
-      await props.rpc({type: 'install', directory: directory().trim(), ...(updating() ? {id: updating()} : {})});
-      await refetch(); props.onChange?.(); setDirectory(''); setUpdating('');
-    });}}>
+    <form onSubmit={event => {event.preventDefault(); requestInstall();}}>
       <h3>{updating() ? 'Update app' : 'Install app'}</h3>
       <p>Install only apps you trust. App server code runs with your local user’s permissions.</p>
       <Field label="Built app directory">{field => <Input {...field} aria-label="Built app directory" placeholder="/path/to/my-app/.hydra" value={directory()} onInput={event => setDirectory(event.currentTarget.value)} required/>}</Field>
@@ -38,5 +46,5 @@ export function AppsPanel(props: {close: () => void; rpc: AppRpc; initialManageI
       <Show when={updating()}><Button variant="ghost" type="button" onClick={() => setUpdating('')}>Cancel update</Button></Show>
     </form></Show>
     <Show when={error() || apps.error}><p role="alert">{error() || String(apps.error)}</p></Show>
-  </div></Dialog>;
+  </div>{consent.view()}</Dialog>;
 }

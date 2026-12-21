@@ -10,7 +10,8 @@ the listed modules from their source.
 
 Settings › Modules shows the registry's modules with Install, Update and
 Remove. By default Hydra uses the `modules` folder of the checkout its worker
-was built from. You can point it at any local repository and folder inside it.
+was built from. Install and Update first ask you to confirm that the module's
+code runs with your user permissions. You can point Hydra at any local repository and folder inside it.
 Remote registries are not supported yet.
 
 ## What a module is
@@ -35,7 +36,9 @@ hook, then deletes its code and data. Its tabs and cards then show the usual
 ### Automatic updates
 
 Each installed module has **Update automatically** in Settings › Modules. It is
-on by default. With it on, Hydra compares installed versions with the registry
+off by default. Turning it on asks once for standing approval to run every future
+version from the current registry; choosing another registry turns it off again.
+With it on, Hydra compares installed versions with the registry
 5 seconds after the worker starts, then every minute, and whenever the registry
 changes. A module whose `app.json` `version` differs is updated in the
 background by the same validated install as the Update button.

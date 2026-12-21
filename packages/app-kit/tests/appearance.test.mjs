@@ -15,7 +15,7 @@ test('app appearance persists separately from code, pushes changes and keeps exi
   let service = await createAppService(directory, event => events.push(event));
   t.after(async () => {await service.close(); await rm(directory, {recursive: true, force: true});});
   const built = await buildApp(path.join(kit, 'starter'));
-  const installed = await service.request({type: 'install', directory: built.output});
+  const installed = await service.request({type: 'install', consent: true, directory: built.output});
   const view = await service.request({type: 'open', id: installed.id});
   const updated = await service.request({type: 'update', id: installed.id, name: 'My notes', icon: {type: 'emoji', value: '🌱'}});
   assert.equal(updated.manifest.name, 'My notes'); assert.equal(updated.revision, installed.revision);
@@ -27,7 +27,7 @@ test('app appearance persists separately from code, pushes changes and keeps exi
   assert.equal(meta.width, 128); assert.equal(meta.height, 64);
   await assert.rejects(service.request({type: 'update', id: installed.id, name: ' '}));
   await assert.rejects(service.request({type: 'update', id: installed.id, icon: {type: 'emoji', value: 'plain text'}}));
-  const next = await service.request({type: 'install', id: installed.id, directory: built.output});
+  const next = await service.request({type: 'install', consent: true, id: installed.id, directory: built.output});
   assert.equal(next.manifest.name, 'My notes'); assert.deepEqual(next.icon, image.icon, 'code updates preserve chosen icon');
   await service.close(); service = await createAppService(directory);
   assert.deepEqual((await service.request({type: 'list'}))[0], next);

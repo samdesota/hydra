@@ -91,6 +91,16 @@ try {
   await until('Apps dialog', () => cdp.evaluate(shell, `${element('#hydra-apps')}.open`));
   await fill(shell, element('[aria-label="Built app directory"]'), output);
   await click(shell, element('#hydra-apps button[type=submit]'));
+  // Installing states that the code runs as the user; cancelling installs nothing.
+  await until('consent', () => cdp.evaluate(shell, `${element('#hydra-code-consent')}.open`));
+  assert.match(await cdp.evaluate(shell, `${element('#hydra-code-consent')}.textContent`), /runs code with your user permissions/);
+  await shot('00-install-consent');
+  await click(shell, element('.code-consent-actions button'));
+  await until('consent cancelled', () => cdp.evaluate(shell, `!${element('#hydra-code-consent')}.open && ${element('#hydra-apps')}.open`));
+  assert.deepEqual(await cdp.evaluate(shell, `hydra.apps.request({type: 'list'})`), []);
+  await click(shell, element('#hydra-apps button[type=submit]'));
+  await until('consent', () => cdp.evaluate(shell, `${element('#hydra-code-consent')}.open`));
+  await click(shell, element('#hydra-code-consent .ds-button--primary'));
   await until('installed', () => cdp.evaluate(shell, `${element('.apps-panel ul')}?.textContent.includes('Notebook')`));
   await shot('01-installed-app');
   await click(shell, `${element('.apps-panel li')}.querySelector('button')`);
@@ -303,7 +313,7 @@ try {
   await click(frame, section('Notes'));
   await click(frame, "document.querySelector('nav[aria-label=Notes] a')");
   await until('card route after host navigation', async () => await cardContent() === saved.url + noteRoute);
-  await cdp.evaluate(shell, `hydra.apps.request({type:'install', id:${JSON.stringify(saved.url.slice('hydra-app://'.length))}, directory:${JSON.stringify(output)}})`);
+  await cdp.evaluate(shell, `hydra.apps.request({type:'install', consent: true, id:${JSON.stringify(saved.url.slice('hydra-app://'.length))}, directory:${JSON.stringify(output)}})`);
   frame = await appFrame();
   await until('updated app reconnects', () => cdp.evaluate(frame, "document.querySelector('nav[aria-label=Notes]')?.textContent.includes('dedicated')"));
   // Updating the app keeps the card's route.

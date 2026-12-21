@@ -55,7 +55,7 @@ async function fixture(t) {
   const apps = await createAppService(path.join(directory, 'profile'));
   t.after(async () => {await apps.close(); await rm(directory, {recursive: true, force: true});});
   const builder = createAppTools({directory: path.join(directory, 'profile'), workspaceDirectory: path.join(directory, 'working'), kitDirectory, apps, readBoard: async () => ({cards: []})});
-  const context = builder.context(randomUUID(), new AbortController().signal);
+  const context = builder.context(randomUUID(), new AbortController().signal, {requestApproval: async () => true});
   const call = async (tool, args) => {const result = await context.call('apps_' + tool, args); const value = JSON.parse(result.content[0].text); return result.isError ? {error: value.error} : value;};
   return {directory, apps, call};
 }

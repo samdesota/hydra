@@ -27,10 +27,16 @@ unavailable, Claude Code's own behavior applies.
 
 ## Hydra tools
 
-Hydra pre-approves its integration tools, so they never reach the reviewer, except
-tools marked `requiresApproval` (`browser_request_tab`, which asks for a tab outside
-the conversation). Codex runs those with `approval_mode: 'prompt'`; for Claude they are
-left out of `allowedTools`. Both then follow the conversation's approval mode.
+Hydra pre-approves its integration tools, so they never reach the reviewer, except:
+
+- Tools marked `requiresApproval` (`browser_request_tab`, which asks for a tab outside
+  the conversation) follow the conversation's approval mode in both modes.
+- Tools that run app code (`apps_validate`, `apps_eval`, `apps_apply`, marked with
+  `_meta['hydra/review']`) go to the native reviewer in automatic review mode, and
+  Hydra skips its own prompt. In Ask me mode Hydra asks the user itself.
+
+Codex runs these with `approval_mode: 'prompt'`; for Claude they are left out of
+`allowedTools`. See `adapters/reviewed-tools.mjs`.
 
 ## Decisions
 

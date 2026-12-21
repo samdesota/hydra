@@ -1,5 +1,6 @@
 import {For, Show, createSignal, onCleanup, onMount} from 'solid-js';
 import {api} from '../../agents/src/client';
+import {createCodeConsent} from './code-consent';
 import {Button, Checkbox, Field, Input} from './design-system';
 
 // Mirrors the worker's module registry catalog (packages/app-kit/server/modules.mjs).
@@ -45,6 +46,21 @@ export function ModulesSettings() {
     try {receive(await action());}
     catch (cause) {setError(cause instanceof Error ? cause.message : String(cause));}
   }
+  const consent = createCodeConsent();
+  function install(module: ModuleEntry) {
+    const update = module.installed;
+    consent.ask({title: `${update ? 'Update' : 'Install'} ${module.name}?`, confirm: update ? 'Update and run' : 'Install and run',
+      detail: <><strong>{update ? `Version ${update.version} → ${module.version}` : `Version ${module.version}`}</strong><span>From {catalog()?.root}</span></>,
+      run: () => void run(() => api<ModuleCatalog>('/modules/install', {id: module.id, consent: true}))});
+  }
+  function setAutoUpdate(module: ModuleEntry, enabled: boolean) {
+    if (!enabled) return void run(() => api<ModuleCatalog>('/modules/auto-update', {id: module.id, enabled}));
+    consent.ask({title: `Update ${module.name} automatically?`, confirm: 'Turn on automatic updates',
+      detail: <><strong>Every future version, without asking again</strong><span>From {catalog()?.root}</span></>,
+      run: () => void run(() => api<ModuleCatalog>('/modules/auto-update', {id: module.id, enabled, consent: true})),
+      // The checkbox already toggled itself; reload to show the saved choice.
+      cancel: () => void load()});
+  }
   const load = () => run(() => api<ModuleCatalog>('/modules'));
   onMount(() => void load());
   onCleanup(() => {disposed = true; clearTimeout(timer);});
@@ -73,20 +89,21 @@ export function ModulesSettings() {
           <Show when={places(module).length}><p class="module-places">Adds to: {places(module).join(', ')}</p></Show>
           <Show when={module.job?.state === 'failed'}><p class="settings-error module-error" role="alert">{module.job!.action === 'remove' ? 'Remove' : module.job!.auto ? `Automatic update to ${module.job!.auto.to}` : 'Install'} failed: {module.job!.error}</p></Show>
           <Show when={module.installed}><div class="module-auto-update">
-            <Checkbox checked={module.autoUpdate} disabled={busy()} onChange={enabled => void run(() => api<ModuleCatalog>('/modules/auto-update', {id: module.id, enabled}))}>Update automatically</Checkbox>
+            <Checkbox checked={module.autoUpdate} disabled={busy()} onChange={enabled => setAutoUpdate(module, enabled)}>Update automatically</Checkbox>
             <p>{module.autoUpdate ? 'New versions install in the background. Open tabs and cards reload in place and keep their state.' : 'New versions wait for you to choose Update.'}</p>
           </div></Show>
         </div>
         <div class="module-actions">
-          <Show when={!module.installed}><Button size="sm" variant="primary" loading={busy()} disabled={busy() || !!module.error} onClick={() => void run(() => api<ModuleCatalog>('/modules/install', {id: module.id}))}>Install</Button></Show>
+          <Show when={!module.installed}><Button size="sm" variant="primary" loading={busy()} disabled={busy() || !!module.error} onClick={() => install(module)}>Install</Button></Show>
           <Show when={module.installed}>
-            <Show when={module.updateAvailable}><Button size="sm" variant="primary" loading={busy() && module.job?.action === 'install'} disabled={busy()} onClick={() => void run(() => api<ModuleCatalog>('/modules/install', {id: module.id}))}>Update</Button></Show>
+            <Show when={module.updateAvailable}><Button size="sm" variant="primary" loading={busy() && module.job?.action === 'install'} disabled={busy()} onClick={() => install(module)}>Update</Button></Show>
             <Button size="sm" variant="ghost" loading={busy() && module.job?.action === 'remove'} disabled={busy()} onClick={() => void run(() => api<ModuleCatalog>('/modules/remove', {id: module.id}))}>Remove</Button>
           </Show>
         </div>
       </div>;
     }}</For></div>
     <Show when={error()}><p class="settings-feedback settings-error" role="alert">{error()}</p></Show>
-    <p class="settings-note">Installing validates and builds the module from its source; its server code runs on this computer with your permissions. Install modules only from registries you trust.</p>
+    <p class="settings-note">Installing validates and builds the module from its source; its server code runs on this computer with your permissions. Install modules only from registries you trust. Changing the registry turns automatic updates off.</p>
+    {consent.view()}
   </section>;
 }

@@ -1,6 +1,6 @@
 import {tabRequestDisplay, tabRequestTool} from './tab-approval.mjs';
 // Normalize only request types for which Hydra can collect an explicit decision.
-export function codexApproval({method, params}, item) {
+export function codexApproval({method, params}, item, reason) {
   const details = JSON.stringify({...params, ...(item ? {item} : {})}, null, 2);
   if (method === 'mcpServer/elicitation/request' && params.mode === 'form' && params.requestedSchema?.type === 'object'
     && Object.keys(params.requestedSchema.properties || {}).length === 0 && !params.requestedSchema.required?.length) {
@@ -9,7 +9,7 @@ export function codexApproval({method, params}, item) {
       && params.message?.includes('"update_whiteboard_card"') && typeof input?.id === 'string' && typeof input?.patch?.content === 'string'
       ? {id: input.id, content: input.patch.content} : undefined;
     const display = cardEdit ? {title: 'Update this card?', subtitle: 'Whiteboard · Card update', label: 'Update card', after: cardEdit.content.slice(0, 500) + (cardEdit.content.length > 500 ? '…' : ''), approveLabel: 'Approve edit'}
-      : {title: params.message, subtitle: params.serverName, label: params.message};
+      : {title: params.message, subtitle: reason || params.serverName, label: params.message};
     const tab = params.serverName === 'hydra_integrations' && params._meta?.codex_approval_kind === 'mcp_tool_call' && params.message?.includes(`"${tabRequestTool}"`) ? tabRequestDisplay(input) : undefined;
     return {title: 'Tool approval required', details, display, ...(cardEdit ? {cardEdit} : {}), preview: JSON.stringify(params._meta?.tool_params || {}), ...tab, bulk: {approve: {decision: 'Approve'}, deny: {decision: 'Deny'}}, questions: [{id: 'decision', question: params.message,
       options: [{label: 'Approve', description: 'Allow this tool call once.'}, {label: 'Deny', description: 'Do not run this tool call.'}]}],

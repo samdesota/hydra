@@ -152,7 +152,7 @@ try {
   shell = await cdp.attach(target.targetId);
   await until('ready', () => evaluate("document.documentElement.dataset.hydraReady === 'true'"));
   await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]}, shell);
-  const installed = await evaluate(`hydra.apps.request({type: 'install', directory: ${JSON.stringify(bundle)}})`);
+  const installed = await evaluate(`hydra.apps.request({type: 'install', consent: true, directory: ${JSON.stringify(bundle)}})`);
   const appLink = `hydra-app://${installed.id}`;
   // A conversation with the app open beside it, and a second app tab saved in
   // the sidebar that has never been shown (so its app has never started).
@@ -167,6 +167,14 @@ try {
   await until('agent is operating the app tab', async () => (await controlled()).some(row => row.acting), 90000);
   await until('app toolbar shows control', () => evaluate(`!!${root}.querySelector('.app-agent-control .agent-control-pill')`), 30000);
   await screenshot('agent-acting-in-app');
+  // Scripting the app's server runs code as the user, so Hydra asks once first.
+  const conversationTarget = await until('conversation page', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url.startsWith(`chrome://hydra-agent/${sessionId}`)));
+  const conversation = await cdp.attach(conversationTarget.targetId);
+  await cdp.send('Page.reload', {}, conversation);
+  await until('app code approval', () => cdp.evaluate(conversation, "!!document.querySelector('.approval-request input')"), 60000);
+  await cdp.evaluate(conversation, "document.querySelector('.approval-request input').click()");
+  await until('decision chosen', () => cdp.evaluate(conversation, "!document.querySelector('.approval-request .primary').disabled"));
+  await cdp.evaluate(conversation, "document.querySelector('.approval-request .primary').click()");
   const approval = await approvalCard();
   assert.match(approval.text, /Notebook files/);
   await screenshot('app-tab-approval');

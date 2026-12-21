@@ -1,5 +1,7 @@
 import {claudeToolText} from './tool-text.mjs';
 import {imageBlocks} from './attachments.mjs';
+import {TOOL_WAIT_MS} from './tool-wait.mjs';
+import {providerApproves, providerReviews, reviewReason} from './reviewed-tools.mjs';
 import {randomUUID} from 'node:crypto';
 import {tabRequestDisplay, tabRequestTool} from './tab-approval.mjs';
 
@@ -52,9 +54,10 @@ export function anthropicAdapter(query, fork = async (...args) => (await import(
           ...images.map(image => ({type: 'image', source: {type: 'base64', media_type: image.mimeType, data: image.data}}))]}};
         await inputClosed;
       })();
-      const hydraTools = [...(whiteboard?.tools.map(tool => `mcp__hydra_whiteboard__${tool.name}`) || []), ...(integrations?.tools.filter(tool => !tool.requiresApproval).map(tool => `mcp__hydra_integrations__${tool.name}`) || [])];
+      const hydraTools = [...(whiteboard?.tools.map(tool => `mcp__hydra_whiteboard__${tool.name}`) || []), ...(integrations?.tools.filter(tool => !providerApproves(session, tool)).map(tool => `mcp__hydra_integrations__${tool.name}`) || [])];
       // These follow the conversation's approval mode, like Claude's own tools.
-      const gatedTools = (integrations?.tools || []).filter(tool => tool.requiresApproval).map(tool => `mcp__hydra_integrations__${tool.name}`);
+      const gatedTools = (integrations?.tools || []).filter(tool => providerApproves(session, tool)).map(tool => `mcp__hydra_integrations__${tool.name}`);
+      const reviewed = new Map((integrations?.tools || []).filter(tool => providerReviews(session, tool)).map(tool => [`mcp__hydra_integrations__${tool.name}`, reviewReason(tool)]));
       const stream = query({prompt: input, options: {cwd, additionalDirectories: [...session.folders.slice(1), ...readableFolders],
         model: session.model || undefined, resume: session.resumeId || undefined, ...(session.effort ? {effort: session.effort} : {}),
         abortController, includePartialMessages: true,
@@ -67,7 +70,7 @@ export function anthropicAdapter(query, fork = async (...args) => (await import(
         tools: {type: 'preset', preset: 'claude_code'},
         // Conversations without a folder are read-only, like Codex's sandbox.
         ...(session.folders.length ? {} : {disallowedTools: ['Edit', 'Write', 'NotebookEdit']}),
-        ...((whiteboard || integrations) ? {mcpServers: {...(whiteboard ? {hydra_whiteboard: whiteboard.mcp} : {}), ...(integrations ? {hydra_integrations: integrations.mcp} : {})}, allowedTools: hydraTools} : {}),
+        ...((whiteboard || integrations) ? {mcpServers: {...(whiteboard ? {hydra_whiteboard: whiteboard.mcp} : {}), ...(integrations ? {hydra_integrations: {...integrations.mcp, timeout: TOOL_WAIT_MS}} : {})}, allowedTools: hydraTools} : {}),
         // Automatic review is Claude Code's auto mode: a classifier approves or
         // denies each call and asks through canUseTool when it cannot decide.
         permissionMode: session.approvalsReviewer === 'auto_review' ? 'auto' : 'acceptEdits',
@@ -75,7 +78,7 @@ export function anthropicAdapter(query, fork = async (...args) => (await import(
           if (hydraTools.includes(name)) return {behavior: 'allow', updatedInput: value};
           if (name.startsWith('mcp__hydra_') && !gatedTools.includes(name)) return {behavior: 'deny', message: 'This Hydra tool is not available in this conversation.'};
           if (closed) return {behavior: 'deny', message: 'This turn has ended.'};
-          const approval = claudeApproval(name, value, options);
+          const approval = claudeApproval(name, value, reviewed.has(name) ? {...options, title: `Allow ${name.split('__').at(-1)}? ${reviewed.get(name)}`} : options);
           const id = `approval-${options.toolUseID || randomUUID()}`;
           const answers = await new Promise((resolve, reject) => {
             const cancel = () => reject(options.signal.reason || new Error('Stopped.'));

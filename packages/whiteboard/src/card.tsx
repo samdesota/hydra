@@ -77,10 +77,6 @@ export function BoardCard(props: {card: Card; board: Board; resolveFile?: FileRe
   const previewLink = (event: MessageEvent) => {
     const frame = article.querySelector('iframe');
     const data = event.data;
-    if (frame && event.source === frame.contentWindow && data?.type === 'hydra-whiteboard-command') {
-      if (typeof data.held === 'boolean') window.dispatchEvent(new CustomEvent('hydra-command-state', {detail: data.held}));
-      return;
-    }
     if (!frame || event.source !== frame.contentWindow || data?.type !== 'hydra-whiteboard-link' ||
         typeof data.url !== 'string' || !Number.isFinite(data.x) || !Number.isFinite(data.y)) return;
     if (data.x < 0 || data.y < 0 || data.x > frame.clientWidth || data.y > frame.clientHeight) return;

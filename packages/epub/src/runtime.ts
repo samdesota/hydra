@@ -449,10 +449,6 @@ function readerRuntime() {
       if (event.data?.type === 'epub-step') step(event.data.direction === -1 ? -1 : 1);
     } catch (error) {send('epub-error', error instanceof Error ? error.message : String(error));}
   });
-  for (const type of ['keydown', 'keyup']) addEventListener(type, event => {
-    parent.postMessage({type: 'hydra-whiteboard-command', held: (event as KeyboardEvent).metaKey}, '*');
-  });
-  addEventListener('blur', () => parent.postMessage({type: 'hydra-whiteboard-command', held: false}, '*'));
   // Native iframe boundaries do not reliably deliver pointerleave to the shell.
   // The whole top margin belongs to the shell; any movement here is below it.
   let pointerPending = false, cardHovered = false;

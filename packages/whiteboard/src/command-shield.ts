@@ -1,7 +1,8 @@
 import {createSignal, onCleanup, onMount} from 'solid-js';
 
-// Browser pages report modifier changes through the window's native keyboard
-// handler. Ordinary DOM content uses the same state without a native bridge.
+// While an embedded page or card frame has focus, the window's native keyboard
+// handler reports Command changes. Never accept this state from a frame's
+// messages: card content is untrusted. Shell DOM events cover everything else.
 export function commandShield() {
   const [held, setHeld] = createSignal(false);
   onMount(() => {

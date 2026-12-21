@@ -312,6 +312,50 @@ try {
     await click('[aria-label="Reset view"]');
     await screenshot('all-card-types');
   });
+  await check('only a real Command key changes shell state while a card frame has focus', async () => {
+    const selector = `[data-card-id="${codeId}"]`;
+    const target = (await cdp.send('Target.getTargets')).targetInfos.find(target => target.url.startsWith('chrome-untrusted://hydra-whiteboard-preview/'));
+    const frame = await cdp.attach(target.targetId);
+    const p = await cdp.evaluate(frame, "(() => {const r=document.querySelector('#count').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()");
+    const offset = await cdp.evaluate(shell, `(() => {const r=${element(selector + ' iframe')}.getBoundingClientRect();return {x:r.x,y:r.y};})()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button: 'left', clickCount: 1, x: offset.x + p.x, y: offset.y + p.y}, shell);
+    await until('card frame focused', () => cdp.evaluate(frame, 'document.hasFocus()'));
+    await cdp.evaluate(shell, `window.commandProbe = {states: [], frameMessages: 0, controller: new AbortController()};
+      window.addEventListener('hydra-command-state', event => commandProbe.states.push(event.detail), {signal: commandProbe.controller.signal});
+      window.addEventListener('message', event => {if (event.data?.type === 'hydra-whiteboard-command' && event.data.forged) commandProbe.frameMessages++;}, {signal: commandProbe.controller.signal});`);
+    // A native keycode makes CDP exercise the browser keyboard handler (patch 0023).
+    const command = held => cdp.send('Input.dispatchKeyEvent', {type:held?'rawKeyDown':'keyUp',key:'Meta',code:'MetaLeft',windowsVirtualKeyCode:91,nativeVirtualKeyCode:55,modifiers:held?4:0}, shell);
+    const states = () => cdp.evaluate(shell, 'commandProbe.states');
+    // An unmodified wheel over a card pans the board only while the shell believes Command is held.
+    const wheelPans = async () => {
+      const before = (await viewportState()).transform, card = await point(`[data-card-id="${markdownId}"]`);
+      await cdp.evaluate(shell, `${element(`[data-card-id="${markdownId}"]`)}.dispatchEvent(new WheelEvent('wheel', {bubbles:true,cancelable:true,composed:true,clientX:${card.x},clientY:${card.y},deltaY:10})); new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+      return (await viewportState()).transform !== before;
+    };
+    const forge = async held => {
+      const count = await cdp.evaluate(shell, 'commandProbe.frameMessages');
+      await cdp.evaluate(frame, `parent.postMessage({type:'hydra-whiteboard-command',held:${held},forged:true}, '*')`);
+      await until('forged message delivered', () => cdp.evaluate(shell, `commandProbe.frameMessages > ${count}`));
+    };
+    try {
+      await command(true);
+      await until('native Command down', async () => (await states()).includes(true));
+      await until('held Command pans over a card', wheelPans);
+      await forge(false);
+      assert.equal(await wheelPans(), true, 'a card cannot release a held Command');
+      await command(false);
+      await until('native Command up', async () => (await states()).at(-1) === false);
+      assert.equal(await wheelPans(), false, 'releasing Command returns scrolling to the card');
+      assert.deepEqual(await states(), [true, false], 'one native event per key change and none from the frame');
+      await forge(true);
+      assert.deepEqual(await states(), [true, false], 'a forged message never changes Command state');
+      assert.equal(await wheelPans(), false, 'a forged hold never pans the board');
+    } finally {
+      await cdp.evaluate(shell, 'commandProbe.controller.abort(); delete window.commandProbe');
+      await command(false);
+    }
+    await click('[aria-label="Reset view"]');
+  });
   await check('raw trackpad geometry pans and zooms together without duplicate wheel motion', async () => {
     await click('[aria-label="Reset view"]');
     const anchor = await point('.wb-card');

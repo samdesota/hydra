@@ -1,4 +1,5 @@
-// App cards and app tabs keep their running document across tab switches.
+// App cards and app tabs keep their running document across tab switches, and
+// pinching inside them never zooms the shell or board.
 import assert from 'node:assert/strict';
 import {execFile, spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
@@ -63,6 +64,37 @@ const parked = `${root}.querySelector('.kept-views-parking')`;
 const draft = (session, text) => cdp.evaluate(session, `(() => {const input = document.querySelector('input:not([type=search])'); input.focus(); document.execCommand('insertText', false, ${JSON.stringify(text)}); return input.value;})()`, true);
 const draftValue = session => cdp.evaluate(session, `document.querySelector('input:not([type=search])').value`);
 const painted = session => cdp.evaluate(session, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 100))))');
+// A trackpad pinch reaches the app as ctrl+wheel. An app canvas zooms itself; the
+// shell and board stay put even if the app ignores the event or stops it early.
+async function pinchStaysInApp(session, host, screenshot) {
+  const outside = () => evaluate(`({scale: visualViewport.scale, board: ${root}.querySelector('.wb-world')?.style.transform ?? null})`);
+  const before = await outside();
+  const point = await evaluate(`(() => {const r = ${frameIn(host)}.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2};})()`);
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point}, shell);
+  for (const mode of ['ignore', 'stop', 'zoom']) {
+    await cdp.evaluate(session, `(() => {
+      const canvas = document.createElement('div'); canvas.id = 'pinch-canvas';
+      canvas.style.cssText = 'position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:Canvas;color:CanvasText';
+      canvas.innerHTML = '<div style="padding:24px;border:2px solid">App canvas</div>'; document.body.append(canvas);
+      const probe = window.pinchProbe = {events: 0, zoom: 1, controller: new AbortController()};
+      addEventListener('wheel', event => {
+        if (!event.ctrlKey) return;
+        probe.events++;
+        if (${JSON.stringify(mode)} === 'stop') event.stopImmediatePropagation();
+        if (${JSON.stringify(mode)} === 'zoom') canvas.firstChild.style.scale = probe.zoom *= Math.exp(-event.deltaY * .01);
+      }, {capture: true, passive: true, signal: probe.controller.signal});
+    })()`);
+    await painted(session);
+    await cdp.send('Input.synthesizePinchGesture', {...point, scaleFactor: 1.5, relativeSpeed: 400, gestureSourceType: 'mouse'}, shell);
+    await painted(session);
+    const {events, zoom} = await cdp.evaluate(session, '({events: pinchProbe.events, zoom: pinchProbe.zoom})');
+    if (mode === 'zoom') await shot(screenshot);
+    await cdp.evaluate(session, `pinchProbe.controller.abort(); document.querySelector('#pinch-canvas').remove(); delete window.pinchProbe`);
+    assert.ok(events > 0, `${mode}: the app receives pinch events`);
+    if (mode === 'zoom') assert.ok(zoom > 1.2, `the app canvas zooms (${zoom})`);
+    assert.deepEqual(await outside(), before, `${mode}: pinch inside the app must not zoom the shell or board`);
+  }
+}
 async function appTargets() {
   return (await cdp.send('Target.getTargets')).targetInfos.filter(t => t.type === 'iframe' && t.url.startsWith('chrome-untrusted://hydra-app/'));
 }
@@ -105,6 +137,7 @@ try {
     await evaluate(`(() => {const frame = ${frameIn('.wb-app-content')}; window.__keptCard = frame; window.__cardLoads = 0; frame.addEventListener('load', () => window.__cardLoads++);})()`);
     await shot('01-app-card');
   });
+  await check('pinch inside an app card zooms only the app', () => pinchStaysInApp(card.session, '.wb-app-content', '06-app-card-pinch'));
   await check('app card survives switching to another board and back', async () => {
     await select(boardUrl(boardB));
     await until('other board shown', () => evaluate(`!${frameIn('.wb-app-content')} && ${parked}.contains(window.__keptCard)`), 20000);
@@ -146,6 +179,7 @@ try {
     await painted(tab.session);
     await shot('05-app-tab-restored');
   });
+  await check('pinch inside an app tab zooms only the app', () => pinchStaysInApp(tab.session, '.app-view', '07-app-tab-pinch'));
   await check('closing the app tab and deleting the card dispose their apps', async () => {
     const id = await tabId(appLink);
     await evaluate(`hydra.workspaces.closeTab(${JSON.stringify(id)})`);

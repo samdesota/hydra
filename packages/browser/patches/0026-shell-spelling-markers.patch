@@ -33,3 +33,43 @@
        base::FeatureList::IsEnabled(features::kInitialWebUI) &&
        features::kInitialWebUIWithoutSpellCheck.Get()) {
      return;
+--- a/third_party/blink/renderer/core/context_features/context_feature_settings.h
++++ b/third_party/blink/renderer/core/context_features/context_feature_settings.h
+@@ -71,12 +71,17 @@
+   }
+   bool isUnboundedElementEnabled() const;
+ 
++  // ContextEnabled=HydraSpelling
++  void EnableHydraSpelling() { enable_hydra_spelling_ = true; }
++  bool isHydraSpellingEnabled() const { return enable_hydra_spelling_; }
++
+   void Trace(Visitor*) const override;
+ 
+  private:
+   bool enable_mojo_js_ = false;
+   bool enable_mojo_js_file_system_access_helper_ = false;
+   bool enable_unbounded_element_ = false;
++  bool enable_hydra_spelling_ = false;
+   UnboundedElementPrivilege unbounded_element_privilege_ =
+       UnboundedElementPrivilege::kNone;
+ };
+--- a/third_party/blink/renderer/bindings/core/v8/local_window_proxy.cc
++++ b/third_party/blink/renderer/bindings/core/v8/local_window_proxy.cc
+@@ -47,6 +47,7 @@
+ #include "third_party/blink/renderer/bindings/core/v8/v8_initializer.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_page_popup_controller_binding.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_window.h"
++#include "third_party/blink/renderer/core/dom/hydra_spelling.h"
+ #include "third_party/blink/renderer/core/execution_context/agent.h"
+ #include "third_party/blink/renderer/core/frame/csp/content_security_policy.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+@@ -289,6 +290,9 @@
+ 
+   scoped_refptr<const SecurityOrigin> origin;
+   if (world_->IsMainWorld()) {
++    // Must precede UpdateDocumentForMainWorld(), which can create the Document
++    // bindings and so decide which conditional members they have.
++    HydraSpelling::EnableForHydraPages(*GetFrame()->GetDocument());
+     // This also updates the ActivityLogger for the main world.
+     UpdateDocumentForMainWorld();
+     origin = GetFrame()->DomWindow()->GetSecurityOrigin();

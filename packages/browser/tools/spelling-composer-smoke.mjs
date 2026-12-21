@@ -1,6 +1,7 @@
 // Real native textarea markers and composers; model/session transport is mocked.
 import assert from 'node:assert/strict';
 import {createWriteStream} from 'node:fs';
+import {createServer} from 'node:http';
 import {mkdir, mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {CDP, until} from './cdp.mjs';
@@ -58,8 +59,36 @@ async function capture(name) {
 async function mouse(point,button='left') {
   for(const type of ['mouseMoved','mousePressed','mouseReleased']) await cdp.send('Input.dispatchMouseEvent',{type,button,clickCount:1,...point},shell);
 }
+// Ordinary web documents: HTML, a subframe, and XML (created without V8's context snapshot).
+const site = createServer((request, response) => {
+  const xml = request.url === '/page.xml';
+  response.setHeader('Content-Type', xml ? 'application/xml' : 'text/html');
+  response.end(xml ? '<page/>' : request.url === '/page' ? '<!doctype html><title>Page</title><iframe src="/frame"></iframe>' : '<!doctype html><title>Frame</title>');
+});
+await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${site.address().port}`;
+async function openPage(url) {
+  await cdp.evaluate(shell, `hydra.workspaces.createTab(${JSON.stringify(url)})`);
+  const target = await until(url, async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === url));
+  const page = await cdp.attach(target.targetId);
+  await until(url + ' loaded', () => cdp.evaluate(page, `location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`));
+  return page;
+}
+// Methods visible on a window's document or its prototype.
+const exposed = (page, win = 'window') => cdp.evaluate(page, `['hydraHasSpellingMarker', 'hydraTextAreaSpellingAtPoint']
+  .filter(name => name in ${win}.document || name in ${win}.Document.prototype)`);
 try {
   await start();
+  await check('spelling methods exist only on Hydra pages', async () => {
+    const both = ['hydraHasSpellingMarker', 'hydraTextAreaSpellingAtPoint'];
+    assert.deepEqual(await exposed(shell), both, 'shell');
+    assert.deepEqual(await exposed(await openPage('chrome://hydra-agent/' + crypto.randomUUID())), both, 'agent page');
+    const page = await openPage(origin + '/page');
+    assert.deepEqual(await exposed(page), [], 'web page');
+    assert.equal(await cdp.evaluate(page, "frames[0].location.pathname"), '/frame');
+    assert.deepEqual(await exposed(page, 'frames[0]'), [], 'web subframe');
+    assert.deepEqual(await exposed(await openPage(origin + '/page.xml')), [], 'XML document');
+  });
   // Conversations are native pages (chrome://hydra-agent); mock their worker
   // transport before the page's own scripts run.
   const mock = mode => `(() => {
@@ -140,4 +169,4 @@ try {
       assert.equal(await inPage('window.agentSends'),0);
     });
   }
-} finally {if(cdp&&shell){try{await capture('final-state');}catch{}}await stop();browserLog.end();events.end();console.log('Artifacts:',artifacts);}
+} finally {if(cdp&&shell){try{await capture('final-state');}catch{}}await stop();site.closeAllConnections();site.close();browserLog.end();events.end();console.log('Artifacts:',artifacts);}

@@ -1,5 +1,6 @@
 // Hydra's trusted shell and agent pages can inspect existing spelling markers, without a request.
-[ImplementedAs=HydraSpelling] partial interface Document {
+// Not installed on any other page, where the methods would identify the browser.
+[ContextEnabled=HydraSpelling, ImplementedAs=HydraSpelling] partial interface Document {
     boolean hydraHasSpellingMarker(Range range);
     sequence<unsigned long> hydraTextAreaSpellingAtPoint(HTMLTextAreaElement element, double x, double y);
 };

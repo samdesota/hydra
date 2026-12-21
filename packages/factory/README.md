@@ -56,7 +56,7 @@ The same Solid component lives in `widget/capture-widget.tsx` and is embedded in
 
 Run Factory alongside the browser on port **4310**. Capture uses the macOS screenshot picker and may require Screen Recording permission for the process launching Factory. Generation requires a signed-in `codex` CLI on PATH (`codex login`); `FACTORY_CODEX_BIN` can override its path. The image and notes are sent to Codex for generation. The CLI runs an ephemeral, read-only session in a temporary directory with structured JSON output; it does not implement the task.
 
-Screenshots are stored under `FACTORY_DATA_DIR/screenshots/` and should be included in backups. Captures are retained even if generation fails, so retries can reuse the image. The shell shortcut is excluded from packaged builds; its localhost connection is allowed only when the native development loader is enabled. The initial native change requires rebuilding/relaunching Hydra; later widget edits use the normal UI reload.
+Screenshots are stored under `FACTORY_DATA_DIR/screenshots/` and should be included in backups. Captures are retained even if generation fails, so retries can reuse the image. The shell shortcut is excluded from packaged builds; its localhost connection is allowed only when the native development loader is compiled in (`hydra_dev_ui`) and enabled with `--hydra-ui-dir`. The everyday app does both. The initial native change requires rebuilding/relaunching Hydra; later widget edits use the normal UI reload.
 
 ## Storage and application layout
 

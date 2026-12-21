@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/webui_browser/hydra/shortcut_registry.h"
 #include "chrome/browser/ui/webui_browser/hydra/window_controls.h"
 #include "chrome/browser/ui/webui_browser/hydra/agent_worker.h"
+#include "chrome/browser/ui/webui_browser/hydra/buildflags.h"
 #include "chrome/browser/ui/webui_browser/hydra/app_preview_host.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/ui/webui_browser/hydra/whiteboard_links.h"
@@ -211,7 +212,7 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
         &WorkspaceHandler::BoardFileUrl, base::Unretained(this)));
     web_ui()->RegisterMessageCallback("hydraStageFile", base::BindRepeating(
         &WorkspaceHandler::StageFile, base::Unretained(this)));
-#if !defined(OFFICIAL_BUILD)
+#if BUILDFLAG(HYDRA_DEV_UI)
     if (base::CommandLine::ForCurrentProcess()->HasSwitch("hydra-ui-dir")) {
       web_ui()->RegisterMessageCallback("hydraTestExternalLink", base::BindRepeating(
           &WorkspaceHandler::TestExternalLink, base::Unretained(this)));
@@ -354,7 +355,7 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
     if (IsJavascriptAllowed()) ResolveJavascriptCallback(base::Value(callback), base::Value(response));
   }
   void OnJavascriptDisallowed() override { app_events_ = {}; weak_factory_.InvalidateWeakPtrs(); }
-#if !defined(OFFICIAL_BUILD)
+#if BUILDFLAG(HYDRA_DEV_UI)
   void TestExternalLink(const base::ListValue& args) {
     if (args.size() != 2 || !args[0].is_string() || !args[1].is_string()) return;
     AllowJavascript();

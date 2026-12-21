@@ -26,6 +26,7 @@
 #include "base/uuid.h"
 #include "base/strings/escape.h"
 #include "base/task/thread_pool.h"
+#include "chrome/browser/ui/webui_browser/hydra/buildflags.h"
 #include "content/public/browser/url_data_source.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
@@ -194,7 +195,7 @@ class BoardFileSource : public content::URLDataSource {
         base::BindOnce(&ReadRange, *entry, offset, length), std::move(callback));
   }
 };
-#if !defined(OFFICIAL_BUILD)
+#if BUILDFLAG(HYDRA_DEV_UI)
 // Serves an exact allowlist of bundled UI files from the --hydra-ui-dir
 // development build: no arbitrary file access, query strings, or traversal.
 void LoadFromDirectory(content::WebUIDataSource* source,
@@ -260,7 +261,7 @@ void ConfigureDevRequests(content::WebUI* web_ui) {
       std::make_unique<UntrustedDocumentSource>("hydra-pdf", DocumentKind::kPdf));
   content::URLDataSource::Add(web_ui->GetWebContents()->GetBrowserContext(),
                               std::make_unique<BoardFileSource>());
-#if !defined(OFFICIAL_BUILD)
+#if BUILDFLAG(HYDRA_DEV_UI)
   const base::FilePath directory =
       base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("hydra-ui-dir");
   if (!directory.empty() && directory.IsAbsolute()) {
@@ -285,7 +286,7 @@ void ConfigureDevResources(content::WebUIDataSource* source) {
   source->AddBoolean("hydraAgentWorker", true);
   source->AddBoolean("hydraLauncherSearch", true);
   source->AddBoolean("hydraBoardFiles", true);
-#if !defined(OFFICIAL_BUILD)
+#if BUILDFLAG(HYDRA_DEV_UI)
   const base::FilePath directory =
       base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("hydra-ui-dir");
   if (directory.empty() || !directory.IsAbsolute()) {
@@ -302,7 +303,7 @@ void ConfigureDevResources(content::WebUIDataSource* source) {
 }
 
 void ConfigureAgentPageDevResources(content::WebUIDataSource* source) {
-#if !defined(OFFICIAL_BUILD)
+#if BUILDFLAG(HYDRA_DEV_UI)
   const base::FilePath directory =
       base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("hydra-ui-dir");
   if (!directory.empty() && directory.IsAbsolute())

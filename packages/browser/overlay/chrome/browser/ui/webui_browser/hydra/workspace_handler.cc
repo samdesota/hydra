@@ -199,7 +199,8 @@ std::string TabId(tabs::TabInterface* tab) {
 }
 class WorkspaceHandler final : public content::WebUIMessageHandler {
  public:
-  explicit WorkspaceHandler(BrowserWindowInterface* browser) : browser_(browser) {}
+  explicit WorkspaceHandler(BrowserWindowInterface* browser)
+      : browser_(browser), board_file_urls_(browser->GetProfile()) {}
   void RegisterMessages() override {
     ConfigureDevRequests(web_ui());
     web_ui()->RegisterMessageCallback("hydraWhiteboardLinks", base::BindRepeating(
@@ -210,6 +211,8 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
         &WorkspaceHandler::AgentRequest, base::Unretained(this)));
     web_ui()->RegisterMessageCallback("hydraBoardFileUrl", base::BindRepeating(
         &WorkspaceHandler::BoardFileUrl, base::Unretained(this)));
+    web_ui()->RegisterMessageCallback("hydraReleaseBoardFileUrl", base::BindRepeating(
+        &WorkspaceHandler::ReleaseBoardFileUrl, base::Unretained(this)));
     web_ui()->RegisterMessageCallback("hydraStageFile", base::BindRepeating(
         &WorkspaceHandler::StageFile, base::Unretained(this)));
 #if BUILDFLAG(HYDRA_DEV_UI)
@@ -303,6 +306,7 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
                             weak_factory_.GetWeakPtr(), args[0].GetString()));
   }
   // [callback, boardId, sha256, byteSize] -> a capability URL for byte ranges.
+  // It works until released, or until this shell document goes away.
   void BoardFileUrl(const base::ListValue& args) {
     if (args.size() != 4 || !args[0].is_string()) return;
     AllowJavascript();
@@ -316,8 +320,15 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
     const base::FilePath file = WhiteboardDirectory(browser_->GetProfile())
         .AppendASCII("files").AppendASCII(args[1].GetString())
         .AppendASCII(args[2].GetString());
-    ResolveJavascriptCallback(args[0], base::Value(IssueBoardFileUrl(
+    ResolveJavascriptCallback(args[0], base::Value(board_file_urls_.Issue(
         file, static_cast<int64_t>(args[3].GetDouble()))));
+  }
+  // [callback, url]: its reader is gone.
+  void ReleaseBoardFileUrl(const base::ListValue& args) {
+    if (args.size() != 2 || !args[0].is_string() || !args[1].is_string()) return;
+    AllowJavascript();
+    board_file_urls_.Release(args[1].GetString());
+    ResolveJavascriptCallback(args[0], base::Value(true));
   }
   // [callback, uploadId, offset, ArrayBuffer]: pieces arrive in order and are
   // appended to `<whiteboards>/staging/<uploadId>` as raw bytes.
@@ -354,7 +365,12 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
   void AgentResponse(std::string callback, std::string response) {
     if (IsJavascriptAllowed()) ResolveJavascriptCallback(base::Value(callback), base::Value(response));
   }
-  void OnJavascriptDisallowed() override { app_events_ = {}; weak_factory_.InvalidateWeakPtrs(); }
+  // The shell document unloaded or its renderer died.
+  void OnJavascriptDisallowed() override {
+    app_events_ = {};
+    board_file_urls_.RevokeAll();
+    weak_factory_.InvalidateWeakPtrs();
+  }
 #if BUILDFLAG(HYDRA_DEV_UI)
   void TestExternalLink(const base::ListValue& args) {
     if (args.size() != 2 || !args[0].is_string() || !args[1].is_string()) return;
@@ -486,6 +502,7 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
     ResolveJavascriptCallback(args[0], base::Value(TabId(moved)));
   }
   raw_ptr<BrowserWindowInterface> browser_;
+  BoardFileUrls board_file_urls_;
   base::WeakPtrFactory<WorkspaceHandler> weak_factory_{this};
 };
 }  // namespace

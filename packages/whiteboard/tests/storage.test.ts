@@ -53,6 +53,26 @@ test('legacy boards, large images and IDs survive durable migration and worker r
   assert.deepEqual(value, original, 'Migrating never writes the legacy source');
 });
 
+test('each PDF reader gets its own file URL, revoked once when released', async t => {
+  const value = snapshot(), board = value.boards[0], sha256 = 'a'.repeat(64);
+  board.assets.push({id: crypto.randomUUID(), name: 'book.pdf', mimeType: 'application/pdf', byteSize: 9, sha256});
+  const f = await fixture(t, value), issued: string[] = [], released: string[] = [];
+  const native = {stage: async () => {}, releaseUrl: (url: string) => {released.push(url);},
+    url: async (...file: [string, string, number]) => {assert.deepEqual(file, [board.id, sha256, 9]); issued.push(`url-${issued.length}`); return issued.at(-1)!;}};
+  const repo = await openRepository(f.transport, legacy(value), 0, native); t.after(() => repo.close());
+  const open = () => repo.fileUrl(board.id, board.assets[0].id);
+  const [first, second] = [await open(), await open()];
+  assert.deepEqual([first?.url, second?.url], ['url-0', 'url-1']);
+  first!.release(); first!.release();
+  assert.deepEqual(released, ['url-0'], 'the other reader keeps its URL');
+  assert.equal((await open())?.url, 'url-2', 'a reopened reader never receives a revoked URL');
+  assert.equal(await repo.fileUrl(board.id, crypto.randomUUID()), undefined);
+  // Older native builds cannot revoke.
+  const older = await openRepository(f.transport, legacy(value), 0, {...native, releaseUrl: undefined}); t.after(() => older.close());
+  (await older.fileUrl(board.id, board.assets[0].id))!.release();
+  assert.deepEqual(released, ['url-0']);
+});
+
 test('repeat import after a lost acknowledgement cannot overwrite newer backend edits', async t => {
   const f = await fixture(t), repo = await f.open(), board = f.source.boards[0];
   await repo.change({type: 'rename', id: board.id, title: 'New title'});

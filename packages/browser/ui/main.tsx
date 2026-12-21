@@ -137,6 +137,7 @@ async function start() {
   // Raw-byte channel for board files: range reads by capability URL and staged uploads.
   const boardFiles = loadTimeData.valueExists('hydraBoardFiles') && loadTimeData.getBoolean('hydraBoardFiles') ? {
     url: (boardId: string, sha256: string, byteSize: number) => sendWithPromise('hydraBoardFileUrl', boardId, sha256, byteSize) as Promise<string>,
+    releaseUrl: loadTimeData.valueExists('hydraReleaseBoardFiles') ? (url: string) => {void sendWithPromise('hydraReleaseBoardFileUrl', url);} : undefined,
     stage: async (uploadId: string, offset: number, data: ArrayBuffer) => {await sendWithPromise('hydraStageFile', uploadId, offset, data);},
   } : undefined;
   const whiteboards = await openWhiteboards(agentTransport, await openWhiteboardPersistence(), undefined, boardFiles);

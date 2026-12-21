@@ -112,7 +112,7 @@ test('providers receive attached images as image input and files as readable pat
 
   let claude, message;
   await Array.fromAsync(anthropicAdapter(options => {claude = options; return (async function* () {
-    for await (const value of options.prompt) message = value;
+    for await (const value of options.prompt) {message = value; break;}
     yield {type: 'result', subtype: 'success', result: 'Done'};
   })();}).run(input));
   assert.deepEqual(claude.options.tools, {type: 'preset', preset: 'claude_code'});

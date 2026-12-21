@@ -4,6 +4,10 @@ import {enableAppForms} from './forms.ts';
 import {enableAppLinks} from './links.ts';
 import {applyHostTheme} from './host-theme.ts';
 // This entry is prepended to each app bundle, inside its opaque-origin frame.
+// App frames do not own a browser viewport: an uncancelled trackpad pinch
+// (ctrl+wheel) would zoom the whole shell. Cancel only the default, before app
+// code can stop the event, so app canvases still receive it and zoom themselves.
+addEventListener('wheel', event => {if (event.ctrlKey) event.preventDefault();}, {capture: true, passive: false});
 addEventListener('message', function receive(event: MessageEvent) {
   if (event.source !== parent || event.data?.type !== 'hydra-app-connect' || !event.ports[0]) return;
   removeEventListener('message', receive);

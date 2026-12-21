@@ -355,6 +355,11 @@ document: the bootstrap sends `http(s)` link clicks and `window.open` to the hos
 which re-validates the URL and opens a browser tab. Native downloads are not an
 app capability.
 
+Trackpad pinches arrive as `wheel` events with `ctrlKey` set. The bootstrap cancels
+their default so they never zoom the browser shell, but still delivers them: a
+canvas app handles them to zoom its own content, and must not skip events whose
+`defaultPrevented` is already true.
+
 The native browser communicates with its worker over its existing private pipe.
 Large bundles and files use bounded chunked transfers. Nothing listens on a TCP
 port. The client exposes a transport-neutral `AppConnection` boundary for future

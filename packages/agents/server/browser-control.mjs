@@ -2,6 +2,7 @@ import path from 'node:path';
 import {z} from 'zod';
 import catalogEntries from './browser-tools.json' with {type: 'json'};
 import {appTabTool, isAppTabUrl} from './browser-app.mjs';
+import {webUrl} from './browser-url.mjs';
 
 // Agents drive web tabs with Playwright MCP's tools, scoped by browser-relay.mjs
 // to the tabs the user let them control. Tabs in the conversation's own stack
@@ -45,7 +46,6 @@ export const pageTextScript = `(() => {
   const text = (document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
   return {url, title: document.title, text: text.slice(0, ${PAGE_TEXT_LIMIT}), truncated: text.length > ${PAGE_TEXT_LIMIT}};
 })()`;
-const webUrl = url => /^(https?:|about:blank$)/.test(url);
 const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
 /**

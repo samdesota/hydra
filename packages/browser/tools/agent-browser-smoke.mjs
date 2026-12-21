@@ -2,7 +2,9 @@
 // bridge, scoping relay, Playwright MCP and shell. Codex is a deterministic
 // fixture: it loads the browser toolset, controls a tab beside it by the ID
 // from read_tab_layout, fills a form, then asks for a tab outside its stack,
-// which the user approves in the conversation. Requires a native build with the agent
+// which the user approves in the conversation. Every other web tab tool then runs on a
+// page with a cross-site frame and a worker, and the relay must not have refused
+// any DevTools method those tools need. Requires a native build with the agent
 // DevTools socket (agent_devtools.h).
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -23,12 +25,26 @@ const fixtureServer = createServer((request, response) => {
   response.writeHead(200, {'Content-Type': 'text/html'});
   const route = new URL(request.url, 'http://fixture').pathname;
   if (route === '/signup') response.end(page('Waitlist signup', `<h1>Join the waitlist</h1><form onsubmit="event.preventDefault();document.querySelector('#status').textContent='Thanks, '+this.name.value+'!'"><label>Name <input name="name"></label><button>Join</button></form><p id="status" role="status">Not joined yet</p>`));
+  else if (route === '/tools') response.end(page('Tool page', `<h1>Tool page</h1><label>City <input name="city"></label><label><input type="checkbox" name="agree"> Agree</label>
+<label>Color <select><option>Red</option><option>Blue</option></select></label><button id="hover">Hover me</button><button id="ask">Ask</button>
+<div id="source" role="button" aria-label="Card" draggable="true" style="width:120px;padding:12px;background:#ddd">Card</div><div id="target" role="button" aria-label="Bin" style="width:120px;padding:12px;margin:12px 0;background:#bbb">Bin</div>
+<ul id="events"></ul><iframe title="Other site" src="http://localhost:${fixtureServer.address().port}/frame" width="400" height="120"></iframe>
+<script>const note = text => {document.querySelector('#events').append(Object.assign(document.createElement('li'), {textContent: text}));};
+document.querySelector('#hover').onmouseenter = () => note('hovered');
+document.querySelector('#ask').onclick = () => note('confirmed ' + confirm('Really?'));
+document.querySelector('[name=city]').onkeydown = event => note('key ' + event.key);
+document.querySelector('#source').ondragstart = event => event.dataTransfer.setData('text/plain', 'card');
+document.querySelector('#target').ondragover = event => event.preventDefault();
+document.querySelector('#target').ondrop = event => {event.preventDefault(); note('dropped ' + event.dataTransfer.getData('text/plain'));};
+console.log('tool page console'); fetch('/api/data').then(() => note('fetched'));
+new Worker(URL.createObjectURL(new Blob(['postMessage("worker ran")']))).onmessage = event => note(event.data);</script>`));
+  else if (route === '/frame') response.end(page('Frame', `<button onclick="this.textContent='Frame clicked'">Frame button</button>`));
   else if (route === '/notes') response.end(page('Release notes', '<h1>Release notes</h1><p>Version 2.4 adds offline mode.</p>'));
   else response.end(page('Private inbox', '<h1>Private inbox</h1><p>Not for agents.</p>'));
 });
 await new Promise(resolve => fixtureServer.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${fixtureServer.address().port}`;
-const signupUrl = `${origin}/signup`, notesUrl = `${origin}/notes`, privateUrl = `${origin}/private`;
+const signupUrl = `${origin}/signup`, notesUrl = `${origin}/notes`, privateUrl = `${origin}/private`, toolsUrl = `${origin}/tools`;
 const resultFile = path.join(artifacts, 'agent.json'), stateFile = path.join(artifacts, 'fixture-state');
 const executable = path.join(artifacts, 'codex-fixture.mjs');
 await writeFile(executable, `#!${process.execPath}
@@ -84,6 +100,30 @@ if (!existsSync(${JSON.stringify(stateFile)})) {
   steps.notesDirect = await call('browser_control_tab', {tabId: notes.id});
   steps.notesControl = await requestTab({tabId: notes.id, title: notes.title, url: notes.url});
   steps.notes = (await call('browser_snapshot', {tabId: notes.id})).text;
+  // The remaining web tab tools, on a page with a cross-site frame and a worker.
+  const tools = steps.tools = {}, tabId = signup.id;
+  const find = (text, label) => {const line = text.split('\\n').find(line => line.includes(label)); if (!line) throw new Error('No ' + label + ' in ' + text); return line.match(/\\[ref=([^\\]]+)\\]/)[1];};
+  tools.chrome = await call('browser_navigate', {tabId, url: 'chrome://settings/'});
+  tools.navigate = await call('browser_navigate', {tabId, url: ${JSON.stringify(toolsUrl)}});
+  tools.wait = await call('browser_wait_for', {tabId, text: 'worker ran'});
+  const view = (await call('browser_snapshot', {tabId})).text;
+  tools.fill = await call('browser_fill_form', {tabId, fields: [{target: find(view, 'textbox "City"'), name: 'City', type: 'textbox', value: 'Paris'}, {target: find(view, 'checkbox "Agree"'), name: 'Agree', type: 'checkbox', value: 'true'}]});
+  tools.slowly = await call('browser_type', {tabId, target: find(view, 'textbox "City"'), text: 'Rome', slowly: true});
+  tools.key = await call('browser_press_key', {tabId, key: 'ArrowLeft'});
+  tools.select = await call('browser_select_option', {tabId, target: find(view, 'combobox "Color"'), values: ['Blue']});
+  tools.hover = await call('browser_hover', {tabId, target: find(view, 'button "Hover me"')});
+  tools.drag = await call('browser_drag', {tabId, startTarget: find(view, 'button "Card"'), endTarget: find(view, 'button "Bin"')});
+  tools.frame = await call('browser_click', {tabId, target: find(view, 'button "Frame button"')});
+  tools.ask = await call('browser_click', {tabId, target: find(view, 'button "Ask"')});
+  tools.dialog = await call('browser_handle_dialog', {tabId, accept: true});
+  tools.find = await call('browser_find', {tabId, text: 'confirmed'});
+  tools.console = await call('browser_console_messages', {tabId, level: 'info'});
+  tools.network = await call('browser_network_requests', {tabId, static: true});
+  tools.element = await call('browser_take_screenshot', {tabId, target: find(view, 'button "Card"'), scale: 'css'});
+  tools.fullPage = await call('browser_take_screenshot', {tabId, fullPage: true, scale: 'device'});
+  tools.final = await call('browser_snapshot', {tabId});
+  tools.back = await call('browser_navigate_back', {tabId});
+  tools.returned = await call('browser_snapshot', {tabId});
   await writeFile(${JSON.stringify(resultFile)}, JSON.stringify(steps));
   emit({type: 'item.completed', item: {id: 'tool', type: 'mcp_tool_call', server: 'hydra_integrations', tool: 'browser_click', arguments: {tabId: signup.id}, result: steps.click, status: 'completed'}});
   finish('Joined the waitlist as Ada and read the release notes.');
@@ -151,7 +191,7 @@ try {
   assert.match(approval.text, /Let the agent control this tab\?[\s\S]*Release notes/); assert.ok(approval.text.includes(notesUrl));
   await screenshot('tab-approval');
   await approval.decide('approve');
-  await until('turn finished', async () => (await agent(`/sessions/${sessionId}`)).result.turns.at(-1)?.status === 'completed', 30000);
+  await until('turn finished', async () => (await agent(`/sessions/${sessionId}`)).result.turns.at(-1)?.status === 'completed', 90000);
 
   const result = JSON.parse(await readFile(resultFile, 'utf8'));
   assert.ok(!result.control.error, result.control.text);
@@ -166,6 +206,19 @@ try {
   assert.ok(result.notesDirect.error && /browser_request_tab/.test(result.notesDirect.text), 'tabs elsewhere cannot skip approval');
   assert.ok(!result.notesControl.error, result.notesControl.text);
   assert.match(result.notes, /offline mode/);
+  const {chrome, ...tools} = result.tools;
+  assert.ok(chrome.error && /only navigate tabs to web pages/.test(chrome.text), 'chrome:// navigation is refused');
+  for (const [name, step] of Object.entries(tools)) assert.ok(!step.error, `${name}: ${step.text}`);
+  for (const event of ['key R', 'key ArrowLeft', 'hovered', 'dropped card', 'confirmed true', 'Frame clicked', 'worker ran', 'fetched']) assert.ok(tools.final.text.includes(event), `${event} in ${tools.final.text}`);
+  assert.match(tools.final.text, /checkbox "Agree" \[checked\]/);
+  assert.match(tools.final.text, /option "Blue" \[selected\]/);
+  assert.match(tools.find.text, /confirmed true/);
+  assert.match(tools.console.text, /tool page console/);
+  assert.match(tools.network.text, /\/api\/data/);
+  assert.equal(tools.element.images + tools.fullPage.images, 2);
+  assert.match(tools.returned.text, /Join the waitlist/, 'back returns to the previous page');
+  const refused = [...new Set((await readFile(path.join(artifacts, 'browser.log'), 'utf8')).split('\n').filter(line => line.includes('relay refused')))];
+  assert.deepEqual(refused, [], 'the relay allows every DevTools method the browser tools need');
   const state = await controlled();
   assert.deepEqual(state.map(row => row.tabId).sort(), [signup.id, result.tabs.find(t => t.url === notesUrl).id].sort());
 
@@ -178,7 +231,7 @@ try {
   await until('toolbar cleared', () => evaluate(`!${root}.querySelector('.navigation-bar.agent-controlled')`));
   await screenshot('after-stop');
   await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({status: 'passed', checks: ['browser toolset loads', 'stack tab controlled by layout ID without a prompt',
-    'snapshot/type/click/screenshot on a Hydra tab', 'other tabs need the user’s permission', 'uncontrolled tabs refused', 'toolbar and sidebar indicators', 'Stop revokes control']}, null, 2));
+    'snapshot/type/click/screenshot on a Hydra tab', 'other tabs need the user’s permission', 'uncontrolled tabs refused', 'every other web tab tool works, including in cross-site frames', 'no DevTools method the tools need is refused', 'toolbar and sidebar indicators', 'Stop revokes control']}, null, 2));
   console.log('PASS agent browser'); console.log('Artifacts:', artifacts);
 } catch (error) {
   console.error(error);

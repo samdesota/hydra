@@ -44,6 +44,7 @@ function fakeChromium() {
     else if (method === 'Target.attachToTarget') result = {sessionId: attach(params.targetId, sessionId)};
     else if (method === 'Target.detachFromTarget' && params.sessionId) event('Target.detachedFromTarget', {sessionId: params.sessionId, targetId: params.sessionId.split('-')[1]}, sessionId);
     else if (method === 'Target.getTargets') result = {targetInfos: [...targets.values()]};
+    else if (method === 'Page.getNavigationHistory') result = {currentIndex: 2, entries: [{id: 1, url: 'chrome://settings/'}, {id: 2, url: 'https://mine.example/before'}, {id: 3, url: 'https://mine.example/'}]};
     else if (method === 'Runtime.evaluate') result = {result: {value: sessionId}};
     queueMicrotask(() => connection.receive(JSON.stringify({id, result})));
   });
@@ -128,6 +129,62 @@ test('the relay shows Playwright only allowed pages and refuses profile-wide ope
     await relay.close();
   }
   assert.ok(chromium.calls.some(call => call.method === 'Target.detachFromTarget' && call.params.sessionId === 'B'), 'closing releases the browser session');
+});
+
+test('page sessions accept only allowlisted methods and web navigation', async () => {
+  const chromium = fakeChromium(), created = [];
+  const relay = await createRelay(chromium.connection, {allowed: targetId => targetId === 'mine', popup: async () => false, create: async url => {created.push(url); return 'mine';}});
+  const client = await playwright(relay.url);
+  try {
+    await client.send('Target.setAutoAttach', {autoAttach: true, waitForDebuggerOnStart: true, flatten: true});
+    const mine = (await client.until(message => message.method === 'Target.attachedToTarget')).params.sessionId;
+    // A frame or worker inside the page gets the same limits.
+    chromium.targets.set('frame', {targetId: 'frame', type: 'iframe', url: 'https://frame.example/'});
+    const frame = chromium.attach('frame', mine);
+    await client.until(message => message.method === 'Target.attachedToTarget' && message.params.sessionId === frame);
+    const reached = async (method, params, sessionId) => {
+      const before = chromium.calls.length, reply = await client.send(method, params, sessionId);
+      return {reply, reached: chromium.calls.slice(before).some(call => call.method === method)};
+    };
+    for (const sessionId of [mine, frame]) {
+      for (const [method, params] of [['Network.getCookies', {urls: ['https://bank.example/']}], ['Network.getAllCookies'], ['Network.setCookie'], ['Network.setCookies'], ['Network.deleteCookies'],
+        ['Storage.getCookies'], ['Page.getCookies'], ['Fetch.enable'], ['Fetch.continueRequest'], ['Fetch.fulfillRequest'], ['Network.loadNetworkResource'], ['IO.read'],
+        ['DOM.setFileInputFiles', {files: ['/etc/passwd']}], ['Page.setDownloadBehavior'], ['Browser.close'], ['Target.createTarget', {url: 'https://a.example/'}],
+        ['Target.attachToTarget', {targetId: 'mine', flatten: true}], ['Target.getTargets'], ['Unknown.method'], ['constructor']]) {
+        const result = await reached(method, params, sessionId);
+        assert.match(result.reply.error?.message ?? '', /not available to agents/, method);
+        assert.equal(result.reached, false, `${method} never reaches Chromium`);
+      }
+      for (const url of ['chrome://settings/', 'chrome-untrusted://x/', 'file:///etc/passwd', 'view-source:https://a.example/', 'javascript:1', 'data:text/html,x', ' chrome://settings', 'about:blank#x', '', undefined, ['https://a.example/']]) {
+        const result = await reached('Page.navigate', {url}, sessionId);
+        assert.match(result.reply.error?.message ?? '', /only open web pages/, String(url));
+        assert.equal(result.reached, false);
+      }
+    }
+    for (const url of ['https://a.example/', 'http://127.0.0.1:9/', 'about:blank']) assert.ok((await reached('Page.navigate', {url}, mine)).reached, url);
+    for (const method of ['Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Page.captureScreenshot', 'Runtime.callFunctionOn', 'DOM.describeNode', 'Network.enable']) {
+      const result = await reached(method, {}, mine);
+      assert.ok(result.reached && !result.reply.error, method);
+    }
+
+    // History can hold pages the user opened before granting control.
+    for (const entryId of [1, 99]) {
+      const result = await reached('Page.navigateToHistoryEntry', {entryId}, mine);
+      assert.match(result.reply.error.message, /only open web pages/);
+      assert.equal(result.reached, false);
+    }
+    assert.ok((await reached('Page.navigateToHistoryEntry', {entryId: 2}, mine)).reached);
+
+    for (const url of ['chrome://settings/', 'file:///etc/passwd']) assert.match((await client.send('Target.createTarget', {url})).error.message, /only open web pages/);
+    assert.deepEqual(created, [], 'the relay refuses non-web tabs before asking Hydra');
+
+    // A page session can detach its own children, not itself or other sessions.
+    for (const params of [{sessionId: mine}, {sessionId: 'B'}, {targetId: 'private'}, {}]) assert.equal((await reached('Target.detachFromTarget', params, mine)).reached, false);
+    assert.ok((await reached('Target.detachFromTarget', {sessionId: frame}, mine)).reached);
+  } finally {
+    client.socket.close();
+    await relay.close();
+  }
 });
 
 test('the stored browser tool catalog matches the installed Playwright MCP', async () => {

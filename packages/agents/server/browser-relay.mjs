@@ -1,22 +1,39 @@
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
 import {WebSocketServer} from 'ws';
+import {webUrl} from './browser-url.mjs';
 
 // One conversation's view of the browser. Playwright connects over CDP to a
 // loopback WebSocket with an unguessable path and sees only the page targets
 // the user let this conversation control (`policy.allowed`). Each relay has its
 // own browser session (Target.attachToBrowserTarget), so auto-attach state and
 // sessions never mix between conversations. Pages that are not allowed are
-// released immediately; browser-wide operations that would affect the user's
-// profile (downloads, permissions, cookies, windows, closing) are refused or
-// ignored, and focus changes are ignored so agents never steal the screen.
+// released immediately; both the browser session and page sessions accept only
+// allowlisted methods, so operations on the user's profile (downloads,
+// permissions, cookies, windows, closing) are refused or ignored. Focus changes
+// are ignored so agents never steal the screen.
 
 const ignored = new Set(['Browser.setDownloadBehavior', 'Browser.grantPermissions', 'Browser.resetPermissions', 'Browser.setPermission',
   'Browser.setWindowBounds', 'Target.activateTarget']);
 const browserForwarded = new Set(['Browser.getVersion', 'Target.getBrowserContexts', 'Target.setDiscoverTargets']);
-// Page sessions may use any domain of their own page except these, which act
-// on the whole profile or open/close other targets.
-const pageRefused = /^(Browser\.|Storage\.(get|set|clear)Cookies|Storage\.clearDataFor|Network\.(clearBrowserCookies|clearBrowserCache|getAllCookies)$|Target\.(createTarget|closeTarget|createBrowserContext|disposeBrowserContext|exposeDevToolsProtocol|attachToBrowserTarget|getTargets|setDiscoverTargets|setRemoteLocations)$|SystemInfo\.)/;
+// Page sessions may use only what Playwright sends for the tools in
+// browser-control.mjs. A granted page's DevTools session otherwise reaches the
+// whole profile (any site's cookies, credentialed fetches, local files), so new
+// methods are added here deliberately: a tool or Playwright upgrade that needs
+// one logs "relay refused". Page.navigate and history entries are also limited
+// to web pages, and Target.detachFromTarget to the session's own children.
+const pageAllowed = new Set(Object.entries({
+  Page: ['enable', 'getFrameTree', 'createIsolatedWorld', 'setLifecycleEventsEnabled', 'addScriptToEvaluateOnNewDocument', 'removeScriptToEvaluateOnNewDocument',
+    'setFontFamilies', 'setInterceptFileChooserDialog', 'navigate', 'getNavigationHistory', 'navigateToHistoryEntry', 'handleJavaScriptDialog', 'getLayoutMetrics', 'captureScreenshot'],
+  Runtime: ['enable', 'runIfWaitingForDebugger', 'addBinding', 'evaluate', 'callFunctionOn', 'getProperties', 'releaseObject'],
+  DOM: ['describeNode', 'resolveNode', 'getFrameOwner', 'getBoxModel', 'getContentQuads', 'scrollIntoViewIfNeeded'],
+  Input: ['dispatchMouseEvent', 'dispatchKeyEvent', 'dispatchDragEvent', 'insertText', 'setInterceptDrags'],
+  Emulation: ['setFocusEmulationEnabled', 'setEmulatedMedia'],
+  Network: ['enable'],
+  Log: ['enable'],
+  Inspector: ['enable'],
+  Target: ['setAutoAttach', 'detachFromTarget'],
+}).flatMap(([domain, methods]) => methods.map(method => `${domain}.${method}`)));
 const targetEvents = new Set(['Target.targetCreated', 'Target.targetInfoChanged', 'Target.targetDestroyed', 'Target.targetCrashed']);
 
 export async function createRelay(root, policy, {log = () => {}} = {}) {
@@ -124,6 +141,7 @@ export async function createRelay(root, policy, {log = () => {}} = {}) {
         if (!params.targetId || !visible(params.targetId)) throw new Error('No target with given id found');
         return root.send(method, params, browserSession);
       case 'Target.createTarget': {
+        requireWebUrl(params.url || 'about:blank');
         const operation = policy.create(params.url || 'about:blank');
         creating.add(operation);
         let targetId;
@@ -135,6 +153,21 @@ export async function createRelay(root, policy, {log = () => {}} = {}) {
     }
     throw new Error(`${method} is not available to agents in Hydra.`);
   }
+  function requireWebUrl(url) {
+    if (!webUrl(url)) throw new Error('Agents can only open web pages.');
+  }
+  async function pageMethod(method, params, sessionId) {
+    if (method === 'Page.bringToFront') return {};
+    if (!pageAllowed.has(method)) throw new Error(`${method} is not available to agents in Hydra.`);
+    if (method === 'Page.navigate') requireWebUrl(params.url);
+    if (method === 'Page.navigateToHistoryEntry') {
+      // The user may have visited chrome:// or file:// pages in this tab.
+      const {entries = []} = await root.send('Page.getNavigationHistory', {}, sessionId);
+      requireWebUrl(entries.find(entry => entry.id === params.entryId)?.url);
+    }
+    if (method === 'Target.detachFromTarget' && owned.get(params.sessionId)?.parent !== sessionId) throw new Error('No session with given id');
+    return root.send(method, params, sessionId);
+  }
   async function message(text) {
     let request;
     try {request = JSON.parse(text);} catch {return;}
@@ -145,10 +178,7 @@ export async function createRelay(root, policy, {log = () => {}} = {}) {
       let result;
       if (!sessionId) result = await browserMethod(method, params);
       else if (!owned.has(sessionId)) throw new Error('Session with given id not found.');
-      else if (method === 'Page.bringToFront') result = {};
-      else if (pageRefused.test(method)) throw new Error(`${method} is not available to agents in Hydra.`);
-      else if (method === 'Target.attachToTarget' && !visible(params.targetId)) throw new Error('No target with given id found');
-      else result = await root.send(method, params, sessionId);
+      else result = await pageMethod(method, params, sessionId);
       respond({result});
     } catch (error) {
       if (!error.cdp) log('relay refused', method, error.message);

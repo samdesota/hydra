@@ -23,7 +23,7 @@ const abort=new AbortController();const timeout=setTimeout(()=>abort.abort(new E
 let error,final='',version;
 try{
  if(provider==='codex'){
-  const client=codexTransport({signal:abort.signal,config:{project_doc_max_bytes:0,web_search:'disabled','mcp_servers.proof.command':process.execPath,'mcp_servers.proof.args':[server,log],'mcp_servers.proof.required':true,'mcp_servers.proof.tools.load_toolset.approval_mode':'approve','model_reasoning_effort':'low'}});
+  const client=await codexTransport({signal:abort.signal,config:{project_doc_max_bytes:0,web_search:'disabled','mcp_servers.proof.command':process.execPath,'mcp_servers.proof.args':[server,log],'mcp_servers.proof.required':true,'mcp_servers.proof.tools.load_toolset.approval_mode':'approve','model_reasoning_effort':'low'}});
   try{
    const init=await client.request('initialize',{clientInfo:{name:'hydra_tool_probe',version:'0.1.0'},capabilities:{experimentalApi:true}});version=init.userAgent;client.notify('initialized');
    const configured=(await client.request('config/read',{cwd,includeLayers:false})).config;

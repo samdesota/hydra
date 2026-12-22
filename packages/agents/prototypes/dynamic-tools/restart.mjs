@@ -28,7 +28,7 @@ try {
     record({event: 'runtime-start', phase});
     if (provider === 'codex') {
       // A fresh app-server process for EACH phase, not merely another turn.
-      const client = codexTransport({signal: lifetime.signal, config: {
+      const client = await codexTransport({signal: lifetime.signal, config: {
         project_doc_max_bytes: 0, web_search: 'disabled', model_reasoning_effort: 'low',
         'mcp_servers.restart_proof.command': process.execPath,
         'mcp_servers.restart_proof.args': [server, log, phase, memory, phaseProbe],

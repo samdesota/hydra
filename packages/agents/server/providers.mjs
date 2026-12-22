@@ -1,12 +1,10 @@
 import {spawn} from 'node:child_process';
 import readline from 'node:readline';
-import {createRequire} from 'node:module';
-const require = createRequire(import.meta.url);
+import {claudeQuery, codexRuntime} from './runtimes.mjs';
 
 // Discovery never starts a model turn or returns credentials/account details.
 export async function codexModels() {
-  const command = process.env.HYDRA_CODEX_BIN || process.execPath;
-  const args = process.env.HYDRA_CODEX_BIN ? [] : [require.resolve('@openai/codex/bin/codex.js')];
+  const {command, args} = await codexRuntime();
   const child = spawn(command, [...args, 'app-server'], {stdio: ['pipe', 'pipe', 'ignore']});
   const lines = readline.createInterface({input: child.stdout}), pending = new Map();
   let next = 0;
@@ -53,7 +51,7 @@ export function claudeModel(info) {
   return {id: value, name: displayName && version.startsWith(displayName) ? version : `${displayName} (${version})`, ...efforts};
 }
 export async function claudeModels() {
-  const {query} = await import('@anthropic-ai/claude-agent-sdk');
+  const query = await claudeQuery();
   const abortController = new AbortController();
   // An open, empty input stream permits control requests without a user turn.
   let release;

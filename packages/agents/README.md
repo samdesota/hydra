@@ -106,10 +106,17 @@ Codex's separate safety reviewer and records outcomes and rationales in the
 conversation. See [automatic approvals](docs/automatic-approvals.md) for runtime
 requirements, fallback behavior, and decision criteria.
 
+Hydra bundles Codex and Claude Code, and each version knows only the models that
+existed when it was built. When your own installation is newer, Hydra uses it for
+both model discovery and turns, so updating the CLI and refreshing models is
+enough to get new models. Hydra looks on `PATH` and in the usual install folders.
+It ignores prereleases and any different major version, and otherwise uses the
+bundled copy. `HYDRA_CODEX_BIN` and `HYDRA_CLAUDE_BIN` always win; use them to
+pin a version. See [`server/runtimes.mjs`](server/runtimes.mjs).
+
 Provider setup:
 
-- **Codex:** installed Codex app-server and existing authentication; `HYDRA_CODEX_BIN`
-  optionally overrides its executable. Item snapshots stream in real time.
+- **Codex:** Codex app-server and existing authentication. Item snapshots stream in real time.
   Selected folders use `workspace-write`; no folder uses an empty working
   directory with read-only tools, except whiteboard sessions, which receive a
   private writable workspace. This is not filesystem read isolation.

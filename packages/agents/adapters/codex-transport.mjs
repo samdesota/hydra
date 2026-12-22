@@ -1,12 +1,10 @@
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {createRequire} from 'node:module';
-const require = createRequire(import.meta.url);
+import {codexRuntime} from '../server/runtimes.mjs';
 
 // A private app-server can span turns. The session owner controls its lifetime.
-export function codexTransport({signal, config = {}}) {
-  const command = process.env.HYDRA_CODEX_BIN || process.execPath;
-  const args = process.env.HYDRA_CODEX_BIN ? [] : [require.resolve('@openai/codex/bin/codex.js')];
+export async function codexTransport({signal, config = {}}) {
+  const runtime = await codexRuntime(), {command} = runtime, args = [...runtime.args];
   for (const [key, value] of Object.entries(config)) args.push('-c', `${key}=${JSON.stringify(value)}`);
   const child = spawn(command, [...args, 'app-server'], {stdio: ['pipe', 'pipe', 'pipe']});
   const lines = createInterface({input: child.stdout}), pending = new Map(), queue = [];

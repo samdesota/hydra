@@ -21,8 +21,8 @@ const bridge = await openWhiteboardMcp(whiteboard); whiteboard.mcp = bridge.conf
 let approvals = 0, resumeId = '';
 let policy = process.argv.includes('--never') ? 'never' : 'on-request';
 const deny = process.argv.includes('--deny');
-const adapter = codexAdapter(options => {
-  const transport = codexTransport(options);
+const adapter = codexAdapter(async options => {
+  const transport = await codexTransport(options);
   return {...transport, request(method, params) {
     if (method === 'thread/start' || method === 'thread/resume') params = {...params, approvalPolicy: policy};
     return transport.request(method, params);

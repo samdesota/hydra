@@ -1,10 +1,11 @@
 import {requestProvider} from './model-client.mjs';
+import {claudeQuery} from './runtimes.mjs';
 
 // One isolated, tool-free reply from the small model chosen for spelling
 // (Settings → Models; Claude Haiku by default). Titles and web link
 // descriptions use it; `input` is data, never instructions.
 export async function claudeReply(system, input, signal, run, model = 'haiku') {
-  const query = run || (await import('@anthropic-ai/claude-agent-sdk')).query;
+  const query = run || await claudeQuery();
   const abortController = new AbortController(), abort = () => abortController.abort();
   signal.addEventListener('abort', abort, {once: true});
   if (signal.aborted) abort();

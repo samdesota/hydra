@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
+import {claudeQuery} from './runtimes.mjs';
 
 const word = z.string().min(1).max(100).regex(/^[\p{L}\p{M}]+(?:['’\-][\p{L}\p{M}]+)*$/u);
 const input = z.object({word, context: z.string().max(500)}).strict();
@@ -14,7 +15,7 @@ export function parseSpellingResult(result) {
 
 // An isolated, tool-free Haiku turn uses the existing Claude authentication.
 export async function suggestSpelling(value, signal, run, model = 'haiku') {
-  const query = run || (await import('@anthropic-ai/claude-agent-sdk')).query;
+  const query = run || await claudeQuery();
   const abortController = new AbortController();
   const abort = () => abortController.abort();
   signal.addEventListener('abort', abort, {once: true});

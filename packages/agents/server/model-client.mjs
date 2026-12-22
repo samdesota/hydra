@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {defaultAppsModel, endpoints, publicSettings} from './model-settings.mjs';
+import {claudeQuery} from './runtimes.mjs';
 
 // An OpenAI Chat Completions endpoint over Hydra's configured models, exposed
 // as a `fetch` function rather than a network listener. Apps use the standard
@@ -63,7 +64,7 @@ const contentText = content => typeof content === 'string' ? content : content.m
 
 // Streams Claude text deltas using the existing sign-in. Tool-free, one turn.
 export async function* claudeText({model, system, prompt, signal}, run) {
-  const query = run || (await import('@anthropic-ai/claude-agent-sdk')).query;
+  const query = run || await claudeQuery();
   const abortController = new AbortController(), abort = () => abortController.abort();
   if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once: true});
   const stream = query({prompt, options: {

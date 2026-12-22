@@ -16,9 +16,28 @@ const profile = path.join(artifacts, 'profile');
 await mkdir(profile);
 const log = createWriteStream(path.join(artifacts, 'browser.log'));
 const events = createWriteStream(path.join(artifacts, 'cdp.jsonl'));
+// Service worker clients.openWindow() outcomes, reported by the worker below.
+const openWindowResults = [];
 const server = http.createServer((req, res) => {
-  res.setHeader('Content-Type', 'text/html');
-  res.end('<title>External link</title><h1>Opened in your workspace</h1>');
+  const {pathname, searchParams} = new URL(req.url, 'http://localhost');
+  if (pathname === '/sw.js') {
+    res.setHeader('Content-Type', 'text/javascript');
+    // Never close the notification, so it can be clicked again.
+    res.end(`self.addEventListener('notificationclick', event => event.waitUntil(
+      clients.openWindow('/notification-target').then(
+        client => 'opened ' + (client ? new URL(client.url).pathname : 'null'),
+        error => 'failed ' + error.name).then(result =>
+        fetch('/open-window-result?value=' + encodeURIComponent(result)))));`);
+  } else if (pathname === '/open-window-result') {
+    openWindowResults.push(searchParams.get('value'));
+    res.end();
+  } else if (pathname === '/notification-target') {
+    res.setHeader('Content-Type', 'text/html');
+    res.end('<title>Notification target</title><h1>Opened from a notification</h1>');
+  } else {
+    res.setHeader('Content-Type', 'text/html');
+    res.end('<title>External link</title><h1>Opened in your workspace</h1>');
+  }
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const url = `http://127.0.0.1:${server.address().port}/external`;
@@ -167,6 +186,49 @@ try {
     assert.ok(rows.every(row => row.workspaceId === work.id));
     assert.ok(rows.every(row => row.temporary === 1), 'queued external links stay temporary');
     assert.equal((await shells()).length, 1);
+  });
+  if (!osLinks) await check('notification click openWindow uses the chooser instead of a new window', async () => {
+    const origin = new URL(url).origin;
+    const target = `${origin}/notification-target`;
+    await cdp.send('Browser.grantPermissions', {origin, permissions: ['notifications']});
+    const page = await until('external page target', async () => (await targets()).find(t => t.type === 'page' && t.url === url));
+    const session = await cdp.attach(page.targetId);
+    const registrations = [];
+    cdp.socket.addEventListener('message', event => {
+      const message = JSON.parse(event.data);
+      if (message.method === 'ServiceWorker.workerRegistrationUpdated') registrations.push(...message.params.registrations);
+    });
+    await cdp.send('ServiceWorker.enable', {}, session);
+    await cdp.evaluate(session, `(async () => {
+      const registration = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+      await registration.showNotification('Hydra notification');
+      return (await registration.getNotifications()).length;
+    })()`);
+    const {registrationId} = await until('service worker registration', () =>
+      registrations.find(r => r.scopeURL.startsWith(origin) && !r.isDeleted));
+    const tabs = () => cdp.evaluate(shell, `hydra.database.snapshot().tabs.filter(t => t.url === ${JSON.stringify(target)})`);
+
+    assert.equal(await send(shell, 'hydraTestNotificationClick', origin, registrationId), 1);
+    let popup = await chooser();
+    assert.equal((await shells()).length, 1, 'no new window while choosing');
+    assert.equal((await tabs()).length, 0);
+    await capture(popup, 'chooser-notification');
+    await key(popup, 'Escape', 'Escape', 27);
+    await closed();
+    await until('cancelled openWindow fails', () => openWindowResults.includes('failed TypeError'));
+    assert.equal((await tabs()).length, 0);
+
+    assert.equal(await send(shell, 'hydraTestNotificationClick', origin, registrationId), 1);
+    popup = await chooser();
+    await click(popup, `[data-workspace-id="${work.id}"]`);
+    await closed();
+    await until('openWindow resolves with the new tab', () => openWindowResults.includes('opened /notification-target'));
+    const rows = await until('notification tab saved', async () => { const rows = await tabs(); return rows.length === 1 && rows; });
+    assert.equal(rows[0].workspaceId, work.id);
+    await until('notification page committed', () => cdp.evaluate(shell, `hydra.workspaces.state().native.some(t => t.local && t.active && t.url === ${JSON.stringify(target)} && t.title === 'Notification target')`));
+    assert.equal((await shells()).length, 1, 'notification link reused the Hydra window');
+    await capture(shell, 'opened-from-notification');
   });
   console.log('Artifacts:', artifacts);
 } finally {

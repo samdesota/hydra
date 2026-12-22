@@ -29,6 +29,15 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "chrome/browser/ui/webui_browser/hydra/external_link_chooser.h"
+#if BUILDFLAG(HYDRA_DEV_UI)
+#include <optional>
+#include <vector>
+#include "base/functional/callback_helpers.h"
+#include "content/public/browser/notification_database_data.h"
+#include "content/public/browser/notification_event_dispatcher.h"
+#include "content/public/browser/platform_notification_context.h"
+#include "content/public/browser/storage_partition.h"
+#endif
 #include "base/memory/raw_ptr.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/stringprintf.h"
@@ -219,6 +228,8 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
     if (base::CommandLine::ForCurrentProcess()->HasSwitch("hydra-ui-dir")) {
       web_ui()->RegisterMessageCallback("hydraTestExternalLink", base::BindRepeating(
           &WorkspaceHandler::TestExternalLink, base::Unretained(this)));
+      web_ui()->RegisterMessageCallback("hydraTestNotificationClick", base::BindRepeating(
+          &WorkspaceHandler::TestNotificationClick, base::Unretained(this)));
     }
 #endif
     web_ui()->RegisterMessageCallback("hydraNativeTabs", base::BindRepeating(
@@ -382,6 +393,41 @@ class WorkspaceHandler final : public content::WebUIMessageHandler {
     }
     ShowExternalLinkChooser(browser_->GetProfile(), url, false);
     ResolveJavascriptCallback(args[0], base::Value(true));
+  }
+  // Clicks every stored notification of one service worker registration, as
+  // the OS notification click handler does. Resolves with the click count once
+  // dispatched, without waiting for the worker's notificationclick handler.
+  void TestNotificationClick(const base::ListValue& args) {
+    int64_t registration_id = 0;
+    if (args.size() != 3 || !args[0].is_string() || !args[1].is_string() ||
+        !args[2].is_string() ||
+        !base::StringToInt64(args[2].GetString(), &registration_id)) return;
+    AllowJavascript();
+    const GURL origin = GURL(args[1].GetString()).DeprecatedGetOriginAsURL();
+    if (!origin.SchemeIsHTTPOrHTTPS()) {
+      RejectJavascriptCallback(args[0], base::Value("Expected an HTTP(S) origin"));
+      return;
+    }
+    browser_->GetProfile()->GetDefaultStoragePartition()
+        ->GetPlatformNotificationContext()
+        ->ReadAllNotificationDataForServiceWorkerRegistration(
+            origin, registration_id, base::BindOnce(
+                &WorkspaceHandler::ClickNotifications, weak_factory_.GetWeakPtr(),
+                args[0].GetString(), origin));
+  }
+  void ClickNotifications(std::string callback, GURL origin, bool success,
+                          const std::vector<content::NotificationDatabaseData>& data) {
+    if (!success) {
+      RejectJavascriptCallback(base::Value(callback), base::Value("Notification read failed"));
+      return;
+    }
+    for (const auto& notification : data) {
+      content::NotificationEventDispatcher::GetInstance()->DispatchNotificationClickEvent(
+          browser_->GetProfile(), notification.notification_id, origin, std::nullopt,
+          std::nullopt, base::DoNothing());
+    }
+    ResolveJavascriptCallback(base::Value(callback),
+                              base::Value(static_cast<int>(data.size())));
   }
 #endif
   void Save(content::WebContents* contents) {

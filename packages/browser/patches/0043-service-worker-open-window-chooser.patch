@@ -1,0 +1,41 @@
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -594,6 +594,8 @@
+ #include "chrome/browser/ui/webui/chrome_content_browser_client_webui_part.h"
+ #include "chrome/browser/ui/webui/top_chrome/top_chrome_webui_user_profile.h"
+ #include "chrome/browser/ui/webui/util/webui_util_desktop.h"
++#include "chrome/browser/ui/webui_browser/hydra/external_link_chooser.h"
++#include "chrome/browser/ui/webui_browser/webui_browser.h"
+ #include "chrome/browser/web_applications/isolated_web_apps/chrome_content_browser_client_isolated_web_apps_part.h"
+ #include "chrome/browser/web_applications/isolated_web_apps/isolated_web_app_error_page.h"
+ #include "chrome/browser/web_applications/isolated_web_apps/isolated_web_app_url_info.h"
+@@ -5737,6 +5739,17 @@
+   ServiceTabLauncher::GetInstance()->LaunchTab(browser_context, params,
+                                                std::move(callback));
+ #else
++  // Service worker clients.openWindow() (notification clicks) has no source
++  // window. Hydra windows never match Navigate()'s FindTabbedBrowser lookup,
++  // so let the workspace chooser place the tab instead of a new window.
++  if (params.is_service_worker_open_window &&
++      webui_browser::IsWebUIBrowserEnabled() &&
++      params.url.SchemeIsHTTPOrHTTPS() && params.initiator_origin) {
++    hydra::ShowExternalLinkChooserForOpenWindow(
++        Profile::FromBrowserContext(browser_context), params.url,
++        *params.initiator_origin, std::move(callback));
++    return;
++  }
+   NavigateParams nav_params(Profile::FromBrowserContext(browser_context),
+                             params.url, params.transition);
+   nav_params.FillNavigateParamsFromOpenURLParams(params);
+diff --git a/chrome/browser/ui/webui_browser/BUILD.gn b/chrome/browser/ui/webui_browser/BUILD.gn
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -11,6 +11,7 @@
+     "webui_browser.h",
+     "hydra/external_link_chooser.h",
+   ]
++  deps = [ "//base" ]
+ }
+ 
+ source_set("webui_browser") {

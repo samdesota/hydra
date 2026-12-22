@@ -6,7 +6,8 @@ import("//build/buildflag_header.gni")
 
 declare_args() {
   # Compiles the native development paths: --hydra-ui-dir (shell resources from
-  # disk, the local Factory connection and hydraTestExternalLink) and
+  # disk, the local Factory connection, hydraTestExternalLink and
+  # hydraTestNotificationClick) and
   # --hydra-agent-runtime. Release builds must leave this off. The everyday app
   # is a development build and needs it on; see config/args.gn.
   hydra_dev_ui = !is_official_build

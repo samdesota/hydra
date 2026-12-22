@@ -3,7 +3,9 @@
 
 #include <deque>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
@@ -50,7 +52,9 @@ constexpr char kChooserUrl[] = "chrome://webui-browser/external-link-chooser";
 struct Request {
   std::string id;
   GURL url;
-  bool untrusted_launch;
+  // Unset for trusted OS launches; opaque for untrusted ones.
+  std::optional<url::Origin> initiator_origin;
+  ExternalLinkOpenedCallback opened;
 };
 
 // Profile-owned, with a single standalone frameless widget and FIFO requests.
@@ -59,6 +63,7 @@ class Chooser final : public base::SupportsUserData::Data {
  public:
   explicit Chooser(Profile* profile) : profile_(profile) {}
   ~Chooser() override {
+    DropRequests();
     contents_ = nullptr;
     widget_.reset();
   }
@@ -71,15 +76,22 @@ class Chooser final : public base::SupportsUserData::Data {
     }
     return chooser;
   }
-  void Show(const GURL& url, bool untrusted_launch) {
-    if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) return;
+  void Show(const GURL& url, std::optional<url::Origin> initiator_origin,
+            ExternalLinkOpenedCallback opened) {
+    if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
+      if (opened) std::move(opened).Run(nullptr);
+      return;
+    }
     if (!widget_ || widget_->IsClosed()) {
       widget_.reset();
       // The profile may outlive its last browser while the chooser is open.
       if (!profile_->IsOffTheRecord()) {
         profile_keep_alive_ = ScopedProfileKeepAlive::TryAcquire(
             profile_, ProfileKeepAliveOrigin::kBrowserWindow);
-        if (!profile_keep_alive_) return;
+        if (!profile_keep_alive_) {
+          if (opened) std::move(opened).Run(nullptr);
+          return;
+        }
       }
       keep_alive_ = std::make_unique<ScopedKeepAlive>(
           KeepAliveOrigin::PANEL, KeepAliveRestartOption::DISABLED);
@@ -105,7 +117,7 @@ class Chooser final : public base::SupportsUserData::Data {
       web_view->LoadInitialURL(GURL(kChooserUrl));
     }
     requests_.push_back({base::Uuid::GenerateRandomV4().AsLowercaseString(),
-                         url, untrusted_launch});
+                         url, std::move(initiator_origin), std::move(opened)});
     widget_->Show();
     widget_->Activate();
   }
@@ -125,7 +137,10 @@ class Chooser final : public base::SupportsUserData::Data {
     if (requests_.empty() || requests_.front().id != id) return false;
     if (open && !Open(requests_.front())) return false;
     if (open) last_opened_id_ = id;
+    auto opened = std::move(requests_.front().opened);
     requests_.pop_front();
+    // A cancelled clients.openWindow() fails, as a blocked window would.
+    if (opened) std::move(opened).Run(nullptr);
     return true;
   }
   bool Close() {
@@ -142,13 +157,21 @@ class Chooser final : public base::SupportsUserData::Data {
   }
   void Reset(views::Widget::ClosedReason reason) {
     contents_ = nullptr;
-    requests_.clear();
+    DropRequests();
     last_opened_id_.clear();
     widget_.reset();
     profile_keep_alive_.reset();
     keep_alive_.reset();
   }
-  bool Open(const Request& request) {
+  // Fails pending clients.openWindow() calls.
+  void DropRequests() {
+    auto dropped = std::move(requests_);
+    requests_.clear();
+    for (auto& request : dropped) {
+      if (request.opened) std::move(request.opened).Run(nullptr);
+    }
+  }
+  bool Open(Request& request) {
     BrowserWindowInterface* browser = nullptr;
     // WebUIBrowserWindow::IsOnCurrentWorkspace currently returns false, so
     // Chromium's FindTabbedBrowser always misses Hydra windows on macOS.
@@ -169,7 +192,7 @@ class Chooser final : public base::SupportsUserData::Data {
       if (!browser) return false;
     }
     NavigateParams params(browser, request.url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
-    if (request.untrusted_launch) params.initiator_origin = url::Origin();
+    params.initiator_origin = request.initiator_origin;
     params.disposition = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
     params.web_app_navigation_data.emplace();
     params.web_app_navigation_data->SetNavigationCapturingForceOff(true);
@@ -185,6 +208,7 @@ class Chooser final : public base::SupportsUserData::Data {
         helper->window_id(), helper->session_id(), kTabIdentityKey, request.id);
     browser->GetWindow()->Show();
     browser->GetWindow()->Activate();
+    if (request.opened) std::move(request.opened).Run(contents);
     return true;
   }
   raw_ptr<Profile> profile_;
@@ -239,7 +263,14 @@ class Handler final : public content::WebUIMessageHandler {
 
 void ShowExternalLinkChooser(Profile* profile, const GURL& url,
                              bool untrusted_launch) {
-  Chooser::Get(profile)->Show(url, untrusted_launch);
+  Chooser::Get(profile)->Show(
+      url, untrusted_launch ? std::make_optional(url::Origin()) : std::nullopt,
+      ExternalLinkOpenedCallback());
+}
+void ShowExternalLinkChooserForOpenWindow(Profile* profile, const GURL& url,
+                                          const url::Origin& initiator_origin,
+                                          ExternalLinkOpenedCallback opened) {
+  Chooser::Get(profile)->Show(url, initiator_origin, std::move(opened));
 }
 void InstallExternalLinkHandler(content::WebUI* web_ui) {
   web_ui->AddMessageHandler(std::make_unique<Handler>());

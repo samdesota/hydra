@@ -3,6 +3,7 @@
 #include "chrome/browser/ui/webui_browser/hydra/workspace_handler.h"
 #include "chrome/browser/ui/webui_browser/hydra/launcher_handler.h"
 #include "chrome/browser/ui/webui_browser/hydra/shortcut_registry.h"
+#include "chrome/browser/ui/webui_browser/hydra/updater.h"
 #include "chrome/browser/ui/webui_browser/hydra/window_controls.h"
 #include "chrome/browser/ui/webui_browser/hydra/agent_worker.h"
 #include "chrome/browser/ui/webui_browser/hydra/buildflags.h"
@@ -557,5 +558,6 @@ void InstallWorkspaceHandler(content::WebUI* web_ui, BrowserWindowInterface* bro
   InstallLauncherHandler(web_ui, browser->GetProfile());
   InstallShortcutHandler(web_ui);
   InstallWindowControlsHandler(web_ui);
+  InstallUpdaterHandler(web_ui);
 }
 }  // namespace hydra

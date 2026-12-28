@@ -4,6 +4,8 @@
 
 ![Hydra: a whiteboard with notes, a mindmap, a live web page and an agent conversation](docs/images/hero.png)
 
+**[Download Hydra](https://github.com/samdesota/hydra/releases/latest/download/Hydra.dmg)** (macOS 13 or later, Apple silicon)
+
 Hydra is a macOS browser built on Chromium, with its interface rewritten in JavaScript (SolidJS). Tabs, whiteboards, agent conversations and small apps sit side by side in workspaces. Tabs, boards, conversations and app data are stored locally. Agents can read what you have open, arrange it and build things for you.
 
 ## Features

@@ -131,11 +131,23 @@ python3 tools/hydra.py release 0.1.0                # finishes: checks the draft
 
 Run it on a clean `main` that is pushed to origin, after committing the new `version` in `config/release.json`. Use `--draft-only` first to test the DMG from the draft, because pushing the tag publishes. Before building, it reports everything missing from the setup below.
 
-Results are in `.local/release/<version>/dist/`: the signed app, `Hydra-<version>.dmg` for people, `Hydra-<version>.zip` for Sparkle updates, and `release.json` with sizes, SHA-256s and the Sparkle signature. Every command logs to `.logs/`.
+Results are in `.local/release/<version>/dist/`: the signed app, `Hydra.dmg` for people (the same name in every release, so the [download link](https://github.com/samdesota/hydra/releases/latest/download/Hydra.dmg) never changes), `Hydra-<version>.zip` for Sparkle updates, and `release.json` with sizes, SHA-256s and the Sparkle signature. Every command logs to `.logs/`.
 
 **After a failure, run the same command again.** Finished steps are recorded in `dist/state.json` and skipped while their outputs are intact. An interrupted notarization continues the same submission. The retry releases the commit that was packaged, even if `main` has moved. To start over from a newer commit, delete `.local/release/<version>` (this includes its symbols), and only if that version was never published.
 
 Before notarizing, the signed app must pass `smoke.mjs --release` and start its bundled Node, Codex, Claude and native modules. The hardened runtime breaks code only when it runs, so a valid signature alone proves little. Chromium's own entitlements are used for the app and helpers, `config/node-entitlements.plist` for Node, and the vendor's for other tools.
+
+### What GitHub does with the tag
+
+`.github/workflows/release.yml` runs `tools/publish_release.py` for a pushed `v*` tag. It holds no signing secrets. It finds the draft, then checks that its `release.json` names the tagged commit and version, that the DMG and zip match their sizes and SHA-256s, that the zip carries a valid Sparkle signature, and that the build number is higher than every published one. Then it attaches a new `appcast.xml` and publishes the release as the latest. Any mismatch fails the run and leaves the draft unpublished.
+
+**Release notes** are the draft's description on GitHub. Edit it before you push the tag.
+
+### Updates in the app
+
+A packaged Hydra checks `releases/latest/download/appcast.xml` daily with [Sparkle](https://sparkle-project.org) (`tools/sparkle.py` pins the version). It offers the highest build, asks before installing, and restarts. People can also use **Hydra › Check for Updates…** or Settings › Updates. Updates are off in development builds and with `--user-data-dir`, because Sparkle reopens the app without its arguments.
+
+Hydra quits normally for an update: the agent worker gets up to six seconds to finish accepted writes, and running agent turns stop. `npm run test:update` proves this on a private copy with its own profile, a throwaway key and a local feed. It shows a Hydra window for under a minute.
 
 ### One-time setup
 
@@ -144,12 +156,11 @@ Before notarizing, the signed app must pass `smoke.mjs --release` and start its 
    ```sh
    xcrun notarytool store-credentials hydra-notary --apple-id YOUR_APPLE_ID --team-id U33G93KH8Y
    ```
-3. **Sparkle key:** run `release` once. It downloads Sparkle's tools, checks their SHA-256, and reports the missing key. Then create it:
+3. **Sparkle key:** the private half of `sparkle_public_key` in `config/release.json` must be in your Keychain; `release` refuses any other key. It was created on the first release Mac. Back it up from there, move the file to a password manager and delete it: **without this key, installed copies can never accept another update.** `release` downloads Sparkle's tools on its first run.
    ```sh
-   ../../.local/tools/sparkle-2.11.1/bin/generate_keys --account hydra
-   ../../.local/tools/sparkle-2.11.1/bin/generate_keys --account hydra -x /path/to/private-backup
+   ../../.local/tools/sparkle-2.11.1/bin/generate_keys --account hydra -x /path/to/private-backup   # back up
+   ../../.local/tools/sparkle-2.11.1/bin/generate_keys --account hydra -f /path/to/private-backup   # another Mac
    ```
-   The first command prints the public key that the app needs as `SUPublicEDKey`. Move the backup to a password manager and delete the file: **without this key, installed copies can never accept another update.**
 4. **Tools:** `brew install create-dmg` and `gh auth login`. The first DMG asks to let your terminal control Finder, which arranges the window.
 
 Choose **Always Allow** when Keychain asks about `codesign` or `sign_update`. The checks before the build trigger both prompts.
@@ -160,9 +171,9 @@ Signing problems often hide on the Mac that built the app. In a macOS VM without
 
 ```sh
 spctl -a -vv /Applications/Hydra.app
-spctl -a -vv -t open --context context:primary-signature ~/Downloads/Hydra-0.1.0.dmg
+spctl -a -vv -t open --context context:primary-signature ~/Downloads/Hydra.dmg
 stapler validate /Applications/Hydra.app      # stapler needs Xcode's command line tools
-stapler validate ~/Downloads/Hydra-0.1.0.dmg
+stapler validate ~/Downloads/Hydra.dmg
 ```
 
 ## Development task capture

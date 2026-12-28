@@ -13,6 +13,7 @@ import time
 from common import ROOT, SRC, run
 from release_package import AGENTS, files, is_mach_o
 from signing import signing_targets
+import sparkle
 
 NODE_ENTITLEMENTS = ROOT / "config/node-entitlements.plist"
 CHROMIUM_ENTITLEMENTS = SRC / "chrome/app"
@@ -52,6 +53,9 @@ def entitlements(target, app):
     if helper:
         name = f"helper-{helper.group(1).lower()}-entitlements.plist"
         return plistlib.loads((CHROMIUM_ENTITLEMENTS / name).read_bytes())
+    if app / sparkle.FRAMEWORK in target.parents:
+        # Its helpers need none; Autoupdate's vendor signature claims a restricted one.
+        return {}
     # Codex and Claude need their JIT entitlements after our signature replaces theirs.
     kept = current_entitlements(target)
     kept.pop(DEBUG_ENTITLEMENT, None)

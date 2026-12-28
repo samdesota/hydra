@@ -22,6 +22,8 @@ class ReleasePackageTest(unittest.TestCase):
         self.app = self.root / 'Hydra.app'
         for name in ('node', 'worker.mjs', 'npm/bin/npm-cli.js'):
             self.write(f'{release.AGENTS}/{name}', b'runtime')
+        for name in ('Sparkle', 'Autoupdate', 'Updater.app/Contents/Info.plist'):
+            self.write(f'{release.sparkle.FRAMEWORK}/{name}', b'updater')
 
     def write(self, name, data):
         path = self.app / name
@@ -93,7 +95,28 @@ class ReleasePackageTest(unittest.TestCase):
         release.stamp(self.app, {'version': '1.2.3', 'build': '436', 'commit': 'abc'})
         self.assertEqual(plistlib.loads(path.read_bytes()), {
             'CFBundleShortVersionString': '1.2.3', 'CFBundleVersion': '436', 'HydraCommit': 'abc',
-            'CrProductDirName': 'Hydra', 'CFBundleIdentifier': 'dev.hydra.Hydra'})
+            'CrProductDirName': 'Hydra', 'CFBundleIdentifier': 'dev.hydra.Hydra',
+            'SUFeedURL': 'https://github.com/samdesota/hydra/releases/latest/download/appcast.xml',
+            'SUPublicEDKey': release.sparkle.public_key(), 'SUEnableAutomaticChecks': True})
+
+    def test_framework_is_embedded_without_unused_parts(self):
+        source = self.root / 'Sparkle.framework'
+        for name in ('Sparkle', 'Autoupdate', 'Updater.app/Contents/Info.plist', 'Resources/Info.plist',
+                     'Headers/x.h', 'PrivateHeaders/x.h', 'Modules/x', 'XPCServices/Installer.xpc/x'):
+            path = source / 'Versions/B' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('x')
+        (source / 'Versions/Current').symlink_to('B')
+        for path in (source / 'Versions/B').iterdir():
+            (source / path.name).symlink_to(f'Versions/Current/{path.name}')
+        release.sparkle.embed(self.app, source)
+        target = self.app / release.sparkle.FRAMEWORK
+        kept = ['Autoupdate', 'Resources', 'Sparkle', 'Updater.app']
+        self.assertEqual(sorted(path.name for path in target.iterdir()), sorted([*kept, 'Versions']))
+        self.assertEqual(sorted(path.name for path in (target / 'Versions/B').iterdir()), kept)
+        self.assertEqual(self.problems(), [])
+        (target / 'Versions/B/Autoupdate').unlink()
+        self.assertIn(f'{release.sparkle.FRAMEWORK}/Autoupdate: missing', self.problems())
 
     def git(self, status='', shallow='false'):
         answers = {'status': status, 'rev-list': '436'}

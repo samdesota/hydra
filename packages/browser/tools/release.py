@@ -9,24 +9,18 @@ import json
 import os
 from pathlib import Path
 import plistlib
-import re
 import shutil
 import subprocess
 import tempfile
-import urllib.request
 
 import release_sign as signer
+import sparkle
 from common import LOCAL, REPO_ROOT, ROOT, environment, run
 from release_package import RELEASES, git
 from shared_build_state import atomic_json
 
 APP = "Hydra.app"
 NOTARY_PROFILE = "hydra-notary"
-SPARKLE_ACCOUNT = "hydra"
-SPARKLE_VERSION = "2.11.1"
-SPARKLE_SHA256 = "d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98"
-SPARKLE_URL = ("https://github.com/sparkle-project/Sparkle/releases/download/"
-               f"{SPARKLE_VERSION}/Sparkle-{SPARKLE_VERSION}.tar.xz")
 DMG_BACKGROUND = ROOT / "config/dmg-background.tiff"
 
 
@@ -57,25 +51,6 @@ def sha256(path):
 
 
 # --- Preflight -------------------------------------------------------------
-
-def sparkle_tool(name="sign_update"):
-    """Sparkle's signing tools, from a pinned release checked before it is unpacked."""
-    directory = LOCAL / "tools" / f"sparkle-{SPARKLE_VERSION}"
-    if not (directory / "bin" / name).is_file():
-        directory.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=directory.parent) as temp:
-            archive, unpacked = Path(temp, "sparkle.tar.xz"), Path(temp, "sparkle")
-            print("Downloading", SPARKLE_URL, flush=True)
-            with urllib.request.urlopen(SPARKLE_URL, timeout=60) as response, archive.open("wb") as handle:
-                shutil.copyfileobj(response, handle)
-            if sha256(archive) != SPARKLE_SHA256:
-                raise RuntimeError("The Sparkle download does not match its pinned SHA-256")
-            unpacked.mkdir()
-            run(["tar", "-xf", archive, "-C", unpacked], label="release-sparkle")
-            shutil.rmtree(directory, ignore_errors=True)
-            unpacked.rename(directory)
-    return directory / "bin" / name
-
 
 def tag_commit(tag, remote=False):
     """The commit a tag names, or None."""
@@ -118,11 +93,11 @@ def check_identity(team):
 
 
 def check_sparkle():
-    tool = sparkle_tool()
+    sparkle.check_key()
     with tempfile.TemporaryDirectory() as temp:
         trial = Path(temp, "trial.zip")
         trial.write_bytes(b"hydra")
-        sparkle_signature(trial, tool)
+        sparkle.sign(trial)
 
 
 def check_tools():
@@ -172,7 +147,8 @@ class Release:
         self.version, self.tag, self.commit = record["version"], "v" + record["version"], record["commit"]
         self.dist = directory / "dist"
         self.app = self.dist / APP
-        self.dmg = self.dist / f"Hydra-{self.version}.dmg"
+        # The same name in every release, so releases/latest/download/Hydra.dmg always works.
+        self.dmg = self.dist / "Hydra.dmg"
         self.zip = self.dist / f"Hydra-{self.version}.zip"
         self.manifest = self.dist / "release.json"
         self.state_path = self.dist / "state.json"
@@ -270,7 +246,7 @@ class Release:
     def make_zip(self):
         self.zip.unlink(missing_ok=True)
         run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", self.app, self.zip], label="release-zip")
-        return {"sha256": sha256(self.zip), "signature": sparkle_signature(self.zip, sparkle_tool())}
+        return {"sha256": sha256(self.zip), "signature": sparkle.sign(self.zip)}
 
     def make_dmg(self):
         identity = signer.find_identity(self.config["team_id"], os.environ.get("HYDRA_DEVELOPER_ID"))
@@ -358,15 +334,6 @@ class Release:
         if tag_commit(self.tag) != self.commit:
             raise RuntimeError(f"Tag {self.tag} does not name {self.commit[:12]}")
         run(["git", "push", "origin", f"refs/tags/{self.tag}"], cwd=REPO_ROOT, label="release-tag")
-
-
-def sparkle_signature(path, tool):
-    account = ["--account", SPARKLE_ACCOUNT]
-    signature = output([tool, *account, "-p", path], "release-sparkle")
-    if not re.fullmatch(r"[A-Za-z0-9+/]{86}==", signature):
-        raise RuntimeError(f"Sparkle did not sign {path.name}: {signature[:200]}")
-    run([tool, *account, "--verify", path, signature], label="release-sparkle")
-    return signature
 
 
 @contextlib.contextmanager

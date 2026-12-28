@@ -80,7 +80,7 @@ The signed app lives in `~/Library/Caches/Hydra/Development/Hydra.app`, outside 
 - `patches/`: ordered, purpose-specific changes to upstream files.
 - `upstream.json`: pinned Chromium and depot_tools revisions.
 - `config/args.gn`: local component-build configuration.
-- `config/args.release.gn`, `config/release.json`: distribution build configuration and Hydra's version.
+- `config/args.release.gn`, `config/release.json`: distribution build configuration, and Hydra's version, GitHub repository and signing team.
 - `tests/extension/`: unpacked extension compatibility probe.
 
 The trusted shell exposes `window.hydra`. `hydra.tabs` can list, create, activate, navigate, close, and retrieve the DOM surface of a real tab. `hydra.layout.split(leftId, rightId, ratio)` arranges two existing surfaces; `single()` restores ordinary tab switching. Website content cannot access this API.
@@ -104,7 +104,7 @@ python3 tools/hydra.py build --release       # compiles, then packages; a first 
 python3 tools/hydra.py package               # packages again without compiling
 ```
 
-The result is `.local/release/<version>/`: `Hydra.app`, `symbols/` (dSYMs; keep them to symbolicate crashes) and `release.json`. The app is **not signed or notarized**, so Gatekeeper blocks a downloaded copy.
+The result is `.local/release/<version>/`: `Hydra.app`, `symbols/` (dSYMs; keep them to symbolicate crashes) and `release.json`. This app is **not signed or notarized**, so Gatekeeper blocks a downloaded copy; `release` below signs its own copy.
 
 - **Version:** set `version` in `config/release.json` for each release. It becomes `CFBundleShortVersionString`. `CFBundleVersion` is the number of commits in `HEAD`'s history, which grows with every commit to `main`; release from `main` only. `HydraCommit` holds the full SHA. The framework keeps Chromium's own version. A version already packaged from another commit is refused.
 - **Uncommitted changes** are refused. `--allow-dirty` makes a test build and marks its commit `-dirty`.
@@ -118,6 +118,51 @@ Test the packaged app, not the one in `out/Release`:
 export HYDRA_TEST_BINARY=/absolute/path/to/Hydra.app/Contents/MacOS/Hydra
 node tools/smoke.mjs --packaged
 node tools/smoke.mjs --release    # no feature flags, development switches ignored, agent worker starts
+```
+
+## Publish a release
+
+Releases are built, signed and notarized on this Mac. GitHub only hosts the result: `release` fills a **draft** release, then pushes the tag `v<version>`.
+
+```sh
+python3 tools/hydra.py release 0.1.0 --draft-only   # everything except the tag
+python3 tools/hydra.py release 0.1.0                # finishes: checks the draft, then pushes the tag
+```
+
+Run it on a clean `main` that is pushed to origin, after committing the new `version` in `config/release.json`. Use `--draft-only` first to test the DMG from the draft, because pushing the tag publishes. Before building, it reports everything missing from the setup below.
+
+Results are in `.local/release/<version>/dist/`: the signed app, `Hydra-<version>.dmg` for people, `Hydra-<version>.zip` for Sparkle updates, and `release.json` with sizes, SHA-256s and the Sparkle signature. Every command logs to `.logs/`.
+
+**After a failure, run the same command again.** Finished steps are recorded in `dist/state.json` and skipped while their outputs are intact. An interrupted notarization continues the same submission. The retry releases the commit that was packaged, even if `main` has moved. To start over from a newer commit, delete `.local/release/<version>` (this includes its symbols), and only if that version was never published.
+
+Before notarizing, the signed app must pass `smoke.mjs --release` and start its bundled Node, Codex, Claude and native modules. The hardened runtime breaks code only when it runs, so a valid signature alone proves little. Chromium's own entitlements are used for the app and helpers, `config/node-entitlements.plist` for Node, and the vendor's for other tools.
+
+### One-time setup
+
+1. **Certificate:** create a *Developer ID Application* certificate in Xcode › Settings › Accounts › Manage Certificates. It must belong to `team_id` in `config/release.json`. If that team has several, set `HYDRA_DEVELOPER_ID` to the SHA-1 from `security find-identity -v -p codesigning`.
+2. **Notarization:** create an [app-specific password](https://support.apple.com/102654), then store it in your Keychain (the command asks for it):
+   ```sh
+   xcrun notarytool store-credentials hydra-notary --apple-id YOUR_APPLE_ID --team-id U33G93KH8Y
+   ```
+3. **Sparkle key:** run `release` once. It downloads Sparkle's tools, checks their SHA-256, and reports the missing key. Then create it:
+   ```sh
+   ../../.local/tools/sparkle-2.11.1/bin/generate_keys --account hydra
+   ../../.local/tools/sparkle-2.11.1/bin/generate_keys --account hydra -x /path/to/private-backup
+   ```
+   The first command prints the public key that the app needs as `SUPublicEDKey`. Move the backup to a password manager and delete the file: **without this key, installed copies can never accept another update.**
+4. **Tools:** `brew install create-dmg` and `gh auth login`. The first DMG asks to let your terminal control Finder, which arranges the window.
+
+Choose **Always Allow** when Keychain asks about `codesign` or `sign_update`. The checks before the build trigger both prompts.
+
+### Check on a clean Mac
+
+Signing problems often hide on the Mac that built the app. In a macOS VM without Hydra, download the DMG from the draft in a browser, open it, drag Hydra to Applications and launch it. There must be no warning beyond the usual "downloaded from the Internet" question. Then:
+
+```sh
+spctl -a -vv /Applications/Hydra.app
+spctl -a -vv -t open --context context:primary-signature ~/Downloads/Hydra-0.1.0.dmg
+stapler validate /Applications/Hydra.app      # stapler needs Xcode's command line tools
+stapler validate ~/Downloads/Hydra-0.1.0.dmg
 ```
 
 ## Development task capture

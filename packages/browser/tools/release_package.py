@@ -1,7 +1,7 @@
 """Turn the out/Release build into a self-contained Hydra.app for distribution.
 
 Writes .local/release/<version>/: Hydra.app, symbols/ (dSYMs) and release.json.
-The app is unsigned; signing and notarization follow as a separate step."""
+The app is unsigned; release.py signs, notarizes and uploads a copy."""
 import datetime
 import json
 import os
@@ -153,8 +153,17 @@ def publishable(directory, info):
                            f"config/release.json, or delete {directory} if it was never published")
 
 
-def package(allow_dirty=False):
+def unchanged(before, after):
+    """A merge during a long build must not label the app with a commit it lacks."""
+    if before != after:
+        raise RuntimeError(f"The source moved from {before['commit'][:12]} to {after['commit'][:12]} "
+                           "during the build; run it again")
+
+
+def package(allow_dirty=False, built=None):
+    """Package out/Release. `built` is release_info() from before it was compiled."""
     info = release_info(allow_dirty)
+    unchanged(built or info, info)
     source, binary = built_app(RELEASE_OUT)
     if not binary.is_file():
         raise RuntimeError("No release build; run configure --release and build --release first")
@@ -174,6 +183,7 @@ def package(allow_dirty=False):
         raise RuntimeError("Hydra.app is not self-contained:\n  " + "\n  ".join(found[:40]) +
                            (f"\n  …and {len(found) - 40} more" if len(found) > 40 else ""))
     copy_symbols(app, RELEASE_OUT, staging / "symbols")
+    unchanged(info, release_info(allow_dirty))
     (staging / "release.json").write_text(json.dumps({
         **info, "packaged_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
     }, indent=2) + "\n")

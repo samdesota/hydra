@@ -110,6 +110,10 @@ class ReleasePackageTest(unittest.TestCase):
         with self.git():
             self.assertEqual(release.release_info()['build'], '436')
 
+    def test_source_that_moves_during_the_build_is_refused(self):
+        with self.git(), self.assertRaisesRegex(RuntimeError, 'moved from'):
+            release.package(built={**release.release_info(), 'commit': 'b' * 40})
+
     def test_packaged_version_is_not_replaced_from_another_commit(self):
         record = self.root / 'release.json'
         release.publishable(self.root, {'version': '1.0.0', 'commit': 'new'})
@@ -148,7 +152,7 @@ class ReleaseBuildTest(unittest.TestCase):
             self.assertEqual(len(commands), 2)
             self.assertTrue(all('-C out/Release ' in command for command in commands), commands)
             signing.sign_if_configured.assert_not_called()
-            package.package.assert_called_once_with(False)
+            package.package.assert_called_once_with(False, package.release_info.return_value)
 
 
 if __name__ == '__main__':

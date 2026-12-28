@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import patches
+import release
 import release_package
 import signing
 from shared_build_state import build_lock
@@ -112,13 +113,19 @@ def package_ui():
 
 
 def build(targets, release=False, allow_dirty=False):
+    info = None
     if release:
         # Fail before a build that takes hours, not after it.
-        release_package.release_info(allow_dirty)
+        info = release_package.release_info(allow_dirty)
     with build_lock(LOCAL):
         _build(targets, release)
         if release and "chrome" in targets:
-            release_package.package(allow_dirty)
+            release_package.package(allow_dirty, info)
+
+
+def build_release():
+    configure(release=True)
+    build(["chrome"], release=True)
 
 
 def _build(targets, release=False):
@@ -198,7 +205,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["doctor", "bootstrap", "sync",
                                            "apply", "unapply", "check-update", "relocate",
-                                           "configure", "build", "package", "ui", "run", "signing", "sign"])
+                                           "configure", "build", "package", "ui", "run", "signing", "sign", "release"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     if options.command in ("build", "configure", "package"):
@@ -217,6 +224,11 @@ def main():
         else:
             with build_lock(LOCAL):
                 release_package.package("--allow-dirty" in flags)
+    elif options.command == "release":
+        versions = [arg for arg in options.args if arg != "--draft-only"]
+        if len(versions) != 1 or versions[0].startswith("-"):
+            parser.error("usage: release VERSION [--draft-only]")
+        release.release(versions[0], build_release, "--draft-only" in options.args)
     elif options.command == "run":
         launch(options.args)
     elif options.command == "signing":

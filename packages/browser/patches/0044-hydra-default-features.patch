@@ -1,0 +1,32 @@
+diff --git a/chrome/common/chrome_features.cc b/chrome/common/chrome_features.cc
+--- a/chrome/common/chrome_features.cc
++++ b/chrome/common/chrome_features.cc
+@@ -1956,7 +1956,8 @@
+              base::FEATURE_DISABLED_BY_DEFAULT);
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+-BASE_FEATURE(kWebium, base::FEATURE_DISABLED_BY_DEFAULT);
++// Hydra is the WebUI browser; launches without our tools need it too.
++BASE_FEATURE(kWebium, base::FEATURE_ENABLED_BY_DEFAULT);
+ // When enable, the reload button will be replaced with the a WebView, and
+ // chrome://webui-toolbar.top-chrome will be loaded as the content.
+ // crbug.com/444358999
+diff --git a/extensions/common/extension_features.cc b/extensions/common/extension_features.cc
+--- a/extensions/common/extension_features.cc
++++ b/extensions/common/extension_features.cc
+@@ -181,13 +181,8 @@
+ 
+ BASE_FEATURE(kExtensionTabContextMenu, base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+-BASE_FEATURE(kExtensionsMenuAccessControl,
+-#if BUILDFLAG(IS_ANDROID)
+-             base::FEATURE_ENABLED_BY_DEFAULT
+-#else
+-             base::FEATURE_DISABLED_BY_DEFAULT
+-#endif
+-);
++// Hydra's extension menus use the access-control model on every platform.
++BASE_FEATURE(kExtensionsMenuAccessControl, base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+ BASE_FEATURE(kExtensionsMenuAccessControlWithPermittedSites,
+              "ExtensionsMenuAccessControlWithPermittedSitesName",

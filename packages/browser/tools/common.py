@@ -20,6 +20,8 @@ CHROMIUM_HOME = Path(os.environ.get("HYDRA_CHROMIUM_DIR") or Path.home() / ".hyd
 SRC = CHECKOUT / "src"
 DEPOT = LOCAL / "depot_tools"
 OUT = SRC / "out" / "Hydra"
+# Distribution builds never share outputs with the development build.
+RELEASE_OUT = SRC / "out" / "Release"
 # Product branding (patch 0031) names the bundle and its executable. Sources
 # without that patch still build Chromium.app, so tools accept either name.
 APP_BUNDLE = "Hydra.app"

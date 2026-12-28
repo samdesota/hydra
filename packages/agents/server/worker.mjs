@@ -49,11 +49,12 @@ const apps = await createAppService(path.join(directory, 'apps'), event => {
 const appRequest = createBoardBridge(value => apps.request(value), '/apps');
 // Installable modules (apps that contribute launcher and whiteboard entries) come
 // from a registry folder. By default it is the `modules` folder of the Hydra
-// checkout this worker was built from; Settings › Modules can point elsewhere.
+// checkout this worker was built from (none in release builds, which define an
+// empty path); Settings › Modules can point elsewhere.
 /* global HYDRA_MODULE_REPO */
 const moduleRepo = typeof HYDRA_MODULE_REPO === 'string' ? HYDRA_MODULE_REPO : fileURLToPath(new URL('../../../', import.meta.url));
 const modules = createModuleRegistry({directory: path.join(directory, 'apps'), kitDirectory: fileURLToPath(new URL('./app-kit', import.meta.url)), apps,
-  defaultRegistry: {repo: path.resolve(moduleRepo), path: 'modules'}, notify: event => appEvents?.write(JSON.stringify(event) + '\n')});
+  defaultRegistry: moduleRepo ? {repo: path.resolve(moduleRepo), path: 'modules'} : undefined, notify: event => appEvents?.write(JSON.stringify(event) + '\n')});
 // Tab conversations change panes through the shell, woken over the same event pipe.
 const layoutHost = createLayoutHost(event => {
   if (!appEvents) throw new Error('This browser needs the app subscription event bridge. Rebuild Hydra.');

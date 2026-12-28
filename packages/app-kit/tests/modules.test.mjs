@@ -160,7 +160,8 @@ test('registry settings must name a folder inside an existing repository', async
   const apps = {request: async () => []};
   const repo = path.join(directory, 'repo'); await mkdir(repo);
   const registry = createModuleRegistry({directory: path.join(directory, 'apps'), apps, checkInterval: 0});
-  assert.match((await registry.request('/modules')).error, /Choose a module registry/);
+  // Release builds have no default registry: an empty catalog, not an error.
+  assert.deepEqual(await registry.request('/modules'), {registry: null, root: null, modules: []});
   await assert.rejects(registry.request('/modules/registry', {repo: 'relative', path: 'modules'}), /absolute/);
   await assert.rejects(registry.request('/modules/registry', {repo: path.join(repo, 'missing'), path: 'modules'}), /does not exist/);
   let catalog = await registry.request('/modules/registry', {repo, path: '../outside'});

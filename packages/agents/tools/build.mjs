@@ -6,7 +6,9 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-export async function prepareWorker(destination = path.join(root, '.local/agents-worker'), packageRuntime = false) {
+// `release` leaves out every path into this checkout: a distributed app has no
+// default module registry and no developer Google client.
+export async function prepareWorker(destination = path.join(root, '.local/agents-worker'), packageRuntime = false, release = false) {
   // Reference the ignored file in the main checkout, including from linked worktrees.
   // Only its path enters the bundle; credentials stay on the local machine.
   let checkout = root;
@@ -14,7 +16,7 @@ export async function prepareWorker(destination = path.join(root, '.local/agents
   const localClient = path.join(checkout, '.local/connectors/google-client.json');
   await mkdir(destination, {recursive: true});
   await build({entryPoints: [path.join(root, 'packages/agents/server/worker.mjs')], outfile: path.join(destination, 'worker.mjs'),
-    define: {HYDRA_LOCAL_GOOGLE_CLIENT_FILE: JSON.stringify(localClient), HYDRA_MODULE_REPO: JSON.stringify(root)},
+    define: {HYDRA_LOCAL_GOOGLE_CLIENT_FILE: JSON.stringify(release ? '' : localClient), HYDRA_MODULE_REPO: JSON.stringify(release ? '' : root)},
     bundle: true, platform: 'node', format: 'esm', target: 'node24', packages: 'external'});
   const kit = path.join(destination, 'app-kit');
   for (const name of ['src', 'ui', 'starter', 'guides', 'kits']) await cp(path.join(root, 'packages/app-kit', name), path.join(kit, name), {recursive: true, filter: value => !['.hydra', 'node_modules'].includes(path.basename(value))});
@@ -45,7 +47,7 @@ export async function prepareWorker(destination = path.join(root, '.local/agents
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const index = process.argv.indexOf('--package');
-  await prepareWorker(index === -1 ? undefined : process.argv[index + 1], index !== -1);
+  await prepareWorker(index === -1 ? undefined : process.argv[index + 1], index !== -1, process.argv.includes('--release'));
 }
 
 // Copy only the worker's runtime dependency graph, preserving nested versions

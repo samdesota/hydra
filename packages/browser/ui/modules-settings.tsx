@@ -79,7 +79,7 @@ export function ModulesSettings() {
       </div>
     </form>
     <Show when={catalog()?.error}><p class="settings-feedback settings-error" role="alert">{catalog()!.error}</p></Show>
-    <div class="modules-list"><For each={catalog()?.modules} fallback={<Show when={catalog() && !catalog()!.error}><p class="settings-note">This registry lists no modules.</p></Show>}>{module => {
+    <div class="modules-list"><For each={catalog()?.modules} fallback={<Show when={catalog() && !catalog()!.error}><p class="settings-note">{catalog()!.registry ? 'This registry lists no modules.' : 'No registry chosen. Enter a local repository that contains a module registry to see its modules.'}</p></Show>}>{module => {
       const busy = () => module.job?.state === 'running';
       return <div class="module-row" data-module={module.id}>
         <div class="module-details">

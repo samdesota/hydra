@@ -80,6 +80,7 @@ The signed app lives in `~/Library/Caches/Hydra/Development/Hydra.app`, outside 
 - `patches/`: ordered, purpose-specific changes to upstream files.
 - `upstream.json`: pinned Chromium and depot_tools revisions.
 - `config/args.gn`: local component-build configuration.
+- `config/args.release.gn`, `config/release.json`: distribution build configuration and Hydra's version.
 - `tests/extension/`: unpacked extension compatibility probe.
 
 The trusted shell exposes `window.hydra`. `hydra.tabs` can list, create, activate, navigate, close, and retrieve the DOM surface of a real tab. `hydra.layout.split(leftId, rightId, ratio)` arranges two existing surfaces; `single()` restores ordinary tab switching. Website content cannot access this API.
@@ -91,6 +92,33 @@ The upstream `cr-tab-webview` element is our initial embedded-tab component. Its
 The GN flag `hydra_dev_ui` compiles the native development paths: `--hydra-ui-dir` (shell resources from disk, the local Factory connection and the `hydraTestExternalLink` test handler) and `--hydra-agent-runtime` (which `node` and `worker.mjs` run). It defaults to on, and to off when `is_official_build = true`. With it off, Hydra ignores both switches and uses only the UI and agent runtime inside the app bundle.
 
 `config/args.gn` leaves it on, and one native build serves development, Factory tasks and the everyday app. The everyday launcher passes both switches, so **everyday builds include these paths**, and anyone who controls the app's launch arguments can use them. A build for distribution must turn the flag off: set `is_official_build = true` or `hydra_dev_ui = false`.
+
+## Release build
+
+A release is a self-contained `Hydra.app` that needs no repository, `.local/`, `node_modules` or launch switches. It builds in `out/Release` with `config/args.release.gn` (official, non-component, with symbols), so the development build in `out/Hydra` stays intact.
+
+```sh
+python3 tools/hydra.py apply                 # once, as for a development build
+python3 tools/hydra.py configure --release
+python3 tools/hydra.py build --release       # compiles, then packages; a first build takes hours
+python3 tools/hydra.py package               # packages again without compiling
+```
+
+The result is `.local/release/<version>/`: `Hydra.app`, `symbols/` (dSYMs; keep them to symbolicate crashes) and `release.json`. The app is **not signed or notarized**, so Gatekeeper blocks a downloaded copy.
+
+- **Version:** set `version` in `config/release.json` for each release. It becomes `CFBundleShortVersionString`. `CFBundleVersion` is the number of commits in `HEAD`'s history, which grows with every commit to `main`; release from `main` only. `HydraCommit` holds the full SHA. The framework keeps Chromium's own version. A version already packaged from another commit is refused.
+- **Uncommitted changes** are refused. `--allow-dirty` makes a test build and marks its commit `-dirty`.
+- **Checks:** packaging fails if the app links outside itself or macOS, has a symlink that leaves the bundle, contains a path from this machine, or contains the development switches or Factory address.
+- **Differences from development:** the profile is `~/Library/Application Support/Hydra`, and Settings › Modules starts without a registry.
+- **PGO** is off (`chrome_pgo_phase = 0`), because `sync` does not fetch profiles.
+
+Test the packaged app, not the one in `out/Release`:
+
+```sh
+export HYDRA_TEST_BINARY=/absolute/path/to/Hydra.app/Contents/MacOS/Hydra
+node tools/smoke.mjs --packaged
+node tools/smoke.mjs --release    # no feature flags, development switches ignored, agent worker starts
+```
 
 ## Development task capture
 

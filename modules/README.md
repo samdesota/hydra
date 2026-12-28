@@ -10,7 +10,7 @@ the listed modules from their source.
 
 Settings › Modules shows the registry's modules with Install, Update and
 Remove. By default Hydra uses the `modules` folder of the checkout its worker
-was built from. Install and Update first ask you to confirm that the module's
+was built from; release builds start with no registry. Install and Update first ask you to confirm that the module's
 code runs with your user permissions. You can point Hydra at any local repository and folder inside it.
 Remote registries are not supported yet.
 

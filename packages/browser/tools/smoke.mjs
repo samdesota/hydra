@@ -9,11 +9,16 @@ import {root, repoRoot} from './paths.mjs';
 import {CDP, until} from './cdp.mjs';
 import {headless, displayArgs, spawnBrowser} from './test-browser.mjs';
 
-const development = !process.argv.includes('--packaged');
+// --release checks a distribution build as Finder would launch it: no feature
+// flags, and development switches that must have no effect.
+const release = process.argv.includes('--release');
+if (release && !process.env.HYDRA_TEST_BINARY) throw new Error('--release needs HYDRA_TEST_BINARY: the packaged Hydra.app executable.');
+const development = !release && !process.argv.includes('--packaged');
 const skipNativeFocus = process.argv.includes('--skip-native-focus');
 const skipExtensionUi = skipNativeFocus;
 if (development) await import('./ui.mjs');
-const stamp = new Date().toISOString().replaceAll(':', '-');
+// The process ID keeps runs started together from sharing a profile.
+const stamp = `${new Date().toISOString().replaceAll(':', '-')}-${process.pid}`;
 const logs = path.join(repoRoot, '.logs', 'smoke-' + stamp);
 const profile = path.join(repoRoot, '.local', 'test-profiles', stamp);
 await mkdir(logs, {recursive: true});
@@ -54,7 +59,8 @@ const disabledFeatures = [
 const child = spawnBrowser([
   ...displayArgs,
   `--user-data-dir=${profile}`, '--remote-debugging-port=0',
-  '--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl',
+  ...(release ? [`--hydra-ui-dir=${logs}/ignored/ui`, `--hydra-agent-runtime=${logs}/ignored/agents`] :
+    ['--enable-features=Webium,SurfaceEmbed,ExtensionsMenuAccessControl']),
   ...(disabledFeatures.length ? ['--disable-features=' + disabledFeatures.join(',')] : []),
   ...(development ? [`--hydra-ui-dir=${uiResources}`] : []),
   `--load-extension=${extension}`, `--disable-extensions-except=${extension}`,
@@ -131,6 +137,15 @@ try {
         await chrome.windows.update(window.id, {focused: true});
       })()`);
     }
+  });
+
+  if (release) await check('bundled agent worker starts without the repository', async () => {
+    const reply = await cdp.evaluate(shell, `import('chrome://resources/js/cr.js').then(({sendWithPromise}) =>
+      sendWithPromise('hydraAgentRequest', JSON.stringify({path: '/modules'}))).then(JSON.parse)`);
+    assert.equal(reply.error, undefined);
+    assert.deepEqual(reply.result, {registry: null, root: null, modules: []});
+    assert.equal(await cdp.evaluate(shell,
+      "!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.factory-capture-widget')"), false);
   });
 
   let first;

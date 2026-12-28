@@ -86,8 +86,11 @@ export function createModuleRegistry({directory, kitDirectory, apps, defaultRegi
   }
   async function catalog() {
     let registry, root, entries = [], error;
-    try {({registry, root} = await locate()); entries = await readEntries(root);}
-    catch (failure) {error = failure instanceof Error ? failure.message : String(failure); registry ??= await settings().catch(() => undefined);}
+    try {
+      registry = await settings();
+      // No registry chosen yet (release builds have no default) is not an error.
+      if (registry) {({root} = await locate()); entries = await readEntries(root);}
+    } catch (failure) {error = failure instanceof Error ? failure.message : String(failure);}
     const installed = await apps.request({type: 'list'});
     const prefs = await preferences().catch(() => preferencesSchema.parse({}));
     const modules = entries.map(entry => {

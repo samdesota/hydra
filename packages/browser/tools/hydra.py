@@ -9,11 +9,13 @@ import subprocess
 import sys
 
 import patches
+import release_package
 import signing
 from shared_build_state import build_lock
 from upstream import check_update
 
-from common import (CHECKOUT, CHROMIUM_HOME, DEPOT, LOCAL, LOGS, MANIFEST, OUT, ROOT, SRC,
+from common import (CHECKOUT, CHROMIUM_HOME, DEPOT, LOCAL, LOGS, MANIFEST, OUT, RELEASE_OUT,
+                    ROOT, SRC,
                     ancestor_node_modules, built_app, git_output,
                     require_external_checkout, require_revision, run)
 
@@ -92,28 +94,37 @@ def sync():
     require_revision()
 
 
-def configure():
+def configure(release=False):
     require_external_checkout()
     require_revision()
-    OUT.mkdir(parents=True, exist_ok=True)
-    desired = (ROOT / "config" / "args.gn").read_text()
-    args = OUT / "args.gn"
+    out = RELEASE_OUT if release else OUT
+    out.mkdir(parents=True, exist_ok=True)
+    desired = (ROOT / "config" / ("args.release.gn" if release else "args.gn")).read_text()
+    args = out / "args.gn"
     if args.exists() and args.read_text() != desired:
         raise RuntimeError("Existing args.gn differs; review it before replacing")
     args.write_text(desired)
-    run([DEPOT / "gn", "gen", "out/Hydra"], cwd=SRC, label="gn")
+    run([DEPOT / "gn", "gen", "out/" + out.name], cwd=SRC, label="gn")
 
 
 def package_ui():
     run(["node", ROOT / "tools/ui.mjs", "--package"], label="ui-package")
 
 
-def build(targets):
+def build(targets, release=False, allow_dirty=False):
+    if release:
+        # Fail before a build that takes hours, not after it.
+        release_package.release_info(allow_dirty)
     with build_lock(LOCAL):
-        _build(targets)
+        _build(targets, release)
+        if release and "chrome" in targets:
+            release_package.package(allow_dirty)
 
 
-def _build(targets):
+def _build(targets, release=False):
+    out = RELEASE_OUT if release else OUT
+    if release and not (out / "args.gn").exists():
+        raise RuntimeError("Run configure --release first")
     require_external_checkout()
     require_revision()
     package_ui()
@@ -128,12 +139,12 @@ def _build(targets):
         # action also spawns a full CPU-sized Python pool. Running those
         # actions together oversubscribes this Mac. A serial prepass keeps
         # each action's internal parallelism and leaves C++ parallelism intact.
-        run([DEPOT / "autoninja", "-C", "out/Hydra", "--fast_local", "-j", "1",
+        run([DEPOT / "autoninja", "-C", "out/" + out.name, "--fast_local", "-j", "1",
              "third_party/blink/renderer/bindings:generate_bindings_all"],
             cwd=SRC, label="bindings")
-    run([DEPOT / "autoninja", "-C", "out/Hydra", "--fast_local", *targets], cwd=SRC,
+    run([DEPOT / "autoninja", "-C", "out/" + out.name, "--fast_local", *targets], cwd=SRC,
         label="build")
-    if "chrome" in targets:
+    if "chrome" in targets and not release:
         run(["node", ROOT.parent / "agents/tools/build.mjs", "--package",
              built_app(OUT)[0] / "Contents/Resources/hydra-agents"], label="agents-package")
         signing.sign_if_configured()
@@ -187,11 +198,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["doctor", "bootstrap", "sync",
                                            "apply", "unapply", "check-update", "relocate",
-                                           "configure", "build", "ui", "run", "signing", "sign"])
+                                           "configure", "build", "package", "ui", "run", "signing", "sign"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     options = parser.parse_args()
-    if options.command == "build":
-        build(options.args or ["chrome"])
+    if options.command in ("build", "configure", "package"):
+        flags = {arg for arg in options.args if arg.startswith("--")}
+        targets = [arg for arg in options.args if arg not in flags]
+        allowed = {"build": {"--release", "--allow-dirty"}, "configure": {"--release"},
+                   "package": {"--allow-dirty"}}[options.command]
+        if flags - allowed or (targets and options.command != "build"):
+            parser.error(f"{options.command} accepts only: " + " ".join(sorted(allowed)))
+        if "--allow-dirty" in flags and options.command == "build" and "--release" not in flags:
+            parser.error("--allow-dirty applies only to --release builds")
+        if options.command == "build":
+            build(targets or ["chrome"], "--release" in flags, "--allow-dirty" in flags)
+        elif options.command == "configure":
+            configure("--release" in flags)
+        else:
+            with build_lock(LOCAL):
+                release_package.package("--allow-dirty" in flags)
     elif options.command == "run":
         launch(options.args)
     elif options.command == "signing":

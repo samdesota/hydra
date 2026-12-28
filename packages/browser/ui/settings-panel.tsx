@@ -3,7 +3,8 @@ import {api} from '../../agents/src/client';
 import {AgentModelSettings, AppsModelSettings, ModelConnections, type ModelSettingsValue} from '../../agents/src/model-settings';
 import {SpellingSettings} from '../../agents/src/spelling-settings';
 import {ModulesSettings} from './modules-settings';
-const tabs = ['Appearance', 'Input', 'Models', 'Formatting', 'Modules'] as const;
+import {UpdatesSettings} from './updates-settings';
+const tabs = ['Appearance', 'Input', 'Models', 'Formatting', 'Modules', 'Updates'] as const;
 export function SettingsPanel(props: {children: JSX.Element; input: JSX.Element}) {
   const [tab, setTab] = createSignal<string>('Appearance');
   const [settings, setSettings] = createSignal<ModelSettingsValue>();
@@ -36,7 +37,8 @@ export function SettingsPanel(props: {children: JSX.Element; input: JSX.Element}
       <Show when={tab() === 'Appearance'}>{props.children}</Show>
       <Show when={tab() === 'Input'}>{props.input}</Show>
       <Show when={tab() === 'Modules'}><ModulesSettings/></Show>
-      <Show when={tab() !== 'Appearance' && tab() !== 'Input' && tab() !== 'Modules'}>
+      <Show when={tab() === 'Updates'}><UpdatesSettings/></Show>
+      <Show when={tab() !== 'Appearance' && tab() !== 'Input' && tab() !== 'Modules' && tab() !== 'Updates'}>
         <Show when={settings()}>{value => <>
           <Show when={tab() === 'Models'}><ModelConnections connections={value().connections} busy={busy()} update={body => update('/model-settings/connection', body)}/>
             <AgentModelSettings settings={value()} busy={busy()} select={body => void update('/agent-model-settings', body)}/>

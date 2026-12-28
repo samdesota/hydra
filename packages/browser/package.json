@@ -68,6 +68,7 @@
     "test:tab-folders": "node tools/tab-folders-smoke.mjs",
     "test:tab-sections": "node tools/tab-sections-smoke.mjs",
     "test:sidebar-layout": "node tools/sidebar-layout-smoke.mjs",
+    "test:update": "node tools/update-smoke.mjs --headed",
     "test:epub": "node tools/epub-smoke.mjs"
   }
 }

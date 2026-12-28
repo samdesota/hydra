@@ -1,0 +1,45 @@
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -5,6 +5,7 @@
+ #import "chrome/browser/app_controller_mac.h"
+ 
+ #include "chrome/browser/ui/webui_browser/hydra/external_link_chooser.h"
++#include "chrome/browser/ui/webui_browser/hydra/updater.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser.h"
+ 
+ #include <AppKit/AppKit.h>
+@@ -1368,6 +1369,8 @@
+ 
+   [MenuControllerCocoa
+       initializeWithNewMenuIconScheme:features::IsMenuSimplificationEnabled()];
++
++  hydra::StartUpdater();
+ }
+ 
+ - (void)observeValueForKeyPath:(NSString*)keyPath
+--- a/chrome/browser/ui/webui_browser/BUILD.gn
++++ b/chrome/browser/ui/webui_browser/BUILD.gn
+@@ -10,6 +10,7 @@
+   sources = [
+     "webui_browser.h",
+     "hydra/external_link_chooser.h",
++    "hydra/updater.h",
+   ]
+   deps = [ "//base" ]
+ }
+@@ -72,6 +73,7 @@
+     "hydra/shell_recovery.h",
+     "hydra/shortcut_registry.cc",
+     "hydra/shortcut_registry.h",
++    "hydra/updater.cc",
+     "hydra/window_controls.cc",
+     "hydra/window_controls.h",
+     "hydra/drag_regions_debug.cc",
+@@ -106,6 +108,7 @@
+     sources += [
+       "webui_browser_window_mac.mm",
+       "hydra/external_link_chooser_mac.mm",
++      "hydra/updater_mac.mm",
+       "hydra/window_controls_mac.mm",
+     ]
+   }

@@ -153,7 +153,7 @@ class ManifestTest(Quiet):
         written = json.loads(current.manifest.read_text())
         self.assertEqual((written['version'], written['build'], written['commit'], written['minimum_macos']),
                          ('1.2.3', '7', COMMIT, '13.0'))
-        self.assertEqual(written['dmg'], {'name': 'Hydra-1.2.3.dmg', 'size': 3,
+        self.assertEqual(written['dmg'], {'name': 'Hydra.dmg', 'size': 3,
                                           'sha256': release.sha256(current.dmg)})
         self.assertEqual((written['update']['size'], written['update']['sparkle_signature']), (6, 'signed'))
         plist.write_bytes(plistlib.dumps({**info, 'HydraCommit': OTHER}))
@@ -275,6 +275,20 @@ class PreflightTest(Quiet):
             release.preflight('v1.2.3', COMMIT, CONFIG)
         self.assertEqual(str(raised.exception).count('absent'), 6)
 
+    def test_keychain_key_must_be_the_one_installed_copies_trust(self):
+        sparkle = release.sparkle
+        self.replace(sparkle, 'tool', lambda name: name)
+        self.replace(sparkle, 'public_key', lambda: 'shipped')
+        with patch.object(sparkle.subprocess, 'run') as found:
+            found.return_value.returncode, found.return_value.stdout = 0, 'shipped\n'
+            sparkle.check_key()
+            found.return_value.stdout = 'other\n'
+            with self.assertRaisesRegex(RuntimeError, 'is not sparkle_public_key'):
+                sparkle.check_key()
+            found.return_value.returncode = 1
+            with self.assertRaisesRegex(RuntimeError, 'import your backup'):
+                sparkle.check_key()
+
     def test_source_must_be_clean_main_pushed_and_untagged(self):
         answers = {'branch': 'main', 'status': '', 'fetch': ''}
         self.replace(release, 'git', lambda command, *args: answers[command])
@@ -335,10 +349,12 @@ class SigningTest(Quiet):
                                  (helpers / 'Hydra Helper (Alerts).app', jit),
                                  (app / signer.AGENTS / 'node', {
                                      **jit, 'com.apple.security.cs.disable-library-validation': True}),
+                                 (app / signer.sparkle.FRAMEWORK / 'Versions/B/Autoupdate', {}),
                                  (app / signer.AGENTS / 'node_modules/claude', jit)):
             with self.subTest(target=target.name):
                 self.assertEqual(signer.entitlements(target, app), expected)
         vendor['com.apple.application-identifier'] = 'x'
+        self.assertEqual(signer.entitlements(app / signer.sparkle.FRAMEWORK / 'Versions/B/Autoupdate', app), {})
         with self.assertRaisesRegex(RuntimeError, 'cannot grant'):
             signer.entitlements(app / 'tool', app)
 

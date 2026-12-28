@@ -139,6 +139,11 @@ try {
     }
   });
 
+  if (release) await check('Sparkle loads, and stays off for a custom profile folder', async () => {
+    const state = await cdp.evaluate(shell, "import('chrome://resources/js/cr.js').then(cr => cr.sendWithPromise('hydraUpdaterState'))");
+    assert.deepEqual([state.supported, state.active], [true, false]);
+  });
+
   if (release) await check('bundled agent worker starts without the repository', async () => {
     const reply = await cdp.evaluate(shell, `import('chrome://resources/js/cr.js').then(({sendWithPromise}) =>
       sendWithPromise('hydraAgentRequest', JSON.stringify({path: '/modules'}))).then(JSON.parse)`);

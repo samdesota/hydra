@@ -13,6 +13,7 @@ import subprocess
 
 from common import CHECKOUT, LOCAL, MANIFEST, RELEASE_OUT, REPO_ROOT, ROOT, built_app, run
 from signing import MACH_O
+import sparkle
 
 RELEASES = LOCAL / "release"
 AGENTS = "Contents/Resources/hydra-agents"
@@ -49,7 +50,8 @@ def stamp(app, info):
     plist.update({"CFBundleShortVersionString": info["version"], "CFBundleVersion": info["build"],
                   "HydraCommit": info["commit"],
                   # Profile folder in ~/Library/Application Support; Chromium's default is "Chromium".
-                  "CrProductDirName": "Hydra"})
+                  "CrProductDirName": "Hydra",
+                  **sparkle.info_plist(json.loads((ROOT / "config/release.json").read_text())["repository"])})
     path.write_bytes(plistlib.dumps(plist))
 
 
@@ -119,6 +121,9 @@ def problems(app, private=None):
     for name in ("node", "worker.mjs", "npm/bin/npm-cli.js"):
         if not (app / AGENTS / name).is_file():
             found.append(f"{AGENTS}/{name}: missing")
+    for name in ("Sparkle", "Autoupdate", "Updater.app"):
+        if not (app / sparkle.FRAMEWORK / name).exists():
+            found.append(f"{sparkle.FRAMEWORK}/{name}: missing")
     return found
 
 
@@ -177,6 +182,7 @@ def package(allow_dirty=False, built=None):
     shutil.rmtree(app / AGENTS, ignore_errors=True)
     run(["node", ROOT.parent / "agents/tools/build.mjs", "--package", app / AGENTS, "--release"],
         label="release-agents")
+    sparkle.embed(app)
     stamp(app, info)
     found = problems(app)
     if found:

@@ -248,6 +248,7 @@ dialog.fc-dialog{pointer-events:auto;-webkit-app-region:no-drag}
 .formatting-model-row .ds-menu-select-trigger { width: 100%; justify-content: space-between; border: 1px solid var(--ds-border); border-radius: 6px; padding: 9px 10px; background: var(--ds-surface); color: var(--ds-text); }
 .settings-feedback { font-size: 12px; color: var(--ds-text-secondary); margin: 18px 0 0; }
 .settings-error { color: var(--ds-danger); }
+.settings-actions { margin-top: 24px; }
 
 /* Permanent tabs sit above the divider; temporary tabs below it can be cleared. */
 .tab-section-divider { display: flex; align-items: center; min-height: 28px; margin: 4px 0; padding: 0 10px; border-radius: var(--ds-radius-md); }

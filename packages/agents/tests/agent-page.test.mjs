@@ -28,13 +28,29 @@ test('placeholder and loading titles never name a card or window', () => {
   assert.equal(agentPageTitle('Plan the launch', url), 'Plan the launch');
 });
 
-test('pages read the published theme and follow changes', () => {
+test('pages follow the theme of the window that holds them', () => {
   const events = [], page = createAgentPage(createLayoutHost(() => {}), event => events.push(event));
-  assert.equal(page.request({path: '/agent-page/theme'}), null);
-  page.request({path: '/agent-page/theme', body: {theme: 'dark', hue: 210}});
-  assert.deepEqual(page.request({path: '/agent-page/theme'}), {theme: 'dark', hue: 210});
-  assert.deepEqual(events, [{agentPageTheme: {theme: 'dark', hue: 210}}]);
-  assert.throws(() => page.request({path: '/agent-page/theme', body: {theme: 'blue', hue: 1}}));
+  const publish = (hue, pages, theme = 'dark') => page.request({path: '/agent-page/theme', body: {theme, hue, pages}});
+  const read = address => page.request({path: '/agent-page/page-theme', body: {page: address}});
+  const a = agentTabUrl(randomUUID()), b = agentTabUrl(randomUUID());
+  assert.equal(read(a), null);
+  publish(145, [a]);
+  assert.deepEqual(read(a), {theme: 'dark', hue: 145});
+  assert.deepEqual(read(b), {theme: 'dark', hue: 145}, 'an unlisted page starts with the latest theme');
+  assert.deepEqual(events.splice(0), [{agentPageTheme: {theme: 'dark', hue: 145, pages: [a]}}]);
+  // Another window on a different workspace leaves the first window's page alone.
+  publish(250, []); publish(250, [b]);
+  assert.deepEqual(read(a), {theme: 'dark', hue: 145});
+  assert.deepEqual(events.splice(0), [{agentPageTheme: {theme: 'dark', hue: 250, pages: [b]}}]);
+  // Repeats are silent.
+  publish(145, [a]); publish(250, [b]);
+  assert.deepEqual(events, []);
+  // A page moved to the other window takes its hue; theme changes still arrive.
+  publish(250, [a, b]);
+  assert.deepEqual(events.splice(0), [{agentPageTheme: {theme: 'dark', hue: 250, pages: [a]}}]);
+  publish(250, [a, b], 'light');
+  assert.deepEqual(events.splice(0), [{agentPageTheme: {theme: 'light', hue: 250, pages: [a, b]}}]);
+  assert.throws(() => publish(1, [], 'blue'));
 });
 
 test('open and flush are answered without waiting for a window', async () => {

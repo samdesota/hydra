@@ -98,10 +98,10 @@ export async function createBrowserControl({connect, host, title, notify, viewIm
     const grant = grants.get(id);
     if (!grant) return false;
     grants.delete(id);
+    publish();
     const runtime = runtimes.get(grant.sessionId);
     if (runtime && grant.targetId) await runtime.then(value => value.relay.revoke(grant.targetId), () => {});
     if (![...grants.values()].some(entry => entry.sessionId === grant.sessionId)) await stop(grant.sessionId);
-    publish();
     return true;
   }
   async function stop(sessionId) {

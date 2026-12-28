@@ -4,7 +4,8 @@
 // from read_tab_layout, fills a form, then asks for a tab outside its stack,
 // which the user approves in the conversation. Every other web tab tool then runs on a
 // page with a cross-site frame and a worker, and the relay must not have refused
-// any DevTools method those tools need. Requires a native build with the agent
+// any DevTools method those tools need. Popups from uncontrolled pages must keep
+// running meanwhile. Requires a native build with the agent
 // DevTools socket (agent_devtools.h).
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -230,8 +231,34 @@ try {
   await until('stop released the signup tab', async () => !(await controlled()).some(row => row.tabId === signup.id));
   await until('toolbar cleared', () => evaluate(`!${root}.querySelector('.navigation-bar.agent-controlled')`));
   await screenshot('after-stop');
+
+  // The agent still controls the notes tab. Meanwhile, a page it does not control opens a
+  // popup (as sign-in flows do). Chromium pauses that popup, and every page in
+  // its renderer, until the relay resumes it. Timers stop while a page is paused.
+  const pageAt = url => until(url, async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === url));
+  const responsive = async (label, session) => {
+    const ran = await Promise.race([cdp.evaluate(session, 'new Promise(resolve => setTimeout(() => resolve(true), 50))').catch(() => false), new Promise(resolve => setTimeout(resolve, 5000, false))]);
+    assert.ok(ran, `${label} is not paused`);
+  };
+  const before = await controlled();
+  assert.equal(before.length, 1);
+  const opener = await cdp.attach((await pageAt(privateUrl)).targetId);
+  const popupUrl = `${privateUrl}?popup`, siblingUrl = `${privateUrl}?sibling`, popups = new Set();
+  // Several popups, since resuming races with the renderer pausing.
+  for (let index = 0; index < 5; index++) {
+    const url = popupUrl + index;
+    await cdp.evaluate(opener, `void setTimeout(() => window.open(${JSON.stringify(url)}, 'signin${index}', 'width=480,height=640'))`, true);
+    const popup = await until('popup', async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.openerId && !popups.has(t.targetId)));
+    popups.add(popup.targetId);
+    await responsive('the page that opened a popup', opener);
+    assert.equal((await pageAt(url)).targetId, popup.targetId);
+    await responsive('the popup', await cdp.attach(popup.targetId));
+  }
+  await evaluate(`hydra.workspaces.createTab(${JSON.stringify(siblingUrl)}, 'Same site')`);
+  await responsive('a new tab on the same site', await cdp.attach((await pageAt(siblingUrl)).targetId));
+  assert.deepEqual((await controlled()).map(row => row.tabId).sort(), before.map(row => row.tabId).sort(), 'the agent gains no control of the popup');
   await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({status: 'passed', checks: ['browser toolset loads', 'stack tab controlled by layout ID without a prompt',
-    'snapshot/type/click/screenshot on a Hydra tab', 'other tabs need the user’s permission', 'uncontrolled tabs refused', 'every other web tab tool works, including in cross-site frames', 'no DevTools method the tools need is refused', 'toolbar and sidebar indicators', 'Stop revokes control']}, null, 2));
+    'snapshot/type/click/screenshot on a Hydra tab', 'other tabs need the user’s permission', 'uncontrolled tabs refused', 'every other web tab tool works, including in cross-site frames', 'no DevTools method the tools need is refused', 'popups from uncontrolled pages are not paused', 'toolbar and sidebar indicators', 'Stop revokes control']}, null, 2));
   console.log('PASS agent browser'); console.log('Artifacts:', artifacts);
 } catch (error) {
   console.error(error);

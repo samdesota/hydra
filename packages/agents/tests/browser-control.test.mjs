@@ -24,7 +24,7 @@ test('tab lists parse indexes, current tab and URLs', () => {
 
 // A minimal Chromium: three existing pages (Hydra's shell among them), flat sessions.
 function fakeChromium() {
-  const calls = [];
+  const calls = [], dropped = new Set(), hooks = {};
   let connection, sessions = 0;
   const targets = new Map([['shell', {targetId: 'shell', type: 'page', url: 'chrome://webui-browser/', attached: true}],
     ['mine', {targetId: 'mine', type: 'page', url: 'https://mine.example/', attached: false}],
@@ -38,6 +38,8 @@ function fakeChromium() {
   connection = cdpConnection(text => {
     const {id, method, params, sessionId} = JSON.parse(text);
     calls.push({method, params, sessionId});
+    if (dropped.has(sessionId)) {queueMicrotask(() => connection.receive(JSON.stringify({id, error: {code: -32001, message: 'Session with given id not found.'}}))); return;}
+    if (method === 'Target.setAutoAttach' && sessionId === 'B' && !params.autoAttach) hooks.beforeAutoAttachOff?.();
     let result = {};
     if (method === 'Target.attachToBrowserTarget') result = {sessionId: 'B'};
     else if (method === 'Target.setAutoAttach' && sessionId === 'B' && params.autoAttach) for (const targetId of targets.keys()) attach(targetId, 'B');
@@ -48,7 +50,7 @@ function fakeChromium() {
     else if (method === 'Runtime.evaluate') result = {result: {value: sessionId}};
     queueMicrotask(() => connection.receive(JSON.stringify({id, result})));
   });
-  return {connection, calls, targets, attach, event};
+  return Object.assign(hooks, {connection, calls, dropped, targets, attach, event});
 }
 async function playwright(url) {
   const socket = new WebSocket(url), messages = [];
@@ -129,6 +131,48 @@ test('the relay shows Playwright only allowed pages and refuses profile-wide ope
     await relay.close();
   }
   assert.ok(chromium.calls.some(call => call.method === 'Target.detachFromTarget' && call.params.sessionId === 'B'), 'closing releases the browser session');
+});
+
+test('uncontrolled popups are resumed before release, also while the relay closes', async () => {
+  const chromium = fakeChromium();
+  const relay = await createRelay(chromium.connection, {allowed: targetId => targetId === 'mine', popup: async () => false, create: async () => 'mine'});
+  const client = await playwright(relay.url);
+  const popup = (targetId, openerId) => {
+    chromium.targets.set(targetId, {targetId, type: 'page', url: 'https://private.example/signin', openerId});
+    return chromium.attach(targetId, 'B');
+  };
+  const calls = sessionId => chromium.calls.filter(call => call.sessionId === sessionId || call.params?.sessionId === sessionId).map(call => call.method);
+  const resumed = ['Runtime.runIfWaitingForDebugger', 'Target.detachFromTarget'];
+  try {
+    await client.send('Target.setAutoAttach', {autoAttach: true, waitForDebuggerOnStart: true, flatten: true});
+    await client.until(message => message.method === 'Target.attachedToTarget');
+    // Chromium reports waitingForDebugger: false for these although they are paused.
+    const sessions = [popup('signin', 'private'), popup('declined', 'mine')];
+    await new Promise(resolve => setTimeout(resolve, 30));
+    for (const session of sessions) assert.deepEqual(calls(session), resumed);
+
+    // Revoking ends access at once, then resumes the page in case it was still paused.
+    const mine = client.messages.find(message => message.method === 'Target.attachedToTarget').params.sessionId;
+    await relay.revoke('mine');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.deepEqual(calls(mine), ['Target.detachFromTarget']);
+    const revoked = chromium.calls.findIndex(call => call.method === 'Target.attachToTarget' && call.params.targetId === 'mine');
+    assert.deepEqual(chromium.calls.slice(revoked + 1).map(call => call.method), resumed);
+
+    // A popup that opens as auto-attach turns off loses its session before it is resumed.
+    let late;
+    chromium.beforeAutoAttachOff = () => {late = popup('late', 'private'); chromium.dropped.add(late);};
+    await relay.close();
+    assert.ok(late);
+    const again = chromium.calls.find(call => call.method === 'Target.attachToTarget' && call.params.targetId === 'late');
+    assert.ok(again, 'the late popup is attached again');
+    const methods = chromium.calls.map(call => call.method);
+    assert.ok(methods.lastIndexOf('Runtime.runIfWaitingForDebugger') > chromium.calls.indexOf(again), 'and resumed');
+    assert.deepEqual(chromium.calls.at(-1).params, {sessionId: 'B'}, 'the browser session is released last');
+  } finally {
+    client.socket.close();
+    await relay.close();
+  }
 });
 
 test('page sessions accept only allowlisted methods and web navigation', async () => {

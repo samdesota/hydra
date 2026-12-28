@@ -8,10 +8,10 @@ import {webUrl} from './browser-url.mjs';
 // the user let this conversation control (`policy.allowed`). Each relay has its
 // own browser session (Target.attachToBrowserTarget), so auto-attach state and
 // sessions never mix between conversations. Pages that are not allowed are
-// released immediately; both the browser session and page sessions accept only
-// allowlisted methods, so operations on the user's profile (downloads,
-// permissions, cookies, windows, closing) are refused or ignored. Focus changes
-// are ignored so agents never steal the screen.
+// resumed and released immediately (see `release`); both the browser session and
+// page sessions accept only allowlisted methods, so operations on the user's
+// profile (downloads, permissions, cookies, windows, closing) are refused or
+// ignored. Focus changes are ignored so agents never steal the screen.
 
 const ignored = new Set(['Browser.setDownloadBehavior', 'Browser.grantPermissions', 'Browser.resetPermissions', 'Browser.setPermission',
   'Browser.setWindowBounds', 'Target.activateTarget']);
@@ -34,6 +34,7 @@ const pageAllowed = new Set(Object.entries({
   Inspector: ['enable'],
   Target: ['setAutoAttach', 'detachFromTarget'],
 }).flatMap(([domain, methods]) => methods.map(method => `${domain}.${method}`)));
+const RESUME_TIMEOUT = 3000;
 const targetEvents = new Set(['Target.targetCreated', 'Target.targetInfoChanged', 'Target.targetDestroyed', 'Target.targetCrashed']);
 
 export async function createRelay(root, policy, {log = () => {}} = {}) {
@@ -43,7 +44,7 @@ export async function createRelay(root, policy, {log = () => {}} = {}) {
   const seen = new Map();           // targetId -> top-level session auto-attached but not yet decided
   const waiters = new Map();        // targetId -> resolvers waiting for its page to be forwarded
   const creating = new Set();
-  let client, autoAttach = false, closed = false, events = Promise.resolve();
+  let client, autoAttach = false, closed = false, stopping, events = Promise.resolve();
 
   const visible = targetId => pages.has(targetId) || policy.allowed(targetId);
   const emit = (message, top) => {
@@ -52,10 +53,33 @@ export async function createRelay(root, policy, {log = () => {}} = {}) {
     if (top) delete copy.sessionId;
     client.send(JSON.stringify(copy));
   };
-  const release = (sessionId, waiting) => {
-    if (waiting) root.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
-    root.send('Target.detachFromTarget', {sessionId}, browserSession).catch(() => {});
-  };
+  // Chromium pauses every window.open popup in the browser while any client
+  // auto-attaches, even with waitForDebuggerOnStart off and an attach event that
+  // says waitingForDebugger: false. Detaching does not resume it, and a paused
+  // popup freezes every page in its renderer, so always resume before detaching.
+  const releases = new Set();
+  function release(sessionId, targetId) {
+    const operation = (async () => {
+      try {await resume(sessionId);} catch (error) {
+        // Turning auto-attach off drops its sessions, perhaps before this page resumed.
+        if (error.cdp) await resumeDetached(targetId).catch(() => {});
+      }
+      await root.send('Target.detachFromTarget', {sessionId}, browserSession).catch(() => {});
+    })();
+    releases.add(operation);
+    return operation.finally(() => releases.delete(operation));
+  }
+  async function resume(sessionId) {
+    let timer;
+    // A hung renderer never answers; do not hold its session for that.
+    const timeout = new Promise(resolve => {timer = setTimeout(resolve, RESUME_TIMEOUT);});
+    try {await Promise.race([root.send('Runtime.runIfWaitingForDebugger', {}, sessionId), timeout]);} finally {clearTimeout(timer);}
+  }
+  async function resumeDetached(targetId) {
+    // Attached from the root session, so no relay treats it as a new page.
+    const {sessionId} = await root.send('Target.attachToTarget', {targetId, flatten: true});
+    try {await resume(sessionId);} finally {await root.send('Target.detachFromTarget', {sessionId}).catch(() => {});}
+  }
   const disown = sessionId => {
     const entry = owned.get(sessionId);
     owned.delete(sessionId);
@@ -67,16 +91,17 @@ export async function createRelay(root, policy, {log = () => {}} = {}) {
     const {method, params = {}, sessionId} = message;
     const top = sessionId === browserSession;
     if (method === 'Target.attachedToTarget') {
-      const {sessionId: child, targetInfo, waitingForDebugger} = params;
+      const {sessionId: child, targetInfo} = params;
       if (top) {
         seen.delete(targetInfo.targetId);
+        if (!client) {void release(child, targetInfo.targetId); return;}
         const page = targetInfo.type === 'page';
         let allowed = page && !pages.has(targetInfo.targetId) && policy.allowed(targetInfo.targetId);
         // A tab this conversation is opening may attach before its ID is known.
         if (page && !allowed && creating.size) {await Promise.allSettled([...creating]); allowed = !pages.has(targetInfo.targetId) && policy.allowed(targetInfo.targetId);}
         // Popups from controlled pages stay under the same conversation's control.
         if (page && !allowed && targetInfo.openerId && pages.has(targetInfo.openerId)) allowed = await policy.popup(targetInfo).catch(() => false);
-        if (!allowed || closed) {release(child, waitingForDebugger); return;}
+        if (!allowed || !client) {void release(child, targetInfo.targetId); return;}
         owned.set(child, {targetId: targetInfo.targetId});
         pages.set(targetInfo.targetId, child);
       } else owned.set(child, {targetId: targetInfo.targetId, parent: sessionId});
@@ -190,18 +215,27 @@ export async function createRelay(root, policy, {log = () => {}} = {}) {
   const server = new WebSocketServer({host: '127.0.0.1', port: 0, path: '/' + token, maxPayload: 256 * 1024 * 1024});
   await once(server, 'listening');
   server.on('connection', socket => {
-    if (client || closed) {socket.close(); return;}
+    if (client || closed || stopping) {socket.close(); return;}
     client = socket;
     socket.on('message', data => void message(String(data)));
     socket.on('close', () => {
       if (client !== socket) return;
-      client = undefined; autoAttach = false;
-      // Leave no automation state (focus emulation, interception) on the user's tabs.
-      for (const [targetId, sessionId] of pages) {release(sessionId, false); pages.delete(targetId);}
-      owned.clear();
-      root.send('Target.setAutoAttach', {autoAttach: false, waitForDebuggerOnStart: false}, browserSession).catch(() => {});
+      void stop();
     });
   });
+  /** Leave no automation state (focus emulation, interception) or paused page behind. */
+  function stop() {
+    return stopping ||= (async () => {
+      client = undefined; autoAttach = false;
+      for (const [targetId, sessionId] of pages) void release(sessionId, targetId);
+      pages.clear(); owned.clear();
+      await Promise.all(releases);
+      await root.send('Target.setAutoAttach', {autoAttach: false, waitForDebuggerOnStart: false}, browserSession).catch(() => {});
+      // Popups that opened meanwhile were announced before that answer.
+      await events;
+      await Promise.all(releases);
+    })().finally(() => {stopping = undefined;});
+  }
 
   /** Make a newly allowed page visible to a connected Playwright. */
   async function grant(targetId) {
@@ -211,15 +245,19 @@ export async function createRelay(root, policy, {log = () => {}} = {}) {
   /** Hide a page again; Playwright treats it as closed. */
   async function revoke(targetId) {
     const sessionId = pages.get(targetId);
-    if (sessionId) await root.send('Target.detachFromTarget', {sessionId}, browserSession).catch(() => {});
+    if (!sessionId) return;
+    // End the agent's access first: resuming waits for the page, which may be hung.
+    await root.send('Target.detachFromTarget', {sessionId}, browserSession).catch(() => {});
+    void resumeDetached(targetId).catch(() => {});
   }
   async function close() {
     if (closed) return;
     closed = true;
-    unsubscribe();
+    const stopped = stop();
     for (const socket of server.clients) socket.terminate();
     await new Promise(resolve => server.close(resolve));
-    for (const sessionId of pages.values()) root.send('Target.detachFromTarget', {sessionId}, browserSession).catch(() => {});
+    await stopped;
+    unsubscribe();
     await root.send('Target.detachFromTarget', {sessionId: browserSession}).catch(() => {});
   }
   return {url: `ws://127.0.0.1:${server.address().port}/${token}`, grant, revoke, close, pages: () => [...pages.keys()]};

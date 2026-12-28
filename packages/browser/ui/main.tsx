@@ -61,6 +61,7 @@ import {CaptureWidget} from '../../factory/widget/capture-widget';
 declare const __FACTORY_DEV__: boolean;
 import {WhiteboardIconPicker} from './whiteboard-icon-picker';
 import {EmojiPicker} from './emoji-picker';
+import {agentPages, createAgentThemePublisher} from './agent-page-theme';
 import {DEFAULT_HUE} from './workspace-appearance';
 import {WorkspaceBar} from './workspace-bar';
 import {createWorkspaceSwipe} from './workspace-swipe';
@@ -621,12 +622,19 @@ async function start() {
       currentId: () => selection().workspaceId, select: id => controller.selectWorkspace(id).catch(report), disabled: () => drag.active()});
     const theme = createTheme(app, () => swipe.hue() ?? current()?.hue ?? DEFAULT_HUE);
     createEffect(() => syncStartupTheme(theme.resolved(), current()?.hue ?? DEFAULT_HUE));
-    // Conversation pages have their own origin, so they follow the theme the
+    // Conversation pages have their own origin, so they follow the theme their
     // window publishes through the agent worker (ui/agent-page.tsx).
-    createEffect(() => {
-      const value = {theme: theme.resolved(), hue: current()?.hue ?? DEFAULT_HUE};
-      if (agentWorker) void agentApi('/agent-page/theme', value).catch(() => {});
-    });
+    if (agentWorker) {
+      const pageThemes = createAgentThemePublisher(value => agentApi('/agent-page/theme', value));
+      createEffect(() => {
+        const workspace = current();
+        // Until its workspace has loaded, this window has no hue to publish.
+        if (workspace) pageThemes.update({theme: theme.resolved(), hue: workspace.hue, pages: agentPages(selection().localUrls)});
+      });
+      // The worker reports its own exit here; its replacement knows no themes.
+      const stop = appEvents(event => {if ((event as {error?: string}).error) pageThemes.resend();});
+      onCleanup(() => {stop(); pageThemes.dispose();});
+    }
     // Other windows' temporary tabs are not listed here.
     const moveState = () => ({tabs:(tabs.data() || []).filter(tab => listedInWindow(tab, presence.id)), folders:folders.data() || [], folderTabs:memberships.data() || [], workspaces:workspaces.data() || [], favorites:favoriteRows.data() || []});
     // Favoriting an extension also pins it in Chrome's toolbar model: Chromium only sends icons for pinned actions.

@@ -92,6 +92,7 @@ export async function createController(
   let previous = new Set<string>();
   // Every page this window rendered at the last reconcile, including cards.
   let rendered = new Set<string>();
+  let localUrls: string[] = [];
   let lastActive = '';
   let workspaceId = sessionStorage.getItem('hydra.workspace') || '';
   let selections: Record<string, string> = {};
@@ -139,6 +140,7 @@ export async function createController(
     const instances = await bridge.snapshot();
     for (const id of rendered) if (instances.some(tab => tab.id === id && !tab.local)) windows.departed?.(id);
     rendered = new Set(instances.filter(tab => tab.local).map(tab => tab.id));
+    localUrls = instances.filter(tab => tab.local).map(tab => tab.url);
     native = instances.filter(tab => !isEmbedded(tab.id));
     // Chromium supplies rasterized page and extension icons. Keep them live,
     // outside the persisted workspace records, and match by native identity.
@@ -313,7 +315,8 @@ export async function createController(
   return {
     changes,
     // `switching`: a workspace switch was announced before its native tab finished activating.
-    state: () => ({workspaceId, selectedId: selections[workspaceId] || '', native: [...native], opening: [...opening], switching, recentIds: [...(history[workspaceId] || [])]}),
+    // `localUrls`: every page this window holds, including cards and floating windows.
+    state: () => ({workspaceId, localUrls: [...localUrls], selectedId: selections[workspaceId] || '', native: [...native], opening: [...opening], switching, recentIds: [...(history[workspaceId] || [])]}),
     /** The tab each workspace last had selected (for previews of other workspaces). */
     selectionFor: (id: string) => selections[id] || '',
     /** Recently selected tabs of a workspace, newest first. */

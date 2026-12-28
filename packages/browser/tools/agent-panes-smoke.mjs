@@ -143,6 +143,30 @@ try {
   await until('page follows workspace hue', async () => (await pageTheme()).hue === '315');
   await screenshot('agent-page-theme-followed');
 
+  // A second window on a workspace with another hue leaves this page alone.
+  const shellTargets = async () => (await cdp.send('Target.getTargets')).targetInfos.filter(t => t.type !== 'tab' && t.url.startsWith('chrome://webui-browser'));
+  const firstShells = new Set((await shellTargets()).map(t => t.targetId));
+  await cdp.send('Target.createTarget', {url: 'about:blank', newWindow: true});
+  const otherShell = await cdp.attach((await until('second window', async () => (await shellTargets()).find(t => !firstShells.has(t.targetId)), 20000)).targetId);
+  await until('second window ready', () => cdp.evaluate(otherShell, "document.documentElement.dataset.hydraReady === 'true' && !!window.hydra"), 30000);
+  await cdp.evaluate(page, `(() => {
+    window.seenHues = [];
+    new MutationObserver(() => window.seenHues.push(document.documentElement.style.getPropertyValue('--ds-hue'))).observe(document.documentElement, {attributes: true, attributeFilter: ['style']});
+  })()`);
+  await cdp.evaluate(otherShell, "hydra.workspaces.createWorkspace('Other window')");
+  await until('second window uses the default hue', () => cdp.evaluate(otherShell, "document.querySelector('webui-browser-app').style.getPropertyValue('--ds-hue') === '250'"));
+  await new Promise(resolve => setTimeout(resolve, 6000));
+  assert.deepEqual((await cdp.evaluate(page, 'window.seenHues')).filter(hue => hue !== '315'), [], 'another window recolored the page');
+  assert.equal((await pageTheme()).hue, '315');
+  await writeFile(path.join(artifacts, 'agent-page-two-windows.png'), Buffer.from((await cdp.send('Page.captureScreenshot', {format: 'png'}, page)).data, 'base64'));
+  // Its own window still recolors it, with the other window open.
+  const setHue = hue => evaluate(`(() => {const w = hydra.database.snapshot().workspaces.find(w => w.id === hydra.workspaces.state().workspaceId); return hydra.workspaces.updateWorkspace(w.id, {name: w.name, emoji: w.emoji, hue: ${hue}});})()`);
+  await setHue(145);
+  await until('page follows its own window', async () => (await pageTheme()).hue === '145');
+  await screenshot('agent-page-own-window-hue');
+  await cdp.evaluate(otherShell, "import('/browser.mojom-webui.js').then(({browserProxyFactory}) => {setTimeout(() => browserProxyFactory.getInstance().handler.close(), 0);})");
+  await until('second window closed', async () => (await shellTargets()).length === firstShells.size, 20000);
+
   // Tabs saved by earlier builds (hydra-agent://, drawn by the shell) reopen as native pages.
   const legacyId = crypto.randomUUID(), legacySession = crypto.randomUUID();
   await evaluate(`hydra.database.client.dispatch('putTabs', [{id: '${legacyId}', workspaceId: hydra.workspaces.state().workspaceId, url: 'hydra-agent://${legacySession}', title: 'Earlier conversation', parentTabId: null, temporary: 1, position: '0000000000099999'}])`);
@@ -162,7 +186,7 @@ try {
   await until('sidebar collapsed', () => evaluate(`document.querySelector('webui-browser-app').hasAttribute('hydra-sidebar-collapsed')`));
   await evaluate('new Promise(resolve => setTimeout(resolve, 400))');
   await screenshot('agent-tab-sidebar-collapsed');
-  await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({status: 'passed', checks: ['turn briefing includes layout', 'read_tab_layout', 'open_in_pane defaults right', 'conversation keeps focus', 'conversation is a native page', 'scroll, draft and document survive tab switches', 'saved hydra-agent:// tabs migrate', 'conversations fill their pane without a navigation bar', 'page follows theme and workspace hue']}, null, 2));
+  await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({status: 'passed', checks: ['turn briefing includes layout', 'read_tab_layout', 'open_in_pane defaults right', 'conversation keeps focus', 'conversation is a native page', 'scroll, draft and document survive tab switches', 'saved hydra-agent:// tabs migrate', 'conversations fill their pane without a navigation bar', 'page follows theme and workspace hue', 'another window does not recolor the page']}, null, 2));
   console.log('PASS agent panes'); console.log('Artifacts:', artifacts);
 } catch (error) {
   console.error(error);

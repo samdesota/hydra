@@ -33,7 +33,7 @@ async function flushWhiteboards() {
 }
 
 function start() {
-  const page = parseAgentPageUrl(location.href.replace(/#.*$/, ''));
+  const address = location.href.replace(/#.*$/, ''), page = parseAgentPageUrl(address);
   document.title = AGENT_PAGE_TITLE;
   applyTheme(null);
   configureAgentTransport(browserAgentTransport(message => sendWithPromise('hydraAgentRequest', message), true));
@@ -53,13 +53,13 @@ function start() {
   addWebUiListener('hydra-agent-page-event', (json: string) => {
     try {
       const event = JSON.parse(json);
-      if (event.agentPageTheme) applyTheme(event.agentPageTheme);
+      if (event.agentPageTheme?.pages.includes(address)) applyTheme(event.agentPageTheme);
       if (event.agentPagePing === ping) live = true;
       if (event.agentPageEvents) for (const listener of listeners.get(event.agentPageEvents.sessionId) ?? []) listener();
     } catch {}
   });
   void api('/agent-page/ping', {ticket: ping}).catch(() => {});
-  void api<PageTheme | null>('/agent-page/theme').then(applyTheme, () => {});
+  void api<PageTheme | null>('/agent-page/page-theme', {page: address}).then(applyTheme, () => {});
   const mount = document.createElement('div');
   mount.className = 'agent-host';
   mount.classList.toggle('agent-page-embedded', !!page?.whiteboard);

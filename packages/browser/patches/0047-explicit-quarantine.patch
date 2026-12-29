@@ -1,0 +1,206 @@
+diff --git a/chrome/app/app-Info.plist b/chrome/app/app-Info.plist
+--- a/chrome/app/app-Info.plist
++++ b/chrome/app/app-Info.plist
+@@ -206,7 +206,7 @@
+ 		<string>0</string>
+ 	</dict>
+ 	<key>LSFileQuarantineEnabled</key>
+-	<true/>
++	<false/>
+ 	<key>LSHasLocalizedDisplayName</key>
+ 	<string>1</string>
+ 	<key>LSMinimumSystemVersion</key>
+diff --git a/chrome/browser/devtools/BUILD.gn b/chrome/browser/devtools/BUILD.gn
+--- a/chrome/browser/devtools/BUILD.gn
++++ b/chrome/browser/devtools/BUILD.gn
+@@ -463,7 +463,10 @@ static_library("devtools") {
+ 
+   if (is_mac) {
+     sources += [ "devtools_dock_tile_mac.mm" ]
+-    deps += [ "//chrome/browser/renderer_host:history_swiping_control" ]
++    deps += [
++      "//chrome/browser/renderer_host:history_swiping_control",
++      "//components/services/quarantine",
++    ]
+   } else {
+     sources += [ "devtools_dock_tile.cc" ]
+   }
+diff --git a/chrome/browser/devtools/devtools_file_helper.cc b/chrome/browser/devtools/devtools_file_helper.cc
+--- a/chrome/browser/devtools/devtools_file_helper.cc
++++ b/chrome/browser/devtools/devtools_file_helper.cc
+@@ -14,6 +14,7 @@
+ #include "base/files/file_util.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/json/string_escape.h"
+ #include "base/json/values_util.h"
+ #include "base/no_destructor.h"
+@@ -52,6 +53,10 @@
+ #include "base/files/file_android.h"
+ #endif
+ 
++#if BUILDFLAG(IS_MAC)
++#include "components/services/quarantine/quarantine.h"
++#endif
++
+ using content::BrowserThread;
+ using std::set;
+ 
+@@ -78,7 +83,8 @@ base::FilePath& GetLastSavePath() {
+ 
+ void WriteToFile(const base::FilePath& path,
+                  const std::string& content,
+-                 bool is_base64) {
++                 bool is_base64,
++                 const GURL& source_url) {
+   CHECK(!path.empty(), base::NotFatalUntil::M161);
+ 
+   std::optional<std::vector<uint8_t>> decoded_content;
+@@ -92,12 +98,26 @@ void WriteToFile(const base::FilePath& path,
+   base::span<const uint8_t> content_span =
+       decoded_content ? *decoded_content : base::as_byte_span(content);
+ 
++#if BUILDFLAG(IS_MAC)
++  // Saving over a file (such as a workspace source) keeps the mark it has.
++  const bool is_new_file = !base::PathExists(path);
++#endif
+   base::File file(path,
+                   base::File::FLAG_CREATE_ALWAYS | base::File::FLAG_WRITE);
+   if (!file.IsValid()) {
+     LOG(ERROR) << "Failed to open file: " << path.value();
+     return;
+   }
++#if BUILDFLAG(IS_MAC)
++  // The app does not set LSFileQuarantineEnabled, so the OS does not mark this
++  // web content itself.
++  if (is_new_file) {
++    quarantine::QuarantineFile(path, source_url, /*referrer_url=*/GURL(),
++                               /*request_initiator=*/std::nullopt,
++                               /*client_guid=*/std::string(),
++                               base::DoNothing());
++  }
++#endif
+   if (!file.WriteAndCheck(0, content_span)) {
+     LOG(ERROR) << "Failed to write: " << path.value();
+     return;
+@@ -326,7 +346,8 @@ void DevToolsFileHelper::SaveToFileSelected(
+       base::SequencedTaskRunner::GetCurrentDefault();
+   file_task_runner_->PostTask(
+       FROM_HERE,
+-      BindOnce(&WriteToFile, file_info.path(), std::move(content), is_base64)
++      BindOnce(&WriteToFile, file_info.path(), std::move(content), is_base64,
++               profile_->IsOffTheRecord() ? GURL() : GURL(url))
+           .Then(base::BindPostTask(
+               current_task_runner,
+               BindOnce(std::move(callback), std::move(file_system_path)))));
+diff --git a/components/services/quarantine/quarantine_mac_unittest.mm b/components/services/quarantine/quarantine_mac_unittest.mm
+--- a/components/services/quarantine/quarantine_mac_unittest.mm
++++ b/components/services/quarantine/quarantine_mac_unittest.mm
+@@ -81,6 +81,21 @@ void SetUp() override {
+   EXPECT_TRUE(IsFileQuarantined(test_file_, source_url_, referrer_url_));
+ }
+ 
++// The app does not set LSFileQuarantineEnabled, so the OS leaves new files
++// alone and QuarantineFile() must mark them itself.
++TEST_F(QuarantineMacTest, QuarantinesUnmarkedFile) {
++  base::FilePath file;
++  ASSERT_TRUE(base::CreateTemporaryFileInDir(temp_dir_.GetPath(), &file));
++  ASSERT_EQ(0u, GetQuarantineProperties(file).count);
++  base::RunLoop run_loop;
++  QuarantineFile(file, source_url_, referrer_url_,
++                 /*request_initiator=*/std::nullopt, "",
++                 base::BindOnce(&CheckQuarantineResult, run_loop.QuitClosure(),
++                                QuarantineFileResult::OK));
++  run_loop.Run();
++  EXPECT_LT(0u, GetQuarantineProperties(file).count);
++}
++
+ TEST_F(QuarantineMacTest, SetMetadataMultipleTimes) {
+   {
+     base::RunLoop run_loop;
+diff --git a/content/browser/devtools/protocol/devtools_download_manager_delegate.cc b/content/browser/devtools/protocol/devtools_download_manager_delegate.cc
+--- a/content/browser/devtools/protocol/devtools_download_manager_delegate.cc
++++ b/content/browser/devtools/protocol/devtools_download_manager_delegate.cc
+@@ -204,5 +204,14 @@ bool DevToolsDownloadManagerDelegate::SupportsHistoryLoading() {
+          original_download_delegate_->SupportsHistoryLoading();
+ }
+ 
++download::QuarantineConnectionCallback
++DevToolsDownloadManagerDelegate::GetQuarantineConnectionCallback() {
++  // Without this, downloads a DevTools client redirects are not quarantined
++  // unless the OS does it for every file the app writes.
++  return original_download_delegate_
++             ? original_download_delegate_->GetQuarantineConnectionCallback()
++             : DownloadManagerDelegate::GetQuarantineConnectionCallback();
++}
++
+ }  // namespace protocol
+ }  // namespace content
+diff --git a/content/browser/devtools/protocol/devtools_download_manager_delegate.h b/content/browser/devtools/protocol/devtools_download_manager_delegate.h
+--- a/content/browser/devtools/protocol/devtools_download_manager_delegate.h
++++ b/content/browser/devtools/protocol/devtools_download_manager_delegate.h
+@@ -83,6 +83,8 @@ class CONTENT_EXPORT DevToolsDownloadManagerDelegate
+   void GetNextId(content::DownloadIdCallback callback) override;
+   download::DownloadItem* GetDownloadByGuid(const std::string& guid) override;
+   bool SupportsHistoryLoading() override;
++  download::QuarantineConnectionCallback GetQuarantineConnectionCallback()
++      override;
+ 
+  private:
+   friend class base::RefCounted<DevToolsDownloadManagerDelegate>;
+diff --git a/content/browser/web_contents/web_contents_view_mac.mm b/content/browser/web_contents/web_contents_view_mac.mm
+--- a/content/browser/web_contents/web_contents_view_mac.mm
++++ b/content/browser/web_contents/web_contents_view_mac.mm
+@@ -14,6 +14,7 @@
+ 
+ #include "base/compiler_specific.h"
+ #include "base/containers/span.h"
++#include "base/functional/callback_helpers.h"
+ #import "base/mac/mac_util.h"
+ #import "base/mac/scoped_sending_event.h"
+ #import "base/message_loop/message_pump_apple.h"
+@@ -24,6 +25,7 @@
+ #include "components/remote_cocoa/app_shim/window_move_loop.h"
+ #include "components/remote_cocoa/browser/ns_view_ids.h"
+ #include "components/remote_cocoa/common/application.mojom.h"
++#include "components/services/quarantine/quarantine.h"
+ #include "content/app_shim_remote_cocoa/web_contents_ns_view_bridge.h"
+ #import "content/app_shim_remote_cocoa/web_contents_view_cocoa.h"
+ #include "content/browser/download/drag_download_file.h"
+@@ -67,9 +69,16 @@
+ 
+ // This helper's sole task is to write out data for a promised file; the caller
+ // is responsible for opening the file. It takes the drop data and an open file
+-// stream.
+-void PromiseWriterHelper(const DropData& drop_data, base::File file) {
++// stream. The data comes from a web page, so the file at `path` is quarantined.
++void PromiseWriterHelper(const DropData& drop_data,
++                         base::File file,
++                         const base::FilePath& path,
++                         const GURL& source_url,
++                         const GURL& referrer_url) {
+   CHECK(file.IsValid(), base::NotFatalUntil::M158);
++  quarantine::QuarantineFile(path, source_url, referrer_url,
++                             /*request_initiator=*/std::nullopt,
++                             /*client_guid=*/std::string(), base::DoNothing());
+   file.WriteAtCurrentPos(drop_data.file_contents);
+ }
+ 
+@@ -688,10 +697,15 @@ void SetReadWritePermissionsForFile(base::File& file) {
+     downloader->Start(
+         new PromiseFileFinalizer(std::move(drag_file_downloader)));
+   } else {
++    const bool off_the_record =
++        source_rfh->GetBrowserContext()->IsOffTheRecord();
+     // The writer will take care of closing and deletion.
+     base::ThreadPool::PostTask(
+         FROM_HERE, {base::TaskPriority::USER_VISIBLE, base::MayBlock()},
+-        base::BindOnce(&PromiseWriterHelper, drop_data, std::move(file)));
++        base::BindOnce(
++            &PromiseWriterHelper, drop_data, std::move(file), *out_file_path,
++            off_the_record ? GURL() : drop_data.file_contents_source_url,
++            off_the_record ? GURL() : source_rfh->GetLastCommittedURL()));
+   }
+ 
+   return true;

@@ -40,10 +40,9 @@ If `npm` is not on your PATH, use the command returned by `apps_create` or
   packages your kit's guide lists as host-supplied (its framework, router and
   UI libraries); validation rejects them because a second copy breaks the app.
   Do not add another CSS framework: each kit has its own styling pipeline.
-- On macOS, Hydra marks files its processes create as quarantined, and Gatekeeper
-  blocks native addons (such as sharp's `.node` files) that npm installed in the
-  working copy. `apps_validate` clears this flag. Before running code that loads
-  a native package yourself, run `xattr -dr com.apple.quarantine node_modules`.
+- On macOS, packages installed by an older version of Hydra may be quarantined, and
+  Gatekeeper then blocks native addons (such as sharp's `.node` files). Reinstall
+  them, or run `apps_validate`, which clears the flag.
 - `node_modules` is never part of the source. The starter's `.npmrc` disables
   install scripts in the working copy, which is enough for types and editing.
 - `apps_validate` runs `npm ci` from the lockfile with scripts disabled, so a

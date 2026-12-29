@@ -42,3 +42,4 @@
 0044-hydra-default-features.patch
 0045-sparkle-updater.patch
 0046-profile-downgrade-guard.patch
+0047-explicit-quarantine.patch

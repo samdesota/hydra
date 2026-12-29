@@ -84,7 +84,7 @@ test('npm packages are locked, bundled or installed natively, and survive checko
   // A native dev package used only by tests is built for the tests, never installed.
   await writeFile(path.join(folder, 'native.test.ts'), "import test from 'node:test'; import assert from 'node:assert/strict'; import {built} from 'dev-native'; test('dev native built', () => assert.equal(built(), true));");
 
-  // Hydra flags files its processes write with macOS quarantine; Gatekeeper then
+  // Older versions of Hydra quarantined files its processes wrote; Gatekeeper then
   // blocks ad-hoc signed addons. Validation clears the flag from npm packages.
   const quarantined = path.join(folder, 'node_modules/native-lib/index.js');
   const quarantine = file => execFileSync('/usr/bin/xattr', [file]).toString().includes('com.apple.quarantine');

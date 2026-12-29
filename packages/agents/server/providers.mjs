@@ -1,6 +1,6 @@
 import {spawn} from 'node:child_process';
 import readline from 'node:readline';
-import {claudeQuery, codexRuntime} from './runtimes.mjs';
+import {claudeQuery, codexRuntime, signInCommand} from './runtimes.mjs';
 
 // Discovery never starts a model turn or returns credentials/account details.
 export async function codexModels() {
@@ -70,10 +70,21 @@ export async function ollamaModels() {
   if (!response.ok) throw new Error('Ollama unavailable');
   return (await response.json()).models.map(m => ({id: m.name, name: m.name}));
 }
-export async function discoverProviders(probes = {codex: codexModels, anthropic: claudeModels, open: ollamaModels}) {
-  const names = {codex: 'Codex', anthropic: 'Claude', open: 'Ollama'};
-  const results = await Promise.all(Object.entries(probes).map(async ([id, probe]) => {
-    try {const models = await probe(); return models.length ? {id, name: names[id], models} : null;} catch {return null;}
+const names = {codex: 'Codex', anthropic: 'Claude', open: 'Ollama'};
+// A probe that answers without models is signed out (or, for Ollama, empty);
+// one that fails could not be reached.
+export async function probeProviders(probes = {codex: codexModels, anthropic: claudeModels, open: ollamaModels}) {
+  return Promise.all(Object.entries(probes).map(async ([id, probe]) => {
+    try {const models = await probe(); return {id, name: names[id], models, state: models.length ? 'connected' : 'signed-out'};}
+    catch {return {id, name: names[id], models: [], state: 'unavailable'};}
   }));
-  return results.filter(Boolean);
+}
+export const connectedProviders = results => results.filter(item => item.state === 'connected').map(({state, ...provider}) => provider);
+export const discoverProviders = async probes => connectedProviders(await probeProviders(probes));
+/** Why each provider is or is not usable, and the command that signs in to it. */
+export async function providerStatus(results, command = signInCommand) {
+  return Promise.all(results.map(async ({id, name, state}) => {
+    const signIn = state === 'connected' ? undefined : await command(id);
+    return {id, name, state, ...(signIn ? {signIn} : {})};
+  }));
 }

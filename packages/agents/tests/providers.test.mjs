@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {discoverProviders, codexModels, claudeModel} from '../server/providers.mjs';
+import {discoverProviders, probeProviders, providerStatus, codexModels, claudeModel} from '../server/providers.mjs';
 import {mkdtemp, writeFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -9,6 +9,14 @@ test('discovery excludes disconnected and failed providers, preserving live mode
   const providers = await discoverProviders({codex: async () => [], anthropic: async () => {throw Error('offline');}, open: async () => [{id:'local:latest',name:'Local'}]});
   assert.deepEqual(providers, [{id:'open',name:'Ollama',models:[{id:'local:latest',name:'Local'}]}]);
   assert.deepEqual(await discoverProviders({codex: async () => []}), []);
+});
+test('status tells signed-out from unavailable providers, with a sign-in command', async () => {
+  const results = await probeProviders({codex: async () => [], anthropic: async () => {throw Error('offline');}, open: async () => [{id: 'local', name: 'Local'}]});
+  assert.deepEqual(await providerStatus(results, async id => `${id} login`), [
+    {id: 'codex', name: 'Codex', state: 'signed-out', signIn: 'codex login'},
+    {id: 'anthropic', name: 'Claude', state: 'unavailable', signIn: 'anthropic login'},
+    {id: 'open', name: 'Ollama', state: 'connected'}]);
+  assert.deepEqual(await providerStatus([{id: 'open', name: 'Ollama', state: 'unavailable'}], async () => undefined), [{id: 'open', name: 'Ollama', state: 'unavailable'}]);
 });
 test('Codex discovery reads authenticated models without starting a turn', async t => {
   const directory = await mkdtemp(path.join(tmpdir(),'hydra-models-')), executable=path.join(directory,'codex');

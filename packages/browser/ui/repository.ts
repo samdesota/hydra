@@ -5,7 +5,7 @@ import {bookmarks, bookmarkFolders, bookmarkFolderRow, bookmarkFoldersQuery, boo
 import {readLegacyHue} from './workspace-appearance';
 import {hydb, memoryStorage, storageMutation, type Query} from '@438d/hydb';
 import {hyapp, type GatewayClientTransport} from '@438d/hyapp';
-import {clientCommands, principal, readPolicies, schema, createServerCommands, migrateSnapshot,
+import {clientCommands, principal, readPolicies, schema, createServerCommands, migrateSnapshot, snapshotBackupKey,
   tabs, tabsQuery, workspaces, workspaceQuery, preferences, preferencesQuery, preferenceSnapshotRow, preferenceDatabaseRow, SNAPSHOT_VERSION, type Snapshot} from './model';
 
 export interface Persistence {
@@ -32,10 +32,19 @@ export async function openBrowserPersistence(): Promise<Persistence> {
       request.onerror = () => reject(request.error);
     }),
     write: snapshot => new Promise((resolve, reject) => {
-      const tx = db.transaction('state', 'readwrite', {durability: 'strict'});
-      tx.objectStore('state').put(snapshot, 'profile');
+      const tx = db.transaction('state', 'readwrite', {durability: 'strict'}), state = tx.objectStore('state');
+      let refused: unknown;
+      // The first write after an upgrade keeps the original beside it, atomically.
+      const saved = state.get('profile');
+      saved.onsuccess = () => {
+        try {
+          const backup = snapshotBackupKey(saved.result);
+          if (backup) state.put(saved.result, backup);
+          state.put(snapshot, 'profile');
+        } catch (error) { refused = error; tx.abort(); }
+      };
       tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error || new Error('Workspace write aborted'));
+      tx.onabort = () => reject(refused || tx.error || new Error('Workspace write aborted'));
       tx.onerror = () => reject(tx.error);
     }),
     lock: operation => navigator.locks.request('hydra-workspace-writer', operation),

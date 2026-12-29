@@ -22,7 +22,8 @@ export async function googleAuth(directory, vault, connected, request = fetch, l
     pending = undefined; lastError = message;
   }
   return {
-    status: () => ({configured: !!client, connecting: !!pending, authorizationUrl: pending?.url || '', error: lastError}),
+    // Release builds have no Google client of their own (tools/build.mjs).
+    status: () => ({available: localClientFile !== '', configured: !!client, connecting: !!pending, authorizationUrl: pending?.url || '', error: lastError}),
     async configure(filename) {
       if (pending) throw new Error('Cancel the current sign-in first.');
       if (typeof filename !== 'string' || !path.isAbsolute(filename)) throw new Error('Enter the absolute path to your Google Desktop app OAuth JSON file.');

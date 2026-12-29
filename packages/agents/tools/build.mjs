@@ -7,7 +7,8 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 // `release` leaves out every path into this checkout: a distributed app has no
-// default module registry and no developer Google client.
+// developer Google client and takes modules from Hydra's public repository.
+const publicRepository = 'https://github.com/samdesota/hydra';
 export async function prepareWorker(destination = path.join(root, '.local/agents-worker'), packageRuntime = false, release = false) {
   // Reference the ignored file in the main checkout, including from linked worktrees.
   // Only its path enters the bundle; credentials stay on the local machine.
@@ -16,7 +17,7 @@ export async function prepareWorker(destination = path.join(root, '.local/agents
   const localClient = path.join(checkout, '.local/connectors/google-client.json');
   await mkdir(destination, {recursive: true});
   await build({entryPoints: [path.join(root, 'packages/agents/server/worker.mjs')], outfile: path.join(destination, 'worker.mjs'),
-    define: {HYDRA_LOCAL_GOOGLE_CLIENT_FILE: JSON.stringify(release ? '' : localClient), HYDRA_MODULE_REPO: JSON.stringify(release ? '' : root)},
+    define: {HYDRA_LOCAL_GOOGLE_CLIENT_FILE: JSON.stringify(release ? '' : localClient), HYDRA_MODULE_REPO: JSON.stringify(release ? publicRepository : root)},
     bundle: true, platform: 'node', format: 'esm', target: 'node24', packages: 'external'});
   const kit = path.join(destination, 'app-kit');
   for (const name of ['src', 'ui', 'starter', 'guides', 'kits']) await cp(path.join(root, 'packages/app-kit', name), path.join(kit, name), {recursive: true, filter: value => !['.hydra', 'node_modules'].includes(path.basename(value))});
@@ -25,6 +26,8 @@ export async function prepareWorker(destination = path.join(root, '.local/agents
   await build({entryPoints: [path.join(root, 'packages/app-kit/tools/validate.mjs')], outfile: path.join(kit, 'tools/validate.mjs'), bundle: true, packages: 'external', platform: 'node', format: 'esm', target: 'node24'});
   await build({entryPoints: [path.join(root, 'packages/app-kit/tools/build.mjs')], outfile: path.join(kit, 'tools/build.mjs'), bundle: true, packages: 'external', platform: 'node', format: 'esm', target: 'node24'});
   await cp(path.join(root, 'packages/agents/server/whiteboard-mcp-bridge.mjs'), path.join(destination, 'whiteboard-mcp-bridge.mjs'));
+  // Runs as its own process beside the worker (app-kit/server/remote-registry.mjs).
+  await build({entryPoints: [path.join(root, 'packages/app-kit/server/git-fetch.mjs')], outfile: path.join(destination, 'git-fetch.mjs'), bundle: true, packages: 'external', platform: 'node', format: 'esm', target: 'node24'});
   for (const name of ['node', 'node_modules', 'npm']) await rm(path.join(destination, name), {recursive: true, force: true});
   if (packageRuntime) {
     await cp(process.execPath, path.join(destination, 'node')); await chmod(path.join(destination, 'node'), 0o755);
@@ -77,7 +80,7 @@ async function copyDependencies(destination) {
     'react', 'react-dom', 'react-router', '@types/react', '@types/react-dom', 'radix-ui', 'cn', 'class-variance-authority', 'clsx', 'tailwind-merge', 'lucide-react',
     '@base-ui/react', '@shadcn/react', 'cmdk', 'date-fns', 'embla-carousel-react', 'input-otp', 'react-day-picker', 'react-hook-form', '@hookform/resolvers',
     'react-resizable-panels', 'recharts', 'sonner', 'vaul',
-    'tailwindcss', 'tw-animate-css', '@tailwindcss/node', '@tailwindcss/oxide', 'typescript', '@types/node', '@openai/codex-sdk', '@anthropic-ai/claude-agent-sdk', '@playwright/mcp', 'playwright', '@modelcontextprotocol/sdk', 'ws']) {
+    'tailwindcss', 'tw-animate-css', '@tailwindcss/node', '@tailwindcss/oxide', 'typescript', '@types/node', '@openai/codex-sdk', '@anthropic-ai/claude-agent-sdk', '@playwright/mcp', 'playwright', '@modelcontextprotocol/sdk', 'ws', 'isomorphic-git']) {
     await copy(name, path.join(root, 'packages/agents/package.json'));
   }
 }

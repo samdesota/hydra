@@ -52,7 +52,7 @@ export function createRuntime({name, override, bundled, extra = [], env = proces
       return version && {...launch, version};
     } catch {return undefined;}
   }
-  return async () => {
+  const resolve = async () => {
     if (env[override]) return {command: env[override], args: []};
     const base = await bundled();
     const files = new Set([...(await folders()).map(folder => path.join(folder, name)), ...extra]);
@@ -60,6 +60,9 @@ export function createRuntime({name, override, bundled, extra = [], env = proces
     // A new major version may break the protocol Hydra was tested with.
     return installed.filter(item => item.version[0] === base.version[0]).reduce((best, item) => compare(item.version, best.version) > 0 ? item : best, base);
   };
+  /** Whether the user has this CLI, so its plain name works in a terminal. */
+  resolve.installed = async () => (await Promise.all((await folders()).map(folder => inspect(path.join(folder, name))))).some(Boolean);
+  return resolve;
 }
 
 export const codexRuntime = createRuntime({name: 'codex', override: 'HYDRA_CODEX_BIN',
@@ -80,4 +83,17 @@ export const claudeRuntime = createRuntime({name: 'claude', override: 'HYDRA_CLA
 export async function claudeQuery(resolve = claudeRuntime) {
   const [{query}, {command}] = await Promise.all([import('@anthropic-ai/claude-agent-sdk'), resolve()]);
   return ({prompt, options}) => query({prompt, options: command ? {...options, pathToClaudeCodeExecutable: command} : options});
+}
+
+const quote = value => /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
+// What to type in a terminal to sign in. Without the user's own CLI, the one
+// bundled with Hydra does it, so nothing has to be installed first.
+const bundledSignIn = {
+  codex: async () => [process.execPath, require.resolve('@openai/codex/bin/codex.js'), 'login'],
+  anthropic: async () => [path.join(path.dirname(require.resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/package.json`)), 'claude'), 'auth', 'login'],
+};
+export async function signInCommand(id, runtimes = {codex: codexRuntime, anthropic: claudeRuntime}) {
+  if (!Object.hasOwn(runtimes, id)) return undefined;
+  if (await runtimes[id].installed()) return {codex: 'codex login', anthropic: 'claude auth login'}[id];
+  return bundledSignIn[id]().then(command => command.map(quote).join(' '), () => undefined);
 }

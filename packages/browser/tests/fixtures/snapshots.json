@@ -1,0 +1,754 @@
+{
+ "v1": {
+  "version": 1,
+  "revision": 1,
+  "workspaces": [
+   {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "Personal",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "Work",
+    "position": "a1"
+   }
+  ],
+  "tabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "url": "https://example.com/",
+    "title": "Example",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "https://example.org/docs",
+    "title": "Docs",
+    "position": "a1"
+   }
+  ]
+ },
+ "v2": {
+  "version": 2,
+  "revision": 2,
+  "workspaces": [
+   {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "Personal",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "Work",
+    "position": "a1"
+   }
+  ],
+  "tabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "url": "https://example.com/",
+    "title": "Example",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "https://example.org/docs",
+    "title": "Docs",
+    "position": "a1"
+   }
+  ],
+  "preferences": [
+   {
+    "id": "profile",
+    "sidebarWidth": 300
+   }
+  ]
+ },
+ "v3": {
+  "version": 3,
+  "revision": 3,
+  "workspaces": [
+   {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "Personal",
+    "position": "a0",
+    "emoji": "🌲",
+    "hue": 145
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "Work",
+    "position": "a1",
+    "emoji": "",
+    "hue": 250
+   }
+  ],
+  "tabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "url": "https://example.com/",
+    "title": "Example",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "https://example.org/docs",
+    "title": "Docs",
+    "position": "a1"
+   }
+  ],
+  "preferences": [
+   {
+    "id": "profile",
+    "sidebarWidth": 300
+   }
+  ]
+ },
+ "v4": {
+  "version": 4,
+  "revision": 4,
+  "workspaces": [
+   {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "Personal",
+    "position": "a0",
+    "emoji": "🌲",
+    "hue": 145
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "Work",
+    "position": "a1",
+    "emoji": "",
+    "hue": 250
+   }
+  ],
+  "tabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "url": "https://example.com/",
+    "title": "Example",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "https://example.org/docs",
+    "title": "Docs",
+    "position": "a1"
+   }
+  ],
+  "preferences": [
+   {
+    "id": "profile",
+    "sidebarWidth": 300
+   }
+  ],
+  "folders": [
+   {
+    "id": "00000000-0000-4000-8000-000000000021",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "name": "Reading",
+    "position": "a0",
+    "collapsed": 1
+   }
+  ],
+  "folderTabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "folderId": "00000000-0000-4000-8000-000000000021"
+   }
+  ]
+ },
+ "v5": {
+  "version": 5,
+  "revision": 5,
+  "workspaces": [
+   {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "Personal",
+    "position": "a0",
+    "emoji": "🌲",
+    "hue": 145
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "Work",
+    "position": "a1",
+    "emoji": "",
+    "hue": 250
+   }
+  ],
+  "tabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "url": "https://example.com/",
+    "title": "Example",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "https://example.org/docs",
+    "title": "Docs",
+    "position": "a1",
+    "customName": "Handbook",
+    "parentTabId": null,
+    "temporary": 0
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000013",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "hydra-whiteboard://00000000-0000-4000-8000-000000000050",
+    "title": "Board",
+    "position": "a2",
+    "parentTabId": "00000000-0000-4000-8000-000000000012",
+    "pane": 1,
+    "panePosition": "a0",
+    "temporary": 1,
+    "windowId": "window-1"
+   }
+  ],
+  "preferences": [
+   {
+    "id": "profile",
+    "sidebarWidth": 300
+   }
+  ],
+  "folders": [
+   {
+    "id": "00000000-0000-4000-8000-000000000021",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "name": "Reading",
+    "position": "a0",
+    "collapsed": 1
+   }
+  ],
+  "folderTabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "folderId": "00000000-0000-4000-8000-000000000021"
+   }
+  ]
+ },
+ "v6": {
+  "version": 6,
+  "revision": 6,
+  "workspaces": [
+   {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "Personal",
+    "position": "a0",
+    "emoji": "🌲",
+    "hue": 145
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "Work",
+    "position": "a1",
+    "emoji": "",
+    "hue": 250
+   }
+  ],
+  "tabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "url": "https://example.com/",
+    "title": "Example",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "https://example.org/docs",
+    "title": "Docs",
+    "position": "a1",
+    "customName": "Handbook",
+    "parentTabId": null,
+    "temporary": 0
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000013",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "hydra-whiteboard://00000000-0000-4000-8000-000000000050",
+    "title": "Board",
+    "position": "a2",
+    "parentTabId": "00000000-0000-4000-8000-000000000012",
+    "pane": 1,
+    "panePosition": "a0",
+    "temporary": 1,
+    "windowId": "window-1"
+   }
+  ],
+  "preferences": [
+   {
+    "id": "profile",
+    "sidebarWidth": 300
+   }
+  ],
+  "folders": [
+   {
+    "id": "00000000-0000-4000-8000-000000000021",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "name": "Reading",
+    "position": "a0",
+    "collapsed": 1
+   }
+  ],
+  "folderTabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "folderId": "00000000-0000-4000-8000-000000000021"
+   }
+  ],
+  "favorites": [
+   {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "kind": "tab",
+    "position": "a0"
+   },
+   {
+    "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": "extension",
+    "position": "a1"
+   }
+  ]
+ },
+ "v7": {
+  "version": 7,
+  "revision": 7,
+  "workspaces": [
+   {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "Personal",
+    "position": "a0",
+    "emoji": "🌲",
+    "hue": 145
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "Work",
+    "position": "a1",
+    "emoji": "",
+    "hue": 250
+   }
+  ],
+  "tabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "url": "https://example.com/",
+    "title": "Example",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "https://example.org/docs",
+    "title": "Docs",
+    "position": "a1",
+    "customName": "Handbook",
+    "parentTabId": null,
+    "temporary": 0
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000013",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "hydra-whiteboard://00000000-0000-4000-8000-000000000050",
+    "title": "Board",
+    "position": "a2",
+    "parentTabId": "00000000-0000-4000-8000-000000000012",
+    "pane": 1,
+    "panePosition": "a0",
+    "temporary": 1,
+    "windowId": "window-1"
+   }
+  ],
+  "preferences": [
+   {
+    "id": "profile",
+    "sidebarWidth": 300
+   }
+  ],
+  "folders": [
+   {
+    "id": "00000000-0000-4000-8000-000000000021",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "name": "Reading",
+    "position": "a0",
+    "collapsed": 1
+   }
+  ],
+  "folderTabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "folderId": "00000000-0000-4000-8000-000000000021"
+   }
+  ],
+  "favorites": [
+   {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "kind": "tab",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000001/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "kind": "extension",
+    "position": "a1"
+   }
+  ]
+ },
+ "v8": {
+  "version": 8,
+  "revision": 8,
+  "workspaces": [
+   {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "Personal",
+    "position": "a0",
+    "emoji": "🌲",
+    "hue": 145
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "Work",
+    "position": "a1",
+    "emoji": "",
+    "hue": 250
+   }
+  ],
+  "tabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "url": "https://example.com/",
+    "title": "Example",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "https://example.org/docs",
+    "title": "Docs",
+    "position": "a1",
+    "customName": "Handbook",
+    "parentTabId": null,
+    "temporary": 0
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000013",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "hydra-whiteboard://00000000-0000-4000-8000-000000000050",
+    "title": "Board",
+    "position": "a2",
+    "parentTabId": "00000000-0000-4000-8000-000000000012",
+    "pane": 1,
+    "panePosition": "a0",
+    "temporary": 1,
+    "windowId": "window-1"
+   }
+  ],
+  "preferences": [
+   {
+    "id": "profile",
+    "sidebarWidth": 300
+   }
+  ],
+  "folders": [
+   {
+    "id": "00000000-0000-4000-8000-000000000021",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "name": "Reading",
+    "position": "a0",
+    "collapsed": 1
+   }
+  ],
+  "folderTabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "folderId": "00000000-0000-4000-8000-000000000021"
+   }
+  ],
+  "favorites": [
+   {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "kind": "tab",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000001/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "kind": "extension",
+    "position": "a1"
+   }
+  ],
+  "floatingWindows": [
+   {
+    "id": "00000000-0000-4000-8000-000000000031",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "url": "https://example.net/",
+    "title": "Notes",
+    "pinnedTabId": "00000000-0000-4000-8000-000000000011",
+    "x": 40,
+    "y": 60,
+    "width": 480,
+    "height": 360,
+    "minimized": 0,
+    "z": 1
+   }
+  ]
+ },
+ "v9-before-bookmark-folders": {
+  "version": 9,
+  "revision": 9,
+  "workspaces": [
+   {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "Personal",
+    "position": "a0",
+    "emoji": "🌲",
+    "hue": 145
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "Work",
+    "position": "a1",
+    "emoji": "",
+    "hue": 250
+   }
+  ],
+  "tabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "url": "https://example.com/",
+    "title": "Example",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "https://example.org/docs",
+    "title": "Docs",
+    "position": "a1",
+    "customName": "Handbook",
+    "parentTabId": null,
+    "temporary": 0
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000013",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "hydra-whiteboard://00000000-0000-4000-8000-000000000050",
+    "title": "Board",
+    "position": "a2",
+    "parentTabId": "00000000-0000-4000-8000-000000000012",
+    "pane": 1,
+    "panePosition": "a0",
+    "temporary": 1,
+    "windowId": "window-1"
+   }
+  ],
+  "preferences": [
+   {
+    "id": "profile",
+    "sidebarWidth": 300
+   }
+  ],
+  "folders": [
+   {
+    "id": "00000000-0000-4000-8000-000000000021",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "name": "Reading",
+    "position": "a0",
+    "collapsed": 1
+   }
+  ],
+  "folderTabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "folderId": "00000000-0000-4000-8000-000000000021"
+   }
+  ],
+  "favorites": [
+   {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "kind": "tab",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000001/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "kind": "extension",
+    "position": "a1"
+   }
+  ],
+  "floatingWindows": [
+   {
+    "id": "00000000-0000-4000-8000-000000000031",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "url": "https://example.net/",
+    "title": "Notes",
+    "pinnedTabId": "00000000-0000-4000-8000-000000000011",
+    "x": 40,
+    "y": 60,
+    "width": 480,
+    "height": 360,
+    "minimized": 0,
+    "z": 1
+   }
+  ],
+  "bookmarks": [
+   {
+    "url": "https://example.com/soup",
+    "title": "Soup",
+    "createdAt": 1000
+   },
+   {
+    "url": "https://example.com/tea",
+    "title": "Tea",
+    "createdAt": 2000
+   }
+  ]
+ },
+ "v9": {
+  "version": 9,
+  "revision": 10,
+  "workspaces": [
+   {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "Personal",
+    "position": "a0",
+    "emoji": "🌲",
+    "hue": 145
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "Work",
+    "position": "a1",
+    "emoji": "",
+    "hue": 250
+   }
+  ],
+  "tabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "url": "https://example.com/",
+    "title": "Example",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "https://example.org/docs",
+    "title": "Docs",
+    "position": "a1",
+    "customName": "Handbook",
+    "parentTabId": null,
+    "temporary": 0
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000013",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "url": "hydra-whiteboard://00000000-0000-4000-8000-000000000050",
+    "title": "Board",
+    "position": "a2",
+    "parentTabId": "00000000-0000-4000-8000-000000000012",
+    "pane": 1,
+    "panePosition": "a0",
+    "temporary": 1,
+    "windowId": "window-1"
+   }
+  ],
+  "preferences": [
+   {
+    "id": "profile",
+    "sidebarWidth": 300,
+    "readerContrast": 70,
+    "readerFont": "serif",
+    "readerFontSize": 20
+   }
+  ],
+  "folders": [
+   {
+    "id": "00000000-0000-4000-8000-000000000021",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "name": "Reading",
+    "position": "a0",
+    "collapsed": 1
+   }
+  ],
+  "folderTabs": [
+   {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "folderId": "00000000-0000-4000-8000-000000000021"
+   }
+  ],
+  "favorites": [
+   {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "workspaceId": "00000000-0000-4000-8000-000000000002",
+    "kind": "tab",
+    "position": "a0"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000001/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "kind": "extension",
+    "position": "a1"
+   }
+  ],
+  "floatingWindows": [
+   {
+    "id": "00000000-0000-4000-8000-000000000031",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "url": "https://example.net/",
+    "title": "Notes",
+    "pinnedTabId": "00000000-0000-4000-8000-000000000011",
+    "x": 40,
+    "y": 60,
+    "width": 480,
+    "height": 360,
+    "minimized": 0,
+    "z": 1
+   }
+  ],
+  "bookmarks": [
+   {
+    "url": "https://example.com/soup",
+    "title": "Soup",
+    "createdAt": 1000,
+    "folderId": "00000000-0000-4000-8000-000000000041",
+    "position": "0000000000001024"
+   },
+   {
+    "url": "https://example.com/tea",
+    "title": "Tea",
+    "createdAt": 2000,
+    "folderId": null,
+    "position": "0000000000002048"
+   }
+  ],
+  "bookmarkFolders": [
+   {
+    "id": "00000000-0000-4000-8000-000000000041",
+    "name": "Recipes",
+    "position": "a0"
+   }
+  ]
+ }
+}

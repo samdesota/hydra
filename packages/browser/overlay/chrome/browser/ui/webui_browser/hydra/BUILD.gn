@@ -17,3 +17,17 @@ buildflag_header("buildflags") {
   header = "buildflags.h"
   flags = [ "HYDRA_DEV_UI=$hydra_dev_ui" ]
 }
+
+if (is_mac) {
+  # Its own target because chrome_main_delegate.cc, which runs before the browser
+  # exists, calls it.
+  source_set("profile_guard") {
+    sources = [
+      "profile_guard.h",
+      "profile_guard_mac.mm",
+    ]
+    public_deps = [ "//base" ]
+    deps = [ "//components/version_info" ]
+    frameworks = [ "Cocoa.framework" ]
+  }
+}

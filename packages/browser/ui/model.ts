@@ -80,8 +80,33 @@ const v7SnapshotSchema = v4SnapshotSchema.extend({version: z.literal(7), favorit
 // Version 8 adds floating windows (ui/floating-model.ts).
 const v8SnapshotSchema = v7SnapshotSchema.extend({version: z.literal(8), floatingWindows: z.array(floatingWindowRow)});
 // Version 9 adds Hydra's own bookmarks and their folders (ui/bookmark-model.ts).
-const currentSnapshotSchema = v8SnapshotSchema.extend({version: z.literal(9), bookmarks: z.array(bookmarkRow), bookmarkFolders: z.array(bookmarkFolderRow)});
+export const currentSnapshotSchema = v8SnapshotSchema.extend({version: z.literal(9), bookmarks: z.array(bookmarkRow), bookmarkFolders: z.array(bookmarkFolderRow)});
+// Every change to the saved shape, including a new optional field, needs a new
+// version, a migration and a fixture (docs/migrations.md). An older Hydra drops
+// fields it does not know, so it must be able to tell that the data is newer.
 export const SNAPSHOT_VERSION = 9;
+/** Saved by a Hydra this one cannot read. Nothing may be written over it. */
+export class UnreadableSnapshotError extends Error {
+  name = 'UnreadableSnapshotError';
+}
+function snapshotVersion(value: unknown) {
+  const version = (value as {version?: unknown} | null)?.version;
+  if (typeof version === 'number' && Number.isInteger(version) && version > SNAPSHOT_VERSION)
+    throw new UnreadableSnapshotError(`Your workspaces were saved by a newer version of Hydra (data format ${version}; this version reads up to ${SNAPSHOT_VERSION}). Update Hydra to open them. Nothing was changed.`);
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1)
+    throw new UnreadableSnapshotError('Your saved workspaces are in a format this version of Hydra does not recognize. Nothing was changed.');
+  return version;
+}
+/**
+ * Where the first write after an upgrade keeps the saved value it replaces, or
+ * undefined when that value already has the current shape. Throws rather than
+ * letting a newer or unknown value be replaced.
+ */
+export function snapshotBackupKey(saved: unknown) {
+  if (saved === undefined) return undefined;
+  const version = snapshotVersion(saved);
+  return version < SNAPSHOT_VERSION || !(saved as {bookmarkFolders?: unknown}).bookmarkFolders ? `profile-backup-v${version}` : undefined;
+}
 // Early version 9 profiles saved bookmarks before folders existed: no folder
 // table, and bookmarks without a folder or position. They keep their saved order.
 function withBookmarkFolders(value: Record<string, unknown>) {
@@ -91,7 +116,7 @@ function withBookmarkFolders(value: Record<string, unknown>) {
     bookmarks: rows.map(row => ({...row, folderId: row.folderId ?? null, position: row.position ?? positionAt(order.indexOf(row))}))};
 }
 export function migrateSnapshot(value: unknown, legacyHue: unknown = DEFAULT_HUE) {
-  const version = (value as {version?: number})?.version;
+  const version = snapshotVersion(value);
   if (version === 9) return currentSnapshotSchema.parse(withBookmarkFolders(value as Record<string, unknown>));
   const v8 = version === 8 ? v8SnapshotSchema.parse(value) : {...migrateToV7(value, legacyHue), version: 8 as const, floatingWindows: []};
   return {...v8, version: 9 as const, bookmarks: [], bookmarkFolders: []};

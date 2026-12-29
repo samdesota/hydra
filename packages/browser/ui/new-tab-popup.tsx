@@ -4,6 +4,8 @@ import {FolderControls} from '../../agents/src/folder-controls';
 import {FolderPicker} from '../../agents/src/folder-picker';
 import {ComposerBar} from '../../agents/src/composer-bar';
 import {AccountsDialog} from '../../agents/src/accounts';
+import {integrationsAvailable} from '../../agents/src/integrations';
+import {ProviderHelp} from '../../agents/src/provider-help';
 import {ComposerAttachmentList, attachmentEvents, composerAttachments} from '../../agents/src/attachments';
 import {readApprovalPreference, writeApprovalPreference} from '../../agents/src/approval-preference';
 import type {ApprovalModeValue} from '../../agents/src/approval-mode';
@@ -50,6 +52,7 @@ export function NewTabPopup(props: {
   const [error, setError] = createSignal(''), [searchError, setSearchError] = createSignal('');
   const [loading, setLoading] = createSignal(true), [searching, setSearching] = createSignal(false);
   const [approvalMode, setApprovalMode] = createSignal<ApprovalModeValue>(readApprovalPreference());
+  const offerIntegrations = integrationsAvailable();
   const [connectionIds, setConnectionIds] = createSignal<string[]>([]), [integrations, setIntegrations] = createSignal(false);
   const attachments = composerAttachments(message => setError(message));
   const drop = attachmentEvents(attachments, busy);
@@ -199,7 +202,7 @@ export function NewTabPopup(props: {
         placeholder="Search, enter a URL, or ask an agent…" rows={2} value={query()} disabled={busy()} spellcheck={false}
         onInput={event => {setQuery(event.currentTarget.value); setCaret(event.currentTarget.selectionStart);}}
         onClick={() => setCaret(input.selectionStart)} onKeyUp={() => setCaret(input.selectionStart)} onKeyDown={key}/>
-      <ComposerBar integrations={{count: connectionIds().length, open: () => setIntegrations(true)}}
+      <ComposerBar integrations={offerIntegrations() ? {count: connectionIds().length, open: () => setIntegrations(true)} : undefined}
         model={<ModelEffortSelect label="Model" value={model()} disabled={(loading() && !providers().length) || busy()} placeholder={loading() ? 'Loading models…' : 'No models connected'} options={providers().flatMap(p => p.models.map(m => ({value: JSON.stringify([p.id, m.id]), label: m.name, group: p.name})))} onModel={value => {modelTouched = true; setModel(value);}}
           model={selectedModel()} effort={effort()} onEffort={value => {effortTouched = true; setWantedEffort(value); rememberEffort(value);}} action={{label: 'Refresh models', icon: 'reload', onSelect: () => void load()}}/>}
         approval={['codex', 'anthropic'].includes(selectedModel()?.provider || '') ? {value: approvalMode(), disabled: busy(), onChange: value => {setApprovalMode(value); writeApprovalPreference(value);}} : undefined}
@@ -217,7 +220,7 @@ export function NewTabPopup(props: {
       </Show>
     </div>
     <Show when={error() || searchError()}><p class="launcher-error" role="alert">{error() || searchError()}</p></Show>
-    <Show when={!loading() && !providers().length}><p class="launcher-error">To use agents, sign in with <code>codex login</code> or <code>claude auth login</code>, or start Ollama, then refresh models.</p></Show>
+    <Show when={!loading() && !providers().length}><section class="launcher-providers" aria-label="Connect an agent"><p>To use agents, connect Codex, Claude or Ollama, then choose <strong>Refresh models</strong> in the model menu.</p><ProviderHelp revision={providers()}/></section></Show>
     <div class="launcher-footer"><div class="launcher-hints"><span>↑ ↓ to select · Enter to open</span><span>{busy() ? 'Opening…' : searching() && !mention() ? 'Searching…' : 'Esc to close'}</span></div></div>
     <Show when={browse()}><FolderPicker choose={addFolder} close={() => {setBrowse(false); input.focus();}}/></Show>
   </dialog>;

@@ -10,9 +10,28 @@ the listed modules from their source.
 
 Settings › Modules shows the registry's modules with Install, Update and
 Remove. By default Hydra uses the `modules` folder of the checkout its worker
-was built from; release builds start with no registry. Install and Update first ask you to confirm that the module's
-code runs with your user permissions. You can point Hydra at any local repository and folder inside it.
-Remote registries are not supported yet.
+was built from; release builds use this folder on the `main` branch of
+`https://github.com/samdesota/hydra`. Install and Update first ask you to confirm that the module's
+code runs with your user permissions. You can point Hydra at any folder in a
+public Git repository or a local one.
+
+### Git registries
+
+Enter the repository's `https://` address, the folder and, if it is not the
+default, the branch. Private and SSH repositories are not supported: clone them
+and enter the path of the clone.
+
+- Hydra downloads the newest commit only, without needing Git, and keeps the
+  registry folder in `<profile apps>/modules/remote/`. Links and submodules are
+  left out.
+- It looks for a new commit when you open Settings › Modules or choose Refresh,
+  and about once an hour while an installed module updates automatically.
+  Otherwise it does not contact the repository.
+- The confirmation names the commit, and that commit is installed even if the
+  branch has moved. The last five commits it downloaded are kept for this.
+- Offline, the last copy stays in use and Settings says when it was checked.
+- `main` can hold a module that needs a newer Hydra than the user has. It then
+  usually fails to build, which leaves the installed version running.
 
 ## What a module is
 
@@ -37,10 +56,10 @@ hook, then deletes its code and data. Its tabs and cards then show the usual
 
 Each installed module has **Update automatically** in Settings › Modules. It is
 off by default. Turning it on asks once for standing approval to run every future
-version from the current registry; choosing another registry turns it off again.
+version from the current registry; choosing another registry or branch turns it off again.
 With it on, Hydra compares installed versions with the registry
-5 seconds after the worker starts, then every minute, and whenever the registry
-changes. A module whose `app.json` `version` differs is updated in the
+5 seconds after the worker starts, then every minute (a Git registry: every hour),
+and whenever the registry changes. A module whose `app.json` `version` differs is updated in the
 background by the same validated install as the Update button.
 
 - The installation, its data and open tabs and cards are kept. Open views reload

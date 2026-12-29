@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import readline from 'node:readline';
 import {spawn} from 'node:child_process';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {openStore} from '../server/store.mjs';
@@ -52,4 +52,23 @@ test('pipe closure drains an accepted whiteboard import before closing durable s
   assert.equal(result.reset, true);
   assert.deepEqual(result.changed, boardRecords(board));
   assert.ok((await rpc({type: 'migration', input: null})).digest);
+});
+
+test('a store from a newer Hydra is reported on every request instead of exiting', async t => {
+  const directory = await mkdtemp('/tmp/hydra-newer-host-');
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  const first = start(directory); await first.request('/config'); await first.stop();
+  const record = directory + '/db/lmdb.migrations.json';
+  await writeFile(record, JSON.stringify([...JSON.parse(await readFile(record, 'utf8')), '9999-future']));
+  const old = start(directory); t.after(() => old.stop());
+  for (let request = 0; request < 2; request++) await assert.rejects(old.request('/sessions'), /conversations were saved by a newer version of Hydra/);
+  await old.stop(); assert.equal(await old.exited, 0);
+});
+
+test('any other storage failure still ends the worker, so the browser can restart it', async t => {
+  const directory = await mkdtemp('/tmp/hydra-broken-host-');
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  await writeFile(directory + '/db', 'not a folder');
+  const broken = start(directory); broken.child.stdin.on('error', () => {});
+  assert.notEqual(await broken.exited, 0);
 });

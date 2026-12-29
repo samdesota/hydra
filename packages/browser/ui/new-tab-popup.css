@@ -25,6 +25,11 @@ dialog.new-tab-popup {
 .new-tab-popup [aria-selected="true"] .launcher-enter { visibility: visible; }
 .new-tab-popup .launcher-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--ds-border); padding: 6px 12px 6px 18px; font-size: 11px; color: var(--ds-text-muted); }
 .new-tab-popup .launcher-error { font-size: 12px; padding: 0 18px; overflow-wrap: anywhere; }
+.new-tab-popup .launcher-providers { font-size: 12px; line-height: 1.5; padding: 0 18px 12px; color: var(--ds-text-secondary); }
+.new-tab-popup .launcher-providers p { margin: 0 0 8px; }
+.new-tab-popup .provider-help { display: grid; grid-template-columns: 60px 1fr; gap: 6px 10px; margin: 0; }
+.new-tab-popup .provider-help dd { margin: 0; min-width: 0; }
+.new-tab-popup .provider-help code { overflow-wrap: anywhere; user-select: all; }
 .launcher-hints { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 
 

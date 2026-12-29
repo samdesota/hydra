@@ -148,7 +148,11 @@ try {
     const reply = await cdp.evaluate(shell, `import('chrome://resources/js/cr.js').then(({sendWithPromise}) =>
       sendWithPromise('hydraAgentRequest', JSON.stringify({path: '/modules'}))).then(JSON.parse)`);
     assert.equal(reply.error, undefined);
-    assert.deepEqual(reply.result, {registry: null, root: null, modules: []});
+    assert.deepEqual(reply.result, {registry: {repo: 'https://github.com/samdesota/hydra', path: 'modules', branch: 'main'}, root: null,
+      remote: {commit: null, checkedAt: null, refreshing: false}, modules: []});
+    const accounts = await cdp.evaluate(shell, `import('chrome://resources/js/cr.js').then(({sendWithPromise}) =>
+      sendWithPromise('hydraAgentRequest', JSON.stringify({path: '/accounts'}))).then(JSON.parse)`);
+    assert.equal(accounts.result.available, false);
     assert.equal(await cdp.evaluate(shell,
       "!!document.querySelector('webui-browser-app').shadowRoot.querySelector('.factory-capture-widget')"), false);
   });

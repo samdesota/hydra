@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {claudeRuntime, codexRuntime, createRuntime, parseVersion} from '../server/runtimes.mjs';
+import {execFileSync} from 'node:child_process';
+import {claudeRuntime, codexRuntime, createRuntime, parseVersion, signInCommand} from '../server/runtimes.mjs';
 
 const bundled = {version: [2, 1, 300], command: 'bundled', args: []};
 async function fixture(t, options = {}) {
@@ -80,4 +81,15 @@ test('an override always wins', async t => {
 });
 test('the bundled Codex and Claude Code versions can be read', async () => {
   for (const runtime of [codexRuntime, claudeRuntime]) assert.ok(await runtime());
+});
+test('sign-in uses the installed CLI, or else the bundled one', async t => {
+  const f = await fixture(t), runtimes = {codex: f.resolve, anthropic: f.resolve};
+  const bundledCommands = [await signInCommand('codex', runtimes), await signInCommand('anthropic', runtimes)];
+  assert.match(bundledCommands[0], /codex\.js'? login$/); assert.match(bundledCommands[1], /claude'? auth login$/);
+  // The commands are pasted into a shell, so they must run as written there.
+  for (const command of bundledCommands) execFileSync('/bin/sh', ['-c', `${command} --help`], {stdio: 'pipe'});
+  await f.install(0, '1.0.0');
+  assert.equal(await signInCommand('codex', runtimes), 'codex login');
+  assert.equal(await signInCommand('anthropic', runtimes), 'claude auth login');
+  assert.equal(await signInCommand('open', runtimes), undefined);
 });

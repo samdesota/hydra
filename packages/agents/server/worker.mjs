@@ -5,10 +5,12 @@ import {createAppTools} from '../../app-kit/server/agent-tools.mjs';
 import {createWriteStream} from 'node:fs';
 import {createAppService} from '../../app-kit/server/service.ts';
 import {createModuleRegistry} from '../../app-kit/server/modules.mjs';
+import {isRemote} from '../../app-kit/server/remote-url.mjs';
 import {openBoardStore} from '../../whiteboard/server/store.ts';
 import {createBoardBridge} from '../../whiteboard/server/bridge.ts';
 import readline from 'node:readline';
 import {openStore, sessions} from './store.mjs';
+import {NewerStorageError} from '../../app-kit/server/storage.ts';
 import {openCdpSocket} from './browser-cdp.mjs';
 import {createBrowserControl} from './browser-control.mjs';
 import {imagePreview} from './image-preview.mjs';
@@ -29,9 +31,17 @@ process.umask(0o077);
 console.log = (...args) => console.error(...args);
 const directory = process.argv[2];
 if (!directory) throw new Error('Browser must supply the profile agent directory.');
-const store = await openStore(directory);
+// Data from a newer Hydra (docs/migrations.md in packages/browser) stays unreadable
+// however often this restarts, so answer every request with the reason instead.
+async function explain(error) {
+  if (!(error instanceof NewerStorageError)) throw error;
+  console.error(error);
+  for await (const _ of readline.createInterface({input: process.stdin})) process.stdout.write(JSON.stringify({error: error.message}) + '\n');
+  process.exit(0);
+}
+const store = await openStore(directory).catch(explain);
 let service;
-const boardStore = await openBoardStore(path.join(directory, 'whiteboards'), (copies, commit) => service.duplicate(copies, commit));
+const boardStore = await openBoardStore(path.join(directory, 'whiteboards'), (copies, commit) => service.duplicate(copies, commit)).catch(explain);
 const boardRequest = createBoardBridge(value => boardStore.request(value));
 // A separate inherited pipe carries subscription notifications without blocking
 // the existing serialized request/response socket. No network listener is used.
@@ -49,12 +59,12 @@ const apps = await createAppService(path.join(directory, 'apps'), event => {
 const appRequest = createBoardBridge(value => apps.request(value), '/apps');
 // Installable modules (apps that contribute launcher and whiteboard entries) come
 // from a registry folder. By default it is the `modules` folder of the Hydra
-// checkout this worker was built from (none in release builds, which define an
-// empty path); Settings › Modules can point elsewhere.
+// checkout this worker was built from, or of Hydra's public Git repository in a
+// release build; Settings › Modules can point elsewhere.
 /* global HYDRA_MODULE_REPO */
 const moduleRepo = typeof HYDRA_MODULE_REPO === 'string' ? HYDRA_MODULE_REPO : fileURLToPath(new URL('../../../', import.meta.url));
 const modules = createModuleRegistry({directory: path.join(directory, 'apps'), kitDirectory: fileURLToPath(new URL('./app-kit', import.meta.url)), apps,
-  defaultRegistry: moduleRepo ? {repo: path.resolve(moduleRepo), path: 'modules'} : undefined, notify: event => appEvents?.write(JSON.stringify(event) + '\n')});
+  defaultRegistry: isRemote(moduleRepo) ? {repo: moduleRepo, path: 'modules', branch: 'main'} : {repo: path.resolve(moduleRepo), path: 'modules'}, notify: event => appEvents?.write(JSON.stringify(event) + '\n')});
 // Tab conversations change panes through the shell, woken over the same event pipe.
 const layoutHost = createLayoutHost(event => {
   if (!appEvents) throw new Error('This browser needs the app subscription event bridge. Rebuild Hydra.');

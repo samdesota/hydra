@@ -109,7 +109,7 @@ The result is `.local/release/<version>/`: `Hydra.app`, `symbols/` (dSYMs; keep 
 - **Version:** set `version` in `config/release.json` for each release. It becomes `CFBundleShortVersionString`. `CFBundleVersion` is the number of commits in `HEAD`'s history, which grows with every commit to `main`; release from `main` only. `HydraCommit` holds the full SHA. The framework keeps Chromium's own version. A version already packaged from another commit is refused.
 - **Uncommitted changes** are refused. `--allow-dirty` makes a test build and marks its commit `-dirty`.
 - **Checks:** packaging fails if the app links outside itself or macOS, has a symlink that leaves the bundle, contains a path from this machine, or contains the development switches or Factory address.
-- **Differences from development:** the profile is `~/Library/Application Support/Hydra`, and Settings › Modules starts without a registry.
+- **Differences from development:** the profile is `~/Library/Application Support/Hydra`, Settings › Modules uses the `modules` folder on `main` of the public repository instead of this checkout, and Integrations is hidden unless the user set up their own Google client. It refuses a profile that a newer release last used.
 - **PGO** is off (`chrome_pgo_phase = 0`), because `sync` does not fetch profiles.
 
 Test the packaged app, not the one in `out/Release`:
@@ -117,7 +117,8 @@ Test the packaged app, not the one in `out/Release`:
 ```sh
 export HYDRA_TEST_BINARY=/absolute/path/to/Hydra.app/Contents/MacOS/Hydra
 node tools/smoke.mjs --packaged
-node tools/smoke.mjs --release    # no feature flags, development switches ignored, agent worker starts
+node tools/smoke.mjs --release    # no feature flags, development switches ignored, agent worker starts, no repository features
+npm run test:downgrade            # an older build leaves a newer profile untouched
 ```
 
 ## Publish a release
@@ -199,6 +200,8 @@ The native prototype uses the same components, tokens, dialogs, and appearance c
 Verified in the browser: both themes and persistence after reload, live field validation without losing focus, switches/checkboxes, dialog validation/submission/Escape/focus restoration, keyboard segmented selection, toast dismissal, component filtering, workspace preview navigation, and a 390px layout without page overflow. Typechecking and the static build pass.
 
 ## Workspace state
+
+Before changing anything saved, read [Saved data and upgrades](docs/migrations.md).
 
 `ui/model.ts` defines `workspaces(id, name, position, emoji, hue)` and `tabs(id, workspaceId, url, title, position)`. IDs are UUIDs. Tab creation, renaming, moving between workspaces, closing, and navigation updates use HyApp commands; Solid reads through its gateway bindings. Drag a sidebar tab onto a workspace to move it. The URL bar is intentionally deferred; new tabs use Chromium’s new-tab page.
 

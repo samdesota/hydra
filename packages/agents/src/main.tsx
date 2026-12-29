@@ -8,6 +8,7 @@ import {For, Show, createSignal, onCleanup, onMount} from 'solid-js';
 import {createStore, reconcile} from 'solid-js/store';
 import {api, watch} from './client';
 import {AccountsDialog} from './accounts';
+import {integrationsAvailable} from './integrations';
 import {Icon} from '../../browser/ui/design-system/icons';
 import {Setup} from './setup';
 import {fetchProviders, readCachedProviders} from './providers';
@@ -44,6 +45,7 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
   const canSend = () => !sending() && !attachments.uploading() && !attachments.failed() && (!!prompt().trim() || attachments.items.length > 0);
   const pendingApprovals = () => state.turns.filter(turn => turn.status === 'running').flatMap(turn =>
     (state.work[turn.id] || []).filter(item => item.kind === 'approval' && item.status === 'pending'));
+  const offerIntegrations = integrationsAvailable();
   const [accountIds, setAccountIds] = createSignal<string[]>([]), [integrations, setIntegrations] = createSignal(false);
   async function changeAccounts(connectionIds: string[]) {await api(`/sessions/${props.id}/accounts`, {connectionIds}); setAccountIds(connectionIds);}
   const [workErrors, setWorkErrors] = createStore<Record<string, string>>({});
@@ -187,7 +189,7 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
     </Show><Show when={pendingApprovals().length} fallback={<form class="composer" classList={{'is-dragging': drop.dragging()}} onSubmit={send} onPaste={drop.onPaste} onDragOver={drop.onDragOver} onDragLeave={drop.onDragLeave} onDrop={drop.onDrop}>
       <ComposerAttachmentList attachments={attachments}/><SpellingTextarea aria-label="Message agent" placeholder="Follow up with your agent…" rows={2} value={prompt()} onInput={e => setPrompt(e.currentTarget.value)}
       onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e);}}/>
-      <ComposerBar integrations={{count: accountIds().length, open: () => setIntegrations(true)}} status={active() ? 'Agent is working' : '⌘ Enter to send'}
+      <ComposerBar integrations={offerIntegrations() ? {count: accountIds().length, open: () => setIntegrations(true)} : undefined} status={active() ? 'Agent is working' : '⌘ Enter to send'}
         model={<Show when={modelOptions().length} fallback={<span class="pill" title={`${providerNames[state.session?.provider || ''] || state.session?.provider || 'Agent'} model`}>{state.session?.model || 'Default model'}</span>}>
           <ModelEffortSelect label="Model" value={state.session?.model || ''} placeholder="Default model" disabled={active() || sending() || changingModel() || changingEffort()} options={modelOptions()} onModel={value => void changeModel(value)}
             model={catalogModel()} effort={state.session?.effort || ''} onEffort={value => void changeEffort(value)}/>

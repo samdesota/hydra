@@ -1,22 +1,14 @@
-import {hydb, text} from '@438d/hydb';
-import {openStorage, ddl, defineMigration} from '@438d/hydb/node';
+import {hydb} from '@438d/hydb';
 import {hyapp} from '@438d/hyapp';
 import {z} from 'zod';
 import {schema, tasks, counters, inputs, taskQuery, sessions, implementationRuns, reviews} from '../src/model.ts';
-
-// Keep the first migration's historical table shape as new columns are added.
-const originalSessions = ddl.addTable(sessions).description;
-const sessionsV1 = {...originalSessions, columns: originalSessions.columns.filter(column => !['activity', 'completedTurn', 'readTurn'].includes(column.name))};
+import {openMigratedStorage} from '../../app-kit/server/storage.ts';
+import {migrations} from './migrations.mjs';
 
 export async function openStore(directory) {
   // LMDB with a bounded history window. A legacy file database in this
   // directory is migrated on first open and its hydb.data is kept for rollback.
-  const storage = await openStorage({schema, directory, migrations: [
-    defineMigration({id: '0001-sessions', steps: [ddl.addTable(sessionsV1)]}),
-    defineMigration({id: '0002-agent-activity', steps: [ddl.addColumn('sessions', 'activity', text())]}),
-    defineMigration({id: '0003-implementation-reviews', steps: [ddl.addTable(implementationRuns), ddl.addTable(reviews)]}),
-    defineMigration({id: '0004-session-unread', steps: [ddl.addColumn('sessions', 'completedTurn', text()), ddl.addColumn('sessions', 'readTurn', text())]}),
-  ], gcIntervalMs: 10 * 60_000,
+  const storage = await openMigratedStorage({name: 'Factory tasks', schema, directory, migrations, gcIntervalMs: 10 * 60_000,
   onGarbageCollection: ({error}) => {if (error) console.error('[factory] Storage garbage collection failed:', error);},
   onLegacyMigration: report => console.log(`[factory] Migrated ${report.import.commits} commits to LMDB`)});
   const database = await hydb.database({schema, storage});

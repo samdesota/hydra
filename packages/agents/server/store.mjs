@@ -1,8 +1,9 @@
 import {hydb, text, integer, json, index} from '@438d/hydb';
-import {openStorage, ddl, defineMigration} from '@438d/hydb/node';
 import {z} from 'zod';
 import {mkdir, readFile, writeFile, rename, open, rm, stat, appendFile} from 'node:fs/promises';
 import path from 'node:path';
+import {openMigratedStorage} from '../../app-kit/server/storage.ts';
+import {migrations} from './migrations.mjs';
 
 export const sessions = hydb.table('agentSessions', {
   id: text().primaryKey(), hostId: text().notNull(), provider: text().notNull(), model: text().notNull(),
@@ -36,17 +37,7 @@ export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024, MAX_ATTACHMENTS = 10;
 const ATTACHMENT_PAGE = 256 * 1024;
 export const attachmentFileName = name => name.replace(/[\u0000-\u001f\u007f/\\:]/g, '_').replace(/^\.+/, '').trim().slice(0, 200) || 'file';
 export const schema = hydb.schema({sessions, turns, work, events, sessionBoards, connections, sessionConnections, sessionApprovals, sessionEfforts, turnAttachments});
-export const migrations = [defineMigration({id: '0001-session-boards', steps: [ddl.addTable(sessionBoards)]}),
-  defineMigration({id: '0002-connectors', steps: [ddl.addTable(connections), ddl.addTable(sessionConnections)]}),
-  defineMigration({id: '0003-session-approvals', steps: [ddl.addTable(sessionApprovals)]}),
-  defineMigration({id: '0004-turn-attachments', steps: [ddl.addTable(turnAttachments)]}),
-  // Paged reads (`after`/`before` a sequence, position or number) are bounded
-  // index ranges instead of reading every row of the session or turn.
-  defineMigration({id: '0005-ordered-indexes', steps: [
-    ddl.dropIndex('agentTurns', {name: 'turn_session', unique: false, columns: ['sessionId']}), ddl.addIndex(turns, 'turn_session_number'),
-    ddl.dropIndex('agentWork', {name: 'work_turn', unique: false, columns: ['turnId']}), ddl.addIndex(work, 'work_turn_position'),
-    ddl.dropIndex('agentEvents', {name: 'event_session', unique: false, columns: ['sessionId']}), ddl.addIndex(events, 'event_session_sequence')]}),
-  defineMigration({id: '0006-session-efforts', steps: [ddl.addTable(sessionEfforts)]})];
+export {migrations};
 const principal = z.object({scope: z.literal('local')});
 const writes = hydb.writePolicy(principal);
 export async function openStore(directory) {
@@ -59,7 +50,7 @@ export async function openStore(directory) {
   await mkdir(staging, {recursive: true, mode: 0o700});
   // LMDB with a bounded history window. A legacy file database in db/ is
   // migrated on first open and its hydb.data is kept for rollback.
-  const storage = await openStorage({schema, directory: path.join(directory, 'db'), migrations, gcIntervalMs: 10 * 60_000,
+  const storage = await openMigratedStorage({name: 'conversations', schema, directory: path.join(directory, 'db'), migrations, gcIntervalMs: 10 * 60_000,
     onGarbageCollection: ({error}) => {if (error) console.error('[agents] Storage garbage collection failed:', error);},
     onLegacyMigration: report => console.log(`[agents] Migrated ${report.import.commits} commits to LMDB`)});
   const database = await hydb.database({schema, storage});

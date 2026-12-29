@@ -48,7 +48,7 @@ test('upgrades the pre-whiteboard database, preserving conversations and payload
   for (let reopen=0; reopen<2; reopen++) {
     const store=await openStore(directory);
     // The file database moves to LMDB on first open; the original stays for rollback.
-    assert.deepEqual((await readdir(path.join(directory, 'db'))).filter(name => name !== 'hydb.data.checkpoint').sort(), ['hydb.data', 'lmdb']);
+    assert.deepEqual((await readdir(path.join(directory, 'db'))).filter(name => name !== 'hydb.data.checkpoint').sort(), ['hydb.data', 'lmdb', 'lmdb.migrations.json']);
     assert.ok(legacy.equals(await readFile(path.join(directory, 'db/hydb.data'))));
     try {
       assert.deepEqual(await store.get(sessions,session.id), session);

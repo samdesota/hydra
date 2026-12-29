@@ -214,10 +214,10 @@ are not supported.
 
 ## Browsers
 
-Click a web link in a whiteboard to choose **Open in new tab** or **Place on whiteboard**. In a mounted web pane, links that stay in the same tab navigate the pane directly; links that would open a new tab or window show the menu with an extra **Open inline** option that loads them in that pane. Placement switches to a crosshair: drag on the canvas to set the pane’s position and size, press Enter for a default size, or Escape to cancel. Markdown, conversations, sandboxed HTML previews, and mounted web panes share this menu.
+Click a web link in a whiteboard to choose **Open in new tab** or **Place on whiteboard**. In a mounted web pane, links that stay in the same tab navigate the pane directly; links that would open a new tab or window show the menu with an extra **Open inline** option that loads them in that pane. Placement switches to a crosshair: a default-size preview follows the pointer. Click to place it, drag to resize it from its center, or press Escape to cancel. Markdown, conversations, sandboxed HTML previews, and mounted web panes share this menu.
 
-In Hydra, right-click empty canvas and choose **New Web Pane**, then drag to size
-it or press Enter for a default size. Use the compact address field and back/forward
+In Hydra, right-click empty canvas and choose **New Web Pane**, then click to
+place the previewed default size or drag to resize it from its center. **New conversation** works the same way. Use the compact address field and back/forward
 buttons to navigate. The shared address field displays the page title; click it
 to edit the URL, search Google, or choose local history and bookmarks. Explicit
 URLs appear first in the suggestions. Use arrow keys and Enter to choose, or

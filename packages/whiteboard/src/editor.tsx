@@ -7,6 +7,7 @@ import type {TableContext} from './markdown-table';
 import type {ImageDrag} from './markdown-image-view';
 import type {MarkdownControls} from './markdown-insert';
 import {dropMemberships, groupBounds, intersects, selectionRect, type Rect} from './selection';
+import {panePlacement} from './pane-placement';
 import type {Change} from './schema';
 import {GroupDeleteDialog, CardMenu} from './group-controls';
 import {GroupOverview, OVERVIEW_ZOOM} from './group-overview';
@@ -262,8 +263,16 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   const [placing, setPlacing] = createSignal<'conversation' | 'browser'>();
   const [linkPrompt, setLinkPrompt] = createSignal<{x: number; y: number; position: {x: number; y: number}}>();
   let placementUrl: string | undefined;
-  const resetPlacement = () => {setPlacing(undefined); setPlacement(undefined); placementUrl = undefined;};
-  const [placement, setPlacement] = createSignal<Placement>();
+  // The pointer stays in client coordinates so the preview holds under it while the canvas pans or zooms.
+  const [placementPointer, setPlacementPointer] = createSignal({clientX: 0, clientY: 0});
+  const [placementCenter, setPlacementCenter] = createSignal<{x: number; y: number}>();
+  const resetPlacement = () => batch(() => {setPlacing(undefined); setPlacementCenter(undefined); placementUrl = undefined;});
+  const placement = () => {
+    if (!placing()) return;
+    const pointer = worldPoint(placementPointer()), center = placementCenter();
+    return center ? panePlacement(center, pointer) : panePlacement(pointer);
+  };
+  const place = () => {const kind = placing(), rect = placement(), url = placementUrl; resetPlacement(); if (kind && rect) props.onAdd?.(kind, rect, url);};
   const [expanded, setExpanded] = createSignal<string>();
   const expandedCard = () => props.board.cards.find(card => card.id === expanded());
   const expandedAsset = () => props.board.assets.find(asset => asset.id === expandedCard()?.assetId);
@@ -287,7 +296,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
   let imageCard: string | undefined;
   let dropEditor: MarkdownControls | undefined;
   const [menuPosition, setMenuPosition] = createSignal({x: 0, y: 0});
-  const worldPoint = (event: MouseEvent) => {const r = viewport.getBoundingClientRect(); return {x: (event.clientX - r.left - pan().x) / zoom(), y: (event.clientY - r.top - pan().y) / zoom()};};
+  const worldPoint = (event: Pick<MouseEvent, 'clientX' | 'clientY'>) => {const r = viewport.getBoundingClientRect(); return {x: (event.clientX - r.left - pan().x) / zoom(), y: (event.clientY - r.top - pan().y) / zoom()};};
   // The dropped card is centred under the pointer.
   onMount(() => {
     if (!props.cardDrag || props.readonly) return;
@@ -313,15 +322,12 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
     if (placing()) {
       event.preventDefault();
       const start = worldPoint(event);
-      setPlacement({...start, width: 520, height: 480});
+      setPlacementPointer(event);
       cancelPan = pointerDrag(event, {target: viewport, cursor: 'nwse-resize', move: next => {
-        const end = worldPoint(next);
-        setPlacement({x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
-          width: Math.max(320, Math.min(2400, Math.abs(end.x - start.x))), height: Math.max(240, Math.min(2400, Math.abs(end.y - start.y)))});
-      }, finish: commit => {
-        if (commit) props.onAdd?.(placing()!, placement()!, placementUrl);
-        resetPlacement();
-      }});
+        // A click may wobble slightly without becoming a resize.
+        if (!placementCenter() && Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) < 4) return;
+        batch(() => {setPlacementCenter(start); setPlacementPointer(next);});
+      }, finish: commit => {if (commit) place(); else resetPlacement();}});
       return;
     }
     if (props.readonly || (event.target as HTMLElement).closest('.wb-card,.wb-group')) return;
@@ -350,8 +356,15 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
     cancelPan = clear;
   }
 
-  function beginPlacement(kind: 'browser' | 'conversation', url?: string) {
-    cancelPan?.(); resetPlacement(); placementUrl = url; setPlacing(kind); viewport.focus({preventScroll: true});
+  function beginPlacement(kind: 'browser' | 'conversation', pointer: {clientX: number; clientY: number}, url?: string) {
+    cancelPan?.(); resetPlacement(); placementUrl = url;
+    batch(() => {setPlacementPointer(pointer); setPlacing(kind);}); viewport.focus({preventScroll: true});
+  }
+  // Keyboard activation has no pointer position, so it places where the menu was opened.
+  function placeFromMenu(kind: 'browser' | 'conversation', event: MouseEvent) {
+    const r = viewport.getBoundingClientRect(), at = menuPosition();
+    menu.hidePopover();
+    beginPlacement(kind, event.detail ? event : {clientX: r.left + pan().x + at.x * zoom(), clientY: r.top + pan().y + at.y * zoom()});
   }
 
   function convertAction(id: string) {
@@ -395,7 +408,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
     } catch (error) {props.report?.(error);}
   }
   return <WhiteboardLinks openTab={props.openLink} place={!props.readonly && props.browser ? (url, point) => {
-    setMenuPosition(worldPoint({clientX: point.x, clientY: point.y} as MouseEvent)); beginPlacement('browser', url);
+    beginPlacement('browser', {clientX: point.x, clientY: point.y}, url);
   } : undefined}><section class="wb" classList={{'wb-overview': overview()}} on:copy={copySelection} on:paste={pasteSelection} onKeyDown={shortcuts} aria-label="Whiteboard" data-save-state={saveState()} on:wb-save-pending={(event: CustomEvent<boolean>) => setQueuedSaves(count => Math.max(0, count + (event.detail ? 1 : -1)))}>
     <header class="wb-toolbar" inert={!!expandedAsset() || !!fullscreen()}>
       <div class="wb-identity">
@@ -412,8 +425,8 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
     <div ref={viewport} class="wb-viewport" tabindex="-1" classList={{'wb-placing': !!placing()}} onKeyDown={event => {
         if (!placing()) return;
         if (event.key === 'Escape') {resetPlacement();}
-        if (event.key === 'Enter') {props.onAdd?.(placing()!, {...menuPosition(), width: 520, height: 480}, placementUrl); resetPlacement();}
-      }} inert={!!expandedAsset()} style={{"--wb-dot-radius": `${zoom()}px`, "background-position": `${pan().x}px ${pan().y}px`, "background-size": `${22 * zoom()}px ${22 * zoom()}px`}} on:pointerdown={panStart}
+        if (event.key === 'Enter') place();
+      }} onPointerMove={event => {if (placing()) setPlacementPointer(event);}} inert={!!expandedAsset()} style={{"--wb-dot-radius": `${zoom()}px`, "background-position": `${pan().x}px ${pan().y}px`, "background-size": `${22 * zoom()}px ${22 * zoom()}px`}} on:pointerdown={panStart}
       onDblClick={event => {if (!props.readonly && !placing() && !(event.target as HTMLElement).closest('.wb-card,.wb-group')) props.onAdd?.('markdown', worldPoint(event));}}
       onContextMenu={event => {
         if (fullscreen() || props.readonly) return;
@@ -461,7 +474,7 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
         Object.assign(element.style, {left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`});
         queueMicrotask(() => {if (element.isConnected) {element.showPopover(); viewport.focus({preventScroll: true});}});
       }}/></Show>
-      <Show when={placing()}><div class="wb-placement-hint" role="status">Drag to size your {placing() === 'browser' ? 'web pane' : 'conversation'} · Enter for default size · Escape to cancel</div></Show>
+      <Show when={placing()}><div class="wb-placement-hint" role="status">Click to place your {placing() === 'browser' ? 'web pane' : 'conversation'} · Drag to resize · Escape to cancel</div></Show>
       <div class="wb-world" style={{transform: `translate(${pan().x}px, ${pan().y}px) scale(${zoom()})`}}>
         <For each={props.board.groups || []}>{group => {
           const rect = () => groupRect(group);
@@ -511,9 +524,9 @@ export function Whiteboard(props: {board: Board; checkSpelling?: SpellingCheck; 
       <button role="menuitem" onClick={() => {menu.hidePopover(); props.onAdd?.('mindmap', menuPosition());}}>New mindmap</button>
       <button role="menuitem" onClick={() => {menu.hidePopover(); props.onAdd?.('code', menuPosition());}}>Code card</button>
       <Show when={props.onAddLink}><button role="menuitem" aria-haspopup="dialog" onClick={() => {const rect = menu.getBoundingClientRect(); menu.hidePopover(); setLinkPrompt({x: rect.left, y: rect.top, position: menuPosition()});}}>Web link…</button></Show>
-      <Show when={props.browser}><button role="menuitem" onClick={() => {menu.hidePopover(); beginPlacement('browser');}}>New Web Pane</button></Show>
+      <Show when={props.browser}><button role="menuitem" onClick={event => placeFromMenu('browser', event)}>New Web Pane</button></Show>
       <Show when={props.chooseApp}><button role="menuitem" onClick={() => {menu.hidePopover(); props.chooseApp?.();}}>New app</button></Show>
-      <Show when={props.conversation}><button role="menuitem" onClick={() => {menu.hidePopover(); beginPlacement('conversation');}}>New conversation</button></Show>
+      <Show when={props.conversation}><button role="menuitem" onClick={event => placeFromMenu('conversation', event)}>New conversation</button></Show>
       <For each={props.onContribution ? props.contributions?.() ?? [] : []}>{item => <button role="menuitem" data-contribution={item.id} onClick={() => {menu.hidePopover(); props.onContribution!(item, menuPosition());}}>{item.title}</button>}</For>
       <Show when={props.board.cards.length}><hr/><button role="menuitem" aria-keyshortcuts="Shift+1" onClick={() => {menu.hidePopover(); centerContent(); viewport.focus({preventScroll: true});}}>Center content<kbd>{CENTER_SHORTCUT}</kbd></button></Show>
     </div></Show>

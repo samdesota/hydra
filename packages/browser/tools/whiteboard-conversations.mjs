@@ -103,7 +103,8 @@ try {
   await key('Escape', 27); assert.equal((await board()).cards.length, 0);
   await menu(); await click('.wb-context-menu button:last-child');
   const bounds = await evaluate(`(() => {const r=${el('.wb-viewport')}.getBoundingClientRect();return {x:r.x,y:r.y};})()`);
-  await drag({x: bounds.x + 520, y: bounds.y + 100}, 570, 640); await saved();
+  // Panes resize from the center, so this lands at 520,100 with size 570x640.
+  await drag({x: bounds.x + 805, y: bounds.y + 420}, 285, 320); await saved();
   await until('conversation', async () => (await board()).cards.length === 1);
   const card = (await board()).cards[0], selector = `[data-card-id="${card.id}"]`;
   assert.equal(card.kind, 'conversation'); assert.equal(card.width, 570); assert.equal(card.height, 640);
@@ -232,14 +233,16 @@ try {
   assert.equal((await board()).cards.length, cardsBefore, 'Menu click only arms placement');
   assert.equal(await evaluate(`getComputedStyle(${el('.wb-placement-input')}).cursor`), 'crosshair');
   await screenshot('link-crosshair');
-  await mouse('mousePressed', destination); await mouse('mouseMoved', {x: destination.x + 360, y: destination.y + 280, buttons:1});
+  // Dragging from the center by half the size puts the top-left corner at the destination.
+  const paneCenter = {x: destination.x + 180, y: destination.y + 140};
+  await mouse('mousePressed', paneCenter); await mouse('mouseMoved', {x: paneCenter.x + 180, y: paneCenter.y + 140, buttons:1});
   await screenshot('link-placement-preview');
-  await key('Escape', 27); await mouse('mouseReleased', destination);
+  await key('Escape', 27); await mouse('mouseReleased', paneCenter);
   assert.equal((await board()).cards.length, cardsBefore, 'Escape cancels link placement');
   await click('.wb-conversation-content');
   await pclick(options);
   await until('link menu again', () => evaluate(`${el('.wb-link-menu')}.matches(':popover-open')`));
-  await click(dragOption); await drag(destination, 360, 280);
+  await click(dragOption); await drag(paneCenter, 180, 140);
   await until('browser placed', async () => (await board()).cards.some(c=>c.kind==='browser'));
   await saved();
   const linkedBrowser = (await board()).cards.find(c=>c.kind==='browser');
@@ -350,7 +353,7 @@ try {
   await key('ArrowDown', 40); await key('Enter', 13); await key('Enter', 13);
   await until('Markdown URL placed', async () => (await board()).cards.some(c => c.content === 'https://example.com/markdown'));
   const markdownPane = (await board()).cards.find(c => c.kind === 'browser' && c.content === 'https://example.com/markdown');
-  assert.equal(markdownPane.width, 520); assert.equal(markdownPane.height, 480);
+  assert.equal(markdownPane.width, 520); assert.equal(markdownPane.height, 576);
   for (const cardId of [markdownPane.id, markdownLinkId]) await evaluate(`hydra.whiteboards.client.dispatch('change',{type:'removeCard',id:${JSON.stringify(id)},cardId:${JSON.stringify(cardId)}})`);
   const htmlLinkId = await evaluate(`(async () => {const cardId=crypto.randomUUID();await hydra.whiteboards.client.dispatch('change',{type:'putCard',id:${JSON.stringify(id)},card:{id:cardId,kind:'code',x:100,y:400,width:340,height:240,content:'<style>body{font:18px system-ui;padding:20px;background:#f5f3ff}</style><h2>HTML reference</h2><a href="https://example.com/html">Read the guide</a>'}});return cardId;})()`);
   const htmlCard = `[data-card-id="${htmlLinkId}"]`;

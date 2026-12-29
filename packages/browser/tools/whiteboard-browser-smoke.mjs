@@ -112,6 +112,68 @@ try {
   });
   await key('Enter', 13);
   await until('whiteboard', () => evaluate(`!!${element('.wb')}`));
+  await check('new panes preview and place at a default size centered on the pointer', async () => {
+    const mouse = (type, p, button = 'left', buttons = 0) => cdp.send('Input.dispatchMouseEvent', {type, button: type === 'mouseMoved' && !buttons ? 'none' : button, buttons, clickCount: 1, ...p}, shell);
+    const near = (actual, expected, label) => {for (const name of Object.keys(expected)) assert.ok(Math.abs(actual[name] - expected[name]) < 1.5, `${label}: ${name} is ${actual[name]}, expected ${expected[name]}`);};
+    const box = selector => evaluate(`(() => {const r=${element(selector)}.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2,width:r.width,height:r.height};})()`);
+    const arm = async (label, p) => {
+      await mouse('mousePressed', p, 'right'); await mouse('mouseReleased', p, 'right');
+      await until('menu', () => evaluate(`${element('.wb-context-menu')}.matches(':popover-open')`));
+      const item = await evaluate(`(() => {const r=[...${element('.wb-context-menu')}.querySelectorAll('button')].find(button => button.textContent === ${JSON.stringify(label)}).getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+      await mouse('mouseMoved', item); await mouse('mousePressed', item); await mouse('mouseReleased', item);
+      await until('placement preview', () => evaluate(`!!${element('.wb-placement')}`));
+      return item;
+    };
+    // The card must land exactly where the preview was.
+    const placed = async (kind, preview) => {
+      await until('placed', async () => (await board()).cards.length === 1); await saved();
+      const card = (await board()).cards[0]; assert.equal(card.kind, kind);
+      near(await box(`[data-card-id="${card.id}"]`), preview, 'placed card');
+      assert.equal(await evaluate(`!!${element('.wb-placement')}`), false);
+      return card;
+    };
+    const remove = async card => {
+      await evaluate(`hydra.whiteboards.client.dispatch('change',{type:'removeCard',id:${JSON.stringify((await board()).id)},cardId:${JSON.stringify(card.id)}})`);
+      await until('removed', () => evaluate(`!${element('.wb-card')}`));
+    };
+    const middle = await point('.wb-viewport');
+    for (const [label, kind] of [['New conversation', 'conversation'], ['New Web Pane', 'browser']]) {
+      const item = await arm(label, middle);
+      near(await box('.wb-placement'), {...item, width: 520, height: 576}, 'preview before moving');
+      const p = {x: middle.x + 40, y: middle.y - 20};
+      await mouse('mouseMoved', p);
+      const preview = {...p, width: 520, height: 576};
+      near(await box('.wb-placement'), preview, 'hover preview'); await screenshot(`placement-hover-${kind}`);
+      // A slight wobble is still a click.
+      await mouse('mousePressed', p, 'left', 1); await mouse('mouseMoved', {x: p.x + 2, y: p.y + 2}, 'left', 1); await mouse('mouseReleased', {x: p.x + 2, y: p.y + 2});
+      const card = await placed(kind, preview);
+      assert.equal(card.width, 520); assert.equal(card.height, 576);
+      await screenshot(`placement-clicked-${kind}`); await remove(card);
+
+      await arm(label, middle); await mouse('mouseMoved', p); await mouse('mousePressed', p, 'left', 1);
+      for (const [dx, dy] of [[-200, -150], [200, -150], [-200, 150], [300, 200]]) {
+        await mouse('mouseMoved', {x: p.x + dx, y: p.y + dy}, 'left', 1);
+        near(await box('.wb-placement'), {...p, width: Math.abs(dx) * 2, height: Math.abs(dy) * 2}, 'drag preview');
+      }
+      await screenshot(`placement-drag-${kind}`);
+      await mouse('mouseReleased', {x: p.x + 300, y: p.y + 200});
+      await remove(await placed(kind, {...p, width: 600, height: 400}));
+
+      await arm(label, middle); await mouse('mousePressed', p, 'left', 1); await mouse('mouseMoved', {x: p.x + 200, y: p.y + 150}, 'left', 1);
+      await key('Escape', 27); await mouse('mouseReleased', p);
+      assert.equal(await evaluate(`!!${element('.wb-placement')}`), false); assert.equal((await board()).cards.length, 0);
+    }
+    // Panning a zoomed board keeps the preview under the pointer; Enter places it there.
+    await click('[aria-label="Zoom out"]');
+    await arm('New Web Pane', middle); await mouse('mouseMoved', middle);
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseWheel', modifiers: 4, ...middle, deltaX: 30, deltaY: 50}, shell);
+    const scale = await evaluate(`new DOMMatrix(getComputedStyle(${element('.wb-world')}).transform).a`);
+    assert.ok(scale < 1);
+    const zoomed = {...middle, width: 520 * scale, height: 576 * scale};
+    near(await box('.wb-placement'), zoomed, 'zoomed preview'); await screenshot('placement-hover-zoomed');
+    await key('Enter', 13); await remove(await placed('browser', zoomed));
+    await click('[aria-label="Reset view"]');
+  });
   await check('create browser from board menu', async () => {
     const edge = await evaluate(`({x:innerWidth-8,y:innerHeight-45})`);
     for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, button:'right', clickCount:1, ...edge}, shell);
@@ -126,7 +188,7 @@ try {
     await until('surface', () => evaluate(`!!${element('.wb-browser-surface cr-tab-webview')}`));
     await saved();
     assert.equal((await board()).cards[0].kind, 'browser');
-    await drag('.wb-browser-drag', -460, -340); await saved();
+    await drag('.wb-browser-drag', -200, -52); await saved();
   });
   await check('navigate native browser', async () => {
     await fill('[aria-label="Browser address"]', origin + '/first'); await key('Enter', 13);

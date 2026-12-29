@@ -45,7 +45,7 @@ export function WhiteboardLinks(props: {children: JSX.Element; place?: (url: str
     }}>
       <Show when={link().inline}><button type="button" role="menuitem" onClick={() => {menu.hidePopover(); link().inline?.(link().url);}}>Open inline</button></Show>
       <button type="button" role="menuitem" onClick={() => {menu.hidePopover(); if (props.openTab) props.openTab(link().url); else window.open(link().url, '_blank', 'noopener,noreferrer');}}>Open in new tab</button>
-      <button type="button" role="menuitem" disabled={!props.place} onClick={() => {menu.hidePopover(); props.place?.(link().url, link().point);}}>Place on whiteboard</button>
+      <button type="button" role="menuitem" disabled={!props.place} onClick={event => {menu.hidePopover(); props.place?.(link().url, event.detail ? {x: event.clientX, y: event.clientY} : link().point);}}>Place on whiteboard</button>
     </div>
   </div></WhiteboardLinkContext.Provider>;
 }

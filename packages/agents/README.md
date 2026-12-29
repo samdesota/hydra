@@ -12,7 +12,9 @@ needed. Worktree builds reference the same file. Only its absolute path is store
 in the worker bundle; the credentials are neither bundled nor copied. An existing
 profile configuration takes precedence. Missing files leave manual setup available;
 malformed files show a configuration error. This is a local development convenience,
-not a credential distribution mechanism for shipped builds.
+not a credential distribution mechanism for shipped builds. Release builds have no
+client, so **Integrations** is hidden there unless the profile already has a client
+or an account.
 
 On macOS, open **Integrations** in a new or existing agent conversation. For this
 pilot, create a Google Cloud OAuth **Desktop app** client, enable the Gmail API,
@@ -148,8 +150,10 @@ beyond the first page remain discoverable.
 its app-server account/model control requests, Claude uses SDK account/model
 control requests with no prompt, and Ollama lists installed models. Discovery
 is bounded and never starts a model turn; disconnected/unavailable providers
-are omitted. The connection panel explains how to sign in and refreshes this
-list. No credentials or account details are returned to the renderer.
+are omitted. `/providers/status` tells signed-out from unavailable ones and gives the
+terminal command that signs in: the user's own CLI if installed, else the one
+bundled with Hydra, so nothing has to be installed first. The connection panel and
+the new-tab launcher show it, and refresh this list. No credentials or account details are returned to the renderer.
 
 Settings › Models also chooses the **Default app model**. AppKit server functions
 reach connected models through an in-process OpenAI Chat Completions `fetch`

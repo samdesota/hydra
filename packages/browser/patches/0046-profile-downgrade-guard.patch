@@ -1,0 +1,35 @@
+--- a/chrome/app/chrome_main_delegate.cc
++++ b/chrome/app/chrome_main_delegate.cc
+@@ -124,6 +124,7 @@
+ #include "chrome/app/chrome_main_mac.h"
+ #include "chrome/browser/mac/code_sign_clone_manager.h"
+ #include "chrome/browser/mac/relauncher.h"
++#include "chrome/browser/ui/webui_browser/hydra/profile_guard.h"
+ #include "components/crash/core/common/objc_zombie.h"
+ #include "ui/base/l10n/l10n_util_mac.h"
+ #endif  // BUILDFLAG(IS_MAC)
+@@ -934,6 +935,14 @@
+   }
+ #endif
+ 
++#if BUILDFLAG(IS_MAC)
++  // Before anything reads or migrates the profile.
++  if (!hydra::ClaimUserDataDir(
++          base::PathService::CheckedGet(chrome::DIR_USER_DATA))) {
++    return content::RESULT_CODE_NORMAL_EXIT;
++  }
++#endif
++
+ #if BUILDFLAG(IS_WIN)
+   // Initialize the cleaner of left-behind tmp files now that the main thread
+   // has its SequencedTaskRunner; see https://crbug.com/40687964.
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -1358,6 +1358,7 @@
+       "//chrome/browser:startup_data",
+       "//chrome/browser/lifetime",
+       "//chrome/browser/mac",
++      "//chrome/browser/ui/webui_browser/hydra:profile_guard",
+       "//chrome/common:buildflags",
+       "//chrome/common:version_header",
+       "//chrome/common/profiler",

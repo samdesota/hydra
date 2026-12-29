@@ -11,7 +11,7 @@ import {hydb} from '@438d/hydb';
 import {z} from 'zod';
 
 const uploadInput = z.object({id: z.uuid(), offset: z.number().int().nonnegative(), data: z.string().max(400000).regex(/^[A-Za-z0-9+/]*=*$/)}).strict();
-import {discoverProviders} from './providers.mjs';
+import {connectedProviders, probeProviders, providerStatus} from './providers.mjs';
 
 // Routes are matched on their parsed pathname, so refuse any route that URL parsing
 // would rewrite (percent-encoded or backslash dot segments, `./`, `../`): a caller's
@@ -32,6 +32,8 @@ export function createRequests(store, service, epubLibrary, modelSettings = crea
   // its managed workspace, its attachments, and Codex's generated images.
   const imageRoots = async session => [...session.folders, path.join(store.directory, 'empty', session.id), ...await store.attachmentDirectories(session.id),
     ...session.provider === 'codex' ? [path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'generated_images')] : []];
+  // The last discovery, so asking why a provider is missing does not repeat it.
+  let discovered;
   const spelling = createSpellingJobs(configuredSpelling(modelSettings));
   const publicSession = async ({resumeId, ...session}) => ({...session, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user', effort: (await store.get(sessionEfforts, session.id))?.effort || ''});
   return async function request({path: route, body}) {
@@ -50,7 +52,8 @@ export function createRequests(store, service, epubLibrary, modelSettings = crea
     if (url.pathname === '/spelling' || url.pathname.startsWith('/spelling/')) return spelling({path: url.pathname, body});
     if (parts[0] === 'accounts' && service.connectors) return service.connectors.request(parts.slice(1), body);
     if (parts[0] === 'epubs' && epubLibrary) return epubLibrary.request(parts.slice(1), body, url);
-    if (url.pathname === '/providers' && body === undefined) return discoverProviders();
+    if (url.pathname === '/providers' && body === undefined) return connectedProviders(discovered = await probeProviders());
+    if (url.pathname === '/providers/status' && body === undefined) return providerStatus(discovered ||= await probeProviders());
     // Conversation pages may only reach /providers routes, so the agent model preference lives here too.
     // Reading returns the model preference and the last picked effort. Writing saves only the effort:
     // the last model is recorded when a session starts, and the pinned default is set in Settings.

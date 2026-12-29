@@ -243,3 +243,10 @@ test('local integrations join account tools through the existing service provide
   assert.ok(seen.names.includes('test_read_document')); assert.ok(seen.names.includes('load_integration'));
   assert.equal(seen.local.sessionId, sessionId); assert.equal(seen.local.folders.length, 1); assert.deepEqual(seen.accounts, []);
 });
+test('integrations are unavailable without a built-in Google client until the user sets one up', async t => {
+  const directory = await mkdtemp('/tmp/hydra-release-oauth-');
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  // Release workers define an empty local client file; undefined is a development build.
+  assert.equal((await googleAuth(directory, {}, async () => {}, fetch, '')).status().available, false);
+  assert.equal((await googleAuth(directory, {}, async () => {}, fetch, directory + '/missing.json')).status().available, true);
+});

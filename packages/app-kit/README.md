@@ -205,8 +205,8 @@ Installing the same bundle again creates an independent installation.
 ## Modules
 
 An app whose `app.json` declares `contributes` (launcher rows, whiteboard
-add-card items) is a **module**. Modules are installed from a registry folder
-in Settings › Modules, and can define an `uninstall` hook. See
+add-card items) is a **module**. Modules are installed from a registry folder,
+local or in a public Git repository, in Settings › Modules, and can define an `uninstall` hook. See
 [modules](../../modules/README.md) and the terminal module there.
 
 ## App authoring

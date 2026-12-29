@@ -5,7 +5,7 @@ import {fileStore} from './file-store.ts';
 import {importSource} from './file-import.ts';
 import {formatBytes, MAX_BOARD_BYTES, fileRangeSchema, storedFileSchema, type StoredFile} from '../src/files.ts';
 import {hydb} from '@438d/hydb';
-import {openStorage} from '@438d/hydb/node';
+import {openMigratedStorage} from '../../app-kit/server/storage.ts';
 import {hyapp} from '@438d/hyapp';
 import {z} from 'zod';
 import {loadBoard, saveBoard} from '../src/records.ts';
@@ -121,7 +121,7 @@ export async function openBoardStore(directory: string, duplicateConversations?:
     if (Date.now() - (await stat(path.join(staging, entry)).catch(() => undefined))?.mtimeMs! > 86_400_000) await rm(path.join(staging, entry), {force: true});
   // LMDB with a bounded history window. A legacy file database here is
   // migrated on first open and its hydb.data is kept for rollback.
-  const storage = await openStorage({schema, directory, migrations, gcIntervalMs: 10 * 60_000,
+  const storage = await openMigratedStorage({name: 'whiteboards', schema, directory, migrations, gcIntervalMs: 10 * 60_000,
     onGarbageCollection: ({error}) => {if (error) console.error('[whiteboard] Storage garbage collection failed:', error);},
     onLegacyMigration: report => console.log(`[whiteboard] Migrated ${report.import.commits} commits to LMDB`)});
   const database = await hydb.database({schema, storage});

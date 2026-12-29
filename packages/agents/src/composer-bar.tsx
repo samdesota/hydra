@@ -11,7 +11,8 @@ export function ComposerBar(props: {
   approval?: {value: ApprovalModeValue; disabled?: boolean; onChange: (value: ApprovalModeValue) => void};
   /** The + menu (files, and folders before a session starts) and any folder pills. */
   context: JSX.Element;
-  integrations: {count: number; open: () => void};
+  /** Absent where Hydra has no integration to offer (./integrations.ts). */
+  integrations?: {count: number; open: () => void};
   status?: string;
   /** The send or stop button; the new-tab launcher starts agents from its results instead. */
   children?: JSX.Element;
@@ -22,7 +23,7 @@ export function ComposerBar(props: {
       <Show when={props.approval}>{approval => <ApprovalMode compact value={approval().value} disabled={approval().disabled} onChange={approval().onChange}/>}</Show>
     </div>
     {props.context}
-    <MoreMenu label="More options" items={[{label: 'Integrations', icon: 'grid', detail: props.integrations.count ? `${props.integrations.count} on` : undefined, onSelect: props.integrations.open}]}/>
+    <Show when={props.integrations}>{integrations => <MoreMenu label="More options" items={[{label: 'Integrations', icon: 'grid', detail: integrations().count ? `${integrations().count} on` : undefined, onSelect: () => integrations().open()}]}/>}</Show>
     <span class="composer-status">{props.status}</span>
     {props.children}
   </div>;

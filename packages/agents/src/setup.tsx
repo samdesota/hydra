@@ -6,6 +6,8 @@ import {ComposerBar} from './composer-bar';
 import {Show, createSignal, onMount} from 'solid-js';
 import {AccountsDialog} from './accounts';
 import {api} from './client';
+import {integrationsAvailable} from './integrations';
+import {ProviderHelp} from './provider-help';
 import {FolderControls} from './folder-controls';
 import {fetchAgentModelPreference, fetchProviders, preferredEffort, preferredModel, readCachedProviders, type AgentModelPreference} from './providers';
 import {Icon} from '../../browser/ui/design-system/icons';
@@ -22,6 +24,7 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
   const [checking, setChecking] = createSignal(true), [connections, setConnections] = createSignal(false);
   const loading = () => checking() && !providers().length;
   const [connectionIds, setConnectionIds] = createSignal<string[]>([]), [integrations, setIntegrations] = createSignal(false);
+  const offerIntegrations = integrationsAvailable();
   const [folders, setFolders] = createSignal<string[]>([]), [prompt, setPrompt] = createSignal('');
   const [error, setError] = createSignal(''), [busy, setBusy] = createSignal(false), [recent, setRecent] = createSignal<Session[]>([]);
   const choices = () => providers().flatMap(p => p.models.map(m => ({...m, provider: p.id, key: JSON.stringify([p.id, m.id])})));
@@ -62,8 +65,8 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
   return <main class="setup">
     <form class="setup-dock" onSubmit={submit}>
       <Show when={connections()}><section class="provider-panel" aria-label="Connect providers"><div class="panel-heading"><h2>Connect providers</h2><button type="button" aria-label="Close provider connections" onClick={() => setConnections(false)}><Icon name="close" size={12}/></button></div>
-        <p>Hydra uses your existing provider sign-ins. Sign in from a terminal, then check connections.</p>
-        <dl><dt>Codex</dt><dd><code>codex login</code></dd><dt>Claude</dt><dd><code>claude auth login</code></dd><dt>Ollama</dt><dd>Start Ollama with a downloaded model.</dd></dl>
+        <p>Agents use your own Codex, Claude or Ollama. Hydra uses their existing sign-ins, so connect one, then check connections.</p>
+        <Show when={!checking()}><ProviderHelp revision={providers()}/></Show>
         <button type="button" disabled={checking()} onClick={refresh}>{checking() ? 'Checking…' : 'Check connections'}</button>
         <Show when={!checking()}><span class="muted">{providers().length ? providers().map(p => p.name).join(', ') + ' connected' : 'No connected providers found'}</span></Show>
       </section></Show>
@@ -71,7 +74,7 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
       <ComposerAttachmentList attachments={attachments}/>
       <SpellingTextarea aria-label="First prompt" placeholder="Ask anything…" value={prompt()} onInput={e => setPrompt(e.currentTarget.value)} required={!attachments.items.length} rows={2}
         onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit(e);}}/>
-        <ComposerBar integrations={{count: connectionIds().length, open: () => setIntegrations(true)}} status="⌘ Enter to send"
+        <ComposerBar integrations={offerIntegrations() ? {count: connectionIds().length, open: () => setIntegrations(true)} : undefined} status="⌘ Enter to send"
           model={<ModelEffortSelect label="Model" value={selection()} disabled={loading()} placeholder={loading() ? 'Checking connections…' : 'No models connected'}
             options={providers().flatMap(provider => provider.models.map(model => ({value: JSON.stringify([provider.id, model.id]), label: model.name, group: provider.name})))} onModel={value => {modelTouched = true; setSelection(value);}}
             model={selected()} effort={effort()} onEffort={value => {effortTouched = true; setWantedEffort(value); rememberEffort(value);}}

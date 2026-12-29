@@ -322,6 +322,7 @@ label {
 .provider-panel p { color: var(--ds-text-secondary); line-height: 1.6; }
 .provider-panel dl { display: grid; grid-template-columns: 72px 1fr; gap: 10px; }
 .provider-panel dd { margin: 0; }
+.provider-help code { overflow-wrap: anywhere; user-select: all; }
 .provider-panel > span { display: inline-block; margin-left: 10px; }
 .setup-error { color: var(--ds-danger); font-size: 12px; }
 .folder-picker { color: var(--ds-text); background: var(--ds-surface); border: 1px solid var(--ds-border-strong); border-radius: 12px; box-shadow: var(--ds-shadow-lg); padding: 0; width: min(520px, calc(100vw - 40px)); max-height: calc(100vh - 60px); overflow: auto; }

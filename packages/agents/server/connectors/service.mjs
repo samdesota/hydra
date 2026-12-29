@@ -53,7 +53,11 @@ export async function createConnectors(store, options = {}) {
     },
     getGrants,
     async request(parts, body) {
-      if (!parts.length && body === undefined) return {manifest: adapter.manifest, accounts: (await all()).filter(row => row.state !== 'disconnected'), ...auth.status()};
+      if (!parts.length && body === undefined) {
+        const accounts = (await all()).filter(row => row.state !== 'disconnected'), status = auth.status();
+        // Someone who already set up their own client keeps the feature.
+        return {manifest: adapter.manifest, accounts, ...status, available: status.available !== false || status.configured || accounts.length > 0};
+      }
       if (parts[0] === 'configure' && body) {await auth.configure(z.object({path: z.string().max(4096)}).strict().parse(body).path); return {ok: true};}
       if (parts[0] === 'connect' && body) return auth.begin();
       if (parts[0] === 'cancel' && body) {auth.cancel(); return {ok: true};}

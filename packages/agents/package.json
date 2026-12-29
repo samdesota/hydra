@@ -15,6 +15,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@openai/codex-sdk": "^0.160.1",
     "@playwright/mcp": "0.0.85",
+    "isomorphic-git": "1.47.1",
     "marked": "18.0.9",
     "playwright": "1.66.0-alpha-2026-11-09",
     "sharp": "^0.34.5",

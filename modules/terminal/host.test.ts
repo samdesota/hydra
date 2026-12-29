@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp, rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {runHost, shellEnvironment} from './host.ts';
+import {HOST_VERSION, runHost, shellEnvironment} from './host.ts';
 import {connect, createHostClient, type HostConnection} from './host-client.ts';
 
 const id = '6f1c3f0a-5b9e-4c38-9d55-0f2f3b8a7c11';
@@ -84,19 +84,19 @@ test('the client starts a host, reuses it, and replaces one with another version
   const launcher = (version: number) => (address: string) => {
     void runHost(address, {shell: '/bin/sh', idleExitMs: 0}).then(host => hosts.push({version, shutdown: host.shutdown}));
   };
-  const v1 = createHostClient(place.address, launcher(1), 1);
+  const v1 = createHostClient(place.address, launcher(HOST_VERSION), HOST_VERSION);
   const a = await v1.open();
   await a.request('open', {id, cols: 80, rows: 24});
   a.close();
   // Same version (e.g. a module update or worker restart): the terminal survives.
-  const again = createHostClient(place.address, launcher(1), 1);
+  const again = createHostClient(place.address, launcher(HOST_VERSION), HOST_VERSION);
   const b = await again.open();
   assert.equal((await b.request<any[]>('list')).length, 1);
   assert.equal(hosts.length, 1);
   b.close();
   // The in-process test host always reports HOST_VERSION, so a client built for
   // another version replaces it, ending its terminals.
-  const next = createHostClient(place.address, launcher(2), 999);
+  const next = createHostClient(place.address, launcher(999), 999);
   const c = await next.open();
   assert.equal(hosts.length, 2);
   assert.deepEqual(await c.request('list'), []);

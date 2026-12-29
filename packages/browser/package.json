@@ -71,6 +71,7 @@
     "test:update": "node tools/update-smoke.mjs --headed",
     "test:release-features": "node tools/release-features-smoke.mjs",
     "test:downgrade": "node tools/downgrade-smoke.mjs",
+    "test:quarantine": "node tools/quarantine-smoke.mjs",
     "test:epub": "node tools/epub-smoke.mjs"
   }
 }

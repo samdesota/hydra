@@ -36,10 +36,11 @@ export async function linkHostPackages(modules, hostModules = hostModulesDirecto
   }
 }
 
-// Hydra is a quarantine-aware macOS app, so every file its processes create
-// (including npm's) is flagged com.apple.quarantine. Gatekeeper then refuses to
-// load ad-hoc signed native addons such as sharp's. Lockfile-verified npm
-// packages are not browser downloads: clear the flag before loading them.
+// Hydra once ran its processes quarantined, so packages installed by an older
+// version (or a worker started by one) may still carry com.apple.quarantine.
+// Gatekeeper refuses to load ad-hoc signed native addons such as sharp's while
+// they do. Lockfile-verified npm packages are not browser downloads: clear the
+// flag before loading them.
 export async function clearQuarantine(folder) {
   if (process.platform !== 'darwin' || !await exists(folder)) return;
   await promisify(execFile)('/usr/bin/xattr', ['-dr', 'com.apple.quarantine', folder], {timeout: 120000, maxBuffer: 8 * 1024 * 1024})

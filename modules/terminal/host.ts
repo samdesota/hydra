@@ -16,7 +16,9 @@ import serialize from '@xterm/addon-serialize';
 
 // Bump when the host's behaviour or protocol changes. Updating the module with
 // the same HOST_VERSION keeps terminals running; a new version replaces the host.
-export const HOST_VERSION = 1;
+// 2: hosts started by a Hydra that set LSFileQuarantineEnabled stay quarantined,
+// as does everything their shells write, so they must be replaced.
+export const HOST_VERSION = 2;
 // Raw output retained for reattaching views (UTF-16 units); older output is
 // only available through the rendered snapshot.
 export const LOG_LIMIT = 1_000_000;

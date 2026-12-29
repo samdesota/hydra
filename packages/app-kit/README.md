@@ -431,9 +431,9 @@ packages and their dependencies into the bundle with a `native.json` record of
 the Node ABI, platform and architecture. Installation copies them into the
 revision and needs no npm or network; if Hydra's Node ABI later changes, the
 packages are rebuilt on first open, or the app asks to be validated again.
-On macOS, Hydra's processes create quarantined files; Gatekeeper would refuse ad-hoc
-signed addons such as sharp's, so Hydra clears `com.apple.quarantine` from npm
-package trees it installs, builds, copies or rebuilds (and from the working
+Older versions of Hydra quarantined every file their processes created on macOS, and
+Gatekeeper refuses ad-hoc signed addons such as sharp's while they are marked, so Hydra
+clears `com.apple.quarantine` from npm package trees it installs, builds, copies or rebuilds (and from the working
 copy's `node_modules` on validation). Development-only packages the server never imports are not installed. Native
 packages imported by frontend code fail validation.
 

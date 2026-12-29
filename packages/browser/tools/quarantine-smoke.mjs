@@ -106,7 +106,7 @@ async function checkAgent() {
 }
 async function checkTerminal() {
   // The real module: worker → detached terminal host → PTY → login shell.
-  // Release builds have no default module registry.
+  // Release builds default to the public repository; test this checkout instead.
   if (packaged) await agent('/modules/registry', {repo: repoRoot, path: 'modules'});
   await agent('/modules/install', {id: 'terminal', consent: true});
   const entry = await until('terminal module', async () => {

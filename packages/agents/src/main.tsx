@@ -23,7 +23,8 @@ import {scrollFollower, type ScrollFollower} from './scroll-follow';
 
 const providerNames: Record<string, string> = {codex: 'Codex', anthropic: 'Claude', open: 'Ollama'};
 const basename = (folder: string) => folder.split('/').filter(Boolean).at(-1) || folder;
-function Conversation(props: {id: string; title: (title: string) => void; embedded?: boolean; beforeSend?: () => Promise<void>}) {
+type Snapshot = {session: Session; turns: Turn[]};
+function Conversation(props: {id: string; initial?: Snapshot; title: (title: string) => void; embedded?: boolean; beforeSend?: () => Promise<void>}) {
   const [state, setState] = createStore<{session?: Session; turns: Turn[]; work: Record<string, Work[]>}>({turns: [], work: {}});
   const [changingMode, setChangingMode] = createSignal(false), [changingModel, setChangingModel] = createSignal(false), [changingEffort, setChangingEffort] = createSignal(false);
   const [providers, setProviders] = createSignal(readCachedProviders());
@@ -109,7 +110,7 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
   }
   async function load() {
     try {
-      const snapshot = await api<{session: Session; turns: Turn[]}>(`/sessions/${props.id}`);
+      const snapshot = props.initial || await api<Snapshot>(`/sessions/${props.id}`);
       if (abort.signal.aborted) return;
       setState('session', snapshot.session); mergeTurns(snapshot.turns); setOlder(snapshot.turns.length === 30);
       setAccountIds(await api<string[]>(`/sessions/${props.id}/accounts`));
@@ -176,7 +177,9 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
   }
   async function stop() {try {await api(`/sessions/${props.id}/cancel`, {});} catch (error) {setError(String(error));}}
   const contentResize = new ResizeObserver(follow);
-  onMount(() => {void fetchProviders().then(setProviders, () => {}); const root = scrollRoot(); if (root) scroller = scrollFollower(root, {moreBelow: setMoreBelow}); contentResize.observe(container.querySelector('.transcript-content')!); void load();});
+  onMount(() => {const root = scrollRoot(); if (root) scroller = scrollFollower(root, {moreBelow: setMoreBelow}); contentResize.observe(container.querySelector('.transcript-content')!);
+    // The model list only feeds the picker; the transcript comes first.
+    void load().then(() => fetchProviders()).then(setProviders, () => {});});
   onCleanup(() => {abort.abort(); clearTimeout(retry); contentResize.disconnect(); scroller?.dispose();});
   return <div class="conversation" ref={container}>
     <main class="transcript"><div class="transcript-content"><Show when={older()}><button class="subtle" onClick={loadOlder}>Load earlier turns</button></Show>
@@ -210,15 +213,17 @@ function Conversation(props: {id: string; title: (title: string) => void; embedd
 }
 export function AgentView(props: {openLink?: (url: string) => void; id: string; title: (title: string) => void; open: (id: string) => void; whiteboard?: WhiteboardContext; beforeSend?: () => Promise<void>}) {
   const [exists, setExists] = createSignal(false), [ready, setReady] = createSignal(false), [error, setError] = createSignal('');
+  // Opening the conversation reuses the snapshot that proved it exists.
+  let initial: Snapshot | undefined;
   async function load() {
-    try {await api(`/sessions/${props.id}`); setExists(true); setReady(true); setError('');}
+    try {initial = await api<Snapshot>(`/sessions/${props.id}`); setExists(true); setReady(true); setError('');}
     catch (error) {if (String(error).includes('Session not found.')) {setExists(false); setReady(true); setError('');} else setError(String(error));}
   }
   onMount(load);
   return <ConversationLinkContext.Provider value={props.openLink}><div class="agent-app" classList={{'agent-embedded': !!props.whiteboard}}><Show when={error()}><p role="alert" class="error">{error()}</p><button onClick={load}>Retry worker connection</button></Show>
     <Show when={ready()} fallback={<p class="muted">Connecting to the browser worker…</p>}>
       <Show when={exists()} fallback={<Setup id={props.id} whiteboard={props.whiteboard} beforeSend={props.beforeSend} open={props.open} created={session => {props.title(session.title); setExists(true);}}/>}>
-        <Conversation id={props.id} embedded={!!props.whiteboard} beforeSend={props.beforeSend} title={props.title}/>
+        <Conversation id={props.id} initial={initial} embedded={!!props.whiteboard} beforeSend={props.beforeSend} title={props.title}/>
       </Show>
     </Show></div></ConversationLinkContext.Provider>;
 }

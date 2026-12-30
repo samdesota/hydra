@@ -1,18 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {discoverProviders, probeProviders, providerStatus, codexModels, claudeModel} from '../server/providers.mjs';
+import {createProviderDiscovery, providerStatus, codexModels, claudeModel} from '../server/providers.mjs';
 import {mkdtemp, writeFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 
+const settle = () => new Promise(resolve => setImmediate(resolve));
 test('discovery excludes disconnected and failed providers, preserving live model IDs', async () => {
-  const providers = await discoverProviders({codex: async () => [], anthropic: async () => {throw Error('offline');}, open: async () => [{id:'local:latest',name:'Local'}]});
-  assert.deepEqual(providers, [{id:'open',name:'Ollama',models:[{id:'local:latest',name:'Local'}]}]);
-  assert.deepEqual(await discoverProviders({codex: async () => []}), []);
+  const discover = createProviderDiscovery({probes: {codex: async () => [], anthropic: async () => {throw Error('offline');}, open: async () => [{id:'local:latest',name:'Local'}]}});
+  assert.deepEqual(discover(), {providers: [], checking: true});
+  await settle();
+  assert.deepEqual(discover(), {providers: [{id:'open',name:'Ollama',models:[{id:'local:latest',name:'Local'}]}], checking: false});
+});
+test('callers share one discovery, reuse its result, and retry unavailable providers sooner', async () => {
+  let time = 0, codex = 0, claude = 0, release;
+  const discover = createProviderDiscovery({now: () => time, probes: {
+    codex: () => {codex++; return new Promise(resolve => {release = resolve;});}, anthropic: async () => {claude++; return [];}}});
+  for (let index = 0; index < 15; index++) assert.equal(discover().checking, true);
+  await settle();
+  assert.deepEqual([codex, claude], [1, 1]);
+  release([{id: 'one', name: 'One'}]); await settle();
+  assert.deepEqual(discover(), {providers: [{id: 'codex', name: 'Codex', models: [{id: 'one', name: 'One'}]}], checking: false});
+  time += 15_000; discover(); await settle();
+  assert.deepEqual([codex, claude], [1, 2]);
+  time += 5 * 60_000;
+  // The last known list stays available while a refresh runs.
+  assert.deepEqual([discover().providers.length, discover().checking], [1, true]); await settle();
+  assert.equal(codex, 2);
+});
+test('a forced check replaces a running one, and a stuck provider times out', async () => {
+  const releases = [], discover = createProviderDiscovery({timeoutMs: 20, probes: {codex: () => new Promise(resolve => releases.push(resolve))}});
+  discover(); await settle(); discover({refresh: true}); await settle();
+  assert.equal(releases.length, 2);
+  releases[0]([{id: 'stale', name: 'Stale'}]); await settle();
+  assert.deepEqual(discover(), {providers: [], checking: true});
+  releases[1]([{id: 'new', name: 'New'}]); await settle();
+  assert.equal(discover().providers[0].models[0].id, 'new');
+  discover({refresh: true}); await new Promise(resolve => setTimeout(resolve, 60));
+  assert.deepEqual(discover(), {providers: [], checking: false});
 });
 test('status tells signed-out from unavailable providers, with a sign-in command', async () => {
-  const results = await probeProviders({codex: async () => [], anthropic: async () => {throw Error('offline');}, open: async () => [{id: 'local', name: 'Local'}]});
-  assert.deepEqual(await providerStatus(results, async id => `${id} login`), [
+  let probes = 0;
+  const discover = createProviderDiscovery({probes: {codex: async () => {probes++; return [];}, anthropic: async () => {throw Error('offline');}, open: async () => [{id: 'local', name: 'Local'}]}});
+  assert.deepEqual(discover.results(), []);
+  discover(); await settle();
+  assert.deepEqual([discover.results().length, probes], [3, 1]);
+  assert.deepEqual(await providerStatus(discover.results(), async id => `${id} login`), [
     {id: 'codex', name: 'Codex', state: 'signed-out', signIn: 'codex login'},
     {id: 'anthropic', name: 'Claude', state: 'unavailable', signIn: 'anthropic login'},
     {id: 'open', name: 'Ollama', state: 'connected'}]);

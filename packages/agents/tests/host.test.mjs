@@ -10,8 +10,8 @@ import {createService} from '../server/service.mjs';
 import {boardRpc} from '../../whiteboard/src/bridge.ts';
 import {boardRecords} from '../../whiteboard/src/records.ts';
 const entry = fileURLToPath(new URL('../server/worker.mjs', import.meta.url));
-function start(directory) {
-  const child = spawn(process.execPath, [entry, directory], {stdio: ['pipe', 'pipe', 'pipe']});
+function start(directory, env = {}) {
+  const child = spawn(process.execPath, [entry, directory], {stdio: ['pipe', 'pipe', 'pipe'], env: {...process.env, ...env}});
   const lines = readline.createInterface({input: child.stdout}); const pending = [];
   lines.on('line', line => {const response = JSON.parse(line); const next = pending.shift(); response.error ? next.reject(new Error(response.error)) : next.resolve(response.result);});
   let errors = ''; child.stderr.on('data', value => {errors += value;});
@@ -33,6 +33,28 @@ test('private worker starts without a listener, exits on browser pipe closure, a
   await first.stop(); assert.equal(await first.exited, 0);
   const restarted = start(directory); t.after(() => restarted.stop());
   assert.equal((await restarted.request(`/sessions/${id}`)).turns[0].status, 'completed');
+});
+
+test('slow provider discovery never holds up conversations and starts once', async t => {
+  const directory = await mkdtemp('/tmp/hydra-agent-discovery-'), starts = `${directory}/starts`, fake = `${directory}/provider`;
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  // Both CLIs start, record it, and never answer.
+  await writeFile(fake, `#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(starts)}, process.argv.includes('app-server') ? 'codex\\n' : 'claude\\n');\nprocess.stdin.resume().on('end', () => process.exit());\n`, {mode: 0o755});
+  const store = await openStore(directory), id = randomUUID();
+  const service = await createService(store, {codex: {async *run() {yield {type: 'final', text: 'Answer'};}}});
+  await service.create({sessionId: id, id: randomUUID(), provider: 'codex', model: '', folders: [], prompt: 'Hello'});
+  while ((await store.listTurns(id))[0].status === 'running') await new Promise(resolve => setTimeout(resolve, 10));
+  await service.close(); await store.close();
+  const worker = start(directory, {HYDRA_CODEX_BIN: fake, HYDRA_CLAUDE_BIN: fake, HYDRA_OLLAMA_URL: 'http://127.0.0.1:1'}); t.after(() => worker.stop());
+  await worker.request('/config');
+  const started = Date.now();
+  const results = await Promise.all(Array.from({length: 15}, () => [worker.request('/providers'), worker.request(`/sessions/${id}`)]).flat());
+  // Discovery itself would take its 8 s timeout.
+  assert.ok(Date.now() - started < 4000);
+  assert.ok(results.filter((_, index) => index % 2 === 0).every(result => result.checking));
+  assert.equal(results[1].turns[0].final, 'Answer');
+  let log = ''; for (let tries = 0; tries < 200 && !/codex/.test(log); tries++) {await new Promise(resolve => setTimeout(resolve, 25)); log = await readFile(starts, 'utf8').catch(() => '');}
+  assert.equal(log.match(/codex/g)?.length, 1);
 });
 
 test('pipe closure drains an accepted whiteboard import before closing durable storage', async t => {

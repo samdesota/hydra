@@ -11,8 +11,17 @@ export function readCachedProviders(): Provider[] {
     return Array.isArray(value) && value.every(item => item && typeof item.id === 'string' && Array.isArray(item.models)) ? value as Provider[] : [];
   } catch {return [];}
 }
-export async function fetchProviders(): Promise<Provider[]> {
-  const providers = await api<Provider[]>('/providers');
+// The worker answers at once and discovers in the background (server/providers.mjs),
+// so ask again until it is done. `refresh` checks again even if the list is recent.
+const POLL_MS = 250;
+export async function fetchProviders({refresh = false} = {}): Promise<Provider[]> {
+  type Discovery = {providers: Provider[]; checking: boolean};
+  let result = await api<Discovery>('/providers', refresh ? {refresh: true} : undefined);
+  while (result.checking) {
+    await new Promise(resolve => setTimeout(resolve, POLL_MS));
+    result = await api<Discovery>('/providers');
+  }
+  const {providers} = result;
   try {localStorage.setItem(key, JSON.stringify(providers));} catch {}
   return providers;
 }

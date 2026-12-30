@@ -92,10 +92,10 @@ export function NewTabPopup(props: {
     }, 120);
     onCleanup(() => clearTimeout(timer));
   });
-  async function load() {
+  async function load(refresh = false) {
     setLoading(true); setError('');
     void fetchAgentModelPreference().then(value => {if (!disposed) {setModelPreference(value); applyPreferredModel();}}, () => {});
-    const [providerResult, sessionResult] = await Promise.allSettled([fetchProviders(), api<Session[]>('/sessions')]);
+    const [providerResult, sessionResult] = await Promise.allSettled([fetchProviders({refresh}), api<Session[]>('/sessions')]);
     if (disposed) return;
     if (providerResult.status === 'fulfilled') {
       setProviders(providerResult.value);
@@ -204,7 +204,7 @@ export function NewTabPopup(props: {
         onClick={() => setCaret(input.selectionStart)} onKeyUp={() => setCaret(input.selectionStart)} onKeyDown={key}/>
       <ComposerBar integrations={offerIntegrations() ? {count: connectionIds().length, open: () => setIntegrations(true)} : undefined}
         model={<ModelEffortSelect label="Model" value={model()} disabled={(loading() && !providers().length) || busy()} placeholder={loading() ? 'Loading models…' : 'No models connected'} options={providers().flatMap(p => p.models.map(m => ({value: JSON.stringify([p.id, m.id]), label: m.name, group: p.name})))} onModel={value => {modelTouched = true; setModel(value);}}
-          model={selectedModel()} effort={effort()} onEffort={value => {effortTouched = true; setWantedEffort(value); rememberEffort(value);}} action={{label: 'Refresh models', icon: 'reload', onSelect: () => void load()}}/>}
+          model={selectedModel()} effort={effort()} onEffort={value => {effortTouched = true; setWantedEffort(value); rememberEffort(value);}} action={{label: 'Refresh models', icon: 'reload', onSelect: () => void load(true)}}/>}
         approval={['codex', 'anthropic'].includes(selectedModel()?.provider || '') ? {value: approvalMode(), disabled: busy(), onChange: value => {setApprovalMode(value); writeApprovalPreference(value);}} : undefined}
         context={<FolderControls folders={folders()} recent={recent().flatMap(session => session.folders)} attachments={attachments} disabled={busy()} onChange={value => {foldersTouched = true; setFolders(value);}}/>}/>
       <div class="accounts-control"><AccountsDialog open={integrations()} onClose={() => setIntegrations(false)} selected={connectionIds()} change={setConnectionIds}/></div>

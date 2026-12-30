@@ -40,10 +40,10 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
   const drop = attachmentEvents(attachments, busy);
   const hasMessage = () => !!prompt().trim() || attachments.items.length > 0;
   const ready = () => hasMessage() && !attachments.uploading() && !attachments.failed();
-  async function refresh() {
+  async function refresh(force = false) {
     setChecking(true); setError('');
     try {
-      const fresh = await fetchProviders(); setProviders(fresh);
+      const fresh = await fetchProviders({refresh: force}); setProviders(fresh);
       applyPreferredModel();
     } catch (error) {setError(String(error));} finally {setChecking(false);}
   }
@@ -67,7 +67,7 @@ export function Setup(props: {id: string; open: (id: string) => void; created: (
       <Show when={connections()}><section class="provider-panel" aria-label="Connect providers"><div class="panel-heading"><h2>Connect providers</h2><button type="button" aria-label="Close provider connections" onClick={() => setConnections(false)}><Icon name="close" size={12}/></button></div>
         <p>Agents use your own Codex, Claude or Ollama. Hydra uses their existing sign-ins, so connect one, then check connections.</p>
         <Show when={!checking()}><ProviderHelp revision={providers()}/></Show>
-        <button type="button" disabled={checking()} onClick={refresh}>{checking() ? 'Checking…' : 'Check connections'}</button>
+        <button type="button" disabled={checking()} onClick={() => void refresh(true)}>{checking() ? 'Checking…' : 'Check connections'}</button>
         <Show when={!checking()}><span class="muted">{providers().length ? providers().map(p => p.name).join(', ') + ' connected' : 'No connected providers found'}</span></Show>
       </section></Show>
       <div class="composer" classList={{'is-dragging': drop.dragging()}} onPaste={drop.onPaste} onDragOver={drop.onDragOver} onDragLeave={drop.onDragLeave} onDrop={drop.onDrop}>

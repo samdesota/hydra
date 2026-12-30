@@ -4,6 +4,7 @@ import {autoReviewEvent} from './codex-auto-review.mjs';
 import {codexApproval} from './codex-approval.mjs';
 import {codexToolText} from './tool-text.mjs';
 import {imageTypes} from './attachments.mjs';
+import {inbox} from './inbox.mjs';
 import {reviewReason} from './reviewed-tools.mjs';
 
 export function codexAdapter(connect = codexTransport, options) {
@@ -26,7 +27,8 @@ export function codexAdapter(connect = codexTransport, options) {
       const {entry} = lease, client = entry.client;
       let completed = false;
       const items = new Map(), approvals = new Map();
-      let candidate;
+      // The newest answer, and the newest message of any kind.
+      let candidate, latest;
       // Codex marks messages commentary or final_answer, but some models leave
       // the phase empty. Treat those as a provisional answer until a tool
       // call follows, then relabel them as commentary.
@@ -53,13 +55,63 @@ export function codexAdapter(connect = codexTransport, options) {
         }
         const thread = entry.thread;
         yield {type: 'resume', id: thread.id};
-        const {turn} = await client.request('turn/start', {threadId: thread.id, summary: 'auto', ...(session.effort ? {effort: session.effort} : {}), input: [{type: 'text', text: whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt},
-          ...attachments.filter(file => imageTypes.includes(file.mimeType)).map(file => ({type: 'localImage', path: file.path}))]});
-        for await (const message of client.messages()) {
+        const userInput = ({prompt, overview, attachments = []}) => [{type: 'text', text: overview ? `${overview}\n\nUser message:\n${prompt}` : prompt},
+          ...attachments.filter(file => imageTypes.includes(file.mimeType)).map(file => ({type: 'localImage', path: file.path}))];
+        const turnIds = new Set();
+        let turnId, turnActive = false;
+        async function startTurn(input) {
+          const {turn} = await client.request('turn/start', {threadId: thread.id, summary: 'auto', ...(session.effort ? {effort: session.effort} : {}), input});
+          turnId = turn.id; turnIds.add(turnId); turnActive = true;
+        }
+        await startTurn(userInput({prompt, overview: whiteboard?.overview, attachments}));
+        // Subagents run as threads of this same process and may outlive the turn
+        // that started them. Ending the run would close their tools and approvals,
+        // so it lasts until they finish. Codex keeps their reports for its next turn.
+        const subagents = entry.subagents ||= new Set(), runningThreads = new Set(), announced = new Set();
+        const background = () => [...runningThreads].some(id => subagents.has(id));
+        // The user can send a follow-up while the foreground waits for subagents,
+        // inside a turn (its wait tool) or after one.
+        const followUps = inbox(); let undelivered = [], waitCall = '', waiting = false, ended = false;
+        const followUp = value => {
+          if (ended) return false;
+          value.message.catch(() => {}); followUps.push(value); return true;
+        };
+        function trackSubagents(item) {
+          const ids = item.type === 'subAgentActivity' ? [item.agentThreadId] : item.type === 'collabAgentToolCall' ? item.receiverThreadIds || [] : [];
+          for (const id of ids) if (id && id !== thread.id) subagents.add(id);
+          if (item.type === 'subAgentActivity' && item.kind === 'started' && !announced.has(item.id)) {announced.add(item.id); runningThreads.add(item.agentThreadId);}
+        }
+        function* updateWaiting() {
+          const next = !followUps.size && !undelivered.length && !integrations?.restartRequested && (turnActive ? !!waitCall : background());
+          if (next === waiting) return;
+          waiting = next;
+          const reply = candidate || latest;
+          yield waiting ? {type: 'waiting', text: reply?.text || '', itemId: reply?.id || '', followUp} : {type: 'busy'};
+        }
+        for await (const {message, value: sent} of followUps.merge(client.messages())) {
           signal.throwIfAborted();
+          if (sent) {
+            const input = userInput(await sent.message);
+            // What follows belongs to the new message; keep the earlier answer.
+            candidate = latest = undefined; provisional.clear(); waiting = false;
+            if (!turnActive) await startTurn(input);
+            // The turn may have ended meanwhile, or not accept input; send it next.
+            else await client.request('turn/steer', {threadId: thread.id, expectedTurnId: turnId, input}).catch(error => {
+              if (client.healthy === false) throw error;
+              undelivered.push(...input);
+            });
+            continue;
+          }
           const {method, params = {}} = message;
-          if (params.threadId && params.threadId !== thread.id) continue;
-          if (params.turnId && params.turnId !== turn.id) continue;
+          if (params.threadId && params.threadId !== thread.id) {
+            if (method === 'turn/started') runningThreads.add(params.threadId);
+            if (method === 'turn/completed' || method === 'thread/closed') runningThreads.delete(params.threadId);
+            // Requests need an answer whichever thread asks, or it waits forever.
+            const shown = message.id !== undefined || method === 'serverRequest/resolved'
+              || (subagents.has(params.threadId) && ['item/started', 'item/completed', 'item/autoApprovalReview/started', 'item/autoApprovalReview/completed', 'turn/completed', 'thread/closed'].includes(method));
+            if (!shown) continue;
+          } else if (params.turnId && !turnIds.has(params.turnId)) continue;
+          const subagent = !!params.threadId && params.threadId !== thread.id;
           if (message.id !== undefined) {
             const approval = codexApproval(message, items.get(params.itemId), reviewReason(integrations?.tools.find(tool => params.serverName === 'hydra_integrations' && params.message?.includes(`"${tool.name}"`))));
             if (!approval) throw new Error(`Hydra cannot display this Codex request (${method}). Stop this turn and continue in the Codex CLI for this request, or update Hydra to support it.`);
@@ -75,6 +127,17 @@ export function codexAdapter(connect = codexTransport, options) {
           } else if (method === 'serverRequest/resolved') {
             const id = approvals.get(params.requestId);
             if (id) {yield {type: 'approval-resolved', id}; approvals.delete(params.requestId);}
+          } else if (subagent && method.startsWith('item/')) {
+            // Show what subagents do; their messages are never the thread's answer.
+            const {item} = params;
+            trackSubagents(item);
+            if (['userMessage', 'reasoning'].includes(item.type)) continue;
+            if (item.type === 'agentMessage') {
+              if (method === 'item/completed' && item.text) yield {type: 'item', id: item.id, kind: 'commentary', text: item.text, status: 'completed'};
+              continue;
+            }
+            items.set(item.id, item);
+            yield {type: 'item', id: item.id, kind: 'tool', text: codexToolText(item), status: item.status || (method === 'item/completed' ? 'completed' : 'running'), payload: item};
           } else if (method === 'item/agentMessage/delta') {
             const previous = items.get(params.itemId);
             if (previous && previous.type !== 'agentMessage') continue;
@@ -93,27 +156,43 @@ export function codexAdapter(connect = codexTransport, options) {
             yield {type: 'item', id: item.id, kind: 'thinking', text: summary.filter(Boolean).join('\n\n'), status: 'running'};
           } else if (method === 'item/started' || method === 'item/completed') {
             const item = params.item; items.set(item.id, item);
+            trackSubagents(item);
+            if (item.type === 'collabAgentToolCall' && item.tool === 'wait') {
+              if (method === 'item/started') waitCall = item.id; else if (waitCall === item.id) waitCall = '';
+            }
             if (item.type === 'userMessage') continue;
             let kind = 'tool', text = item.type;
-            if (item.type === 'agentMessage') {kind = messageKind(item); text = item.text; if (method === 'item/completed') candidate = item;}
+            if (item.type === 'agentMessage') {kind = messageKind(item); text = item.text; if (method === 'item/completed') candidate = latest = item;}
             else if (item.type === 'reasoning') {kind = 'thinking'; text = (item.summary || []).join('\n\n');}
             else text = codexToolText(item);
-            if (kind === 'tool') {candidate = undefined; yield* demote();}
+            // A subagent finishing is not something the foreground did after its answer.
+            const report = item.type === 'subAgentActivity' && item.kind === 'completed';
+            if (kind === 'tool' && !report) {candidate = undefined; yield* demote();}
             yield {type: 'item', id: item.id, kind, text,
-              status: item.status || (method === 'item/completed' ? 'completed' : 'running'), ...(kind === 'tool' ? {payload: item} : {})};
-          } else if (method === 'turn/completed') {
-            if (params.turn.id !== turn.id) continue;
+              status: item.status || (report || method === 'item/completed' ? 'completed' : 'running'), ...(kind === 'tool' ? {payload: item} : {})};
+          } else if (method === 'turn/completed' && !subagent) {
+            if (params.turn.id !== turnId) continue;
             if (params.turn.status !== 'completed') {
               await lease.preferHttp(params.turn.error);
               throw new Error(params.turn.error?.message || `Codex turn ${params.turn.status}.`);
             }
-            completed = true;
-            yield {type: 'final', text: candidate?.text || '', itemId: candidate?.id || ''}; return;
+            turnActive = false; waitCall = '';
+            if (undelivered.length) {
+              // This answer came before the follow-up was read.
+              if (candidate) yield {type: 'item', id: candidate.id, kind: 'commentary', text: candidate.text, status: 'completed'};
+              candidate = latest = undefined; provisional.clear();
+              const input = undelivered; undelivered = []; await startTurn(input);
+            }
           } else if (method === 'error') {
             await lease.preferHttp(params.error);
             if (!params.willRetry) throw new Error(params.error?.message || 'Codex failed.');
             yield {type: 'item', id: 'transport-recovery', kind: 'commentary', status: 'running', text: 'Connection interrupted. Codex is reconnecting; you can stop this turn.'};
           }
+          if (!turnActive && !followUps.size && !background()) {
+            completed = ended = true;
+            yield {type: 'final', text: candidate?.text || '', itemId: candidate?.id || ''}; return;
+          }
+          yield* updateWaiting();
         }
       } finally {await lease.release(completed && !integrations?.restartRequested);}
     }};

@@ -1,5 +1,6 @@
 import {claudeToolText} from './tool-text.mjs';
 import {imageBlocks} from './attachments.mjs';
+import path from 'node:path';
 import {TOOL_WAIT_MS} from './tool-wait.mjs';
 import {providerApproves, providerReviews, reviewReason} from './reviewed-tools.mjs';
 import {randomUUID} from 'node:crypto';
@@ -43,16 +44,21 @@ export function anthropicAdapter(query, fork = async (...args) => (await import(
       // queue them so this generator can yield them as Hydra approvals.
       const queue = []; let wake;
       const push = event => {queue.push(event); wake?.();};
-      const text = whiteboard ? `${whiteboard.overview}\n\nUser message:\n${prompt}` : prompt;
-      const images = await imageBlocks(attachments);
+      const userMessage = async ({prompt, overview, attachments = []}) => ({type: 'user', parent_tool_use_id: null, message: {role: 'user', content: [
+        {type: 'text', text: overview ? `${overview}\n\nUser message:\n${prompt}` : prompt},
+        ...(await imageBlocks(attachments)).map(image => ({type: 'image', source: {type: 'base64', media_type: image.mimeType, data: image.data}}))]}});
+      const first = await userMessage({prompt, overview: whiteboard?.overview, attachments});
       // Keep input open until the session is idle. With closed input the CLI
       // limits how long it waits for background subagents before killing them.
-      let closeInput, closed = false;
-      const inputClosed = new Promise(resolve => {closeInput = resolve;});
+      // Follow-ups sent meanwhile go in through the same input.
+      let closed = false, wakeInput;
+      const outgoing = [first], followUpFolders = new Set();
+      const closeInput = () => {closed = true; wakeInput?.();};
       const input = (async function* () {
-        yield {type: 'user', parent_tool_use_id: null, message: {role: 'user', content: [{type: 'text', text},
-          ...images.map(image => ({type: 'image', source: {type: 'base64', media_type: image.mimeType, data: image.data}}))]}};
-        await inputClosed;
+        while (!closed) {
+          if (outgoing.length) yield outgoing.shift();
+          else await new Promise(resolve => {wakeInput = resolve;});
+        }
       })();
       const hydraTools = [...(whiteboard?.tools.map(tool => `mcp__hydra_whiteboard__${tool.name}`) || []), ...(integrations?.tools.filter(tool => !providerApproves(session, tool)).map(tool => `mcp__hydra_integrations__${tool.name}`) || [])];
       // These follow the conversation's approval mode, like Claude's own tools.
@@ -78,6 +84,8 @@ export function anthropicAdapter(query, fork = async (...args) => (await import(
           if (hydraTools.includes(name)) return {behavior: 'allow', updatedInput: value};
           if (name.startsWith('mcp__hydra_') && !gatedTools.includes(name)) return {behavior: 'deny', message: 'This Hydra tool is not available in this conversation.'};
           if (closed) return {behavior: 'deny', message: 'This turn has ended.'};
+          // Attachments of a follow-up arrive after the readable folders were fixed.
+          if (name === 'Read' && typeof value?.file_path === 'string' && followUpFolders.has(path.dirname(path.resolve(value.file_path)))) return {behavior: 'allow', updatedInput: value};
           const approval = claudeApproval(name, value, reviewed.has(name) ? {...options, title: `Allow ${name.split('__').at(-1)}? ${reviewed.get(name)}`} : options);
           const id = `approval-${options.toolUseID || randomUUID()}`;
           const answers = await new Promise((resolve, reject) => {
@@ -107,6 +115,29 @@ export function anthropicAdapter(query, fork = async (...args) => (await import(
       // Each result ends one Claude turn, but background subagents may still be
       // running. Their reports start further turns, so the last result is final.
       let result, superseding = false, finished = false;
+      // Between a result and the reports of background tasks the foreground is
+      // paused: the user can send a follow-up into this same session.
+      let paused = false, waiting = false, backgroundTasks = 0;
+      // Follow-ups Claude has not started answering. It names the message on the
+      // first reply frame, or once a slash command has completed.
+      const unanswered = new Set();
+      function followUp({id, message}) {
+        if (finished || closed) return false;
+        unanswered.add(id);
+        // What follows belongs to the new message; keep the earlier answer.
+        provisional.clear(); superseding = paused = waiting = false; result = undefined;
+        message.then(async value => {
+          for (const file of value.attachments || []) followUpFolders.add(path.dirname(path.resolve(file.path)));
+          outgoing.push({...await userMessage(value), uuid: id}); wakeInput?.();
+        }).catch(error => push({type: 'failed', error}));
+        return true;
+      }
+      function* updateWaiting() {
+        const next = paused && !unanswered.size && backgroundTasks > 0 && !integrations?.restartRequested;
+        if (next === waiting) return;
+        waiting = next;
+        yield waiting ? {type: 'waiting', text: result.text, itemId: result.itemId, followUp} : {type: 'busy'};
+      }
       function* finish() {
         finished = true;
         yield {type: 'final', text: result.text, itemId: result.itemId};
@@ -114,7 +145,13 @@ export function anthropicAdapter(query, fork = async (...args) => (await import(
       function* handle(message) {
           // Subagent messages share the stream but are never the thread's answer.
           const subagent = Boolean(message.parent_tool_use_id);
-          if (superseding && !subagent && (message.type === 'assistant' || message.type === 'stream_event')) {superseding = false; yield* demote();}
+          for (const id of [message.user_message_uuid, ...(message.user_message_uuids || [])]) unanswered.delete(id);
+          if (message.type === 'command_lifecycle' && !['queued', 'started'].includes(message.state)) unanswered.delete(message.command_uuid);
+          if (message.type === 'system' && message.subtype === 'background_tasks_changed') backgroundTasks = message.tasks.length;
+          if (!subagent && (message.type === 'assistant' || message.type === 'stream_event')) {
+            paused = false;
+            if (superseding) {superseding = false; yield* demote();}
+          }
           if (message.session_id && message.session_id !== resumeId) {resumeId = message.session_id; yield {type: 'resume', id: resumeId};}
           if (message.type === 'stream_event' && !subagent) {
             const e = message.event;
@@ -163,14 +200,19 @@ export function anthropicAdapter(query, fork = async (...args) => (await import(
             if (message.is_error || message.subtype !== 'success') throw new Error(message.errors?.join('\n') || 'Claude could not complete the turn.');
             // A follow-up turn can end without text; keep the previous answer then.
             if (message.result || !result) result = {text: message.result, itemId: lastTextId};
-            superseding = true;
+            superseding = paused = true;
           }
-          if (message.type === 'system' && message.subtype === 'session_state_changed' && message.state === 'idle' && result) yield* finish();
+          if (message.type === 'system' && message.subtype === 'session_state_changed' && message.state === 'idle' && result && !unanswered.size) {yield* finish(); return;}
+          yield* updateWaiting();
       }
       try {
         let next = iterator.next();
         while (!finished) {
-          while (queue.length) yield queue.shift();
+          while (queue.length) {
+            const event = queue.shift();
+            if (event.type === 'failed') throw event.error;
+            yield event;
+          }
           const woken = new Promise(resolve => {wake = resolve;});
           const received = await Promise.race([next, woken.then(() => null)]);
           wake = undefined;
@@ -182,7 +224,7 @@ export function anthropicAdapter(query, fork = async (...args) => (await import(
         }
       } finally {
         signal.removeEventListener('abort', abort);
-        closed = true; closeInput();
+        closeInput();
         // After a finished turn Claude exits by itself, once any background
         // shell commands end; drain it so it never blocks on output.
         if (finished) void (async () => {while (!(await iterator.next()).done);})().catch(() => {});

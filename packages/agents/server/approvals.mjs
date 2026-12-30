@@ -19,6 +19,7 @@ export function approvalRegistry(store, publish, notifications) {
   }
   return {
     add(key, sessionId, turnId, event, signal) {pending.set(key, {sessionId, turnId, event, signal});},
+    waiting: turnId => [...pending.values()].some(entry => entry.turnId === turnId),
     async resolve(key, status = 'resolved') {pending.delete(key); await update(key, status);},
     async clear(turnId) {
       for (const [key, entry] of pending) if (entry.turnId === turnId) {pending.delete(key); entry.event.expire?.(); await update(key, 'expired');}

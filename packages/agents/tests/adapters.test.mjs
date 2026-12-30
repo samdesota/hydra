@@ -146,6 +146,62 @@ test('Claude keeps the turn and its input open until background subagents report
   await new Promise(resolve => setTimeout(resolve, 5));
   assert.equal(inputClosed, true);
 });
+const tasks = (...ids) => ({type: 'system', subtype: 'background_tasks_changed', tasks: ids.map(task_id => ({task_id, task_type: 'local_agent'}))});
+const done = (result, uuid) => ({type: 'result', subtype: 'success', result, ...(uuid ? {user_message_uuid: uuid} : {})});
+test('Claude takes a follow-up in the same session while subagents run', async () => {
+  const sent = [];
+  const adapter = anthropicAdapter(({prompt}) => (async function* () {
+    const input = prompt[Symbol.asyncIterator](); await input.next();
+    yield tasks('a'); yield says('m1', 'Launched.'); yield done('Launched.');
+    const {value} = await input.next(); sent.push(value);
+    // A state that was already on its way must not end the run before the reply.
+    yield idle;
+    yield {...says('m2', '42'), user_message_uuid: value.uuid}; yield done('42', value.uuid);
+    yield tasks(); yield says('m3', 'The agent chose kiwi.'); yield done('The agent chose kiwi.'); yield idle;
+  })());
+  const events = [];
+  for await (const event of adapter.run(context())) {
+    events.push(event);
+    if (event.type === 'waiting' && !sent.length) {
+      assert.deepEqual([event.text, event.itemId], ['Launched.', 'm1-0']);
+      assert.equal(event.followUp({id: 'follow-up', message: Promise.resolve({prompt: '6*7?', overview: 'Board'})}), true);
+    }
+  }
+  assert.equal(sent[0].uuid, 'follow-up');
+  assert.equal(sent[0].message.content[0].text, 'Board\n\nUser message:\n6*7?');
+  assert.deepEqual(events.filter(e => ['waiting', 'busy', 'final'].includes(e.type)).map(e => e.text ?? e.type), ['Launched.', '42', 'busy', 'The agent chose kiwi.']);
+  // The answer to the earlier message is not relabelled as commentary.
+  assert.ok(events.filter(e => e.id === 'm1-0').every(e => e.kind === 'answer'));
+  assert.equal(events.find(e => e.type === 'waiting').followUp({id: 'late', message: Promise.resolve({prompt: 'x'})}), false);
+});
+test('A Claude slash command sent as a follow-up counts as answered once it completes', async () => {
+  const adapter = anthropicAdapter(({prompt}) => (async function* () {
+    const input = prompt[Symbol.asyncIterator](); await input.next();
+    yield tasks('a'); yield done('Launched.');
+    const {value} = await input.next();
+    yield {type: 'command_lifecycle', command_uuid: value.uuid, state: 'started'};
+    yield done('Context: 10%'); yield {type: 'command_lifecycle', command_uuid: value.uuid, state: 'completed'}; yield idle;
+  })());
+  let sent = 0; const events = [];
+  for await (const event of adapter.run(context())) {events.push(event); if (event.type === 'waiting' && !sent++) event.followUp({id: 'c', message: Promise.resolve({prompt: '/context'})});}
+  assert.equal(events.at(-1).text, 'Context: 10%'); assert.equal(events.filter(e => e.type === 'waiting').length, 2);
+});
+test('Claude may read the attachments of a follow-up, and nothing beside them', async () => {
+  let options, decisions;
+  const adapter = anthropicAdapter(value => (async function* () {
+    options = value.options; const input = value.prompt[Symbol.asyncIterator](); await input.next();
+    yield tasks('a'); yield done('Launched.'); const {value: next} = await input.next();
+    const ask = file_path => options.canUseTool('Read', {file_path}, {signal: new AbortController().signal, toolUseID: file_path});
+    decisions = await Promise.all([ask('/data/one/a.txt'), ask('/data/one/../two/b.txt')]);
+    yield done('Read.', next.uuid); yield idle;
+  })());
+  let sent = 0;
+  for await (const event of adapter.run(context())) {
+    if (event.type === 'waiting' && !sent++) event.followUp({id: 'f', message: Promise.resolve({prompt: 'Read it', attachments: [{path: '/data/one/a.txt', mimeType: 'text/plain'}]})});
+    if (event.type === 'approval') await event.respond({decision: 'Deny'});
+  }
+  assert.deepEqual(decisions.map(d => d.behavior), ['allow', 'deny']);
+});
 test('Stopping while Claude waits for subagents aborts the session without a final response', async () => {
   const stop = new AbortController(); let providerSignal;
   const adapter = anthropicAdapter(({options}) => (async function* () {

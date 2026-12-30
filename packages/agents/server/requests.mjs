@@ -34,7 +34,7 @@ export function createRequests(store, service, epubLibrary, modelSettings = crea
   const imageRoots = async session => [...session.folders, path.join(store.directory, 'empty', session.id), ...await store.attachmentDirectories(session.id),
     ...session.provider === 'codex' ? [path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'generated_images')] : []];
   const spelling = createSpellingJobs(configuredSpelling(modelSettings));
-  const publicSession = async ({resumeId, ...session}) => ({...session, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user', effort: (await store.get(sessionEfforts, session.id))?.effort || ''});
+  const publicSession = async ({resumeId, ...session}) => ({...session, waiting: !!service.waiting?.(session.id), approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user', effort: (await store.get(sessionEfforts, session.id))?.effort || ''});
   return async function request({path: route, body}) {
     const url = canonicalRoute(route);
     const parts = url.pathname.split('/').filter(Boolean);

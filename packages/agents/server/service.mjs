@@ -83,18 +83,28 @@ export async function createService(store, adapters, readBoard = async () => und
     })()};
     titling.add(entry);
   }
-  async function finish(sessionId, turnId, status, error = '', final = '', finalItemId = '') {
+  async function endTurn(tx, sessionId, turnId, status, error = '', final = '', finalItemId = '') {
+    const turn = await tx.get(turns, [turnId]);
+    if (turn.status !== 'running') return;
+    const result = {...turn, status, error, final, finalItemId, endedAt: Date.now()};
+    const {id, ...values} = result;
+    await tx.update(turns, [turnId], values);
+    await tx.update(sessions, [sessionId], {activeTurn: ''});
+    const attachments = (await tx.get(turnAttachments, [turnId]))?.files;
+    await publish(tx, sessionId, {type: 'turn', turn: attachments ? {...result, attachments} : result});
+  }
+  async function finish(sessionId, turnId, ...outcome) {
     await approvals.clear(turnId);
-    await store.transact(async tx => {
-      const turn = await tx.get(turns, [turnId]);
-      if (turn.status !== 'running') return;
-      const result = {...turn, status, error, final, finalItemId, endedAt: Date.now()};
-      const {id, ...values} = result;
-      await tx.update(turns, [turnId], values);
-      await tx.update(sessions, [sessionId], {activeTurn: ''});
-      const attachments = (await tx.get(turnAttachments, [turnId]))?.files;
-      await publish(tx, sessionId, {type: 'turn', turn: attachments ? {...result, attachments} : result});
-    });
+    await store.transact(tx => endTurn(tx, sessionId, turnId, ...outcome));
+    notifications.emit(sessionId);
+  }
+  // Whether the foreground agent is paused while its background work runs, so it
+  // can take a message. Only a live run can, so this is not stored.
+  async function setWaiting(sessionId, entry, event) {
+    if (!event === !entry.waiting) return;
+    // Set first: a page that reads the new cursor must also read the new state.
+    entry.waiting = event;
+    await store.transact(tx => publish(tx, sessionId, {type: 'waiting', waiting: !!event}));
     notifications.emit(sessionId);
   }
   // Provider processes cannot be assumed to survive a host restart. Keep history,
@@ -102,7 +112,16 @@ export async function createService(store, adapters, readBoard = async () => und
   for (const turn of await store.database.fetch(hydb.query(turns).where(r => r.status.eq('running')).many())) {
     await finish(turn.sessionId, turn.id, 'interrupted', 'Agent host restarted. Send a message to continue.');
   }
-  async function execute(session, turn, abort) {
+  // One provider run. A follow-up sent while the agent waits for background work
+  // starts the next turn in the same run, so `entry.turn` can change.
+  async function execute(session, entry) {
+    const {abort} = entry, firstTurn = entry.turn;
+    // Updates to earlier work stay with the turn that started it.
+    const owners = new Map();
+    const workKey = itemId => {
+      if (!owners.has(itemId)) owners.set(itemId, entry.turn.id);
+      return `${owners.get(itemId)}-${Buffer.from(itemId).toString('base64url')}`;
+    };
     let completed = false, bridge, connectorBridge;
     try {
       const binding = await store.get(sessionBoards, session.id);
@@ -112,7 +131,7 @@ export async function createService(store, adapters, readBoard = async () => und
       const folders = binding ? [...new Set([...session.folders, await realpath(workspace)])] : session.folders;
       const cwd = folders[0] || workspace;
       const runtimeSession = {...session, folders, managedWorkspace: !session.folders.length, approvalsReviewer: (await store.get(sessionApprovals, session.id))?.reviewer || 'user', effort: (await store.get(sessionEfforts, session.id))?.effort || ''};
-      const whiteboard = binding ? await whiteboardContext(readBoard, binding, session.id, mutateCard, boardFiles && {
+      const openWhiteboard = async () => binding ? await whiteboardContext(readBoard, binding, session.id, mutateCard, boardFiles && {
         import: input => boardFiles.importFile(binding, session.id, input, folders, abort.signal),
         read: assetId => boardFiles.readFile(binding.boardId, assetId),
         path: boardFiles.filePath && (assetId => boardFiles.filePath(binding.boardId, assetId)),
@@ -125,6 +144,7 @@ export async function createService(store, adapters, readBoard = async () => und
         const target = await store.get(sessions, targetId);
         return target && {title: target.title, turns: await store.sessionTurns(targetId)};
       }, readPage) : undefined;
+      const whiteboard = await openWhiteboard();
       if (whiteboard) whiteboard.guidance += '\nWritable session workspace (also authorized for local imports): ' + JSON.stringify(await realpath(workspace));
       if (whiteboard && session.provider === 'anthropic') {bridge = await openWhiteboardMcp(whiteboard); whiteboard.mcp = bridge.config;}
       // Hydra's own approvals, for tools providers may otherwise call without
@@ -133,12 +153,13 @@ export async function createService(store, adapters, readBoard = async () => und
       // not asked again. Omitting `bulk` keeps these out of "Approve all".
       const requestApproval = async ({title, question, details, approve, deny}) => {
         if (runtimeSession.approvalsReviewer === 'auto_review') return true;
-        const itemId = `hydra-approval-${randomUUID()}`, key = `${turn.id}-${Buffer.from(itemId).toString('base64url')}`;
+        const itemId = `hydra-approval-${randomUUID()}`;
         const decision = Promise.withResolvers(); decision.promise.catch(() => {});
         const stop = () => decision.reject(new Error('Stopped before the user answered.'));
         const payload = {title, details, questions: [{id: 'decision', question, options: [approve, deny]}]};
         await serial(async () => {
           abort.signal.throwIfAborted();
+          const {turn} = entry, key = workKey(itemId);
           if ((await store.get(turns, turn.id))?.status !== 'running') throw new Error('This turn has ended.');
           const payloadId = randomUUID(); await store.payload(payloadId, payload);
           const current = await store.get(sessions, session.id);
@@ -155,18 +176,21 @@ export async function createService(store, adapters, readBoard = async () => und
       const toolsets = await sessionToolsets(contexts, {signal: abort.signal, checkpoint: value => store.checkpoint(session.id + '-toolsets', value)});
       // Default profile workspaces are not projects. Only explicitly placed
       // workspace instructions apply, even when a dev profile is under a repo.
-      const attached = ((await store.get(turnAttachments, turn.id))?.files || []).map(file => ({...file, path: store.attachmentPath(file)}));
+      const contents = async turn => {
+        const attachments = ((await store.get(turnAttachments, turn.id))?.files || []).map(file => ({...file, path: store.attachmentPath(file)}));
+        // Integrations may describe live state the agent should start from, e.g. its tab layout.
+        const briefings = (await Promise.all(contexts.map(context => context.briefing?.()))).filter(Boolean);
+        return {attachments, prompt: [turn.prompt + attachmentNote(attachments), ...briefings].join('\n\n')};
+      };
+      entry.message = async turn => ({...await contents(turn), overview: (await openWhiteboard())?.overview});
       const readableFolders = await Promise.all([...new Set(await store.attachmentDirectories(session.id))].map(folder => realpath(folder).catch(() => folder)));
-      let prompt = turn.prompt + attachmentNote(attached);
+      let {prompt, attachments: attached} = await contents(firstTurn);
       // Hydra's guidance is a system prompt, separate from the user's message.
       // Folder instruction files (AGENTS.md, CLAUDE.md) load natively.
       const hydraSystem = hydraSystemPrompt + (runtimeSession.managedWorkspace
         ? '\nThis conversation has no project folder; it runs in a managed Hydra workspace. Instructions from ancestor repositories do not apply.' + (whiteboard ? '' : '\n' + appBuildingGuidance)
         : session.provider === 'anthropic' ? await agentsFallback(cwd) : '')
         + (whiteboard ? '\n\n' + whiteboard.guidance : '');
-      // Integrations may describe live state the agent should start from, e.g. its tab layout.
-      const briefings = (await Promise.all(contexts.map(context => context.briefing?.()))).filter(Boolean);
-      if (briefings.length) prompt += '\n\n' + briefings.join('\n\n');
       const adapter = adapters[session.provider];
       for (let round = 0; round <= toolsets.maxHandoffs; round++) {
         abort.signal.throwIfAborted();
@@ -189,31 +213,34 @@ export async function createService(store, adapters, readBoard = async () => und
             if (event.type === 'resume') {
               runtimeSession.resumeId = event.id;
               await store.transact(tx => tx.update(sessions, [session.id], {resumeId: event.id}));
+            } else if (event.type === 'waiting' || event.type === 'busy') {
+              await setWaiting(session.id, entry, event.type === 'waiting' && !toolsets.pending ? event : undefined);
             } else if (event.type === 'approval-resolved') {
-              await approvals.resolve(`${turn.id}-${Buffer.from(event.id).toString('base64url')}`);
+              await approvals.resolve(workKey(event.id));
             } else if (event.type === 'item' || event.type === 'approval') {
               if (event.type === 'approval') event.payload = await approvalPreview(event.payload, whiteboard);
-              const key = `${turn.id}-${Buffer.from(event.id).toString('base64url')}`;
+              const key = workKey(event.id), turnId = owners.get(event.id);
               const previous = await store.get(work, key);
               const payloadId = event.payload === undefined ? previous?.payload || '' : randomUUID();
               if (event.payload !== undefined) await store.payload(payloadId, event.payload);
               const current = await store.get(sessions, session.id);
-              const row = {id: key, sessionId: session.id, turnId: turn.id, itemId: event.id,
+              const row = {id: key, sessionId: session.id, turnId, itemId: event.id,
                 position: previous?.position || current.cursor + 1, kind: event.kind,
                 text: event.text.slice(0, 100000), status: event.status || 'completed', payload: payloadId};
               await store.transact(async tx => {
                 if (previous) {const {id, ...values} = row; await tx.update(work, [key], values);} else await tx.insert(work, row);
                 if (!previous && event.kind === 'tool') {
-                  const currentTurn = await tx.get(turns, [turn.id]);
-                  await tx.update(turns, [turn.id], {toolCount: currentTurn.toolCount + 1});
+                  const currentTurn = await tx.get(turns, [turnId]);
+                  await tx.update(turns, [turnId], {toolCount: currentTurn.toolCount + 1});
                 }
                 await publish(tx, session.id, {type: 'work', item: row});
               });
-              if (event.type === 'approval') approvals.add(key, session.id, turn.id, event, abort.signal);
+              if (event.type === 'approval') approvals.add(key, session.id, turnId, event, abort.signal);
               notifications.emit(session.id);
             } else if (event.type === 'final') {
               if (toolsets.pending) {handoff = true; return;}
-              await finish(session.id, turn.id, 'completed', '', event.text, event.itemId || '');
+              entry.waiting = undefined;
+              await finish(session.id, entry.turn.id, 'completed', '', event.text, event.itemId || '');
               completed = true;
             }
           });
@@ -227,10 +254,16 @@ export async function createService(store, adapters, readBoard = async () => und
       }
       if (!completed) throw new Error('Provider ended without a completed response.');
     } catch (error) {
-      await serial(() => finish(session.id, turn.id, abort.signal.aborted ? 'cancelled' : 'failed',
+      entry.waiting = undefined;
+      await serial(() => finish(session.id, entry.turn.id, abort.signal.aborted ? 'cancelled' : 'failed',
         abort.signal.aborted ? 'Stopped by you.' : error.message));
-    } finally {await bridge?.close(); await connectorBridge?.close(); running.delete(session.id);}
+    } finally {
+      // Reviews that an earlier turn of this run started end with it.
+      for (const turnId of entry.earlier) await serial(() => approvals.clear(turnId));
+      await bridge?.close(); await connectorBridge?.close(); running.delete(session.id);
+    }
   }
+  // Returns the turn, or {ending} when the last run must finish closing first.
   async function startTurn(session, input) {
     const existing = await store.get(turns, input.id);
     if (existing) {
@@ -241,25 +274,42 @@ export async function createService(store, adapters, readBoard = async () => und
     }
     if (!input.prompt && !input.attachments.length) throw new Error('Enter a message or attach a file.');
     if (new Set(input.attachments.map(file => file.id)).size !== input.attachments.length) throw new Error('Duplicate attachment.');
-    if (session.activeTurn || running.has(session.id)) throw new Error('Wait for this turn or stop it first.');
+    const live = running.get(session.id);
+    if (live && !session.activeTurn) return {ending: live.done};
+    if (session.activeTurn && !live?.waiting) throw new Error('Wait for this turn or stop it first.');
+    if (live && approvals.waiting(live.turn.id)) throw new Error('Answer the pending request first.');
     const files = [];
     for (const file of input.attachments) files.push({...file, size: await store.claimAttachment(file)});
     const turn = {id: input.id, sessionId: session.id, number: session.turnCount + 1, prompt: input.prompt,
       final: '', status: 'running', error: '', startedAt: Date.now(), endedAt: 0, toolCount: 0, finalItemId: ''};
+    // The adapter takes the message now, so its run cannot end before the text is ready.
+    const paused = live?.waiting, message = Promise.withResolvers();
+    if (paused && !paused.followUp({id: turn.id, message: message.promise})) return {ending: live.done};
+    if (paused) {
+      live.waiting = undefined;
+      live.abort.signal.addEventListener('abort', () => message.reject(new Error('Stopped.')), {once: true});
+    }
     await store.transact(async tx => {
+      if (paused) await endTurn(tx, session.id, live.turn.id, 'completed', '', paused.text, paused.itemId);
       await tx.insert(turns, turn);
       if (files.length) await tx.insert(turnAttachments, {id: turn.id, sessionId: session.id, files});
       await tx.update(sessions, [session.id], {turnCount: turn.number, activeTurn: turn.id});
       await publish(tx, session.id, {type: 'turn', turn: files.length ? {...turn, attachments: files} : turn});
-    });
-    const abort = new AbortController();
-    const entry = {abort, done: null}; running.set(session.id, entry);
-    entry.done = execute(session, turn, abort).catch(error => {console.error('Agent persistence failure:', error.message);});
+    }).catch(error => {message.promise.catch(() => {}); message.reject(error); throw error;});
+    // Not awaited: describing the tab layout may need the request pipe this call holds.
+    if (paused) {
+      live.earlier.push(live.turn.id); live.turn = turn;
+      live.message(turn).then(message.resolve, message.reject);
+    } else {
+      const entry = {abort: new AbortController(), turn, earlier: [], waiting: undefined, done: null}; running.set(session.id, entry);
+      entry.done = execute(session, entry).catch(error => {console.error('Agent persistence failure:', error.message);});
+    }
     notifications.emit(session.id);
     return files.length ? {...turn, attachments: files} : turn;
   }
   return {
     notifications, adapters, connectors,
+    waiting: id => !!running.get(id)?.waiting,
     rename: (id, value) => serial(async () => {
       if (closing) throw new Error('Agent host is stopping.');
       const {title} = z.object({title: z.string().trim().min(1).max(100)}).strict().parse(value);
@@ -345,15 +395,22 @@ export async function createService(store, adapters, readBoard = async () => und
         });
         retitle(session.id, titlePrompt, session.title);
       }
-      await startTurn(session, input);
+      if ((await startTurn(session, input)).ending) throw new Error('Wait for this turn or stop it first.');
       return store.get(sessions, session.id);
     }),
-    send: (id, value) => serial(async () => {
-      if (closing) throw new Error('Agent host is stopping.');
-      const session = await store.get(sessions, id);
-      if (!session) throw new Error('Session not found.');
-      return startTurn(session, promptInput.parse(value));
-    }),
+    async send(id, value) {
+      while (true) {
+        const turn = await serial(async () => {
+          if (closing) throw new Error('Agent host is stopping.');
+          const session = await store.get(sessions, id);
+          if (!session) throw new Error('Session not found.');
+          return startTurn(session, promptInput.parse(value));
+        });
+        if (!turn.ending) return turn;
+        // The agent finished just before this message; start a new run after it.
+        await turn.ending;
+      }
+    },
     cancel(id) {running.get(id)?.abort.abort();},
     async close() {closing = true; for (const entry of [...running.values(), ...titling]) entry.abort.abort();
       await Promise.all([...titling].map(entry => entry.done));

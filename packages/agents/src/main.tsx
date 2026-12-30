@@ -70,6 +70,9 @@ function Conversation(props: {id: string; initial?: Snapshot; title: (title: str
   });
   let cursor = 0, retry: ReturnType<typeof setTimeout> | undefined, requestId = crypto.randomUUID(), previousPrompt = '';
   const active = () => state.turns.some(turn => turn.status === 'running');
+  // The agent has paused while its background work runs; it can take a message.
+  const [waiting, setWaiting] = createSignal(false);
+  const background = () => active() && waiting(), busy = () => active() && !waiting();
   function mergeTurns(incoming: Turn[]) {
     const rows = new Map(state.turns.map(row => [row.id, {...row}]));
     for (const row of incoming) rows.set(row.id, row);
@@ -95,12 +98,13 @@ function Conversation(props: {id: string; initial?: Snapshot; title: (title: str
         if (event.sequence <= cursor) return;
         if (event.type === 'turn') {
           const started = !state.turns.some(turn => turn.id === event.turn.id);
-          mergeTurns([event.turn]);
+          mergeTurns([event.turn]); setWaiting(false);
           if (started) followTurn(event.turn.id);
           if (event.turn.status !== 'running' && event.turn.status !== 'cancelled') {
             setState('work', event.turn.id, []); pages.delete(event.turn.id); setMoreWork(event.turn.id, false);
           }
         }
+        else if (event.type === 'waiting') setWaiting(event.waiting);
         else if (event.type === 'session') {setState('session', 'title', event.title); props.title(event.title);}
         else mergeWork(event.item.turnId, [event.item]);
         cursor = event.sequence; follow();
@@ -112,7 +116,7 @@ function Conversation(props: {id: string; initial?: Snapshot; title: (title: str
     try {
       const snapshot = props.initial || await api<Snapshot>(`/sessions/${props.id}`);
       if (abort.signal.aborted) return;
-      setState('session', snapshot.session); mergeTurns(snapshot.turns); setOlder(snapshot.turns.length === 30);
+      setState('session', snapshot.session); setWaiting(!!snapshot.session.waiting); mergeTurns(snapshot.turns); setOlder(snapshot.turns.length === 30);
       setAccountIds(await api<string[]>(`/sessions/${props.id}/accounts`));
       props.title(snapshot.session.title); cursor = snapshot.session.cursor;
       for (const turn of snapshot.turns.filter(t => t.status === 'running')) {
@@ -130,7 +134,7 @@ function Conversation(props: {id: string; initial?: Snapshot; title: (title: str
     } catch (error) {setError(String(error));}
   }
   async function send(event: Event) {
-    event.preventDefault(); if (active() || !canSend()) return;
+    event.preventDefault(); if (busy() || !canSend()) return;
     setSending(true); setError('');
     const sentPrompt = prompt(), sentAttachments = attachments.payload();
     // A retry reuses the request ID only when the message is unchanged.
@@ -183,7 +187,7 @@ function Conversation(props: {id: string; initial?: Snapshot; title: (title: str
   onCleanup(() => {abort.abort(); clearTimeout(retry); contentResize.disconnect(); scroller?.dispose();});
   return <div class="conversation" ref={container}>
     <main class="transcript"><div class="transcript-content"><Show when={older()}><button class="subtle" onClick={loadOlder}>Load earlier turns</button></Show>
-      <For each={state.turns}>{turn => <TurnView turn={turn} sessionId={props.id} work={state.work[turn.id] || []}
+      <For each={state.turns}>{turn => <TurnView turn={turn} background={background()} sessionId={props.id} work={state.work[turn.id] || []}
         load={() => loadWork(turn.id, !!pages.has(turn.id) && !!moreWork[turn.id])} more={!!moreWork[turn.id]} error={workErrors[turn.id] || ''}/>}</For>
       <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
     </div></main>
@@ -192,7 +196,7 @@ function Conversation(props: {id: string; initial?: Snapshot; title: (title: str
     </Show><Show when={pendingApprovals().length} fallback={<form class="composer" classList={{'is-dragging': drop.dragging()}} onSubmit={send} onPaste={drop.onPaste} onDragOver={drop.onDragOver} onDragLeave={drop.onDragLeave} onDrop={drop.onDrop}>
       <ComposerAttachmentList attachments={attachments}/><SpellingTextarea aria-label="Message agent" placeholder="Follow up with your agent…" rows={2} value={prompt()} onInput={e => setPrompt(e.currentTarget.value)}
       onKeyDown={e => {if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e);}}/>
-      <ComposerBar integrations={offerIntegrations() ? {count: accountIds().length, open: () => setIntegrations(true)} : undefined} status={active() ? 'Agent is working' : '⌘ Enter to send'}
+      <ComposerBar integrations={offerIntegrations() ? {count: accountIds().length, open: () => setIntegrations(true)} : undefined} status={background() ? 'Background work running' : active() ? 'Agent is working' : '⌘ Enter to send'}
         model={<Show when={modelOptions().length} fallback={<span class="pill" title={`${providerNames[state.session?.provider || ''] || state.session?.provider || 'Agent'} model`}>{state.session?.model || 'Default model'}</span>}>
           <ModelEffortSelect label="Model" value={state.session?.model || ''} placeholder="Default model" disabled={active() || sending() || changingModel() || changingEffort()} options={modelOptions()} onModel={value => void changeModel(value)}
             model={catalogModel()} effort={state.session?.effort || ''} onEffort={value => void changeEffort(value)}/>
@@ -201,9 +205,10 @@ function Conversation(props: {id: string; initial?: Snapshot; title: (title: str
         context={<><Show when={state.session?.folders.length}><div class="pill-group" role="group" aria-label="Working folders">
           <span class="pill" title={state.session!.folders.join('\n')}><Icon name="folder" size={14}/>{basename(state.session!.folders[0])}<Show when={state.session!.folders.length > 1}><small>+{state.session!.folders.length - 1}</small></Show></span>
         </div></Show><AddMenu attachments={attachments}/></>}>
-        <Show when={active()} fallback={<button class="primary send-button" aria-label="Send" title="Send" disabled={!canSend()}><Icon name="arrow" class="point-up" size={16}/></button>}>
-          <button type="button" class="send-button stop-button" aria-label="Stop" title="Stop" onClick={stop}><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="2"/></svg></button>
+        <Show when={active()}>
+          <button type="button" class="send-button stop-button" classList={{'is-secondary': background()}} aria-label="Stop" title="Stop" onClick={stop}><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="2"/></svg></button>
         </Show>
+        <Show when={!busy()}><button class="primary send-button" aria-label="Send" title="Send" disabled={!canSend()}><Icon name="arrow" class="point-up" size={16}/></button></Show>
       </ComposerBar>
     </form>}>
       <div class="approval-dock"><div class="approval-dock-content"><ApprovalGroup sessionId={props.id} items={pendingApprovals()} stop={stop}/></div>

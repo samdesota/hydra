@@ -189,3 +189,97 @@ test('automatic review keeps user questions manual and distinguishes multiple re
   assert.equal(new Set(events.filter(e => e.kind === 'auto-review').map(e => e.id)).size, 2);
   assert.deepEqual(f.responses, [{id: 99, result: {answers: {scope: {answers: ['Personal']}}}}]);
 });
+
+// A live app-server stand-in: tests emit its messages as they go.
+function liveFixture(steer = () => ({turnId: 'turn-1'})) {
+  const requests = [], responses = [], queue = []; let wake, closed = false, count = 0;
+  const adapter = codexAdapter(() => ({
+    get healthy() {return !closed;},
+    request: async (method, params) => {
+      requests.push({method, params});
+      if (method === 'turn/steer') return steer();
+      return {userAgent: 'codex_cli_rs/0.160.1', thread: {id: 'thread'}, ...(method === 'turn/start' ? {turn: {id: `turn-${++count}`}} : {})};
+    },
+    notify() {}, respond: (id, result) => responses.push({id, result}), close() {closed = true; wake?.();},
+    async *messages() {while (!closed) {if (queue.length) yield queue.shift(); else await new Promise(resolve => {wake = resolve;});}},
+  }));
+  const emit = (method, params, thread = 'thread') => {queue.push({method, ...(params.requestId ? {id: params.requestId} : {}), params: {threadId: thread, ...params}}); wake?.();};
+  const item = (id, type, values = {}, turnId = 'turn-1', thread) => emit('item/completed', {turnId, item: {id, type, ...values}}, thread);
+  const end = (id, thread) => emit('turn/completed', {turn: {id, status: 'completed'}}, thread);
+  const spawn = () => {item('spawn', 'subAgentActivity', {kind: 'started', agentThreadId: 'sub'}); emit('turn/started', {turn: {id: 'sub-turn'}}, 'sub');};
+  return {adapter, requests, responses, emit, item, end, spawn, closed: () => closed};
+}
+const message = prompt => ({id: prompt, message: Promise.resolve({prompt})});
+test('Codex steers a follow-up into a turn that waits for its subagents', async () => {
+  const f = liveFixture(), events = []; let waits = 0;
+  f.spawn(); f.item('note', 'agentMessage', {phase: 'commentary', text: 'Waiting for the agent.'});
+  f.emit('item/started', {turnId: 'turn-1', item: {id: 'wait', type: 'collabAgentToolCall', tool: 'wait'}});
+  for await (const event of f.adapter.run(context())) {
+    events.push(event);
+    if (event.type === 'waiting' && !waits++) {
+      assert.deepEqual([event.text, event.itemId], ['Waiting for the agent.', 'note']);
+      assert.equal(event.followUp(message('6*7?')), true);
+      f.item('wait', 'collabAgentToolCall', {tool: 'wait'}); f.item('reply', 'agentMessage', {phase: 'final_answer', text: '42'});
+      f.end('sub-turn', 'sub'); f.end('turn-1');
+    }
+  }
+  const steer = f.requests.find(r => r.method === 'turn/steer');
+  assert.equal(steer.params.expectedTurnId, 'turn-1'); assert.equal(steer.params.input[0].text, '6*7?');
+  assert.equal(f.requests.filter(r => r.method === 'turn/start').length, 1);
+  assert.deepEqual(events.at(-1), {type: 'final', text: '42', itemId: 'reply'});
+});
+test('Codex stays open after its turn while subagents run, and starts a turn for a follow-up', async () => {
+  const f = liveFixture(), events = []; let waits = 0;
+  f.spawn(); f.item('launched', 'agentMessage', {phase: 'final_answer', text: 'Launched.'}); f.end('turn-1');
+  for await (const event of f.adapter.run(context())) {
+    events.push(event);
+    if (event.type === 'waiting' && ++waits === 1) {
+      assert.equal(event.text, 'Launched.'); assert.equal(f.closed(), false);
+      event.followUp(message('6*7?')); await new Promise(resolve => setTimeout(resolve, 5));
+      f.emit('turn/started', {turn: {id: 'turn-2'}}); f.item('reply', 'agentMessage', {phase: 'final_answer', text: '42'}, 'turn-2'); f.end('turn-2');
+    } else if (event.type === 'waiting') {
+      assert.equal(event.text, '42');
+      f.item('command', 'commandExecution', {command: 'echo kiwi', status: 'completed'}, 'sub-turn', 'sub');
+      f.item('report', 'agentMessage', {phase: 'final_answer', text: 'KIWI'}, 'sub-turn', 'sub');
+      // Reported under the turn that started it; its completion may come after the run ends.
+      f.emit('item/started', {turnId: 'turn-1', item: {id: 'done', type: 'subAgentActivity', kind: 'completed', agentThreadId: 'sub'}});
+      f.end('sub-turn', 'sub');
+    }
+  }
+  assert.equal(waits, 2); assert.equal(f.requests.filter(r => r.method === 'turn/start').length, 2);
+  assert.equal(events.find(e => e.id === 'command').kind, 'tool');
+  assert.equal(events.find(e => e.id === 'report').kind, 'commentary');
+  assert.equal(events.find(e => e.id === 'done').status, 'completed');
+  assert.deepEqual(events.at(-1), {type: 'final', text: '42', itemId: 'reply'});
+});
+test('A follow-up Codex cannot steer is sent as the next turn', async () => {
+  const f = liveFixture(() => {throw new Error('no active turn to steer');}), events = []; let sent = false;
+  f.emit('item/started', {turnId: 'turn-1', item: {id: 'wait', type: 'collabAgentToolCall', tool: 'wait'}});
+  for await (const event of f.adapter.run(context())) {
+    events.push(event);
+    if (event.type === 'waiting' && !sent) {
+      sent = true; event.followUp(message('6*7?'));
+      f.item('first', 'agentMessage', {phase: 'final_answer', text: 'First.'}); f.end('turn-1');
+      f.item('reply', 'agentMessage', {phase: 'final_answer', text: '42'}, 'turn-2'); f.end('turn-2');
+    }
+  }
+  assert.equal(f.requests.filter(r => r.method === 'turn/start').at(-1).params.input[0].text, '6*7?');
+  assert.equal(events.findLast(e => e.id === 'first').kind, 'commentary');
+  assert.equal(events.at(-1).text, '42');
+});
+test('Codex subagents can ask for approval after the turn that started them', async () => {
+  const f = liveFixture(), events = []; let asked = false;
+  f.spawn(); f.end('turn-1');
+  for await (const event of f.adapter.run(context())) {
+    events.push(event);
+    if (event.type === 'waiting' && !asked) {asked = true; f.emit('item/commandExecution/requestApproval', {requestId: 7, turnId: 'sub-turn', itemId: 'c', command: 'npm test'}, 'sub');}
+    if (event.type === 'approval') {event.respond({decision: 'Approve'}); f.end('sub-turn', 'sub');}
+  }
+  assert.deepEqual(f.responses, [{id: 7, result: {decision: 'accept'}}]); assert.equal(events.at(-1).type, 'final');
+});
+test('Stopping Codex while subagents run closes its process', async () => {
+  const f = liveFixture(), stop = new AbortController(), events = [];
+  f.spawn(); f.end('turn-1');
+  try {for await (const event of f.adapter.run({...context(), signal: stop.signal})) {events.push(event); if (event.type === 'waiting') stop.abort();}} catch {}
+  assert.equal(f.closed(), true); assert.equal(events.some(e => e.type === 'final'), false);
+});

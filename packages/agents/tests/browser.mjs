@@ -88,7 +88,7 @@ try {
   if (process.argv.includes('--setup-states')) await cdp.evaluate(shell, `window.setupProviders=[]; const previous=chrome.send; chrome.send=function(name,args) {
     if(name==='hydraAgentRequest') {const request=JSON.parse(args[1]); let result;
       // holdProviders delays discovery so tests can see the cached list first.
-      if(request.path==='/providers') {if(window.holdProviders) {window.releaseProviders=()=>cr.webUIResponse(args[0],true,JSON.stringify({result:setupProviders}));return;} result=setupProviders;}
+      if(request.path==='/providers') {if(window.holdProviders) {window.releaseProviders=()=>cr.webUIResponse(args[0],true,JSON.stringify({result:{providers:setupProviders,checking:false}}));return;} result={providers:setupProviders,checking:false};}
       if(request.path==='/sessions' && !request.body) result=[{folders:['/tmp/hydra-project','/tmp/another-project']}];
       if(request.path.startsWith('/folders?')) {
         const url=new URL(request.path,'https://agent.invalid'), path=url.searchParams.get('path')||'/Users/test';

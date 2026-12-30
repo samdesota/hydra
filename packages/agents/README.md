@@ -150,10 +150,15 @@ beyond the first page remain discoverable.
 its app-server account/model control requests, Claude uses SDK account/model
 control requests with no prompt, and Ollama lists installed models. Discovery
 is bounded and never starts a model turn; disconnected/unavailable providers
-are omitted. `/providers/status` tells signed-out from unavailable ones and gives the
+are omitted. The worker handles one request at a time, so `/providers` never
+waits for discovery: it returns the last known list with `checking: true` while
+one shared background refresh runs, and callers ask again. Lists are reused for
+five minutes (15 seconds for providers that were unavailable or signed out).
+`/providers/status` reports how those checks last ended without starting another:
+it tells signed-out from unavailable providers and gives the
 terminal command that signs in: the user's own CLI if installed, else the one
 bundled with Hydra, so nothing has to be installed first. The connection panel and
-the new-tab launcher show it, and refresh this list. No credentials or account details are returned to the renderer.
+the new-tab launcher show it, and their refresh actions always check again. No credentials or account details are returned to the renderer.
 
 Settings › Models also chooses the **Default app model**. AppKit server functions
 reach connected models through an in-process OpenAI Chat Completions `fetch`

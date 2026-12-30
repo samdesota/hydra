@@ -101,7 +101,7 @@ try {
     chrome.send=function(name,args) {
       if(name!=='hydraAgentRequest') return original.apply(this,arguments);
       const request=JSON.parse(args[1]);let result,error;
-      if(request.path==='/providers') result=[{id:'anthropic',name:'Claude',models:[{id:'haiku',name:'Haiku'}]}];
+      if(request.path==='/providers') result={providers:[{id:'anthropic',name:'Claude',models:[{id:'haiku',name:'Haiku'}]}],checking:false};
       else if(request.path==='/sessions') {if(request.body)window.agentSends++;result=[];}
       else if(request.path.includes('/events')) result=[];
       else if(request.path.startsWith('/sessions/')) {

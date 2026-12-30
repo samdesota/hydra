@@ -59,6 +59,7 @@
     "test:subtabs": "node tools/subtabs-smoke.mjs",
     "test:split-panes": "node tools/split-panes-smoke.mjs",
     "test:agent-panes": "node tools/agent-panes-smoke.mjs",
+    "test:agent-background": "node tools/agent-background-smoke.mjs",
     "test:floating-windows": "node tools/floating-windows-smoke.mjs",
     "test:agent-browser": "node tools/agent-browser-smoke.mjs",
     "test:whiteboard-agent-pages": "node tools/whiteboard-agent-pages-smoke.mjs",

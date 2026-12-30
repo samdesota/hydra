@@ -91,7 +91,7 @@ function StepView(props: {step: Step; sessionId: string; running: boolean; live:
     }}</For></div></Show>
   </div>;
 }
-export function TurnView(props: {turn: Turn; sessionId: string; work: Work[]; load: () => Promise<void>; more: boolean; error: string}) {
+export function TurnView(props: {turn: Turn; background?: boolean; sessionId: string; work: Work[]; load: () => Promise<void>; more: boolean; error: string}) {
   const [expanded, setExpanded] = createSignal(['running', 'cancelled'].includes(props.turn.status));
   const running = () => props.turn.status === 'running';
   const streamingAnswer = () => !props.turn.final ? [...props.work].reverse().find(item => item.kind === 'answer')?.text || '' : '';
@@ -121,7 +121,7 @@ export function TurnView(props: {turn: Turn; sessionId: string; work: Work[]; lo
     <Show when={props.turn.attachments?.length}><TurnAttachments sessionId={props.sessionId} files={props.turn.attachments!}/></Show>
     <Show when={props.turn.prompt}><div class="user-message">{props.turn.prompt}</div></Show>
     <button type="button" class="work-heading" aria-expanded={expanded()} onClick={() => setExpanded(!expanded())}>
-      <Chevron/><span class="activity-text" classList={{'is-active': running() && !waiting()}}>{running() ? (waiting() ? 'Waiting for your decision' : 'Working') : `Worked for ${seconds()}s`}</span>
+      <Chevron/><span class="activity-text" classList={{'is-active': running() && !waiting()}}>{running() ? (waiting() ? 'Waiting for your decision' : props.background ? 'Background work running' : 'Working') : `Worked for ${seconds()}s`}</span>
       <Show when={props.turn.toolCount}><small class="work-meta">{props.turn.toolCount} {props.turn.toolCount === 1 ? 'tool' : 'tools'}</small></Show>
     </button>
     <Show when={expanded()}><div class="work-timeline">

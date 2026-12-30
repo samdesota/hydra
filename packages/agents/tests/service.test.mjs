@@ -369,3 +369,82 @@ test('with automatic review the provider has already decided, so Hydra does not 
   assert.equal((await settled(store, request.id)).final, 'true'); assert.deepEqual(outcomes, [true]);
   assert.ok(!(await store.listWork(request.id)).some(item => item.kind === 'approval'));
 });
+
+// An agent that pauses while background work runs, then ends when told to.
+function pausing({followUps = [], finish = Promise.withResolvers(), approval} = {}) {
+  return {followUps, finish, async *run({signal}) {
+    const stopped = new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')), {once: true})); stopped.catch(() => {});
+    let sent = Promise.withResolvers(), ended = false;
+    const followUp = value => {if (ended) return false; followUps.push(value); sent.resolve(value); return true;};
+    yield {type: 'item', id: 'sub-tool', kind: 'tool', text: 'Agent', status: 'running'};
+    yield {type: 'item', id: 'launched', kind: 'answer', text: 'Launched.'};
+    yield {type: 'waiting', text: 'Launched.', itemId: 'launched', followUp};
+    if (approval) yield {type: 'approval', id: 'ask', kind: 'approval', status: 'pending', text: 'Run?', payload: {questions: [{id: 'd', question: 'Run?', options: [{label: 'Yes'}]}]}, respond: async () => {}};
+    while (true) {
+      const next = await Promise.race([sent.promise, finish.promise, stopped]);
+      if (!next) break;
+      sent = Promise.withResolvers(); const {prompt} = await next.message;
+      yield {type: 'item', id: 'sub-tool', kind: 'tool', text: 'Agent', status: 'completed'};
+      yield {type: 'item', id: `reply-${followUps.length}`, kind: 'answer', text: `Re: ${prompt}`};
+      yield {type: 'waiting', text: `Re: ${prompt}`, itemId: `reply-${followUps.length}`, followUp};
+    }
+    ended = true; yield {type: 'final', text: 'All done.', itemId: ''};
+  }};
+}
+const until = async (what, check) => {for (let n = 0; n < 300; n++) {if (await check()) return; await new Promise(resolve => setTimeout(resolve, 5));} throw new Error('Timed out: ' + what);};
+test('a message sent during background work starts the next turn in the same run', async t => {
+  let runs = 0; const agent = pausing();
+  const {store, service, input} = await fixture(t, options => {runs++; return agent.run(options);});
+  const requests = createRequests(store, service), request = input(); await service.create(request);
+  await until('waiting', () => service.waiting(request.sessionId));
+  // Reopening the conversation shows the same state.
+  assert.equal((await requests({path: `/sessions/${request.sessionId}`})).session.waiting, true);
+  assert.equal((await requests({path: '/activity'})).active.length, 1);
+  const next = {id: randomUUID(), prompt: 'And 6*7?', attachments: []};
+  const turn = await service.send(request.sessionId, next); assert.equal(turn.number, 2);
+  // A retry with the same ID does not send it twice.
+  assert.equal((await service.send(request.sessionId, next)).id, next.id); assert.equal(agent.followUps.length, 1);
+  const first = await store.get(turns, request.id);
+  assert.deepEqual([first.status, first.final, first.finalItemId], ['completed', 'Launched.', 'launched']);
+  await until('waiting again', () => service.waiting(request.sessionId));
+  // New work joins the new turn; the subagent's call stays where it started.
+  assert.deepEqual((await store.listWork(request.id)).map(w => [w.itemId, w.status]), [['sub-tool', 'completed'], ['launched', 'completed']]);
+  assert.deepEqual((await store.listWork(next.id)).map(w => w.text), ['Re: And 6*7?']);
+  agent.finish.resolve();
+  assert.equal((await settled(store, next.id)).final, 'All done.');
+  assert.equal(runs, 1); assert.equal(service.waiting(request.sessionId), false);
+  assert.equal((await store.get(sessions, request.sessionId)).activeTurn, '');
+});
+test('a message that arrives as the agent finishes starts a new run', async t => {
+  let runs = 0, finished;
+  const {store, service, input} = await fixture(t, async function* () {
+    if (++runs > 1) {yield {type: 'final', text: 'Second run.', itemId: ''}; return;}
+    yield {type: 'waiting', text: 'Launched.', itemId: '', followUp: () => {finished.resolve(); return false;}};
+    finished = Promise.withResolvers(); await finished.promise;
+    yield {type: 'final', text: 'First run.', itemId: ''};
+  });
+  const request = input(); await service.create(request); await until('waiting', () => service.waiting(request.sessionId) && finished);
+  const next = randomUUID(); await service.send(request.sessionId, {id: next, prompt: 'Next'});
+  assert.equal((await settled(store, next)).final, 'Second run.');
+  assert.equal((await store.get(turns, request.id)).final, 'First run.');
+});
+test('stopping during background work ends the turn; a pending approval must be answered first', async t => {
+  const agent = pausing({approval: true});
+  const {store, service, input} = await fixture(t, agent.run);
+  const request = input(); await service.create(request);
+  await until('approval', async () => (await store.listWork(request.id)).some(w => w.kind === 'approval'));
+  await assert.rejects(service.send(request.sessionId, {id: randomUUID(), prompt: 'Next'}), /Answer the pending request/);
+  assert.equal(agent.followUps.length, 0);
+  service.cancel(request.sessionId);
+  assert.equal((await settled(store, request.id)).status, 'cancelled'); assert.equal(service.waiting(request.sessionId), false);
+});
+test('a follow-up carries its attachments', async t => {
+  const agent = pausing(), {store, service, input} = await fixture(t, agent.run);
+  const request = input(); await service.create(request); await until('waiting', () => service.waiting(request.sessionId));
+  const file = {id: randomUUID(), name: 'notes.txt', mimeType: 'text/plain'};
+  await store.stageAttachment(file.id, 0, Buffer.from('hi').toString('base64'));
+  const turn = await service.send(request.sessionId, {id: randomUUID(), prompt: 'Read', attachments: [file]});
+  assert.equal(turn.attachments[0].name, 'notes.txt');
+  const sent = await agent.followUps[0].message;
+  assert.equal(sent.attachments[0].path, store.attachmentPath(file)); assert.match(sent.prompt, /^Read\n\nThe user attached/);
+});

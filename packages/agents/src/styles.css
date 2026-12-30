@@ -475,11 +475,13 @@ kbd { font: inherit; font-size: 10px; border: 1px solid var(--ds-border); border
 .send-button.primary:disabled { opacity: 1; background: var(--wash-strong); color: var(--ds-text-muted); }
 .stop-button { background: var(--ds-text); color: var(--ds-pane); }
 .stop-button:hover { background: var(--ds-text-secondary); }
+.stop-button.is-secondary { background: var(--wash-strong); color: var(--ds-text); }
 @media (max-width: 650px) {
   :scope { --edge: 16px; }
   .composer-status { display: none; }
   .composer-bar .pill-group:last-of-type .pill { max-width: 40vw; }
   .send-button { margin-left: auto; }
+  .stop-button + .send-button { margin-left: 0; }
   .step-targets { display: none; }
 }
 

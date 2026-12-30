@@ -116,6 +116,18 @@ It ignores prereleases and any different major version, and otherwise uses the
 bundled copy. `HYDRA_CODEX_BIN` and `HYDRA_CLAUDE_BIN` always win; use them to
 pin a version. See [`server/runtimes.mjs`](server/runtimes.mjs).
 
+An agent can pause while its subagents keep working. The composer then shows
+**Background work running** and accepts a message, which ends the current turn
+with the reply so far and starts the next one in the same provider run, so the
+subagents survive. Stop ends both. An adapter reports the pause with a `waiting`
+event carrying `followUp({id, message})`, and `busy` when the foreground resumes.
+Claude reads follow-ups from its open input. Codex receives them with `turn/steer`
+while it waits inside a turn, or `turn/start` after one, and its process stays
+open until its subagents finish. Codex reads their reports on its next turn; it
+does not start one by itself. Open models have no background work. With
+signed-in accounts, `node packages/agents/tests/background-live.mjs
+claude|codex-wait|codex-after` checks the installed runtimes.
+
 Provider setup:
 
 - **Codex:** Codex app-server and existing authentication. Item snapshots stream in real time.
